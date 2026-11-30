@@ -35,6 +35,8 @@ use linguist::web;
 struct RecordedUpstreamCall {
     /// Lowercase header map sent to mock upstream.
     headers: BTreeMap<String, String>,
+    /// All raw `content-type` header values sent to mock upstream.
+    content_type_values: Vec<String>,
     /// JSON body sent to mock upstream.
     body: Value,
 }
@@ -58,7 +60,16 @@ fn capture_call(headers: &HeaderMap, body: Value) -> RecordedUpstreamCall {
             map.insert(k.as_str().to_ascii_lowercase(), val.to_string());
         }
     }
-    RecordedUpstreamCall { headers: map, body }
+    let content_type_values = headers
+        .get_all(axum::http::header::CONTENT_TYPE)
+        .iter()
+        .filter_map(|v| v.to_str().ok().map(str::to_string))
+        .collect();
+    RecordedUpstreamCall {
+        headers: map,
+        content_type_values,
+        body,
+    }
 }
 
 /// Mock primary upstream endpoint returning configured statuses or HTTP 429.
@@ -744,11 +755,19 @@ async fn gateway_e2e_project_scoped_auth_fallback_snapshot_and_rewrite() {
         let primaries = mock_state.primary_calls.lock().unwrap();
         assert_eq!(primaries.len(), 1);
         assert_eq!(primaries[0].body["reasoning_effort"], json!("xhigh"));
+        assert_eq!(
+            primaries[0].content_type_values,
+            vec!["application/json".to_string()]
+        );
 
         let fallbacks = mock_state.fallback_calls.lock().unwrap();
         assert_eq!(fallbacks.len(), 1);
         assert_eq!(fallbacks[0].body["reasoning_effort"], json!("high"));
         assert_eq!(fallbacks[0].body["model"], json!("m-fallback"));
+        assert_eq!(
+            fallbacks[0].content_type_values,
+            vec!["application/json".to_string()]
+        );
         assert_eq!(
             fallbacks[0].headers.get("x-prov-tag").map(String::as_str),
             Some("fallback-clean")

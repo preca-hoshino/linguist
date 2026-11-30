@@ -404,10 +404,10 @@ async fn send_upstream_attempt(
         runtime: &state.runtime,
     };
 
-    let mut req_builder = state.http_client.post(&attempt_ctx.request.url);
-    for (k, v) in &outbound_headers {
-        req_builder = req_builder.header(k, v);
-    }
+    let mut req_builder = apply_outbound_headers(
+        state.http_client.post(&attempt_ctx.request.url),
+        &outbound_headers,
+    );
     if outbound_body.get("stream").and_then(Value::as_bool) != Some(true) {
         let timeout_secs = attempt_ctx
             .request
@@ -431,12 +431,7 @@ async fn send_upstream_attempt(
     let saved_headers = keep_error_payload.then_some(outbound_headers);
     let saved_body = keep_error_payload.then_some(outbound_body);
 
-    let upstream_res = match req_builder
-        .header(CONTENT_TYPE, "application/json")
-        .body(body_bytes)
-        .send()
-        .await
-    {
+    let upstream_res = match req_builder.body(body_bytes).send().await {
         Ok(resp) => {
             timings.upstream_header_ms = t_start.elapsed().as_secs_f64() * 1000.0;
             resp
@@ -815,6 +810,32 @@ fn inject_provider_auth_if_absent(headers: &mut BTreeMap<String, String>, api_ke
     }
 }
 
+/// Applies script-prepared outbound headers while ensuring `Content-Type` is sent at most once.
+///
+/// Stage ① seeds `"content-type": "application/json"`, and scripts may override or remove it.
+/// Because `reqwest::RequestBuilder::header` appends rather than replaces, always calling
+/// `.header(CONTENT_TYPE, "application/json")` afterward emits duplicate `content-type` headers
+/// that strict upstreams (such as `DeepSeek`) reject with HTTP 415.
+fn apply_outbound_headers(
+    mut req_builder: reqwest::RequestBuilder,
+    outbound_headers: &BTreeMap<String, String>,
+) -> reqwest::RequestBuilder {
+    let mut has_content_type = false;
+    for (k, v) in outbound_headers {
+        if k.eq_ignore_ascii_case("content-type") {
+            if has_content_type {
+                continue;
+            }
+            has_content_type = true;
+        }
+        req_builder = req_builder.header(k, v);
+    }
+    if !has_content_type {
+        req_builder = req_builder.header(CONTENT_TYPE, "application/json");
+    }
+    req_builder
+}
+
 /// Redacts sensitive authorization headers before storing debug payload snapshots.
 fn redact_headers_json(headers: &BTreeMap<String, String>) -> Value {
     let mut map = Map::new();
@@ -1010,4 +1031,59 @@ fn openai_error(status: StatusCode, message: &str, err_type: &str) -> Response {
         })),
     )
         .into_response()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apply_outbound_headers_does_not_duplicate_content_type() {
+        let client = reqwest::Client::new();
+
+        let mut seeded = BTreeMap::new();
+        seeded.insert("content-type".to_string(), "application/json".to_string());
+        seeded.insert("authorization".to_string(), "Bearer sk-test".to_string());
+        let req = apply_outbound_headers(client.post("https://api.example.com"), &seeded)
+            .build()
+            .unwrap();
+        let cts: Vec<&str> = req
+            .headers()
+            .get_all(CONTENT_TYPE)
+            .iter()
+            .map(|v| v.to_str().unwrap())
+            .collect();
+        assert_eq!(cts, vec!["application/json"]);
+
+        let empty = BTreeMap::new();
+        let req_default = apply_outbound_headers(client.post("https://api.example.com"), &empty)
+            .build()
+            .unwrap();
+        let default_cts: Vec<&str> = req_default
+            .headers()
+            .get_all(CONTENT_TYPE)
+            .iter()
+            .map(|v| v.to_str().unwrap())
+            .collect();
+        assert_eq!(default_cts, vec!["application/json"]);
+
+        let mut mixed_case = BTreeMap::new();
+        mixed_case.insert(
+            "Content-Type".to_string(),
+            "application/json; charset=utf-8".to_string(),
+        );
+        mixed_case.insert("content-type".to_string(), "application/json".to_string());
+        let req_override =
+            apply_outbound_headers(client.post("https://api.example.com"), &mixed_case)
+                .build()
+                .unwrap();
+        let override_cts: Vec<&str> = req_override
+            .headers()
+            .get_all(CONTENT_TYPE)
+            .iter()
+            .map(|v| v.to_str().unwrap())
+            .collect();
+        assert_eq!(override_cts, vec!["application/json; charset=utf-8"]);
+    }
 }
