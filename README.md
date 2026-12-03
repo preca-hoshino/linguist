@@ -26,7 +26,7 @@ cargo run -- serve
 
 Open `http://127.0.0.1:9527/`. The sidebar keeps telemetry overview (`/`), multi-dimensional monitoring (`/data`), and paginated request logs (`/logs`) separate from the five configuration tables (`providers`, `provider-models`, `projects`, `project-models`, `routes`). Each catalog item uses ordered TypeScript/JavaScript script units (`scripts[]`) edited in a locally bundled Monaco editor with `linguist.d.ts` IntelliSense. The embedded UI serves dependency licenses at `/third-party-notices.txt`.
 
-`[server].max_request_body_bytes` sets the maximum buffered JSON body accepted by the chat-completions endpoint (32 MiB by default), accommodating long Pi/Codex contexts while keeping memory use bounded. `[server].upstream_timeout_secs` (minimum 5 seconds) limits connection establishment and upstream read inactivity. Streaming responses can continue beyond this duration while data arrives; non-streaming requests also retain a total deadline. Reverse proxies in front of Linguist must allow sufficient idle time for SSE responses.
+The chat-completions endpoint does not impose a request-body size limit, so long Pi/Codex contexts are accepted. Consider applying an appropriate body-size limit at your reverse proxy if the gateway is exposed to untrusted clients. `[server].upstream_timeout_secs` (minimum 5 seconds) limits connection establishment and upstream read inactivity. Streaming responses can continue beyond this duration while data arrives; non-streaming requests also retain a total deadline. Reverse proxies in front of Linguist must allow sufficient idle time for SSE responses.
 
 ### Configuration in PostgreSQL
 

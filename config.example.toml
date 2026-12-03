@@ -1,8 +1,6 @@
 [server]
 host = "127.0.0.1"
 port = 9527
-# OpenAI chat completions 最大请求体；为长 Pi/Codex 会话上下文预留空间
-max_request_body_bytes = 33554432
 # 上游连接和读取空闲超时；非流式请求同时受总时限约束
 upstream_timeout_secs = 600
 # 收到 SIGTERM/SIGINT 后等待流式连接与日志落盘的优雅退出秒数
