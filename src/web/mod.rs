@@ -47,7 +47,7 @@ pub(crate) mod embedded_assets {
 /// Builds the full Linguist HTTP router combining proxy endpoints, admin-protected
 /// stats/catalog/billing APIs, OIDC auth routes, `/icons/*` SVG assets, and embedded SPA static files.
 pub fn build_router(state: AppState) -> Router {
-    let public = proxy::router()
+    let public = proxy::router(state.config.server.max_request_body_bytes)
         .route("/icons/{icon_name}", get(serve_icon_handler))
         .layer(CorsLayer::permissive());
 

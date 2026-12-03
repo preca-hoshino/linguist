@@ -171,6 +171,8 @@ pub struct ServerConfig {
     pub host: String,
     /// Bind TCP port.
     pub port: u16,
+    /// Maximum incoming chat-completion request body size in bytes.
+    pub max_request_body_bytes: usize,
     /// Upstream connection/read inactivity timeout; also the total deadline for non-streaming requests.
     pub upstream_timeout_secs: u64,
     /// Graceful shutdown drain window in seconds for in-flight SSE streams and async logs.
@@ -182,6 +184,7 @@ impl Default for ServerConfig {
         Self {
             host: "127.0.0.1".to_string(),
             port: 9527,
+            max_request_body_bytes: 32 * 1024 * 1024,
             upstream_timeout_secs: 600,
             graceful_shutdown_secs: 60,
         }
@@ -397,6 +400,10 @@ mod tests {
         assert!(toml_str.is_some());
         let parsed: Result<AppConfig, _> = toml::from_str(toml_str.as_deref().unwrap_or(""));
         assert!(parsed.is_ok());
+        assert_eq!(
+            parsed.map(|config| config.server.max_request_body_bytes),
+            Ok(32 * 1024 * 1024)
+        );
     }
 
     #[test]

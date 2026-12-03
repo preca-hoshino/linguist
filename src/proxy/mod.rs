@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use axum::Json;
 use axum::Router;
 use axum::body::Body;
-use axum::extract::{Path, State};
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -34,13 +34,14 @@ use crate::state::AppState;
 /// Registers project-scoped OpenAI-compatible proxy endpoints and `/healthz` on the Axum router.
 ///
 /// The only model endpoints are `/model/{project_id}/v1/models` and
-/// `/model/{project_id}/v1/chat/completions`.
-pub fn router() -> Router<AppState> {
+/// `/model/{project_id}/v1/chat/completions`. The chat route accepts request bodies up to
+/// `max_request_body_bytes`, avoiding Axum's 2 MiB default while retaining a bounded buffer.
+pub fn router(max_request_body_bytes: usize) -> Router<AppState> {
     Router::new()
         .route("/healthz", get(healthz_handler))
         .route(
             "/model/{project_id}/v1/chat/completions",
-            post(project_chat_completions),
+            post(project_chat_completions).layer(DefaultBodyLimit::max(max_request_body_bytes)),
         )
         .route("/model/{project_id}/v1/models", get(project_list_models))
 }
@@ -1037,6 +1038,56 @@ fn openai_error(status: StatusCode, message: &str, err_type: &str) -> Response {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn chat_route_uses_configured_body_limit_instead_of_axum_default() {
+        use axum::http::Request;
+        use tower::ServiceExt;
+
+        let limit = 3 * 1024 * 1024;
+        let mut config = crate::config::AppConfig::default();
+        config.server.max_request_body_bytes = limit;
+        let state = AppState::new(
+            config,
+            Arc::new(arc_swap::ArcSwap::from_pointee(RuntimeCatalog::default())),
+            crate::metrics_cache::MetricsCache::new(&crate::config::MetricsConfig::default()),
+            crate::script_engine::ScriptEngine::new(crate::config::ScriptEngineConfig::default()),
+            None,
+            None,
+        )
+        .unwrap();
+        let app = router(limit).with_state(state);
+
+        // This body exceeds Axum's default 2 MiB but is below the route's configured cap.
+        let accepted_payload = format!("{{\"padding\":\"{}\"}}", "a".repeat(2 * 1024 * 1024));
+        let accepted_response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/model/test/v1/chat/completions")
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(Body::from(accepted_payload))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(accepted_response.status(), StatusCode::UNAUTHORIZED);
+
+        let rejected_payload = format!("{{\"padding\":\"{}\"}}", "a".repeat(limit));
+        let rejected_response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/model/test/v1/chat/completions")
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(Body::from(rejected_payload))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rejected_response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    }
 
     #[test]
     fn apply_outbound_headers_does_not_duplicate_content_type() {
