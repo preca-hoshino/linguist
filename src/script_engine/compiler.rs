@@ -1357,7 +1357,8 @@ mod v2_contract_tests {
 
     fn item(code: &str) -> ScriptItem {
         ScriptItem {
-            id: "script-1".into(),
+            id: "scr_00000001".into(),
+            slug: "script-1".into(),
             name: "Script One".into(),
             enabled: true,
             code: code.into(),

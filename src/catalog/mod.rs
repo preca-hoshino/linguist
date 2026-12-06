@@ -1,8 +1,10 @@
 //! Configuration catalog snapshot (`RuntimeCatalog`) and `CatalogProvider` abstraction.
 
+pub mod migrate_v3;
 pub mod postgres;
 pub mod read;
 pub mod secrets;
+pub mod short_id;
 pub mod sync;
 pub mod validation;
 
@@ -14,8 +16,8 @@ use serde_json::{Value, json};
 
 use crate::catalog::secrets::tokens_equal;
 use crate::models::{
-    CallModelConfig, CandidateItem, CandidateMetrics, ModelConfig, ProjectConfig, ProviderConfig,
-    RouteRuleConfig,
+    CallModelConfig, CandidateItem, CandidateMetrics, DirectoryEntry, EntityDirectory, ModelConfig,
+    ProjectConfig, ProviderConfig, RouteRuleConfig, infer_model_icon, infer_provider_icon,
 };
 
 /// Loads a complete runtime snapshot, independent of the storage backend.
@@ -25,26 +27,36 @@ pub trait CatalogProvider: Send + Sync {
     async fn load_catalog(&self) -> Result<RuntimeCatalog>;
 }
 
-/// Immutable in-memory snapshot of supply providers/models, consume projects/callModels,
-/// and ordered routing rules stored inside `ArcSwap<RuntimeCatalog>`.
+/// Immutable in-memory snapshot of active supply providers/models, consume projects/callModels,
+/// ordered routing rules, and full entity directory (including soft-deleted entries) inside `ArcSwap<RuntimeCatalog>`.
 #[derive(Debug, Clone, Default)]
 pub struct RuntimeCatalog {
-    /// Supply-side providers and models ordered by `position`.
+    /// Active supply-side providers and models ordered by `position`.
     pub providers: Vec<ProviderConfig>,
     /// Lookup index `provider_id -> index in providers`.
     provider_by_id: HashMap<String, usize>,
-    /// Consume-side projects and call models ordered by `position`.
+    /// Lookup index `model_id -> (provider_idx, model_idx)`.
+    model_by_id: HashMap<String, (usize, usize)>,
+    /// Active consume-side projects and call models ordered by `position`.
     pub projects: Vec<ProjectConfig>,
     /// Lookup index `project_id -> index in projects`.
     project_by_id: HashMap<String, usize>,
-    /// Routing rules ordered ascending by `position`.
+    /// Lookup index `project_slug -> index in projects`.
+    project_by_slug: HashMap<String, usize>,
+    /// Lookup index `call_model_id -> (project_idx, call_model_idx)`.
+    call_model_by_id: HashMap<String, (usize, usize)>,
+    /// Active routing rules ordered ascending by `position`.
     pub routes: Vec<RouteRuleConfig>,
+    /// Lookup index `route_id -> index in routes`.
+    route_by_id: HashMap<String, usize>,
+    /// Full entity directory (active + soft-deleted) for telemetry/billing/monitoring resolution.
+    pub directory: EntityDirectory,
     /// Committed PostgreSQL revision; zero for an empty cold-start or test snapshot.
     revision: i64,
 }
 
 impl RuntimeCatalog {
-    /// Constructs a new `RuntimeCatalog` and indexes providers, projects, and ordered routes.
+    /// Constructs a new `RuntimeCatalog` and indexes providers, models, projects, call models, and ordered routes.
     #[must_use]
     pub fn new(
         providers: Vec<ProviderConfig>,
@@ -52,25 +64,53 @@ impl RuntimeCatalog {
         mut routes: Vec<RouteRuleConfig>,
     ) -> Self {
         let mut provider_by_id = HashMap::with_capacity(providers.len());
-        for (idx, p) in providers.iter().enumerate() {
-            provider_by_id.insert(p.id.clone(), idx);
+        let mut model_by_id = HashMap::new();
+        for (p_idx, p) in providers.iter().enumerate() {
+            provider_by_id.insert(p.id.clone(), p_idx);
+            for (m_idx, m) in p.models.iter().enumerate() {
+                model_by_id.insert(m.id.clone(), (p_idx, m_idx));
+            }
         }
 
         let mut project_by_id = HashMap::with_capacity(projects.len());
-        for (idx, p) in projects.iter().enumerate() {
-            project_by_id.insert(p.id.clone(), idx);
+        let mut project_by_slug = HashMap::with_capacity(projects.len());
+        let mut call_model_by_id = HashMap::new();
+        for (p_idx, p) in projects.iter().enumerate() {
+            project_by_id.insert(p.id.clone(), p_idx);
+            project_by_slug.insert(p.slug.clone(), p_idx);
+            for (cm_idx, cm) in p.call_models.iter().enumerate() {
+                call_model_by_id.insert(cm.id.clone(), (p_idx, cm_idx));
+            }
         }
 
         routes.sort_by_key(|r| r.position);
+        let mut route_by_id = HashMap::with_capacity(routes.len());
+        for (r_idx, r) in routes.iter().enumerate() {
+            route_by_id.insert(r.id.clone(), r_idx);
+        }
+
+        let directory = build_directory_from_active(&providers, &projects, &routes);
 
         Self {
             providers,
             provider_by_id,
+            model_by_id,
             projects,
             project_by_id,
+            project_by_slug,
+            call_model_by_id,
             routes,
+            route_by_id,
+            directory,
             revision: 0,
         }
+    }
+
+    /// Attaches the full database `EntityDirectory` (including soft-deleted records).
+    #[must_use]
+    pub fn with_directory(mut self, directory: EntityDirectory) -> Self {
+        self.directory = directory;
+        self
     }
 
     /// Returns the loaded PostgreSQL revision (zero for an empty/uncommitted snapshot).
@@ -86,15 +126,15 @@ impl RuntimeCatalog {
         self
     }
 
-    /// Verifies a project bearer credential against this snapshot in constant time.
+    /// Verifies a project bearer credential against an active project selected by `slug` in constant time.
     #[must_use]
-    pub fn verify_project_key(&self, project_id: &str, token: &str) -> bool {
-        self.find_project(project_id)
+    pub fn verify_project_key(&self, project_slug: &str, token: &str) -> bool {
+        self.find_project_by_slug(project_slug)
             .filter(|project| project.enabled && !project.api_key.trim().is_empty())
             .is_some_and(|project| tokens_equal(project.api_key.as_bytes(), token.as_bytes()))
     }
 
-    /// Looks up a provider by ID.
+    /// Looks up an active provider by immutable short-hash ID.
     #[must_use]
     pub fn find_provider(&self, provider_id: &str) -> Option<&ProviderConfig> {
         self.provider_by_id
@@ -102,19 +142,32 @@ impl RuntimeCatalog {
             .and_then(|&idx| self.providers.get(idx))
     }
 
-    /// Looks up a `(provider, model)` pair by IDs.
+    /// Looks up an active `(provider, model)` pair by short-hash IDs.
     #[must_use]
     pub fn find_model(
         &self,
         provider_id: &str,
         model_id: &str,
     ) -> Option<(&ProviderConfig, &ModelConfig)> {
-        let provider = self.find_provider(provider_id)?;
-        let model = provider.models.iter().find(|m| m.id == model_id)?;
+        let &(p_idx, m_idx) = self.model_by_id.get(model_id)?;
+        let provider = self.providers.get(p_idx)?;
+        if provider.id != provider_id {
+            return None;
+        }
+        let model = provider.models.get(m_idx)?;
         Some((provider, model))
     }
 
-    /// Looks up a project by ID.
+    /// Looks up an active `(provider, model)` pair by model short-hash ID alone.
+    #[must_use]
+    pub fn find_model_by_id(&self, model_id: &str) -> Option<(&ProviderConfig, &ModelConfig)> {
+        let &(p_idx, m_idx) = self.model_by_id.get(model_id)?;
+        let provider = self.providers.get(p_idx)?;
+        let model = provider.models.get(m_idx)?;
+        Some((provider, model))
+    }
+
+    /// Looks up an active project by immutable short-hash ID.
     #[must_use]
     pub fn find_project(&self, project_id: &str) -> Option<&ProjectConfig> {
         self.project_by_id
@@ -122,19 +175,50 @@ impl RuntimeCatalog {
             .and_then(|&idx| self.projects.get(idx))
     }
 
-    /// Resolves an enabled `(project, callModel)` by exact ID match.
+    /// Looks up an active project by editable `slug`.
+    #[must_use]
+    pub fn find_project_by_slug(&self, slug: &str) -> Option<&ProjectConfig> {
+        self.project_by_slug
+            .get(slug)
+            .and_then(|&idx| self.projects.get(idx))
+    }
+
+    /// Looks up an active route rule by immutable short-hash ID.
+    #[must_use]
+    pub fn find_route(&self, route_id: &str) -> Option<&RouteRuleConfig> {
+        self.route_by_id
+            .get(route_id)
+            .and_then(|&idx| self.routes.get(idx))
+    }
+
+    /// Resolves an enabled `(project, callModel)` by project `slug` (or `id`) and call-model `slug` (or `id`).
     #[must_use]
     pub fn resolve_project_and_call_model(
         &self,
-        project_id: &str,
+        project_ref: &str,
         requested_model: &str,
     ) -> Option<(&ProjectConfig, &CallModelConfig)> {
-        let project = self.find_project(project_id).filter(|p| p.enabled)?;
+        let project = self
+            .find_project_by_slug(project_ref)
+            .or_else(|| self.find_project(project_ref))
+            .filter(|p| p.enabled)?;
         project
             .call_models
             .iter()
-            .find(|cm| cm.enabled && cm.id == requested_model)
+            .find(|cm| cm.enabled && (cm.slug == requested_model || cm.id == requested_model))
             .map(|cm| (project, cm))
+    }
+
+    /// Looks up an active `(project, callModel)` by immutable short-hash IDs.
+    #[must_use]
+    pub fn find_call_model_by_id(
+        &self,
+        call_model_id: &str,
+    ) -> Option<(&ProjectConfig, &CallModelConfig)> {
+        let &(p_idx, cm_idx) = self.call_model_by_id.get(call_model_id)?;
+        let project = self.projects.get(p_idx)?;
+        let cm = project.call_models.get(cm_idx)?;
+        Some((project, cm))
     }
 
     /// Builds the full enabled `(provider, model)` candidate pool enriched with live metrics.
@@ -161,11 +245,14 @@ impl RuntimeCatalog {
         out
     }
 
-    /// Builds the OpenAI-compatible model list for `/model/{project_id}/v1/models`:
-    /// all enabled `callModels` declared under the project.
+    /// Builds the OpenAI-compatible model list for `/model/{project_slug}/v1/models`:
+    /// all enabled `callModels` declared under the project, exposing `slug` as `OpenAI` `id`.
     #[must_use]
-    pub fn list_openai_models(&self, project_id: &str) -> Vec<Value> {
-        let Some(project) = self.find_project(project_id).filter(|p| p.enabled) else {
+    pub fn list_openai_models(&self, project_slug: &str) -> Vec<Value> {
+        let Some(project) = self
+            .find_project_by_slug(project_slug)
+            .filter(|p| p.enabled)
+        else {
             return Vec::new();
         };
         project
@@ -174,9 +261,9 @@ impl RuntimeCatalog {
             .filter(|cm| cm.enabled)
             .map(|cm| {
                 json!({
-                    "id": cm.id,
+                    "id": cm.slug,
                     "object": "model",
-                    "owned_by": project.id,
+                    "owned_by": project.slug,
                     "display_name": cm.name
                 })
             })
@@ -200,6 +287,179 @@ impl RuntimeCatalog {
             }
         }
         out
+    }
+}
+
+/// Builds a fallback `EntityDirectory` from active in-memory entities (used by unit/e2e tests).
+fn build_directory_from_active(
+    providers: &[ProviderConfig],
+    projects: &[ProjectConfig],
+    routes: &[RouteRuleConfig],
+) -> EntityDirectory {
+    let mut dir = EntityDirectory::default();
+    for p in providers {
+        dir.providers.insert(
+            p.id.clone(),
+            DirectoryEntry {
+                id: p.id.clone(),
+                slug: p.slug.clone(),
+                name: p.name.clone(),
+                icon: p.icon.clone(),
+                parent_id: None,
+                is_deleted: false,
+                deleted_at: None,
+            },
+        );
+        for m in &p.models {
+            dir.models.insert(
+                m.id.clone(),
+                DirectoryEntry {
+                    id: m.id.clone(),
+                    slug: m.slug.clone(),
+                    name: m.name.clone(),
+                    icon: m.icon.clone(),
+                    parent_id: Some(p.id.clone()),
+                    is_deleted: false,
+                    deleted_at: None,
+                },
+            );
+        }
+    }
+    for proj in projects {
+        dir.projects.insert(
+            proj.id.clone(),
+            DirectoryEntry {
+                id: proj.id.clone(),
+                slug: proj.slug.clone(),
+                name: proj.name.clone(),
+                icon: proj.icon.clone(),
+                parent_id: None,
+                is_deleted: false,
+                deleted_at: None,
+            },
+        );
+        for cm in &proj.call_models {
+            dir.call_models.insert(
+                cm.id.clone(),
+                DirectoryEntry {
+                    id: cm.id.clone(),
+                    slug: cm.slug.clone(),
+                    name: cm.name.clone(),
+                    icon: cm.icon.clone(),
+                    parent_id: Some(proj.id.clone()),
+                    is_deleted: false,
+                    deleted_at: None,
+                },
+            );
+        }
+    }
+    for r in routes {
+        dir.routes.insert(
+            r.id.clone(),
+            DirectoryEntry {
+                id: r.id.clone(),
+                slug: r.slug.clone(),
+                name: r.name.clone(),
+                icon: r.icon.clone(),
+                parent_id: None,
+                is_deleted: false,
+                deleted_at: None,
+            },
+        );
+    }
+    dir
+}
+
+impl EntityDirectory {
+    /// Resolves `(slug, name, icon, is_deleted)` for a provider short-hash ID.
+    #[must_use]
+    pub fn provider_display(&self, id: &str) -> (String, String, String, bool) {
+        if let Some(entry) = self.providers.get(id) {
+            (
+                entry.slug.clone(),
+                entry.name.clone(),
+                entry.icon.clone(),
+                entry.is_deleted,
+            )
+        } else {
+            (
+                id.to_string(),
+                id.to_string(),
+                infer_provider_icon(id, id),
+                false,
+            )
+        }
+    }
+
+    /// Resolves `(slug, name, icon, is_deleted)` for a provider model short-hash ID.
+    #[must_use]
+    pub fn model_display(
+        &self,
+        provider_id: &str,
+        model_id: &str,
+    ) -> (String, String, String, bool) {
+        if let Some(entry) = self.models.get(model_id) {
+            (
+                entry.slug.clone(),
+                entry.name.clone(),
+                entry.icon.clone(),
+                entry.is_deleted,
+            )
+        } else {
+            let p_icon = self.provider_display(provider_id).2;
+            (
+                model_id.to_string(),
+                model_id.to_string(),
+                infer_model_icon(model_id, model_id, &p_icon),
+                false,
+            )
+        }
+    }
+
+    /// Resolves `(slug, name, icon, is_deleted)` for a project short-hash ID.
+    #[must_use]
+    pub fn project_display(&self, id: &str) -> (String, String, String, bool) {
+        if let Some(entry) = self.projects.get(id) {
+            (
+                entry.slug.clone(),
+                entry.name.clone(),
+                entry.icon.clone(),
+                entry.is_deleted,
+            )
+        } else {
+            (
+                id.to_string(),
+                id.to_string(),
+                "copilot-color".to_string(),
+                false,
+            )
+        }
+    }
+
+    /// Resolves `(slug, name, icon, is_deleted)` for a call model short-hash ID.
+    #[must_use]
+    pub fn call_model_display(&self, id: &str) -> (String, String, String, bool) {
+        if let Some(entry) = self.call_models.get(id) {
+            (
+                entry.slug.clone(),
+                entry.name.clone(),
+                entry.icon.clone(),
+                entry.is_deleted,
+            )
+        } else {
+            (id.to_string(), id.to_string(), "openai".to_string(), false)
+        }
+    }
+
+    /// Resolves `(slug, name, is_deleted)` for an optional route rule short-hash ID.
+    #[must_use]
+    pub fn route_display(&self, id: Option<&str>) -> Option<(String, String, bool)> {
+        let id = id?;
+        if let Some(entry) = self.routes.get(id) {
+            Some((entry.slug.clone(), entry.name.clone(), entry.is_deleted))
+        } else {
+            Some((id.to_string(), id.to_string(), false))
+        }
     }
 }
 

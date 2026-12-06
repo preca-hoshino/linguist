@@ -195,8 +195,10 @@ async fn overview_handler(
                 .iter()
                 .map(|p| FilterEntityItem {
                     id: p.id.clone(),
+                    slug: p.slug.clone(),
                     name: p.name.clone(),
                     icon: p.icon.clone(),
+                    is_deleted: false,
                 })
                 .collect(),
             providers: catalog
@@ -204,8 +206,10 @@ async fn overview_handler(
                 .iter()
                 .map(|p| FilterEntityItem {
                     id: p.id.clone(),
+                    slug: p.slug.clone(),
                     name: p.name.clone(),
                     icon: p.icon.clone(),
+                    is_deleted: false,
                 })
                 .collect(),
             summary: OverviewSummary {
@@ -301,8 +305,16 @@ async fn daily_models_handler(
         state.config.ui.timezone
     );
 
+    let catalog = state.catalog.load();
     cached_stats_response(&state, &cache_key, 30, || {
-        db::query_daily_models(pool, &state.config.ui, project_id, provider_id, days)
+        db::query_daily_models(
+            pool,
+            &catalog,
+            &state.config.ui,
+            project_id,
+            provider_id,
+            days,
+        )
     })
     .await
 }

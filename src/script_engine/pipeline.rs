@@ -378,7 +378,7 @@ async fn run_ingress_hooks(
                     "project": project.to_entity_info(),
                     "callModel": call_model.to_entity_info(),
                     "method": "POST",
-                    "path": format!("/model/{}/v1/chat/completions", project.id),
+                    "path": format!("/model/{}/v1/chat/completions", project.slug),
                     "headers": &ingress_headers,
                     "body": &ctx.request.body,
                 },
@@ -839,7 +839,7 @@ pub async fn prepare_attempt_context(
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or(&model.id);
+        .unwrap_or(&model.slug);
     ctx.request.body.insert(
         "model".to_string(),
         Value::String(upstream_model.to_string()),
@@ -916,8 +916,8 @@ async fn run_prepare_attempt_hooks(
                     "target": {"providerId": provider.id, "modelId": model.id, "maxAttempts": ctx.route.target.as_ref().map_or(1, |target| target.max_attempts)},
                     "attempt": ctx.request.attempt,
                 },
-                "provider": {"id": provider_info.id, "name": provider_info.name, "icon": provider_info.icon, "tags": provider_info.tags, "meta": provider_info.meta, "credentialRef": provider.id},
-                "model": {"id": model_info.id, "name": model_info.name, "icon": model_info.icon, "tags": model_info.tags, "meta": model_info.meta, "upstreamModel": upstream_model},
+                "provider": {"id": provider_info.id, "slug": provider_info.slug, "name": provider_info.name, "icon": provider_info.icon, "tags": provider_info.tags, "meta": provider_info.meta, "credentialRef": provider.id},
+                "model": {"id": model_info.id, "slug": model_info.slug, "name": model_info.name, "icon": model_info.icon, "tags": model_info.tags, "meta": model_info.meta, "upstreamModel": upstream_model},
             });
             let output = engine
                 .execute_lifecycle_hook(unit, "onPrepareAttempt", &context)
@@ -1006,7 +1006,8 @@ mod tests {
         scope: ScriptScope,
     ) -> (Vec<ScriptItem>, crate::models::CompiledScriptChain) {
         let items = vec![ScriptItem {
-            id: "s1".to_string(),
+            id: "scr_00000001".to_string(),
+            slug: "s1".to_string(),
             name: "Main".to_string(),
             enabled: true,
             code: code.to_string(),
@@ -1088,6 +1089,7 @@ mod tests {
             vec![
                 ProviderConfig {
                     id: "p1".to_string(),
+                    slug: "p1".to_string(),
                     name: "P1".to_string(),
                     icon: "openai".to_string(),
                     enabled: true,
@@ -1096,6 +1098,8 @@ mod tests {
                     compiled: crate::models::CompiledScriptChain::default(),
                     models: vec![ModelConfig {
                         id: "primary-m".to_string(),
+                        provider_id: "p1".to_string(),
+                        slug: "primary-m".to_string(),
                         name: "Primary".to_string(),
                         icon: "openai".to_string(),
                         enabled: true,
@@ -1105,6 +1109,7 @@ mod tests {
                 },
                 ProviderConfig {
                     id: "p2".to_string(),
+                    slug: "p2".to_string(),
                     name: "P2".to_string(),
                     icon: "qwen-color".to_string(),
                     enabled: true,
@@ -1113,6 +1118,8 @@ mod tests {
                     compiled: p2_comp,
                     models: vec![ModelConfig {
                         id: "fallback-m".to_string(),
+                        provider_id: "p2".to_string(),
+                        slug: "fallback-m".to_string(),
                         name: "Fallback".to_string(),
                         icon: "qwen-color".to_string(),
                         enabled: true,
@@ -1123,6 +1130,7 @@ mod tests {
             ],
             vec![ProjectConfig {
                 id: "coding".to_string(),
+                slug: "coding".to_string(),
                 name: "Coding".to_string(),
                 icon: "githubcopilot".to_string(),
                 enabled: true,
@@ -1131,6 +1139,8 @@ mod tests {
                 compiled: proj_comp,
                 call_models: vec![CallModelConfig {
                     id: "smart".to_string(),
+                    project_id: "coding".to_string(),
+                    slug: "smart".to_string(),
                     name: "Smart".to_string(),
                     icon: "cursor".to_string(),
                     enabled: true,
@@ -1141,6 +1151,7 @@ mod tests {
             vec![
                 RouteRuleConfig {
                     id: "r-guard".to_string(),
+                    slug: "r-guard".to_string(),
                     name: "Guard".to_string(),
                     icon: "route".to_string(),
                     enabled: true,
@@ -1150,6 +1161,7 @@ mod tests {
                 },
                 RouteRuleConfig {
                     id: "r-smart".to_string(),
+                    slug: "r-smart".to_string(),
                     name: "Smart Route".to_string(),
                     icon: "route".to_string(),
                     enabled: true,
@@ -1334,6 +1346,7 @@ export async function onBilling(b: BillingContext): Promise<void> {
 
         let provider = ProviderConfig {
             id: "codex-proxy".to_string(),
+            slug: "codex-proxy".to_string(),
             name: "Codex".to_string(),
             icon: "openai".to_string(),
             enabled: true,
@@ -1342,6 +1355,8 @@ export async function onBilling(b: BillingContext): Promise<void> {
             compiled: codex_comp,
             models: vec![ModelConfig {
                 id: "gpt-6.2-sol".to_string(),
+                provider_id: "codex-proxy".to_string(),
+                slug: "gpt-6.2-sol".to_string(),
                 name: "GPT 6.2 Sol".to_string(),
                 icon: "openai".to_string(),
                 enabled: true,
@@ -1359,6 +1374,7 @@ export async function onBilling(b: BillingContext): Promise<void> {
             stage: ScriptStage::Route,
             project: EntityInfo {
                 id: "coding".to_string(),
+                slug: "coding".to_string(),
                 name: "Coding".to_string(),
                 icon: "openai".to_string(),
                 tags: Vec::new(),
@@ -1366,6 +1382,7 @@ export async function onBilling(b: BillingContext): Promise<void> {
             },
             call_model: EntityInfo {
                 id: "gpt-6.2-sol".to_string(),
+                slug: "gpt-6.2-sol".to_string(),
                 name: "GPT 6.2 Sol".to_string(),
                 icon: "openai".to_string(),
                 tags: Vec::new(),

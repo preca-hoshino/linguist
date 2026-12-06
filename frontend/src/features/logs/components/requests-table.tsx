@@ -161,14 +161,20 @@ export function RequestsTable({
         header: "调用标识",
         cell: ({ row }) => {
           const item = row.original;
-          const showCallSub = item.callModelId !== item.modelId;
+          const mSlug = item.modelSlug || item.modelId;
+          const cmSlug = item.callModelSlug || item.callModelId;
+          const showCallSub = cmSlug !== mSlug;
           return (
             <div className="space-y-0.5">
-              <Badge variant="outline" className="mono px-1.5 py-0 text-[11px] font-normal">
-                {item.modelId}
+              <Badge
+                variant="outline"
+                className="mono px-1.5 py-0 text-[11px] font-normal"
+                title={`模型短 Hash: ${item.modelId}`}
+              >
+                {mSlug}
               </Badge>
               <div className="mono text-[11px] text-muted-foreground">
-                {showCallSub ? `call: ${item.callModelId} · ` : ""}
+                {showCallSub ? `call: ${cmSlug} · ` : ""}
                 {item.projectName}
               </div>
             </div>
@@ -295,7 +301,7 @@ export function RequestsTable({
           return (
             <div
               className="text-end"
-              title={`E2E: ${item.e2eTps.toFixed(1)} tok/s · Rule: ${item.routeRuleId} · Attempt #${item.attemptIndex}`}
+              title={`E2E: ${item.e2eTps.toFixed(1)} tok/s · Rule: ${item.routeRuleName ?? item.routeRuleId ?? "—"} · Attempt #${item.attemptIndex}`}
             >
               <div className="mono text-xs font-semibold">{item.decodeTps.toFixed(1)} tok/s</div>
               <div className="mono text-[11px] text-muted-foreground">

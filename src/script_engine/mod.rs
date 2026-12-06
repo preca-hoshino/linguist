@@ -97,6 +97,7 @@ mod tests {
     fn sample_entity(id: &str, name: &str) -> EntityInfo {
         EntityInfo {
             id: id.to_string(),
+            slug: id.to_string(),
             name: name.to_string(),
             icon: "openai".to_string(),
             tags: vec!["tools".to_string()],
@@ -109,7 +110,8 @@ mod tests {
         let engine = ScriptEngine::new(ScriptEngineConfig::default());
         let chain = engine.compile_chain(
             &[ScriptItem {
-                id: "legacy".to_string(),
+                id: "scr_00000001".to_string(),
+                slug: "legacy".to_string(),
                 name: "Legacy request hook".to_string(),
                 enabled: true,
                 code: "export function onRequest() {}".to_string(),
@@ -126,7 +128,8 @@ mod tests {
         let chain = engine
             .compile_chain(
                 &[ScriptItem {
-                    id: "response".into(),
+                    id: "scr_00000002".into(),
+                    slug: "response".into(),
                     name: "Response scrubber".into(),
                     enabled: true,
                     code: r#"
@@ -158,7 +161,8 @@ mod tests {
         let invalid = engine
             .compile_chain(
                 &[ScriptItem {
-                    id: "invalid".into(),
+                    id: "scr_00000003".into(),
+                    slug: "invalid".into(),
                     name: "Invalid response".into(),
                     enabled: true,
                     code: "export function onResponse() { return { kind: 'invented' }; }".into(),
@@ -175,7 +179,8 @@ mod tests {
         let network = engine
             .compile_chain(
                 &[ScriptItem {
-                    id: "network".into(),
+                    id: "scr_00000004".into(),
+                    slug: "network".into(),
                     name: "Network in response hook".into(),
                     enabled: true,
                     code: "export function onResponse() { return { kind: 'continue', value: linguist.http.fetchText('https://example.test') }; }".into(),
@@ -198,7 +203,8 @@ mod tests {
         });
         let chain = engine.compile_chain(
             &[ScriptItem {
-                id: "loop".to_string(),
+                id: "scr_00000005".to_string(),
+                slug: "loop".to_string(),
                 name: "Legacy infinite loop".to_string(),
                 enabled: true,
                 code: "export function onRequest() { while (true) {} }".to_string(),
@@ -215,7 +221,8 @@ mod tests {
         let prov_chain = engine
             .compile_chain(
                 &[ScriptItem {
-                    id: "p-bill".to_string(),
+                    id: "scr_00000006".to_string(),
+                    slug: "p-bill".to_string(),
                     name: "Provider Base".to_string(),
                     enabled: true,
                     code: r#"
@@ -233,7 +240,8 @@ mod tests {
         let model_chain = engine
             .compile_chain(
                 &[ScriptItem {
-                    id: "m-bill".to_string(),
+                    id: "scr_00000007".to_string(),
+                    slug: "m-bill".to_string(),
                     name: "Model Surcharge".to_string(),
                     enabled: true,
                     code: r#"
@@ -265,6 +273,7 @@ mod tests {
             call_model: sample_entity("smart-coder", "Smart Coder"),
             provider: ProviderInfo {
                 id: "deepseek".to_string(),
+                slug: "deepseek".to_string(),
                 name: "DeepSeek".to_string(),
                 icon: "deepseek-color".to_string(),
                 tags: Vec::new(),

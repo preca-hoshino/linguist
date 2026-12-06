@@ -38,19 +38,58 @@ import {
   type NamedItem,
 } from "../types";
 
-function EntityCell({ id, name, icon }: NamedItem & { icon?: string }) {
+function ShortHashBadge({ id }: { id: string }) {
   return (
-    <div className="flex items-center gap-2.5">
-      {icon ? <LobeIcon key={icon} slug={icon} label={name || id} size={22} /> : null}
+    <button
+      type="button"
+      className="mono inline-flex items-center gap-1 rounded border bg-muted/50 px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+      title={`点击复制短 Hash: ${id}`}
+      onClick={(e) => {
+        e.stopPropagation();
+        void navigator.clipboard.writeText(id);
+        toast.success(`已复制短 Hash: ${id}`);
+      }}
+    >
+      <span>{id}</span>
+      <Copy className="size-2.5 opacity-60" />
+    </button>
+  );
+}
+
+function EntityCell({
+  id,
+  slug,
+  name,
+  icon,
+  isDeleted,
+}: NamedItem & { icon?: string; isDeleted?: boolean }) {
+  return (
+    <div className={isDeleted ? "flex items-center gap-2.5 opacity-65" : "flex items-center gap-2.5"}>
+      {icon ? <LobeIcon key={icon} slug={icon} label={name || slug || id} size={22} /> : null}
       <div className="min-w-0">
-        <div className="truncate font-medium">{name || id}</div>
-        <div className="mono truncate text-xs text-muted-foreground">{id}</div>
+        <div className="flex items-center gap-1.5">
+          <span className="truncate font-medium">{name || slug || id}</span>
+          {isDeleted ? (
+            <Badge variant="outline" className="px-1 py-0 text-[10px] text-muted-foreground">
+              已删除
+            </Badge>
+          ) : null}
+        </div>
+        <div className="mono truncate text-xs text-muted-foreground">{slug || id}</div>
       </div>
     </div>
   );
 }
 
-function StatusBadge({ enabled }: { enabled: boolean }) {
+function StatusBadge({ enabled, isDeleted }: { enabled: boolean; isDeleted?: boolean }) {
+  if (isDeleted) {
+    return (
+      <Badge variant="outline" className="gap-1.5 font-normal text-muted-foreground">
+        <span className="size-1.5 rounded-full bg-destructive/70" />
+        已删除
+      </Badge>
+    );
+  }
   return (
     <Badge variant={enabled ? "secondary" : "outline"} className="gap-1.5 font-normal">
       <span
@@ -65,15 +104,34 @@ function StatusBadge({ enabled }: { enabled: boolean }) {
 
 function ScriptChainSummary({
   scriptCount,
+  scriptsSummary,
   derivedHooks,
 }: {
   scriptCount: number;
+  scriptsSummary: { id: string; slug: string; name: string; enabled: boolean }[];
   derivedHooks: string[];
 }) {
   if (scriptCount === 0) return <span className="text-muted-foreground">—</span>;
   return (
-    <div className="space-y-0.5">
-      <div className="text-xs font-medium">{scriptCount} 个脚本</div>
+    <div className="space-y-1">
+      <div className="flex flex-wrap items-center gap-1">
+        <span className="text-xs font-medium">{scriptCount} 个</span>
+        {scriptsSummary.slice(0, 3).map((s) => (
+          <Badge
+            key={s.id}
+            variant="outline"
+            className="mono px-1 py-0 text-[10px] font-normal text-muted-foreground"
+            title={`${s.name || s.slug} (${s.slug}) · ${s.id}`}
+          >
+            {s.id}
+          </Badge>
+        ))}
+        {scriptsSummary.length > 3 ? (
+          <Badge variant="secondary" className="px-1 py-0 text-[10px]">
+            +{scriptsSummary.length - 3}
+          </Badge>
+        ) : null}
+      </div>
       {derivedHooks.length > 0 ? (
         <div className="mono truncate text-[11px] text-muted-foreground">
           {derivedHooks.join(", ")}
@@ -102,7 +160,8 @@ function TagsCell({ tags }: { tags: string[] }) {
 }
 
 const COLUMN_LABELS: Record<string, string> = {
-  entity: "名称 / ID",
+  shortHash: "短 Hash",
+  entity: "名称 / 代号",
   parent: "所属上级",
   position: "顺序",
   enabled: "状态",
@@ -119,8 +178,14 @@ function buildColumns<K extends CatalogResource>(
 ): ColumnDef<ListItems[K]>[] {
   const cols: ColumnDef<ListItems[K]>[] = [
     {
+      id: "shortHash",
+      accessorKey: "id",
+      header: ({ column }) => <DataTableColumnHeader column={column} title="短 Hash" />,
+      cell: ({ row }) => <ShortHashBadge id={row.original.id} />,
+    },
+    {
       id: "entity",
-      accessorFn: (row) => `${row.name} ${row.id}`,
+      accessorFn: (row) => `${row.name} ${row.slug} ${row.id}`,
       header: ({ column }) => <DataTableColumnHeader column={column} title="对象" />,
       cell: ({ row }) => <EntityCell {...row.original} />,
     },
@@ -130,17 +195,20 @@ function buildColumns<K extends CatalogResource>(
     cols.push({
       id: "parent",
       accessorFn: (row) =>
-        "providerName" in row ? `${row.providerName} ${row.providerId}` : "",
+        "providerName" in row ? `${row.providerName} ${row.providerSlug} ${row.providerId}` : "",
       header: ({ column }) => <DataTableColumnHeader column={column} title="所属提供商" />,
       cell: ({ row }) => {
         const item = row.original as ListItems["provider-models"];
         return (
-          <Link
-            className="text-sm text-primary hover:underline"
-            to={catalogPath("providers", { edit: item.providerId })}
-          >
-            {item.providerName || item.providerId}
-          </Link>
+          <div className="space-y-0.5">
+            <Link
+              className="block text-sm text-primary hover:underline"
+              to={catalogPath("providers", { edit: item.providerId })}
+            >
+              {item.providerName || item.providerSlug}
+            </Link>
+            <div className="mono text-[11px] text-muted-foreground">{item.providerId}</div>
+          </div>
         );
       },
     });
@@ -150,17 +218,20 @@ function buildColumns<K extends CatalogResource>(
     cols.push({
       id: "parent",
       accessorFn: (row) =>
-        "projectName" in row ? `${row.projectName} ${row.projectId}` : "",
+        "projectName" in row ? `${row.projectName} ${row.projectSlug} ${row.projectId}` : "",
       header: ({ column }) => <DataTableColumnHeader column={column} title="所属项目" />,
       cell: ({ row }) => {
         const item = row.original as ListItems["project-models"];
         return (
-          <Link
-            className="text-sm text-primary hover:underline"
-            to={catalogPath("projects", { edit: item.projectId })}
-          >
-            {item.projectName || item.projectId}
-          </Link>
+          <div className="space-y-0.5">
+            <Link
+              className="block text-sm text-primary hover:underline"
+              to={catalogPath("projects", { edit: item.projectId })}
+            >
+              {item.projectName || item.projectSlug}
+            </Link>
+            <div className="mono text-[11px] text-muted-foreground">{item.projectId}</div>
+          </div>
         );
       },
     });
@@ -171,7 +242,9 @@ function buildColumns<K extends CatalogResource>(
       id: "position",
       accessorKey: "position",
       header: ({ column }) => <DataTableColumnHeader column={column} title="顺序" />,
-      cell: ({ row }) => <span className="mono text-xs">{row.original.position}</span>,
+      cell: ({ row }) => (
+        <span className="mono text-xs">{row.original.position ?? "—"}</span>
+      ),
     });
   }
 
@@ -179,7 +252,9 @@ function buildColumns<K extends CatalogResource>(
     id: "enabled",
     accessorKey: "enabled",
     header: ({ column }) => <DataTableColumnHeader column={column} title="状态" />,
-    cell: ({ row }) => <StatusBadge enabled={row.original.enabled} />,
+    cell: ({ row }) => (
+      <StatusBadge enabled={row.original.enabled} isDeleted={row.original.isDeleted} />
+    ),
   });
 
   if (resource === "providers" || resource === "projects") {
@@ -215,6 +290,7 @@ function buildColumns<K extends CatalogResource>(
       cell: ({ row }) => (
         <ScriptChainSummary
           scriptCount={row.original.scriptCount}
+          scriptsSummary={row.original.scriptsSummary}
           derivedHooks={row.original.derivedHooks}
         />
       ),
@@ -235,7 +311,7 @@ function buildColumns<K extends CatalogResource>(
         const rowIndex = row.index;
         return (
           <div className="flex items-center justify-end gap-1">
-            {canReorder && onMove ? (
+            {canReorder && onMove && !item.isDeleted ? (
               <>
                 <Button
                   type="button"
@@ -295,11 +371,20 @@ function buildColumns<K extends CatalogResource>(
                 <DropdownMenuItem
                   onClick={() => {
                     void navigator.clipboard.writeText(item.id);
-                    toast.success(`已复制 ID: ${item.id}`);
+                    toast.success(`已复制短 Hash: ${item.id}`);
                   }}
                 >
                   <Copy className="size-3.5" />
-                  复制 ID
+                  复制短 Hash
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => {
+                    void navigator.clipboard.writeText(item.slug);
+                    toast.success(`已复制代号: ${item.slug}`);
+                  }}
+                >
+                  <Copy className="size-3.5" />
+                  复制代号 ({item.slug})
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>

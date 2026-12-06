@@ -13,8 +13,12 @@ use uuid::Uuid;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ScriptItem {
-    /// Unique identifier within the entity's script list.
+    /// Immutable short-hash identifier (`scr_<8hex>`), empty when creating a new draft script.
+    #[serde(default)]
     pub id: String,
+    /// Editable slug identifier unique within the owning entity.
+    #[serde(default)]
+    pub slug: String,
     /// Human-readable display label.
     pub name: String,
     /// Whether this script participates in compilation and execution.
@@ -63,15 +67,17 @@ pub struct CompiledScriptChain {
 /// Normalized supply-side provider configuration loaded into `RuntimeCatalog`.
 #[derive(Debug, Clone)]
 pub struct ProviderConfig {
-    /// Stable provider identifier.
+    /// Immutable short-hash identifier (`prv_<8hex>`).
     pub id: String,
+    /// Editable provider slug (unique among active providers).
+    pub slug: String,
     /// Human-readable display name.
     pub name: String,
     /// Gateway-managed `LobeHub` icon slug.
     pub icon: String,
     /// Whether this provider is enabled.
     pub enabled: bool,
-    /// Upstream bearer API key (exposed only in stages ④⑤ and `onBilling`, scrubbed from logs).
+    /// Upstream bearer API key (exposed only in `onPrepareAttempt` and `onBilling`, scrubbed from logs).
     pub api_key: String,
     /// Ordered script chain.
     pub scripts: Vec<ScriptItem>,
@@ -84,8 +90,12 @@ pub struct ProviderConfig {
 /// Normalized supply-side model configuration loaded into `RuntimeCatalog`.
 #[derive(Debug, Clone)]
 pub struct ModelConfig {
-    /// Upstream model identifier.
+    /// Immutable short-hash identifier (`mdl_<8hex>`).
     pub id: String,
+    /// Owning provider short-hash identifier (`prv_<8hex>`).
+    pub provider_id: String,
+    /// Editable upstream model slug (default `body.model` sent to upstream).
+    pub slug: String,
     /// Display name.
     pub name: String,
     /// Gateway-managed `LobeHub` icon slug.
@@ -101,8 +111,10 @@ pub struct ModelConfig {
 /// Normalized consume-side project configuration.
 #[derive(Debug, Clone)]
 pub struct ProjectConfig {
-    /// Project identifier.
+    /// Immutable short-hash identifier (`prj_<8hex>`).
     pub id: String,
+    /// Editable URL path slug (`/model/{slug}/v1/...`, unique among active projects).
+    pub slug: String,
     /// Project display name.
     pub name: String,
     /// Gateway-managed `LobeHub` icon slug.
@@ -122,8 +134,12 @@ pub struct ProjectConfig {
 /// Normalized consume-side call-model configuration.
 #[derive(Debug, Clone)]
 pub struct CallModelConfig {
-    /// Call model identifier clients send as `model`.
+    /// Immutable short-hash identifier (`cml_<8hex>`).
     pub id: String,
+    /// Owning project short-hash identifier (`prj_<8hex>`).
+    pub project_id: String,
+    /// Editable `OpenAI` model slug clients send as `model` (unique within project).
+    pub slug: String,
     /// Display name.
     pub name: String,
     /// Gateway-managed `LobeHub` icon slug.
@@ -139,8 +155,10 @@ pub struct CallModelConfig {
 /// Normalized routing rule stored in `RuntimeCatalog` (evaluated in `position` order).
 #[derive(Debug, Clone)]
 pub struct RouteRuleConfig {
-    /// Unique rule identifier (`ctx.route.ruleId`).
+    /// Immutable short-hash identifier (`rte_<8hex>`, exposed as `ctx.route.ruleId`).
     pub id: String,
+    /// Editable route rule slug (unique among active routes).
+    pub slug: String,
     /// Rule display name.
     pub name: String,
     /// Gateway-managed `LobeHub` icon slug.
@@ -153,6 +171,40 @@ pub struct RouteRuleConfig {
     pub scripts: Vec<ScriptItem>,
     /// Pre-compiled declarations and hooks extracted from `scripts`.
     pub compiled: CompiledScriptChain,
+}
+
+/// Lightweight metadata entry for both active and soft-deleted catalog entities.
+#[derive(Debug, Clone, Default)]
+pub struct DirectoryEntry {
+    /// Immutable short-hash identifier.
+    pub id: String,
+    /// Last known editable slug.
+    pub slug: String,
+    /// Last known display name.
+    pub name: String,
+    /// Last known icon slug.
+    pub icon: String,
+    /// Owning parent short-hash ID for models and call models.
+    pub parent_id: Option<String>,
+    /// Whether this entity has been soft-deleted.
+    pub is_deleted: bool,
+    /// Soft-deletion timestamp when `is_deleted` is true.
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+/// Full entity lookup directory (including soft-deleted entries) for zero-redundancy telemetry joins.
+#[derive(Debug, Clone, Default)]
+pub struct EntityDirectory {
+    /// All providers keyed by short-hash `id`.
+    pub providers: std::collections::HashMap<String, DirectoryEntry>,
+    /// All provider models keyed by short-hash `id`.
+    pub models: std::collections::HashMap<String, DirectoryEntry>,
+    /// All projects keyed by short-hash `id`.
+    pub projects: std::collections::HashMap<String, DirectoryEntry>,
+    /// All project call models keyed by short-hash `id`.
+    pub call_models: std::collections::HashMap<String, DirectoryEntry>,
+    /// All routing rules keyed by short-hash `id`.
+    pub routes: std::collections::HashMap<String, DirectoryEntry>,
 }
 
 /// Five unidirectional script execution stages matching `linguist.d.ts`.
@@ -188,8 +240,10 @@ impl fmt::Display for ScriptStage {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct EntityInfo {
-    /// Entity ID.
+    /// Immutable short-hash entity ID.
     pub id: String,
+    /// Editable business slug.
+    pub slug: String,
     /// Entity display name.
     pub name: String,
     /// Gateway-managed `LobeHub` icon slug.
@@ -204,8 +258,10 @@ pub struct EntityInfo {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderInfo {
-    /// Provider ID.
+    /// Immutable short-hash provider ID.
     pub id: String,
+    /// Editable provider slug.
+    pub slug: String,
     /// Provider display name.
     pub name: String,
     /// Gateway-managed `LobeHub` icon slug.
@@ -401,24 +457,16 @@ pub struct RequestLogRecord {
     pub raw_usage: Option<Value>,
     /// Snapshot of the catalog active when the request entered the gateway.
     pub catalog_snapshot: Option<Arc<crate::catalog::RuntimeCatalog>>,
-    /// Project ID snapshot.
+    /// Project short-hash ID.
     pub project_id: String,
-    /// Project display name snapshot.
-    pub project_name: String,
-    /// Call model ID snapshot.
+    /// Call model short-hash ID.
     pub call_model_id: String,
-    /// Call model display name snapshot.
-    pub call_model_name: String,
-    /// Provider ID snapshot.
+    /// Provider short-hash ID.
     pub provider_id: String,
-    /// Provider display name snapshot.
-    pub provider_name: String,
-    /// Upstream model ID snapshot.
+    /// Upstream model short-hash ID.
     pub model_id: String,
-    /// Upstream model display name snapshot.
-    pub model_name: String,
-    /// Matched route rule ID.
-    pub route_rule_id: String,
+    /// Matched route rule short-hash ID (when routed).
+    pub route_rule_id: Option<String>,
     /// Whether request was SSE streaming.
     pub is_stream: bool,
     /// HTTP status code from upstream or gateway rejection.
@@ -485,12 +533,18 @@ pub struct RequestLogRecord {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FilterEntityItem {
-    /// Entity ID.
+    /// Immutable short-hash entity ID.
     pub id: String,
+    /// Editable slug.
+    #[serde(default)]
+    pub slug: String,
     /// Display name.
     pub name: String,
     /// Resolved icon slug.
     pub icon: String,
+    /// Whether this entity is soft-deleted.
+    #[serde(default)]
+    pub is_deleted: bool,
 }
 
 /// Summary KPI strip returned by `/api/v1/stats/overview`.
@@ -519,8 +573,11 @@ pub struct OverviewSummary {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TopModelSummary {
-    /// Model ID.
+    /// Model short-hash ID.
     pub model_id: String,
+    /// Model slug.
+    #[serde(default)]
+    pub model_slug: String,
     /// Model display name.
     pub model_name: String,
     /// Model icon slug.
@@ -569,14 +626,20 @@ pub struct OverviewResponse {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LeaderboardItem {
-    /// Upstream model ID.
+    /// Upstream model short-hash ID.
     pub model_id: String,
+    /// Upstream model slug.
+    #[serde(default)]
+    pub model_slug: String,
     /// Upstream model display name.
     pub model_name: String,
     /// Model icon slug.
     pub model_icon: String,
-    /// Provider ID.
+    /// Provider short-hash ID.
     pub provider_id: String,
+    /// Provider slug.
+    #[serde(default)]
+    pub provider_slug: String,
     /// Provider display name.
     pub provider_name: String,
     /// Provider icon slug.
@@ -601,11 +664,14 @@ pub struct LeaderboardItem {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DailyModelSlice {
-    /// Upstream model ID.
+    /// Upstream model short-hash ID.
     pub model_id: String,
+    /// Upstream model slug.
+    #[serde(default)]
+    pub model_slug: String,
     /// Model display name.
     pub model_name: String,
-    /// Provider ID.
+    /// Provider short-hash ID.
     pub provider_id: String,
     /// Total tokens for this model on this day.
     pub total_tokens: i64,
@@ -635,28 +701,43 @@ pub struct RecentRequestItem {
     pub request_uid: Uuid,
     /// Timestamp when logged.
     pub created_at: DateTime<Utc>,
-    /// Project ID.
+    /// Project short-hash ID.
     pub project_id: String,
+    /// Project slug.
+    #[serde(default)]
+    pub project_slug: String,
     /// Project display name.
     pub project_name: String,
-    /// Consume-side call model ID.
+    /// Consume-side call model short-hash ID.
     pub call_model_id: String,
+    /// Consume-side call model slug.
+    #[serde(default)]
+    pub call_model_slug: String,
     /// Consume-side call model display name.
     pub call_model_name: String,
-    /// Provider ID.
+    /// Provider short-hash ID.
     pub provider_id: String,
+    /// Provider slug.
+    #[serde(default)]
+    pub provider_slug: String,
     /// Provider display name.
     pub provider_name: String,
     /// Provider `LobeHub` icon slug.
     pub provider_icon: String,
-    /// Upstream model ID.
+    /// Upstream model short-hash ID.
     pub model_id: String,
+    /// Upstream model slug.
+    #[serde(default)]
+    pub model_slug: String,
     /// Upstream model display name.
     pub model_name: String,
     /// Model `LobeHub` icon slug.
     pub model_icon: String,
-    /// Matched route rule ID.
-    pub route_rule_id: String,
+    /// Matched route rule short-hash ID (when routed).
+    pub route_rule_id: Option<String>,
+    /// Matched route rule display name.
+    #[serde(default)]
+    pub route_rule_name: Option<String>,
     /// Attempt index (1 = primary, >1 = fallback).
     pub attempt_index: i16,
     /// HTTP status code.
@@ -1628,6 +1709,7 @@ impl ProviderConfig {
     pub fn to_entity_info(&self) -> EntityInfo {
         EntityInfo {
             id: self.id.clone(),
+            slug: self.slug.clone(),
             name: self.name.clone(),
             icon: self.icon.clone(),
             tags: self.compiled.tags.clone(),
@@ -1640,6 +1722,7 @@ impl ProviderConfig {
     pub fn to_provider_info(&self) -> ProviderInfo {
         ProviderInfo {
             id: self.id.clone(),
+            slug: self.slug.clone(),
             name: self.name.clone(),
             icon: self.icon.clone(),
             tags: self.compiled.tags.clone(),
@@ -1655,6 +1738,7 @@ impl ModelConfig {
     pub fn to_entity_info(&self) -> EntityInfo {
         EntityInfo {
             id: self.id.clone(),
+            slug: self.slug.clone(),
             name: self.name.clone(),
             icon: self.icon.clone(),
             tags: self.compiled.tags.clone(),
@@ -1669,6 +1753,7 @@ impl ProjectConfig {
     pub fn to_entity_info(&self) -> EntityInfo {
         EntityInfo {
             id: self.id.clone(),
+            slug: self.slug.clone(),
             name: self.name.clone(),
             icon: self.icon.clone(),
             tags: self.compiled.tags.clone(),
@@ -1683,6 +1768,7 @@ impl CallModelConfig {
     pub fn to_entity_info(&self) -> EntityInfo {
         EntityInfo {
             id: self.id.clone(),
+            slug: self.slug.clone(),
             name: self.name.clone(),
             icon: self.icon.clone(),
             tags: self.compiled.tags.clone(),
@@ -1697,6 +1783,7 @@ impl RouteRuleConfig {
     pub fn to_entity_info(&self) -> EntityInfo {
         EntityInfo {
             id: self.id.clone(),
+            slug: self.slug.clone(),
             name: self.name.clone(),
             icon: self.icon.clone(),
             tags: self.compiled.tags.clone(),
@@ -1760,7 +1847,8 @@ mod tests {
     #[test]
     fn script_context_strips_project_key_and_provider_sanitized_info() {
         let project = ProjectConfig {
-            id: "coding".to_string(),
+            id: "prj_11111111".to_string(),
+            slug: "coding".to_string(),
             name: "Coding".to_string(),
             icon: "githubcopilot".to_string(),
             enabled: true,
@@ -1773,7 +1861,8 @@ mod tests {
         assert!(!meta_json.contains("secret-project-key"));
 
         let provider = ProviderConfig {
-            id: "deepseek".to_string(),
+            id: "prv_22222222".to_string(),
+            slug: "deepseek".to_string(),
             name: "DeepSeek".to_string(),
             icon: "deepseek-color".to_string(),
             enabled: true,

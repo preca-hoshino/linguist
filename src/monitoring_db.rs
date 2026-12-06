@@ -189,8 +189,10 @@ pub fn build_meta(
         .iter()
         .map(|p| FilterEntityItem {
             id: p.id.clone(),
+            slug: p.slug.clone(),
             name: p.name.clone(),
             icon: p.icon.clone(),
+            is_deleted: false,
         })
         .collect();
     let providers = catalog
@@ -198,8 +200,10 @@ pub fn build_meta(
         .iter()
         .map(|p| FilterEntityItem {
             id: p.id.clone(),
+            slug: p.slug.clone(),
             name: p.name.clone(),
             icon: p.icon.clone(),
+            is_deleted: false,
         })
         .collect();
     let mut seen_models = BTreeSet::new();
@@ -209,8 +213,10 @@ pub fn build_meta(
             if seen_models.insert(model.id.clone()) {
                 models.push(FilterEntityItem {
                     id: model.id.clone(),
+                    slug: model.slug.clone(),
                     name: model.name.clone(),
                     icon: model.icon.clone(),
+                    is_deleted: false,
                 });
             }
         }
@@ -430,20 +436,12 @@ pub async fn query_traffic_monitoring(
         })
         .collect();
 
-    let by_model =
-        query_usage_slices(pool, "model_id", "model_name", win.start_utc, filter).await?;
-    let by_project =
-        query_usage_slices(pool, "project_id", "project_name", win.start_utc, filter).await?;
+    let by_model = query_usage_slices(pool, catalog, "model_id", win.start_utc, filter).await?;
+    let by_project = query_usage_slices(pool, catalog, "project_id", win.start_utc, filter).await?;
     let by_provider =
-        query_usage_slices(pool, "provider_id", "provider_name", win.start_utc, filter).await?;
-    let by_call_model = query_usage_slices(
-        pool,
-        "call_model_id",
-        "call_model_name",
-        win.start_utc,
-        filter,
-    )
-    .await?;
+        query_usage_slices(pool, catalog, "provider_id", win.start_utc, filter).await?;
+    let by_call_model =
+        query_usage_slices(pool, catalog, "call_model_id", win.start_utc, filter).await?;
 
     Ok(TrafficMonitoringResponse {
         meta,
@@ -456,11 +454,11 @@ pub async fn query_traffic_monitoring(
     })
 }
 
-/// Shared helper querying `UsageSlice` breakdowns by an arbitrary `(id_col, name_col)` pair.
+/// Shared helper querying `UsageSlice` breakdowns by an entity short-hash ID column.
 async fn query_usage_slices(
     pool: &PgPool,
+    catalog: &RuntimeCatalog,
     id_col: &str,
-    name_col: &str,
     start_utc: DateTime<Utc>,
     filter: &MonitoringFilter<'_>,
 ) -> Result<Vec<UsageSlice>> {
@@ -468,7 +466,6 @@ async fn query_usage_slices(
         r"
         SELECT
             {id_col} AS id,
-            MAX({name_col}) AS name,
             COALESCE(SUM(total_tokens), 0)::BIGINT AS total_tokens,
             COUNT(*)::BIGINT AS request_count
         FROM request_logs
@@ -489,14 +486,27 @@ async fn query_usage_slices(
 
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
+        let id: String = row.try_get("id")?;
+        let name = resolve_entity_name(catalog, id_col, &id);
         out.push(UsageSlice {
-            id: row.try_get("id")?,
-            name: row.try_get("name")?,
+            id,
+            name,
             total_tokens: row.try_get("total_tokens")?,
             request_count: row.try_get("request_count")?,
         });
     }
     Ok(out)
+}
+
+/// Resolves a human-readable entity name from `EntityDirectory` by dimension column.
+fn resolve_entity_name(catalog: &RuntimeCatalog, id_col: &str, id: &str) -> String {
+    match id_col {
+        "provider_id" => catalog.directory.provider_display(id).1,
+        "model_id" => catalog.directory.model_display("", id).1,
+        "project_id" => catalog.directory.project_display(id).1,
+        "call_model_id" => catalog.directory.call_model_display(id).1,
+        _ => id.to_string(),
+    }
 }
 
 /// Queries the `performance` (性能) monitoring dimension.
@@ -683,9 +693,7 @@ pub async fn query_performance_monitoring(
         r"
         SELECT
             provider_id,
-            MAX(provider_name) AS provider_name,
             model_id,
-            MAX(model_name) AS model_name,
             COALESCE(AVG(ttft_ms), 0)::DOUBLE PRECISION AS avg_ttft_ms,
             COALESCE(AVG(decode_tps) FILTER (WHERE decode_tps > 0), 0)::DOUBLE PRECISION AS avg_decode_tps,
             COUNT(*)::BIGINT AS request_count,
@@ -712,11 +720,15 @@ pub async fn query_performance_monitoring(
 
     let mut model_quadrant = Vec::with_capacity(quad_rows.len());
     for row in quad_rows {
+        let provider_id: String = row.try_get("provider_id")?;
+        let model_id: String = row.try_get("model_id")?;
+        let provider_name = catalog.directory.provider_display(&provider_id).1;
+        let model_name = catalog.directory.model_display(&provider_id, &model_id).1;
         model_quadrant.push(ModelPerformancePoint {
-            provider_id: row.try_get("provider_id")?,
-            provider_name: row.try_get("provider_name")?,
-            model_id: row.try_get("model_id")?,
-            model_name: row.try_get("model_name")?,
+            provider_id,
+            provider_name,
+            model_id,
+            model_name,
             avg_ttft_ms: row.try_get("avg_ttft_ms")?,
             avg_decode_tps: row.try_get("avg_decode_tps")?,
             request_count: row.try_get("request_count")?,
@@ -781,7 +793,6 @@ pub async fn query_performance_monitoring(
         r"
         SELECT
             provider_id,
-            MAX(provider_name) AS provider_name,
             COALESCE(AVG(ttft_ms), 0)::DOUBLE PRECISION AS avg_ttft_ms,
             COALESCE(AVG(decode_tps) FILTER (WHERE decode_tps > 0), 0)::DOUBLE PRECISION AS avg_decode_tps,
             COALESCE(AVG(generation_duration_ms / output_tokens) FILTER (WHERE is_stream AND output_tokens > 0 AND generation_duration_ms > 0), 0)::DOUBLE PRECISION AS avg_tpot_ms,
@@ -808,9 +819,11 @@ pub async fn query_performance_monitoring(
 
     let mut provider_benchmarks = Vec::with_capacity(prov_rows.len());
     for row in prov_rows {
+        let provider_id: String = row.try_get("provider_id")?;
+        let provider_name = catalog.directory.provider_display(&provider_id).1;
         provider_benchmarks.push(ProviderPerfItem {
-            provider_id: row.try_get("provider_id")?,
-            provider_name: row.try_get("provider_name")?,
+            provider_id,
+            provider_name,
             avg_ttft_ms: row.try_get("avg_ttft_ms")?,
             avg_decode_tps: row.try_get("avg_decode_tps")?,
             avg_tpot_ms: row.try_get("avg_tpot_ms")?,
@@ -926,10 +939,17 @@ pub async fn query_routing_monitoring(
     let mut bucket_rule_raw: HashMap<NaiveDateTime, Vec<(String, i64)>> = HashMap::new();
     for row in rule_rows {
         let dt: NaiveDateTime = row.try_get("bucket")?;
-        let rule_id: String = row.try_get("route_rule_id")?;
+        let raw_rule_id: Option<String> = row.try_get("route_rule_id")?;
+        let rule_label = catalog
+            .directory
+            .route_display(raw_rule_id.as_deref())
+            .map_or_else(|| "direct".to_string(), |(_, name, _)| name);
         let cnt: i64 = row.try_get("cnt")?;
-        *rule_totals.entry(rule_id.clone()).or_insert(0) += cnt;
-        bucket_rule_raw.entry(dt).or_default().push((rule_id, cnt));
+        *rule_totals.entry(rule_label.clone()).or_insert(0) += cnt;
+        bucket_rule_raw
+            .entry(dt)
+            .or_default()
+            .push((rule_label, cnt));
     }
 
     let mut sorted_rules: Vec<(String, i64)> = rule_totals.into_iter().collect();
@@ -1027,7 +1047,6 @@ pub async fn query_routing_monitoring(
         r"
         SELECT
             provider_id,
-            MAX(provider_name) AS provider_name,
             COUNT(*)::BIGINT AS request_count,
             COUNT(*) FILTER (WHERE status_code >= 200 AND status_code < 400)::BIGINT AS ok_count,
             COUNT(*) FILTER (WHERE status_code >= 400 OR status_code < 200)::BIGINT AS error_count
@@ -1050,6 +1069,8 @@ pub async fn query_routing_monitoring(
 
     let mut provider_stats = Vec::with_capacity(provider_rows.len());
     for row in provider_rows {
+        let provider_id: String = row.try_get("provider_id")?;
+        let provider_name = catalog.directory.provider_display(&provider_id).1;
         let req_count: i64 = row.try_get("request_count")?;
         let ok_count: i64 = row.try_get("ok_count")?;
         #[allow(clippy::cast_precision_loss)]
@@ -1059,8 +1080,8 @@ pub async fn query_routing_monitoring(
             0.0
         };
         provider_stats.push(ProviderRoutingStat {
-            provider_id: row.try_get("provider_id")?,
-            provider_name: row.try_get("provider_name")?,
+            provider_id,
+            provider_name,
             request_count: req_count,
             success_rate,
             error_count: row.try_get("error_count")?,
@@ -1204,12 +1225,17 @@ pub async fn query_routing_monitoring(
 
     let mut rule_stats = Vec::with_capacity(rule_stat_rows.len());
     for row in rule_stat_rows {
+        let raw_rule_id: Option<String> = row.try_get("route_rule_id")?;
+        let rule_label = catalog
+            .directory
+            .route_display(raw_rule_id.as_deref())
+            .map_or_else(|| "direct".to_string(), |(_, name, _)| name);
         let reqs: i64 = row.try_get("request_count")?;
         let f_ok: i64 = row.try_get("first_try_ok")?;
         let fb_cnt: i64 = row.try_get("fallback_cnt")?;
         #[allow(clippy::cast_precision_loss)]
         rule_stats.push(RouteRuleStat {
-            rule_id: row.try_get("route_rule_id")?,
+            rule_id: rule_label,
             request_count: reqs,
             share_percent: if total_reqs > 0 {
                 (reqs as f64) * 100.0 / (total_reqs as f64)
@@ -1273,7 +1299,6 @@ pub async fn query_routing_monitoring(
             call_model_id,
             provider_id,
             model_id,
-            MAX(model_name) AS model_name,
             COUNT(*)::BIGINT AS request_count
         FROM request_logs
         WHERE created_at >= $1
@@ -1294,11 +1319,16 @@ pub async fn query_routing_monitoring(
 
     let mut call_model_mappings = Vec::with_capacity(mapping_rows.len());
     for row in mapping_rows {
+        let call_model_id: String = row.try_get("call_model_id")?;
+        let provider_id: String = row.try_get("provider_id")?;
+        let model_id: String = row.try_get("model_id")?;
+        let call_model_slug = catalog.directory.call_model_display(&call_model_id).0;
+        let model_name = catalog.directory.model_display(&provider_id, &model_id).1;
         call_model_mappings.push(CallModelMappingStat {
-            call_model_id: row.try_get("call_model_id")?,
-            provider_id: row.try_get("provider_id")?,
-            model_id: row.try_get("model_id")?,
-            model_name: row.try_get("model_name")?,
+            call_model_id: call_model_slug,
+            provider_id,
+            model_id,
+            model_name,
             request_count: row.try_get("request_count")?,
         });
     }
@@ -1497,9 +1527,7 @@ pub async fn query_errors_monitoring(
         r"
         SELECT
             r.provider_id,
-            MAX(r.provider_name) AS provider_name,
             r.model_id,
-            MAX(r.model_name) AS model_name,
             r.route_rule_id,
             r.status_code,
             COALESCE(NULLIF(LEFT(TRIM(p.error_message), 160), ''), 'HTTP ' || r.status_code::text) AS error_snippet,
@@ -1526,15 +1554,24 @@ pub async fn query_errors_monitoring(
 
     let mut error_details = Vec::with_capacity(detail_rows.len());
     for row in detail_rows {
+        let provider_id: String = row.try_get("provider_id")?;
+        let model_id: String = row.try_get("model_id")?;
+        let raw_rule_id: Option<String> = row.try_get("route_rule_id")?;
+        let provider_name = catalog.directory.provider_display(&provider_id).1;
+        let model_name = catalog.directory.model_display(&provider_id, &model_id).1;
+        let route_rule_id = catalog
+            .directory
+            .route_display(raw_rule_id.as_deref())
+            .map_or_else(|| "—".to_string(), |(_, name, _)| name);
         let cnt: i64 = row.try_get("cnt")?;
         let last_seen: DateTime<Utc> = row.try_get("last_seen")?;
         #[allow(clippy::cast_precision_loss)]
         error_details.push(ErrorDetailRow {
-            provider_id: row.try_get("provider_id")?,
-            provider_name: row.try_get("provider_name")?,
-            model_id: row.try_get("model_id")?,
-            model_name: row.try_get("model_name")?,
-            route_rule_id: row.try_get("route_rule_id")?,
+            provider_id,
+            provider_name,
+            model_id,
+            model_name,
+            route_rule_id,
             status_code: row.try_get("status_code")?,
             error_snippet: row.try_get("error_snippet")?,
             count: cnt,
@@ -1548,12 +1585,11 @@ pub async fn query_errors_monitoring(
     }
 
     let by_provider =
-        query_error_entity_stats(pool, "provider_id", "provider_name", win.start_utc, filter)
-            .await?;
+        query_error_entity_stats(pool, catalog, "provider_id", win.start_utc, filter).await?;
     let by_model =
-        query_error_entity_stats(pool, "model_id", "model_name", win.start_utc, filter).await?;
+        query_error_entity_stats(pool, catalog, "model_id", win.start_utc, filter).await?;
     let by_project =
-        query_error_entity_stats(pool, "project_id", "project_name", win.start_utc, filter).await?;
+        query_error_entity_stats(pool, catalog, "project_id", win.start_utc, filter).await?;
 
     let status_breakdown = vec![
         NamedCount {
@@ -1589,8 +1625,8 @@ pub async fn query_errors_monitoring(
 /// Shared helper querying per-entity error counts and rates.
 async fn query_error_entity_stats(
     pool: &PgPool,
+    catalog: &RuntimeCatalog,
     id_col: &str,
-    name_col: &str,
     start_utc: DateTime<Utc>,
     filter: &MonitoringFilter<'_>,
 ) -> Result<Vec<ErrorEntityStat>> {
@@ -1598,7 +1634,6 @@ async fn query_error_entity_stats(
         r"
         SELECT
             {id_col} AS id,
-            MAX({name_col}) AS name,
             COUNT(*)::BIGINT AS total_requests,
             COUNT(*) FILTER (WHERE status_code >= 400 OR status_code < 200)::BIGINT AS error_count
         FROM request_logs
@@ -1622,6 +1657,8 @@ async fn query_error_entity_stats(
 
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
+        let id: String = row.try_get("id")?;
+        let name = resolve_entity_name(catalog, id_col, &id);
         let tot: i64 = row.try_get("total_requests")?;
         let err: i64 = row.try_get("error_count")?;
         #[allow(clippy::cast_precision_loss)]
@@ -1631,8 +1668,8 @@ async fn query_error_entity_stats(
             0.0
         };
         out.push(ErrorEntityStat {
-            id: row.try_get("id")?,
-            name: row.try_get("name")?,
+            id,
+            name,
             total_requests: tot,
             error_count: err,
             error_rate,
@@ -1753,11 +1790,8 @@ pub async fn query_cost_monitoring(
         SELECT
             date_trunc($1, created_at AT TIME ZONE 'UTC' + make_interval(secs => $2::int)) AS bucket,
             project_id,
-            MAX(project_name) AS project_name,
             provider_id,
-            MAX(provider_name) AS provider_name,
             model_id,
-            MAX(model_name) AS model_name,
             billing_currency,
             COALESCE(billing_status, 'unpriced') AS b_status,
             COUNT(*)::BIGINT AS row_count,
@@ -1806,11 +1840,11 @@ pub async fn query_cost_monitoring(
     for row in rows {
         let dt: NaiveDateTime = row.try_get("bucket")?;
         let project_id: String = row.try_get("project_id")?;
-        let project_name: String = row.try_get("project_name")?;
         let provider_id: String = row.try_get("provider_id")?;
-        let provider_name: String = row.try_get("provider_name")?;
         let model_id: String = row.try_get("model_id")?;
-        let model_name: String = row.try_get("model_name")?;
+        let project_name = catalog.directory.project_display(&project_id).1;
+        let provider_name = catalog.directory.provider_display(&provider_id).1;
+        let model_name = catalog.directory.model_display(&provider_id, &model_id).1;
         let currency: Option<String> = row.try_get("billing_currency")?;
         let b_status: String = row.try_get("b_status")?;
         let row_count: i64 = row.try_get("row_count")?;

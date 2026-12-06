@@ -51,6 +51,7 @@ import {
   createCatalogItem,
   deleteCatalogItem,
   getCatalogDetails,
+  listCatalog,
   updateCatalogItem,
   validateScripts,
 } from "../api";
@@ -59,6 +60,7 @@ import {
   useCatalogRequest,
   type CatalogResource,
   type DetailItems,
+  type NamedItem,
   type ScriptItem,
   type ScriptScope,
   type ValidateScriptsResult,
@@ -107,9 +109,12 @@ const scriptHookByResource: Record<CatalogResource, string> = {
 
 interface FormState {
   id: string;
+  slug: string;
   name: string;
   icon: string;
   enabled: boolean;
+  isDeleted: boolean;
+  deletedAt: string | null;
   parentId: string;
   apiKey: string;
   clearApiKey: boolean;
@@ -132,9 +137,12 @@ function defaultForm(
 ): FormState {
   return {
     id: "",
+    slug: "",
     name: "",
     icon: "",
     enabled: true,
+    isDeleted: false,
+    deletedAt: null,
     parentId: defaultParentId ?? "",
     apiKey: resource === "projects" ? generateProjectKey() : "",
     clearApiKey: false,
@@ -159,9 +167,12 @@ function detailToForm<K extends CatalogResource>(
   const hasApiKey = resource === "providers" && "hasApiKey" in item ? item.hasApiKey : false;
   return {
     id: item.id,
+    slug: item.slug,
     name: item.name,
     icon: item.icon,
     enabled: item.enabled,
+    isDeleted: item.isDeleted,
+    deletedAt: item.deletedAt,
     parentId,
     apiKey,
     clearApiKey: false,
@@ -210,6 +221,25 @@ export function CatalogDialog<K extends CatalogResource>({
   const [copied, setCopied] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
+  const [parentOptions, setParentOptions] = useState<NamedItem[]>([]);
+
+  useEffect(() => {
+    if (resource !== "provider-models" && resource !== "project-models") return;
+    const controller = new AbortController();
+    const parentRes = resource === "provider-models" ? "providers" : "projects";
+    void listCatalog(parentRes, "page_size=100", controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setParentOptions(
+            res.items.map((item) => ({ id: item.id, slug: item.slug, name: item.name })),
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      controller.abort();
+    };
+  }, [resource]);
 
   const request = useCallback(
     (signal: AbortSignal) => {
@@ -258,7 +288,8 @@ export function CatalogDialog<K extends CatalogResource>({
   function addScript() {
     const idx = form.scripts.length + 1;
     const unit: ScriptItem = {
-      id: `script-${idx}`,
+      id: "",
+      slug: `script-${idx}`,
       name: `Script ${idx}`,
       enabled: true,
       code: `export async function ${scriptHookByResource[resource]}(ctx) {\n  return undefined;\n}\n`,
@@ -328,27 +359,31 @@ export function CatalogDialog<K extends CatalogResource>({
   }
 
   async function handleSave() {
-    if (!form.id.trim()) {
-      setErrorMsg("ID 不能为空");
+    if (form.isDeleted) return;
+    if (!form.slug.trim()) {
+      setErrorMsg("代号 (slug) 不能为空");
       return;
     }
     if (
       (resource === "provider-models" || resource === "project-models") &&
       !form.parentId.trim()
     ) {
-      setErrorMsg(resource === "provider-models" ? "providerId 不能为空" : "projectId 不能为空");
+      setErrorMsg(resource === "provider-models" ? "请选择所属提供商" : "请选择所属项目");
       return;
     }
     setSaving(true);
     setErrorMsg("");
     const payload: Record<string, unknown> = {
-      id: form.id.trim(),
-      name: form.name.trim() || form.id.trim(),
+      slug: form.slug.trim(),
+      name: form.name.trim() || form.slug.trim(),
       icon: form.icon.trim(),
       enabled: form.enabled,
       scripts: form.scripts,
       expectedRevision: form.expectedRevision,
     };
+    if (mode === "edit") {
+      payload.id = form.id;
+    }
     if (resource === "provider-models") {
       payload.providerId = form.parentId.trim();
     } else if (resource === "project-models") {
@@ -362,8 +397,8 @@ export function CatalogDialog<K extends CatalogResource>({
 
     try {
       if (mode === "create") {
-        await createCatalogItem(resource, payload, csrfToken);
-        toast.success(`已新建${catalogTitles[resource]}：${String(payload.name)}`);
+        const res = await createCatalogItem(resource, payload, csrfToken);
+        toast.success(`已新建${catalogTitles[resource]}：${String(payload.name)} (${res.id})`);
       } else {
         await updateCatalogItem(resource, payload, csrfToken);
         toast.success(`已保存${catalogTitles[resource]}：${String(payload.name)}`);
@@ -385,8 +420,6 @@ export function CatalogDialog<K extends CatalogResource>({
     setSaving(true);
     setErrorMsg("");
     const params = new URLSearchParams({ id: form.id });
-    if (resource === "provider-models") params.set("provider_id", form.parentId);
-    if (resource === "project-models") params.set("project_id", form.parentId);
     if (form.expectedRevision !== undefined) {
       params.set("expected_revision", String(form.expectedRevision));
     }
@@ -411,17 +444,54 @@ export function CatalogDialog<K extends CatalogResource>({
   const parameterFields = (
     <div className="space-y-4">
       <div className="space-y-1.5">
-        <Label htmlFor="cat-id">ID</Label>
+        <Label>短 Hash (主键)</Label>
+        {mode === "edit" ? (
+          <div className="flex items-center gap-2">
+            <Input className="mono bg-muted/40" value={form.id} readOnly />
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className="shrink-0"
+              aria-label="复制短 Hash"
+              onClick={() => {
+                void navigator.clipboard.writeText(form.id);
+                toast.success(`已复制短 Hash: ${form.id}`);
+              }}
+            >
+              <Copy className="size-3.5" />
+            </Button>
+          </div>
+        ) : (
+          <div className="rounded-md border border-dashed bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+            保存后由服务端自动分配不可变短 Hash
+          </div>
+        )}
+      </div>
+
+      <div className="space-y-1.5">
+        <Label htmlFor="cat-slug">代号 (Slug)</Label>
         <Input
-          id="cat-id"
+          id="cat-slug"
           className="mono"
-          value={form.id}
-          readOnly={mode === "edit"}
-          placeholder="例如 openai 或 gpt-4o"
+          value={form.slug}
+          readOnly={form.isDeleted}
+          placeholder={
+            resource === "projects"
+              ? "例如 coding（用于 /model/{slug}/v1）"
+              : resource === "provider-models" || resource === "project-models"
+                ? "例如 gpt-4o 或 deepseek-chat"
+                : "例如 openai 或 default-route"
+          }
           onChange={(e) => {
-            setForm((p) => ({ ...p, id: e.target.value }));
+            setForm((p) => ({ ...p, slug: e.target.value }));
           }}
         />
+        {resource === "projects" ? (
+          <p className="mono text-[11px] text-muted-foreground">
+            网关路径: /model/{form.slug.trim() || "{slug}"}/v1/chat/completions
+          </p>
+        ) : null}
       </div>
 
       <div className="space-y-1.5">
@@ -429,6 +499,7 @@ export function CatalogDialog<K extends CatalogResource>({
         <Input
           id="cat-name"
           value={form.name}
+          readOnly={form.isDeleted}
           placeholder="友好展示名称"
           onChange={(e) => {
             setForm((p) => ({ ...p, name: e.target.value }));
@@ -457,17 +528,38 @@ export function CatalogDialog<K extends CatalogResource>({
       {(resource === "provider-models" || resource === "project-models") && (
         <div className="space-y-1.5">
           <Label htmlFor="cat-parent">
-            {resource === "provider-models" ? "所属提供商 ID (providerId)" : "所属项目 ID (projectId)"}
+            {resource === "provider-models" ? "所属提供商" : "所属项目"}
           </Label>
-          <Input
-            id="cat-parent"
-            className="mono"
-            value={form.parentId}
-            readOnly={mode === "edit"}
-            onChange={(e) => {
-              setForm((p) => ({ ...p, parentId: e.target.value }));
-            }}
-          />
+          {mode === "create" && parentOptions.length > 0 ? (
+            <Select
+              value={form.parentId}
+              onValueChange={(value) => {
+                setForm((p) => ({ ...p, parentId: value }));
+              }}
+            >
+              <SelectTrigger id="cat-parent" className="text-xs">
+                <SelectValue placeholder="请选择…" />
+              </SelectTrigger>
+              <SelectContent>
+                {parentOptions.map((opt) => (
+                  <SelectItem key={opt.id} value={opt.id}>
+                    {opt.name} ({opt.slug} · {opt.id})
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : (
+            <Input
+              id="cat-parent"
+              className="mono"
+              value={form.parentId}
+              readOnly={mode === "edit" || form.isDeleted}
+              placeholder="输入上级短 Hash (如 prv_... 或 prj_...)"
+              onChange={(e) => {
+                setForm((p) => ({ ...p, parentId: e.target.value }));
+              }}
+            />
+          )}
         </div>
       )}
 
@@ -666,11 +758,14 @@ export function CatalogDialog<K extends CatalogResource>({
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
                         <span className="truncate text-sm font-medium">
-                          {unit.name || unit.id}
+                          {unit.name || unit.slug}
                         </span>
                         <span className="mono truncate text-xs text-muted-foreground">
-                          {unit.id}
+                          {unit.slug}
                         </span>
+                        <Badge variant="outline" className="mono px-1.5 py-0 text-[10px] font-normal">
+                          {unit.id || "待生成"}
+                        </Badge>
                       </div>
                       <p className="mono mt-0.5 truncate text-xs text-muted-foreground">
                         {unit.code.split("\n").find((l) => l.trim()) || "// empty script"}
@@ -800,19 +895,24 @@ export function CatalogDialog<K extends CatalogResource>({
 
             {activeScript ? (
               <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="outline" className="mono h-8 px-2 text-xs">
+                  {activeScript.id || "待生成短 Hash"}
+                </Badge>
                 <Input
-                  className="mono h-8 w-32 text-xs"
-                  aria-label="脚本 ID"
-                  placeholder="script id"
-                  value={activeScript.id}
+                  className="mono h-8 w-36 text-xs"
+                  aria-label="脚本代号"
+                  placeholder="script slug"
+                  readOnly={form.isDeleted}
+                  value={activeScript.slug}
                   onChange={(e) => {
-                    updateScript(activeScriptIdx, { id: e.target.value });
+                    updateScript(activeScriptIdx, { slug: e.target.value });
                   }}
                 />
                 <Input
                   className="h-8 w-36 text-xs"
                   aria-label="脚本名称"
                   placeholder="脚本名称"
+                  readOnly={form.isDeleted}
                   value={activeScript.name}
                   onChange={(e) => {
                     updateScript(activeScriptIdx, { name: e.target.value });
@@ -1029,7 +1129,7 @@ export function CatalogDialog<K extends CatalogResource>({
 
           <DialogFooter className="flex-row items-center justify-between border-t px-5 py-3 sm:justify-between">
             <div>
-              {mode === "edit" ? (
+              {mode === "edit" && !form.isDeleted ? (
                 <Button
                   type="button"
                   variant="destructive"
@@ -1039,23 +1139,25 @@ export function CatalogDialog<K extends CatalogResource>({
                     setDeleteConfirmOpen(true);
                   }}
                 >
-                  删除对象
+                  软删除对象
                 </Button>
               ) : null}
             </div>
             <div className="flex items-center gap-2">
               <Button type="button" variant="outline" onClick={requestClose}>
-                取消
+                {form.isDeleted ? "关闭" : "取消"}
               </Button>
-              <Button
-                type="button"
-                disabled={saving || loadingEdit}
-                onClick={() => {
-                  void handleSave();
-                }}
-              >
-                {saving ? "保存中…" : "保存配置"}
-              </Button>
+              {!form.isDeleted ? (
+                <Button
+                  type="button"
+                  disabled={saving || loadingEdit}
+                  onClick={() => {
+                    void handleSave();
+                  }}
+                >
+                  {saving ? "保存中…" : "保存配置"}
+                </Button>
+              ) : null}
             </div>
           </DialogFooter>
         </DialogContent>

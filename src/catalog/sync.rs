@@ -29,7 +29,7 @@ pub async fn start(
     store: PgCatalogProvider,
     redis: Option<RedisStore>,
 ) -> Result<Arc<ArcSwap<RuntimeCatalog>>> {
-    store.ensure_v2_schema().await?;
+    store.ensure_v3_schema().await?;
     let initial = store
         .load_catalog()
         .await

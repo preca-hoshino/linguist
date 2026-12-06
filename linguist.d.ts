@@ -9,6 +9,7 @@ type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
 
 interface EntityInfo {
   readonly id: string;
+  readonly slug: string;
   readonly name: string;
   readonly icon: string;
   readonly tags: readonly string[];

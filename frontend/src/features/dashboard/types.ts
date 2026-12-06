@@ -1,11 +1,14 @@
 export interface FilterEntityItem {
   id: string;
+  slug?: string;
   name: string;
   icon: string;
+  isDeleted?: boolean;
 }
 
 export interface TopModelSummary {
   modelId: string;
+  modelSlug?: string;
   modelName: string;
   modelIcon: string;
   totalTokens: number;
@@ -75,16 +78,21 @@ export interface RecentRequestItem {
   requestUid: string;
   createdAt: string;
   projectId: string;
+  projectSlug?: string;
   projectName: string;
   callModelId: string;
+  callModelSlug?: string;
   callModelName: string;
   providerId: string;
+  providerSlug?: string;
   providerName: string;
   providerIcon: string;
   modelId: string;
+  modelSlug?: string;
   modelName: string;
   modelIcon: string;
-  routeRuleId: string;
+  routeRuleId: string | null;
+  routeRuleName?: string | null;
   attemptIndex: number;
   statusCode: number;
   isStream: boolean;

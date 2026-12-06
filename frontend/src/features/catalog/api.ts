@@ -4,6 +4,8 @@ import type {
   CatalogResource,
   CatalogStatus,
   DryRunResult,
+  GlobalScriptItem,
+  GlobalScriptsPageData,
   ScriptItem,
   ScriptScope,
   ValidateScriptsResult,
@@ -55,6 +57,17 @@ export function getCatalogDetails<T extends CatalogResource>(
   return requestJson<CatalogDetails<T>>(`${resource}/detail?${search}`, { signal });
 }
 
+export function listGlobalScripts(search: string, signal: AbortSignal) {
+  return requestJson<GlobalScriptsPageData>(`scripts?${search}`, { signal });
+}
+
+export function getGlobalScriptDetail(id: string, signal: AbortSignal) {
+  return requestJson<{ revision: number; item: GlobalScriptItem }>(
+    `scripts/detail?id=${encodeURIComponent(id)}`,
+    { signal },
+  );
+}
+
 export function getCatalogStatus(signal: AbortSignal) {
   return requestJson<CatalogStatus>("status", { signal });
 }
@@ -64,7 +77,7 @@ export function createCatalogItem(
   payload: Record<string, unknown>,
   csrfToken: string,
 ) {
-  return requestJson<{ ok: boolean; revision: number }>(resource, {
+  return requestJson<{ ok: boolean; revision: number; id: string }>(resource, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",

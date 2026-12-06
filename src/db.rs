@@ -1,7 +1,7 @@
 //! PostgreSQL connection lifecycle, automatic database/schema migration, async log writer,
 //! demo telemetry seeder, and read-only aggregation queries.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::str::FromStr;
 
 use anyhow::{Context, Result};
@@ -23,7 +23,7 @@ use crate::metrics_cache::{MetricSample, MetricsCache};
 use crate::models::{
     ContributionDayCell, DailyModelDay, DailyModelSlice, FilterEntityItem, LeaderboardItem,
     OverviewResponse, OverviewSummary, RecentRequestItem, RecentRequestsResponse, RequestLogRecord,
-    TopModelSummary, infer_model_icon, infer_provider_icon,
+    TopModelSummary,
 };
 
 /// Embedded `SQLx` migrations from `./migrations`.
@@ -152,6 +152,26 @@ impl LogWriterHandle {
             let _ = tokio::time::timeout(timeout, ack_rx).await;
         }
     }
+}
+
+/// Connects to PostgreSQL without running `SQLx` migrations (used by explicit `migrate-v3`).
+///
+/// # Errors
+/// Returns an error if the URL is invalid or connection fails.
+pub async fn connect_pool_raw(config: &DatabaseConfig) -> Result<PgPool> {
+    let connect_opts = PgConnectOptions::from_str(&config.url)
+        .with_context(|| format!("invalid PostgreSQL connection URL '{}'", config.url))?;
+    let pg_ssl_root_cert = std::env::var_os("PGSSLROOTCERT")
+        .and_then(|v| v.into_string().ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let connect_opts =
+        apply_system_ca_roots(connect_opts, &config.url, pg_ssl_root_cert.as_deref());
+    PgPoolOptions::new()
+        .max_connections(config.max_connections.max(1))
+        .connect_with(connect_opts)
+        .await
+        .context("failed to connect to PostgreSQL")
 }
 
 /// Initializes the PostgreSQL connection pool, automatically creating the target
@@ -530,11 +550,8 @@ async fn flush_log_batch(
 }
 
 /// In-memory accumulator for `daily_model_stats` batch upserts.
-struct DailyStatAgg<'a> {
-    /// Latest provider display name.
-    provider_name: &'a str,
-    /// Latest model display name.
-    model_name: &'a str,
+#[derive(Default)]
+struct DailyStatAgg {
     /// Number of requests in this bucket.
     request_count: i64,
     /// Number of 2xx requests in this bucket.
@@ -614,8 +631,7 @@ async fn insert_request_log_rows_batch(
     let mut qb: sqlx::QueryBuilder<'_, sqlx::Postgres> = sqlx::QueryBuilder::new(
         "INSERT INTO request_logs ( \
             request_uid, parent_request_uid, attempt_index, created_at, \
-            project_id, project_name, call_model_id, call_model_name, \
-            provider_id, provider_name, model_id, model_name, route_rule_id, \
+            project_id, call_model_id, provider_id, model_id, route_rule_id, \
             is_stream, status_code, input_tokens, output_tokens, \
             cache_read_tokens, cache_creation_tokens, reasoning_tokens, total_tokens, \
             ttft_ms, total_duration_ms, generation_duration_ms, decode_tps, e2e_tps, \
@@ -637,13 +653,9 @@ async fn insert_request_log_rows_batch(
                 .push_bind(rec.attempt_index)
                 .push_bind(rec.created_at)
                 .push_bind(&rec.project_id)
-                .push_bind(&rec.project_name)
                 .push_bind(&rec.call_model_id)
-                .push_bind(&rec.call_model_name)
                 .push_bind(&rec.provider_id)
-                .push_bind(&rec.provider_name)
                 .push_bind(&rec.model_id)
-                .push_bind(&rec.model_name)
                 .push_bind(&rec.route_rule_id)
                 .push_bind(rec.is_stream)
                 .push_bind(rec.status_code)
@@ -738,7 +750,7 @@ async fn upsert_daily_stats_batch(
     batch: &[RequestLogRecord],
     inserted_ids: &std::collections::HashMap<Uuid, i64>,
 ) -> Result<()> {
-    let mut aggs: std::collections::BTreeMap<(NaiveDate, &str, &str, &str), DailyStatAgg<'_>> =
+    let mut aggs: std::collections::BTreeMap<(NaiveDate, &str, &str, &str), DailyStatAgg> =
         std::collections::BTreeMap::new();
 
     for rec in batch {
@@ -755,8 +767,6 @@ async fn upsert_daily_stats_batch(
         let is_success = i64::from((200..300).contains(&rec.status_code));
         aggs.entry(key)
             .and_modify(|agg| {
-                agg.provider_name = rec.provider_name.as_str();
-                agg.model_name = rec.model_name.as_str();
                 agg.request_count += 1;
                 agg.success_count += is_success;
                 agg.input_tokens += rec.input_tokens;
@@ -769,8 +779,6 @@ async fn upsert_daily_stats_batch(
                 agg.sum_generation_duration_ms += rec.generation_duration_ms;
             })
             .or_insert_with(|| DailyStatAgg {
-                provider_name: rec.provider_name.as_str(),
-                model_name: rec.model_name.as_str(),
                 request_count: 1,
                 success_count: is_success,
                 input_tokens: rec.input_tokens,
@@ -790,7 +798,7 @@ async fn upsert_daily_stats_batch(
 
     let mut qb: sqlx::QueryBuilder<'_, sqlx::Postgres> = sqlx::QueryBuilder::new(
         "INSERT INTO daily_model_stats ( \
-            stat_date, project_id, provider_id, model_id, provider_name, model_name, \
+            stat_date, project_id, provider_id, model_id, \
             request_count, success_count, input_tokens, output_tokens, \
             cache_read_tokens, cache_creation_tokens, reasoning_tokens, total_tokens, \
             sum_ttft_ms, sum_generation_duration_ms, updated_at \
@@ -801,8 +809,6 @@ async fn upsert_daily_stats_batch(
             .push_bind(pid)
             .push_bind(provid)
             .push_bind(mid)
-            .push_bind(agg.provider_name)
-            .push_bind(agg.model_name)
             .push_bind(agg.request_count)
             .push_bind(agg.success_count)
             .push_bind(agg.input_tokens)
@@ -818,8 +824,6 @@ async fn upsert_daily_stats_batch(
     qb.push(
         " ON CONFLICT (stat_date, project_id, provider_id, model_id) \
         DO UPDATE SET \
-            provider_name = EXCLUDED.provider_name, \
-            model_name = EXCLUDED.model_name, \
             request_count = daily_model_stats.request_count + EXCLUDED.request_count, \
             success_count = daily_model_stats.success_count + EXCLUDED.success_count, \
             input_tokens = daily_model_stats.input_tokens + EXCLUDED.input_tokens, \
@@ -887,14 +891,30 @@ pub async fn warmup_metrics_cache(
 }
 
 /// Sample model profile used by `seed_demo`.
-type DemoModelEntry<'a> = (&'a str, &'a str, &'a str, &'a str, f64, f64);
+#[allow(clippy::missing_docs_in_private_items)]
+struct DemoModelEntry<'a> {
+    provider_id: &'a str,
+    model_id: &'a str,
+    project_id: &'a str,
+    call_model_id: &'a str,
+    route_rule_id: Option<&'a str>,
+    base_tps: f64,
+    base_ttft: f64,
+}
 
-/// Builds sample `(provider_id, provider_name, model_id, model_name, base_tps, base_ttft)` entries.
+/// Builds sample entries from real active catalog short-hash IDs so foreign keys are satisfied.
 fn collect_demo_entries(catalog: &RuntimeCatalog) -> Vec<DemoModelEntry<'_>> {
-    let mut model_pool: Vec<DemoModelEntry<'_>> = Vec::new();
+    let Some(project) = catalog.projects.first() else {
+        return Vec::new();
+    };
+    let Some(call_model) = project.call_models.first() else {
+        return Vec::new();
+    };
+    let route_rule_id = catalog.routes.first().map(|r| r.id.as_str());
+    let mut model_pool = Vec::new();
     for p in &catalog.providers {
         for m in p.models.iter().take(3) {
-            let (base_tps, base_ttft) = match p.id.as_str() {
+            let (base_tps, base_ttft) = match p.slug.as_str() {
                 "deepseek" => (92.0, 380.0),
                 "opencode" => (138.0, 260.0),
                 "bailian" => (154.0, 210.0),
@@ -902,52 +922,21 @@ fn collect_demo_entries(catalog: &RuntimeCatalog) -> Vec<DemoModelEntry<'_>> {
                 "codex" => (118.0, 310.0),
                 _ => (108.0, 320.0),
             };
-            model_pool.push((&p.id, &p.name, &m.id, &m.name, base_tps, base_ttft));
+            model_pool.push(DemoModelEntry {
+                provider_id: &p.id,
+                model_id: &m.id,
+                project_id: &project.id,
+                call_model_id: &call_model.id,
+                route_rule_id,
+                base_tps,
+                base_ttft,
+            });
             if model_pool.len() >= 10 {
                 return model_pool;
             }
         }
     }
-
-    if model_pool.is_empty() {
-        vec![
-            (
-                "deepseek",
-                "深度求索",
-                "deepseek-v4-pro",
-                "DeepSeek V4 Pro",
-                92.0,
-                380.0,
-            ),
-            (
-                "opencode",
-                "Opencode",
-                "qwen3.8-max",
-                "Qwen3.8 Max",
-                138.0,
-                260.0,
-            ),
-            ("opencode", "Opencode", "kimi-k3", "Kimi K3", 121.0, 295.0),
-            (
-                "antigravity",
-                "Antigravity",
-                "gemini-4-argon",
-                "Gemini 4 Argon",
-                168.0,
-                190.0,
-            ),
-            (
-                "bailian",
-                "阿里云百炼",
-                "qwen3.8-flash",
-                "Qwen 3.8 Flash",
-                154.0,
-                210.0,
-            ),
-        ]
-    } else {
-        model_pool
-    }
+    model_pool
 }
 
 /// Deterministic Xorshift64 helper for reproducible demo telemetry.
@@ -960,24 +949,13 @@ fn next_demo_rand(state: &mut u64) -> u64 {
 
 /// Synthesizes one realistic demo `RequestLogRecord` for `day_base`.
 fn build_demo_record(
-    entry: DemoModelEntry<'_>,
+    entry: &DemoModelEntry<'_>,
     day_base: DateTime<Utc>,
     idx: u64,
     rng_state: &mut u64,
 ) -> RequestLogRecord {
-    let (pid, pname, mid, mname, base_tps, base_ttft) = entry;
-    let is_coding = next_demo_rand(rng_state).is_multiple_of(3);
-    let (project_id, project_name, call_model_id, call_model_name, rule_id) = if is_coding {
-        (
-            "coding",
-            "VS Code Coding",
-            "smart-coder",
-            "Smart Coder",
-            "coding-smart-coder",
-        )
-    } else {
-        ("default", "默认项目", mid, mname, "default-passthrough")
-    };
+    let base_tps = entry.base_tps;
+    let base_ttft = entry.base_ttft;
 
     let jitter_secs = i64::try_from((next_demo_rand(rng_state) % 43_200) + idx * 17).unwrap_or(60);
     let ts = day_base - Duration::seconds(jitter_secs);
@@ -1025,15 +1003,11 @@ fn build_demo_record(
         interrupted: false,
         raw_usage: None,
         catalog_snapshot: None,
-        project_id: project_id.to_string(),
-        project_name: project_name.to_string(),
-        call_model_id: call_model_id.to_string(),
-        call_model_name: call_model_name.to_string(),
-        provider_id: pid.to_string(),
-        provider_name: pname.to_string(),
-        model_id: mid.to_string(),
-        model_name: mname.to_string(),
-        route_rule_id: rule_id.to_string(),
+        project_id: entry.project_id.to_string(),
+        call_model_id: entry.call_model_id.to_string(),
+        provider_id: entry.provider_id.to_string(),
+        model_id: entry.model_id.to_string(),
+        route_rule_id: entry.route_rule_id.map(str::to_string),
         is_stream: true,
         status_code: 200,
         upstream_status_code: Some(200),
@@ -1080,6 +1054,9 @@ pub async fn seed_demo(
     days: u32,
 ) -> Result<usize> {
     let entries = collect_demo_entries(catalog);
+    if entries.is_empty() {
+        return Ok(0);
+    }
     let now = Utc::now();
     let total_days = i64::from(days.max(1));
     let mut tx = pool.begin().await?;
@@ -1101,7 +1078,7 @@ pub async fn seed_demo(
 
         for idx in 0..reqs_today {
             let pick = usize::try_from(next_demo_rand(&mut rng_state)).unwrap_or(0) % entries.len();
-            let mut rec = build_demo_record(entries[pick], day_base, idx, &mut rng_state);
+            let mut rec = build_demo_record(&entries[pick], day_base, idx, &mut rng_state);
             let billing = crate::billing::evaluate_record_billing(engine, &mut rec).await;
             let single = std::slice::from_ref(&rec);
             let inserted_ids =
@@ -1141,7 +1118,6 @@ async fn query_top_model(
         SELECT
             provider_id,
             model_id,
-            MAX(model_name) AS model_name,
             COALESCE(SUM(total_tokens), 0)::BIGINT AS total_tokens
         FROM daily_model_stats
         WHERE stat_date >= $1
@@ -1164,16 +1140,13 @@ async fn query_top_model(
 
     let pid: String = row.try_get("provider_id")?;
     let mid: String = row.try_get("model_id")?;
-    let mname: String = row.try_get("model_name")?;
     let total_tokens: i64 = row.try_get("total_tokens")?;
-    let model_icon = catalog.find_model(&pid, &mid).map_or_else(
-        || infer_model_icon(&mid, &mname, &pid),
-        |(_, m)| m.icon.clone(),
-    );
+    let (model_slug, model_name, model_icon, _) = catalog.directory.model_display(&pid, &mid);
 
     Ok(Some(TopModelSummary {
         model_id: mid,
-        model_name: mname,
+        model_slug,
+        model_name,
         model_icon,
         total_tokens,
     }))
@@ -1258,8 +1231,10 @@ pub async fn query_overview(
         .iter()
         .map(|p| FilterEntityItem {
             id: p.id.clone(),
+            slug: p.slug.clone(),
             name: p.name.clone(),
             icon: p.icon.clone(),
+            is_deleted: false,
         })
         .collect();
     let providers = catalog
@@ -1267,8 +1242,10 @@ pub async fn query_overview(
         .iter()
         .map(|p| FilterEntityItem {
             id: p.id.clone(),
+            slug: p.slug.clone(),
             name: p.name.clone(),
             icon: p.icon.clone(),
+            is_deleted: false,
         })
         .collect();
 
@@ -1338,9 +1315,7 @@ pub async fn query_leaderboard(
         r"
         SELECT
             provider_id,
-            MAX(provider_name) AS provider_name,
             model_id,
-            MAX(model_name) AS model_name,
             COALESCE(AVG(decode_tps), 0)::DOUBLE PRECISION AS avg_decode_tps,
             COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY decode_tps), 0)::DOUBLE PRECISION AS p50_decode_tps,
             COALESCE(PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY decode_tps), 0)::DOUBLE PRECISION AS p90_decode_tps,
@@ -1372,24 +1347,19 @@ pub async fn query_leaderboard(
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
         let pid: String = row.try_get("provider_id")?;
-        let pname: String = row.try_get("provider_name")?;
         let mid: String = row.try_get("model_id")?;
-        let mname: String = row.try_get("model_name")?;
-
-        let provider_icon = catalog
-            .find_provider(&pid)
-            .map_or_else(|| infer_provider_icon(&pid, &pname), |p| p.icon.clone());
-        let model_icon = catalog.find_model(&pid, &mid).map_or_else(
-            || infer_model_icon(&mid, &mname, &provider_icon),
-            |(_, m)| m.icon.clone(),
-        );
+        let (provider_slug, provider_name, provider_icon, _) =
+            catalog.directory.provider_display(&pid);
+        let (model_slug, model_name, model_icon, _) = catalog.directory.model_display(&pid, &mid);
 
         out.push(LeaderboardItem {
             model_id: mid,
-            model_name: mname,
+            model_slug,
+            model_name,
             model_icon,
             provider_id: pid,
-            provider_name: pname,
+            provider_slug,
+            provider_name,
             provider_icon,
             avg_decode_tps: row.try_get("avg_decode_tps")?,
             p50_decode_tps: row.try_get("p50_decode_tps")?,
@@ -1410,6 +1380,7 @@ pub async fn query_leaderboard(
 /// Returns an error if the database query fails.
 pub async fn query_daily_models(
     pool: &PgPool,
+    catalog: &RuntimeCatalog,
     ui_cfg: &UiConfig,
     project_id: Option<&str>,
     provider_id: Option<&str>,
@@ -1426,7 +1397,6 @@ pub async fn query_daily_models(
             stat_date,
             provider_id,
             model_id,
-            MAX(model_name) AS model_name,
             COALESCE(SUM(total_tokens), 0)::BIGINT AS total_tokens,
             COALESCE(SUM(input_tokens), 0)::BIGINT AS input_tokens,
             COALESCE(SUM(output_tokens), 0)::BIGINT AS output_tokens,
@@ -1453,10 +1423,14 @@ pub async fn query_daily_models(
 
     for row in rows {
         let bucket_date: NaiveDate = row.try_get("stat_date")?;
+        let pid: String = row.try_get("provider_id")?;
+        let mid: String = row.try_get("model_id")?;
+        let (model_slug, model_name, _, _) = catalog.directory.model_display(&pid, &mid);
         let slice = DailyModelSlice {
-            model_id: row.try_get("model_id")?,
-            model_name: row.try_get("model_name")?,
-            provider_id: row.try_get("provider_id")?,
+            model_id: mid,
+            model_slug,
+            model_name,
+            provider_id: pid,
             total_tokens: row.try_get("total_tokens")?,
             input_tokens: row.try_get("input_tokens")?,
             output_tokens: row.try_get("output_tokens")?,
@@ -1485,8 +1459,10 @@ pub fn catalog_filter_options(
         .iter()
         .map(|p| FilterEntityItem {
             id: p.id.clone(),
+            slug: p.slug.clone(),
             name: p.name.clone(),
             icon: p.icon.clone(),
+            is_deleted: false,
         })
         .collect();
     let providers = catalog
@@ -1494,8 +1470,10 @@ pub fn catalog_filter_options(
         .iter()
         .map(|p| FilterEntityItem {
             id: p.id.clone(),
+            slug: p.slug.clone(),
             name: p.name.clone(),
             icon: p.icon.clone(),
+            is_deleted: false,
         })
         .collect();
     let mut seen_models = BTreeSet::new();
@@ -1505,8 +1483,10 @@ pub fn catalog_filter_options(
             if seen_models.insert(model.id.clone()) {
                 models.push(FilterEntityItem {
                     id: model.id.clone(),
+                    slug: model.slug.clone(),
                     name: model.name.clone(),
                     icon: model.icon.clone(),
+                    is_deleted: false,
                 });
             }
         }
@@ -1583,8 +1563,8 @@ pub async fn query_recent_requests(
         r"
         SELECT
             request_uid, created_at,
-            project_id, project_name, call_model_id, call_model_name,
-            provider_id, provider_name, model_id, model_name,
+            project_id, call_model_id,
+            provider_id, model_id,
             route_rule_id, attempt_index, status_code, is_stream,
             input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
             reasoning_tokens, extra_tokens, total_tokens,
@@ -1619,7 +1599,6 @@ pub async fn query_recent_requests(
     tx.commit().await?;
 
     let fx_snapshot: Option<RateSnapshot> = raw_fx.map(serde_json::from_value).transpose()?;
-    let mut icon_cache: HashMap<(String, String), (String, String)> = HashMap::new();
     let mut items = Vec::with_capacity(rows.len());
 
     for row in &rows {
@@ -1628,7 +1607,6 @@ pub async fn query_recent_requests(
             catalog,
             display_currency,
             fx_snapshot.as_ref(),
-            &mut icon_cache,
         )?);
     }
 
@@ -1650,32 +1628,28 @@ pub async fn query_recent_requests(
     })
 }
 
-/// Maps one `request_logs` row into a `RecentRequestItem` with catalog icons and FX conversion.
+/// Maps one `request_logs` row into a `RecentRequestItem` with catalog directory resolution and FX conversion.
 fn map_recent_request_row(
     row: &sqlx::postgres::PgRow,
     catalog: &RuntimeCatalog,
     display_currency: Option<&str>,
     fx_snapshot: Option<&RateSnapshot>,
-    icon_cache: &mut HashMap<(String, String), (String, String)>,
 ) -> Result<RecentRequestItem> {
+    let project_id: String = row.try_get("project_id")?;
+    let call_model_id: String = row.try_get("call_model_id")?;
     let pid: String = row.try_get("provider_id")?;
-    let pname: String = row.try_get("provider_name")?;
     let mid: String = row.try_get("model_id")?;
-    let mname: String = row.try_get("model_name")?;
+    let route_rule_id: Option<String> = row.try_get("route_rule_id")?;
 
-    let (provider_icon, model_icon) = icon_cache
-        .entry((pid.clone(), mid.clone()))
-        .or_insert_with(|| {
-            let p_icon = catalog
-                .find_provider(&pid)
-                .map_or_else(|| infer_provider_icon(&pid, &pname), |p| p.icon.clone());
-            let m_icon = catalog.find_model(&pid, &mid).map_or_else(
-                || infer_model_icon(&mid, &mname, &p_icon),
-                |(_, m)| m.icon.clone(),
-            );
-            (p_icon, m_icon)
-        })
-        .clone();
+    let (project_slug, project_name, _, _) = catalog.directory.project_display(&project_id);
+    let (call_model_slug, call_model_name, _, _) =
+        catalog.directory.call_model_display(&call_model_id);
+    let (provider_slug, provider_name, provider_icon, _) = catalog.directory.provider_display(&pid);
+    let (model_slug, model_name, model_icon, _) = catalog.directory.model_display(&pid, &mid);
+    let route_rule_name = catalog
+        .directory
+        .route_display(route_rule_id.as_deref())
+        .map(|(_, name, _)| name);
 
     let billing_currency: Option<String> = row.try_get("billing_currency")?;
     let billing_amount: Option<String> = row.try_get("billing_amount")?;
@@ -1692,17 +1666,22 @@ fn map_recent_request_row(
     Ok(RecentRequestItem {
         request_uid: row.try_get("request_uid")?,
         created_at: row.try_get("created_at")?,
-        project_id: row.try_get("project_id")?,
-        project_name: row.try_get("project_name")?,
-        call_model_id: row.try_get("call_model_id")?,
-        call_model_name: row.try_get("call_model_name")?,
+        project_id,
+        project_slug,
+        project_name,
+        call_model_id,
+        call_model_slug,
+        call_model_name,
         provider_id: pid,
-        provider_name: pname,
+        provider_slug,
+        provider_name,
         provider_icon,
         model_id: mid,
-        model_name: mname,
+        model_slug,
+        model_name,
         model_icon,
-        route_rule_id: row.try_get("route_rule_id")?,
+        route_rule_id,
+        route_rule_name,
         attempt_index: row.try_get("attempt_index")?,
         status_code: row.try_get("status_code")?,
         is_stream: row.try_get("is_stream")?,
@@ -1774,14 +1753,24 @@ mod tests {
     #[sqlx::test(migrations = "./migrations")]
     #[ignore = "requires a disposable PostgreSQL server via DATABASE_URL"]
     async fn billing_persists_unpriced_and_deduplicates_request_uid(pool: PgPool) -> Result<()> {
+        sqlx::query("INSERT INTO catalog_providers (id, slug, position, name, icon) VALUES ('prv_11111111', 'provider', 0, 'Provider', 'openai')").execute(&pool).await?;
+        sqlx::query("INSERT INTO catalog_provider_models (id, provider_id, slug, position, name, icon) VALUES ('mdl_11111111', 'prv_11111111', 'model', 0, 'Model', 'openai')").execute(&pool).await?;
+        sqlx::query("INSERT INTO catalog_projects (id, slug, position, name, icon, api_key) VALUES ('prj_11111111', 'proj', 0, 'Proj', 'openai', 'k-test')").execute(&pool).await?;
+        sqlx::query("INSERT INTO catalog_project_models (id, project_id, slug, position, name, icon) VALUES ('cml_11111111', 'prj_11111111', 'cm', 0, 'CM', 'openai')").execute(&pool).await?;
+        sqlx::query("INSERT INTO catalog_route_rules (id, slug, position, name, icon) VALUES ('rte_11111111', 'r1', 0, 'R1', 'openrouter')").execute(&pool).await?;
+
         let now = Utc::now();
         let mut rng = 5;
-        let mut record = build_demo_record(
-            ("provider", "Provider", "model", "Model", 10.0, 20.0),
-            now,
-            0,
-            &mut rng,
-        );
+        let entry = DemoModelEntry {
+            provider_id: "prv_11111111",
+            model_id: "mdl_11111111",
+            project_id: "prj_11111111",
+            call_model_id: "cml_11111111",
+            route_rule_id: Some("rte_11111111"),
+            base_tps: 10.0,
+            base_ttft: 20.0,
+        };
+        let mut record = build_demo_record(&entry, now, 0, &mut rng);
         let config = DatabaseConfig::default();
         let engine =
             crate::script_engine::ScriptEngine::new(crate::config::ScriptEngineConfig::default());
@@ -1794,7 +1783,7 @@ mod tests {
                 .await?;
         assert_eq!(status, "unpriced");
         let count: i64 = sqlx::query_scalar(
-            "SELECT request_count FROM daily_model_stats WHERE provider_id='provider'",
+            "SELECT request_count FROM daily_model_stats WHERE provider_id='prv_11111111'",
         )
         .fetch_one(&pool)
         .await?;

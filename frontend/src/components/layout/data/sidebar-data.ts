@@ -2,6 +2,7 @@ import {
   Activity,
   Bot,
   Boxes,
+  Code2,
   FolderKanban,
   GitBranch,
   LayoutDashboard,
@@ -81,6 +82,11 @@ export const sidebarData: { navGroups: NavGroupData[] } = {
           title: "路由规则",
           url: "/routes",
           icon: GitBranch,
+        },
+        {
+          title: "脚本列表",
+          url: "/scripts",
+          icon: Code2,
         },
         {
           title: "系统设置",

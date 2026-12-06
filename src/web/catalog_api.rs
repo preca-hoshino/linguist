@@ -46,7 +46,7 @@ pub(super) fn router() -> Router<AppState> {
 /// Query parameters for lists, details, and deletes.
 #[derive(Debug, Deserialize)]
 struct Parameters {
-    /// Exact entry ID, required for detail/delete queries.
+    /// Exact entry short-hash ID, required for detail/delete queries.
     id: Option<String>,
     /// Search substring.
     q: Option<String>,
@@ -54,31 +54,41 @@ struct Parameters {
     page: Option<i64>,
     /// Number of rows before the next-page probe.
     page_size: Option<i64>,
-    /// Provider scope for upstream models.
+    /// Provider short-hash scope for upstream models.
     provider_id: Option<String>,
-    /// Project scope for project models or routing.
+    /// Project short-hash scope for project models or routing.
     project_id: Option<String>,
+    /// Owner type filter (`provider`, `provider_model`, `project`, `project_model`, `route`) for scripts.
+    owner_type: Option<String>,
+    /// Owner short-hash ID filter for scripts.
+    owner_id: Option<String>,
+    /// Exported hook filter for scripts.
+    hook: Option<String>,
+    /// Whether to include soft-deleted entries in list queries.
+    include_deleted: Option<bool>,
     /// Optional expected revision for optimistic concurrency on delete.
     expected_revision: Option<i64>,
 }
 
 impl Parameters {
     /// Rejects malformed ranges, missing detail scope, and NUL strings before touching PostgreSQL.
-    fn validate(&self, resource: Resource, is_detail: bool) -> bool {
-        let text = [&self.id, &self.q, &self.provider_id, &self.project_id];
+    fn validate(&self, _resource: Resource, is_detail: bool) -> bool {
+        let text = [
+            &self.id,
+            &self.q,
+            &self.provider_id,
+            &self.project_id,
+            &self.owner_type,
+            &self.owner_id,
+            &self.hook,
+        ];
         text.into_iter()
             .flatten()
             .all(|value| !value.contains('\0'))
             && self.q.as_ref().is_none_or(|q| q.chars().count() <= 200)
             && self.page.is_none_or(|p| (1..=100_000).contains(&p))
             && self.page_size.is_none_or(|n| (1..=100).contains(&n))
-            && (!is_detail
-                || (nonempty(self.id.as_deref())
-                    && match resource {
-                        Resource::ProviderModels => nonempty(self.provider_id.as_deref()),
-                        Resource::ProjectModels => nonempty(self.project_id.as_deref()),
-                        _ => true,
-                    }))
+            && (!is_detail || nonempty(self.id.as_deref()))
     }
 
     /// Translates request parameters to explicitly scoped database filters.
@@ -92,6 +102,10 @@ impl Parameters {
             },
             provider: self.provider_id.as_deref().filter(|s| !s.is_empty()),
             project: self.project_id.as_deref().filter(|s| !s.is_empty()),
+            owner_type: self.owner_type.as_deref().filter(|s| !s.is_empty()),
+            owner_id: self.owner_id.as_deref().filter(|s| !s.is_empty()),
+            hook: self.hook.as_deref().filter(|s| !s.is_empty()),
+            include_deleted: self.include_deleted.unwrap_or(false),
             limit: if is_detail { 1 } else { size + 1 },
             offset: if is_detail { 0 } else { (page - 1) * size },
         }
@@ -144,6 +158,7 @@ fn parse_resource(resource: &str) -> Option<Resource> {
         "projects" => Some(Resource::Projects),
         "project-models" => Some(Resource::ProjectModels),
         "routes" => Some(Resource::Routes),
+        "scripts" => Some(Resource::Scripts),
         _ => None,
     }
 }
@@ -248,14 +263,21 @@ async fn create(
             Ok(input) => store.create_route(input).await,
             Err(resp) => return resp,
         },
+        Resource::Scripts => {
+            return error_with_msg(
+                StatusCode::BAD_REQUEST,
+                "invalid_operation",
+                "scripts must be created through their owning entity",
+            );
+        }
     };
 
-    let rev = match res {
-        Ok(rev) => rev,
+    let (rev, created_id) = match res {
+        Ok(val) => val,
         Err(err) => return write_error(&err),
     };
 
-    refresh_runtime_after_write(&state, &store, rev).await
+    refresh_runtime_after_write(&state, &store, rev, Some(created_id)).await
 }
 
 /// Updates an existing catalog resource entry.
@@ -298,6 +320,13 @@ async fn update(
             Ok(input) => store.update_route(input).await,
             Err(resp) => return resp,
         },
+        Resource::Scripts => {
+            return error_with_msg(
+                StatusCode::BAD_REQUEST,
+                "invalid_operation",
+                "scripts must be updated through their owning entity",
+            );
+        }
     };
 
     let rev = match res {
@@ -305,10 +334,10 @@ async fn update(
         Err(err) => return write_error(&err),
     };
 
-    refresh_runtime_after_write(&state, &store, rev).await
+    refresh_runtime_after_write(&state, &store, rev, None).await
 }
 
-/// Deletes a catalog resource entry by query parameters (`id`, optional parent scope).
+/// Soft-deletes a catalog resource entry by immutable short-hash `id`.
 async fn remove(
     State(state): State<AppState>,
     Extension(session): Extension<AdminSession>,
@@ -331,24 +360,19 @@ async fn remove(
     let Some(id) = parameters.id.as_deref() else {
         return error(StatusCode::BAD_REQUEST, "invalid_query");
     };
-    let parent_id = match resource {
-        Resource::ProviderModels => parameters.provider_id.as_deref(),
-        Resource::ProjectModels => parameters.project_id.as_deref(),
-        _ => None,
-    };
     let store = match build_pg_provider(&state) {
         Ok(s) => s,
         Err(resp) => return resp,
     };
     let rev = match store
-        .delete_resource(resource, id, parent_id, parameters.expected_revision)
+        .delete_resource(resource, id, parameters.expected_revision)
         .await
     {
         Ok(rev) => rev,
         Err(err) => return write_error(&err),
     };
 
-    refresh_runtime_after_write(&state, &store, rev).await
+    refresh_runtime_after_write(&state, &store, rev, None).await
 }
 
 /// Reorders entries in a catalog resource table.
@@ -382,7 +406,7 @@ async fn reorder(
         Err(err) => return write_error(&err),
     };
 
-    refresh_runtime_after_write(&state, &store, rev).await
+    refresh_runtime_after_write(&state, &store, rev, None).await
 }
 
 /// Compiles and validates a candidate `scripts[]` chain without saving it.
@@ -520,6 +544,7 @@ async fn refresh_runtime_after_write(
     state: &AppState,
     store: &PgCatalogProvider,
     committed_rev: i64,
+    created_id: Option<String>,
 ) -> Response {
     let loaded = match sync::reload_now(store, &state.catalog).await {
         Ok(rev) => rev,
@@ -537,7 +562,11 @@ async fn refresh_runtime_after_write(
         tracing::warn!(error = %err, "failed to publish catalog revision to Redis Pub/Sub");
     }
     crate::billing::fx::refresh_after_catalog_change(state);
-    Json(json!({ "ok": true, "revision": loaded })).into_response()
+    if let Some(id) = created_id {
+        Json(json!({ "ok": true, "revision": loaded, "id": id })).into_response()
+    } else {
+        Json(json!({ "ok": true, "revision": loaded })).into_response()
+    }
 }
 
 /// Deserializes a JSON value into a typed write payload or returns 400.

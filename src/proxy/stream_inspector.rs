@@ -113,29 +113,23 @@ pub struct InspectionMetadata {
     pub parent_request_uid: Uuid,
     /// 1-based attempt index.
     pub attempt_index: i16,
-    /// Project ID.
+    /// Project short-hash ID.
     pub project_id: String,
-    /// Project display name.
-    pub project_name: String,
-    /// Call model ID.
+    /// Call model short-hash ID.
     pub call_model_id: String,
-    /// Call model display name.
-    pub call_model_name: String,
-    /// Upstream provider ID.
+    /// Call model editable slug (used when rewriting response `model`).
+    pub call_model_slug: String,
+    /// Upstream provider short-hash ID.
     pub provider_id: String,
-    /// Upstream provider display name.
-    pub provider_name: String,
-    /// Upstream model ID.
+    /// Upstream model short-hash ID.
     pub model_id: String,
-    /// Upstream model display name.
-    pub model_name: String,
-    /// Matched route rule ID.
-    pub route_rule_id: String,
+    /// Matched route rule short-hash ID.
+    pub route_rule_id: Option<String>,
     /// Upstream HTTP status code.
     pub status_code: i32,
     /// Whether the response was streaming.
     pub is_stream: bool,
-    /// Whether to rewrite `model` field back to `call_model_id`.
+    /// Whether to rewrite `model` field back to `call_model_slug`.
     pub rewrite_response_model: bool,
     /// Estimated prompt char count from incoming request signals (for fallback estimation).
     pub estimated_input_chars: usize,
@@ -374,7 +368,7 @@ impl StreamTelemetryTracker {
         {
             obj.insert(
                 "model".to_string(),
-                Value::String(self.meta.call_model_id.clone()),
+                Value::String(self.meta.call_model_slug.clone()),
             );
             if let Ok(serialized) = serde_json::to_vec(&val) {
                 return Bytes::from(serialized);
@@ -445,13 +439,9 @@ impl StreamTelemetryTracker {
             raw_usage: self.raw_usage.clone(),
             catalog_snapshot: self.meta.catalog_snapshot.clone(),
             project_id: self.meta.project_id.clone(),
-            project_name: self.meta.project_name.clone(),
             call_model_id: self.meta.call_model_id.clone(),
-            call_model_name: self.meta.call_model_name.clone(),
             provider_id: self.meta.provider_id.clone(),
-            provider_name: self.meta.provider_name.clone(),
             model_id: self.meta.model_id.clone(),
-            model_name: self.meta.model_name.clone(),
             route_rule_id: self.meta.route_rule_id.clone(),
             is_stream: self.meta.is_stream,
             status_code: self.meta.status_code,
@@ -589,7 +579,7 @@ impl StreamTelemetryTracker {
         if let Ok(probe) = serde_json::from_str::<SseChunkProbe<'_>>(data_payload) {
             self.extract_from_sse_probe(&probe, now);
             if let Some(rewritten) =
-                rewrite_top_level_model_json(data_payload, &self.meta.call_model_id)
+                rewrite_top_level_model_json(data_payload, &self.meta.call_model_slug)
             {
                 return Some(format!("data: {rewritten}"));
             }
@@ -604,7 +594,7 @@ impl StreamTelemetryTracker {
         {
             obj.insert(
                 "model".to_string(),
-                Value::String(self.meta.call_model_id.clone()),
+                Value::String(self.meta.call_model_slug.clone()),
             );
             if let Ok(encoded) = serde_json::to_string(&val) {
                 return Some(format!("data: {encoded}"));
@@ -1095,15 +1085,12 @@ mod tests {
             request_uid: Uuid::new_v4(),
             parent_request_uid: Uuid::new_v4(),
             attempt_index: 1,
-            project_id: "coding".to_string(),
-            project_name: "VS Code Coding".to_string(),
-            call_model_id: "smart-coder".to_string(),
-            call_model_name: "Smart Coder".to_string(),
-            provider_id: "opencode".to_string(),
-            provider_name: "Opencode".to_string(),
-            model_id: "qwen3.8-max".to_string(),
-            model_name: "Qwen3.8 Max".to_string(),
-            route_rule_id: "coding-smart-coder".to_string(),
+            project_id: "prj_11111111".to_string(),
+            call_model_id: "cml_11111111".to_string(),
+            call_model_slug: "smart-coder".to_string(),
+            provider_id: "prv_11111111".to_string(),
+            model_id: "mdl_11111111".to_string(),
+            route_rule_id: Some("rte_11111111".to_string()),
             status_code: 200,
             is_stream,
             rewrite_response_model: rewrite_model,
@@ -1197,7 +1184,7 @@ mod tests {
             assert!(metrics.ttft_ms >= 15.0);
             assert!(metrics.generation_duration_ms >= 25.0);
             assert!(metrics.decode_tps > metrics.e2e_tps);
-            assert_eq!(rec.model_id, "qwen3.8-max");
+            assert_eq!(rec.model_id, "mdl_11111111");
         }
     }
 

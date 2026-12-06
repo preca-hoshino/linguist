@@ -331,7 +331,7 @@ async fn build_report(
         "SELECT COUNT(*) FILTER (WHERE billing_amount IS NULL) AS unpriced, COUNT(*) AS attempts FROM request_logs WHERE {predicate}"
     );
     let rows_sql = format!(
-        "SELECT request_uid, parent_request_uid, attempt_index, created_at, project_id, project_name, provider_id, provider_name, model_id, model_name, status_code, billing_currency, billing_amount::text AS amount, billing_status, billing_details FROM request_logs WHERE {predicate} ORDER BY created_at DESC, id DESC LIMIT 51 OFFSET $6"
+        "SELECT request_uid, parent_request_uid, attempt_index, created_at, project_id, provider_id, model_id, status_code, billing_currency, billing_amount::text AS amount, billing_status, billing_details FROM request_logs WHERE {predicate} ORDER BY created_at DESC, id DESC LIMIT 51 OFFSET $6"
     );
     let totals = sqlx::query(&totals_sql)
         .bind(from)
@@ -410,11 +410,12 @@ async fn build_report(
             )
         })
         .collect();
+    let catalog = state.catalog.load();
     let has_next = rows.len() > 50;
     let items: Vec<Value> = rows
         .into_iter()
         .take(50)
-        .map(|row| attempt_json(&row, display, snapshot.as_ref()))
+        .map(|row| attempt_json(&row, &catalog.directory, display, snapshot.as_ref()))
         .collect::<Result<_, _>>()?;
     Ok(
         json!({ "totals": summaries, "daily": daily, "dailyConverted": daily_converted, "attempts": counts.try_get::<i64,_>("attempts")?, "unpriced": counts.try_get::<i64,_>("unpriced")?,
@@ -469,7 +470,7 @@ async fn fetch_attempts(
         return Ok(None);
     };
     let rows = sqlx::query(
-        "SELECT request_uid, parent_request_uid, attempt_index, created_at, project_id, project_name, provider_id, provider_name, model_id, model_name, status_code, billing_currency, billing_amount::text AS amount, billing_status, billing_details FROM request_logs WHERE parent_request_uid=$1 OR (request_uid=$1 AND parent_request_uid IS NULL) ORDER BY attempt_index, created_at, id LIMIT 51 OFFSET $2",
+        "SELECT request_uid, parent_request_uid, attempt_index, created_at, project_id, provider_id, model_id, status_code, billing_currency, billing_amount::text AS amount, billing_status, billing_details FROM request_logs WHERE parent_request_uid=$1 OR (request_uid=$1 AND parent_request_uid IS NULL) ORDER BY attempt_index, created_at, id LIMIT 51 OFFSET $2",
     ).bind(root).bind((query.page.unwrap_or(1)-1)*50).fetch_all(&mut *tx).await?;
     let totals = sqlx::query("SELECT billing_currency, sum(billing_amount)::text AS amount, count(*) AS count FROM request_logs WHERE (parent_request_uid=$1 OR (request_uid=$1 AND parent_request_uid IS NULL)) AND billing_amount IS NOT NULL GROUP BY billing_currency ORDER BY billing_currency")
         .bind(root).fetch_all(&mut *tx).await?;
@@ -481,12 +482,13 @@ async fn fetch_attempts(
             .await?;
     tx.commit().await?;
     let snapshot: Option<RateSnapshot> = raw.map(serde_json::from_value).transpose()?;
+    let catalog = state.catalog.load();
     let display = state.config.billing.display_currency.as_deref();
     let has_next = rows.len() > 50;
     let items: Vec<Value> = rows
         .iter()
         .take(50)
-        .map(|row| attempt_json(row, display, snapshot.as_ref()))
+        .map(|row| attempt_json(row, &catalog.directory, display, snapshot.as_ref()))
         .collect::<Result<_, _>>()?;
     let totals: Vec<Value> = totals.iter().map(|row| Ok(json!({"currency":row.try_get::<String,_>("billing_currency")?,"amount":row.try_get::<String,_>("amount")?,"count":row.try_get::<i64,_>("count")?}))).collect::<Result<_,sqlx::Error>>()?;
     Ok(Some(
@@ -494,12 +496,19 @@ async fn fetch_attempts(
     ))
 }
 
-/// Serializes one attempt with an optional reference conversion.
+/// Serializes one attempt with an optional reference conversion and directory name resolution.
 fn attempt_json(
     row: &PgRow,
+    directory: &crate::models::EntityDirectory,
     display: Option<&str>,
     snapshot: Option<&RateSnapshot>,
 ) -> Result<Value, sqlx::Error> {
+    let project_id: String = row.try_get("project_id")?;
+    let provider_id: String = row.try_get("provider_id")?;
+    let model_id: String = row.try_get("model_id")?;
+    let (_, project_name, _, _) = directory.project_display(&project_id);
+    let (_, provider_name, _, _) = directory.provider_display(&provider_id);
+    let (_, model_name, _, _) = directory.model_display(&provider_id, &model_id);
     let currency: Option<String> = row.try_get("billing_currency")?;
     let amount: Option<String> = row.try_get("amount")?;
     let converted = match (&currency, &amount, display) {
@@ -515,9 +524,9 @@ fn attempt_json(
     Ok(json!({
         "requestUid": row.try_get::<Uuid,_>("request_uid")?, "parentRequestUid": row.try_get::<Option<Uuid>,_>("parent_request_uid")?,
         "attemptIndex": row.try_get::<i16,_>("attempt_index")?, "createdAt": row.try_get::<DateTime<Utc>,_>("created_at")?,
-        "projectId": row.try_get::<String,_>("project_id")?, "projectName": row.try_get::<String,_>("project_name")?,
-        "providerId": row.try_get::<String,_>("provider_id")?, "providerName": row.try_get::<String,_>("provider_name")?,
-        "modelId": row.try_get::<String,_>("model_id")?, "modelName": row.try_get::<String,_>("model_name")?,
+        "projectId": project_id, "projectName": project_name,
+        "providerId": provider_id, "providerName": provider_name,
+        "modelId": model_id, "modelName": model_name,
         "statusCode": row.try_get::<i32,_>("status_code")?, "currency": currency,
         "amount": amount, "convertedAmount": converted, "billingStatus": row.try_get::<Option<String>,_>("billing_status")?,
         "details": row.try_get::<Option<Value>,_>("billing_details")?

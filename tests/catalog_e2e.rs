@@ -56,6 +56,7 @@ fn compile_single(
 ) -> (Vec<ScriptItem>, linguist::models::CompiledScriptChain) {
     let items = vec![ScriptItem {
         id: id.to_string(),
+        slug: id.to_string(),
         name: id.to_string(),
         enabled: true,
         code: code.to_string(),
@@ -81,7 +82,8 @@ async fn catalog_endpoints_require_auth_and_db() {
     );
     let catalog = RuntimeCatalog::new(
         vec![ProviderConfig {
-            id: "openai".to_string(),
+            id: "prv_00000001".to_string(),
+            slug: "openai".to_string(),
             name: "OpenAI".to_string(),
             icon: "openai".to_string(),
             enabled: true,
@@ -89,7 +91,9 @@ async fn catalog_endpoints_require_auth_and_db() {
             scripts: vec![],
             compiled: CompiledScriptChain::default(),
             models: vec![ModelConfig {
-                id: "gpt-4o".to_string(),
+                id: "mdl_00000001".to_string(),
+                provider_id: "prv_00000001".to_string(),
+                slug: "gpt-4o".to_string(),
                 name: "GPT-4o".to_string(),
                 icon: "openai".to_string(),
                 enabled: true,
@@ -98,7 +102,8 @@ async fn catalog_endpoints_require_auth_and_db() {
             }],
         }],
         vec![ProjectConfig {
-            id: "app".to_string(),
+            id: "prj_00000001".to_string(),
+            slug: "app".to_string(),
             name: "App".to_string(),
             icon: "openai".to_string(),
             enabled: true,
@@ -106,7 +111,9 @@ async fn catalog_endpoints_require_auth_and_db() {
             scripts: vec![],
             compiled: CompiledScriptChain::default(),
             call_models: vec![CallModelConfig {
-                id: "smart".to_string(),
+                id: "cml_00000001".to_string(),
+                project_id: "prj_00000001".to_string(),
+                slug: "smart".to_string(),
                 name: "Smart".to_string(),
                 icon: "openai".to_string(),
                 enabled: true,
@@ -115,7 +122,8 @@ async fn catalog_endpoints_require_auth_and_db() {
             }],
         }],
         vec![RouteRuleConfig {
-            id: "r1".to_string(),
+            id: "rte_00000001".to_string(),
+            slug: "r1".to_string(),
             name: "R1".to_string(),
             icon: "route".to_string(),
             enabled: true,
@@ -163,9 +171,10 @@ async fn pg_catalog_crud_reorder_and_runtime_reload(pool: PgPool) {
     let engine = ScriptEngine::new(ScriptEngineConfig::default());
     let provider = PgCatalogProvider::new(pool.clone(), test_secrets(), engine.clone());
 
-    let rev1 = provider
+    let (rev1, p1_id) = provider
         .create_provider(ProviderWriteInput {
-            id: "p1".into(),
+            id: None,
+            slug: "p1".into(),
             name: "Provider One".into(),
             icon: String::new(),
             enabled: true,
@@ -177,16 +186,19 @@ async fn pg_catalog_crud_reorder_and_runtime_reload(pool: PgPool) {
         .await
         .unwrap();
     assert!(rev1 >= 1);
+    assert!(p1_id.starts_with("prv_"));
 
-    let rev2 = provider
+    let (rev2, m1_id) = provider
         .create_provider_model(ProviderModelWriteInput {
-            provider_id: "p1".into(),
-            id: "m1".into(),
+            id: None,
+            provider_id: p1_id.clone(),
+            slug: "m1".into(),
             name: "Model One".into(),
             icon: String::new(),
             enabled: true,
             scripts: vec![ScriptItem {
-                id: "url".into(),
+                id: String::new(),
+                slug: "url".into(),
                 name: "URL".into(),
                 enabled: true,
                 code: "export const meta = { url: 'https://example.test/v1' };".into(),
@@ -195,11 +207,13 @@ async fn pg_catalog_crud_reorder_and_runtime_reload(pool: PgPool) {
         })
         .await
         .unwrap();
+    assert!(m1_id.starts_with("mdl_"));
 
     // Stale expected_revision must fail with revision_conflict.
     let conflict = provider
         .create_project(ProjectWriteInput {
-            id: "proj".into(),
+            id: None,
+            slug: "proj".into(),
             name: "Proj".into(),
             icon: String::new(),
             enabled: true,
@@ -211,9 +225,10 @@ async fn pg_catalog_crud_reorder_and_runtime_reload(pool: PgPool) {
         .unwrap_err();
     assert!(conflict.to_string().contains("revision_conflict"));
 
-    let rev3 = provider
+    let (rev3, proj_id) = provider
         .create_project(ProjectWriteInput {
-            id: "proj".into(),
+            id: None,
+            slug: "proj".into(),
             name: "Proj".into(),
             icon: String::new(),
             enabled: true,
@@ -223,11 +238,13 @@ async fn pg_catalog_crud_reorder_and_runtime_reload(pool: PgPool) {
         })
         .await
         .unwrap();
+    assert!(proj_id.starts_with("prj_"));
 
-    let rev4 = provider
+    let (rev4, _cm1_id) = provider
         .create_project_model(ProjectModelWriteInput {
-            project_id: "proj".into(),
-            id: "cm1".into(),
+            id: None,
+            project_id: proj_id.clone(),
+            slug: "cm1".into(),
             name: "CM1".into(),
             icon: String::new(),
             enabled: true,
@@ -237,26 +254,29 @@ async fn pg_catalog_crud_reorder_and_runtime_reload(pool: PgPool) {
         .await
         .unwrap();
 
-    let _rev5 = provider
+    let (_rev5, r1_id) = provider
         .create_route(RouteWriteInput {
-            id: "r1".into(),
+            id: None,
+            slug: "r1".into(),
             name: "Route 1".into(),
             icon: String::new(),
             enabled: true,
             scripts: vec![ScriptItem {
-                id: "route".into(),
+                id: String::new(),
+                slug: "route".into(),
                 name: "Route".into(),
                 enabled: true,
-                code: "export async function onRoute(ctx) { const candidate = ctx.candidates.find(c => c.provider.id === 'p1' && c.model.id === 'm1'); if (!candidate) return { kind: 'reject', statusCode: 404, message: 'Missing test route target' }; return { kind: 'selectRoute', target: { providerId: candidate.provider.id, modelId: candidate.model.id } }; }".into(),
+                code: "export async function onRoute(ctx) { const candidate = ctx.candidates.find(c => c.provider.slug === 'p1' && c.model.slug === 'm1'); if (!candidate) return { kind: 'reject', statusCode: 404, message: 'Missing test route target' }; return { kind: 'selectRoute', target: { providerId: candidate.provider.id, modelId: candidate.model.id } }; }".into(),
             }],
             expected_revision: Some(rev4),
         })
         .await
         .unwrap();
 
-    let _rev6 = provider
+    let (_rev6, r2_id) = provider
         .create_route(RouteWriteInput {
-            id: "r2".into(),
+            id: None,
+            slug: "r2".into(),
             name: "Route 2".into(),
             icon: String::new(),
             enabled: true,
@@ -267,34 +287,46 @@ async fn pg_catalog_crud_reorder_and_runtime_reload(pool: PgPool) {
         .unwrap();
 
     provider
-        .reorder_resource(Resource::Routes, None, &["r2".into(), "r1".into()], None)
+        .reorder_resource(
+            Resource::Routes,
+            None,
+            &[r2_id.clone(), r1_id.clone()],
+            None,
+        )
         .await
         .unwrap();
 
     let swap = sync::start(provider.clone(), None).await.unwrap();
     let loaded = swap.load();
     assert_eq!(loaded.routes.len(), 2);
-    assert_eq!(loaded.routes[0].id, "r2");
-    assert_eq!(loaded.routes[1].id, "r1");
+    assert_eq!(loaded.routes[0].id, r2_id);
+    assert_eq!(loaded.routes[1].id, r1_id);
     assert_eq!(loaded.projects[0].api_key, "plain-key");
 
-    // Deleting provider with children must fail.
+    // Soft-deleting provider with active children must fail.
     let err = provider
-        .delete_resource(Resource::Providers, "p1", None, None)
+        .delete_resource(Resource::Providers, &p1_id, None)
         .await
         .unwrap_err();
     assert!(err.to_string().contains("has_children"));
 
     provider
-        .delete_resource(Resource::ProviderModels, "m1", Some("p1"), None)
+        .delete_resource(Resource::ProviderModels, &m1_id, None)
         .await
         .unwrap();
     provider
-        .delete_resource(Resource::Providers, "p1", None, None)
+        .delete_resource(Resource::Providers, &p1_id, None)
         .await
         .unwrap();
 
     let reloaded = sync::reload_now(&provider, &swap).await.unwrap();
     assert!(reloaded > 0);
     assert!(swap.load().providers.is_empty());
+    assert!(
+        swap.load()
+            .directory
+            .providers
+            .get(&p1_id)
+            .is_some_and(|e| e.is_deleted)
+    );
 }

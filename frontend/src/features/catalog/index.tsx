@@ -13,7 +13,9 @@ import { ThemeSwitch } from "@/components/theme-switch";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import {
   CatalogError,
   catalogErrorMessage,
@@ -83,14 +85,14 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
 
   const path = catalogPath(resource);
   const filterFields = filtersByResource[resource];
-  const filterKeys = ["q", ...filterFields.map(([key]) => key)];
+  const filterKeys = ["q", "include_deleted", ...filterFields.map(([key]) => key)];
   const filterParameters = copyParameters(parameters, filterKeys);
   const listParameters = copyParameters(parameters, [...filterKeys, "page"]);
   const filterQuery = filterParameters.toString();
   const listQuery = listParameters.toString();
+  const includeDeleted = parameters.get("include_deleted") === "true";
   const editId = parameters.get("edit");
   const isNew = parameters.get("new") === "1";
-  const owner = parameters.get("owner");
 
   const request = useCallback(
     (signal: AbortSignal) => listCatalog(resource, listQuery, signal),
@@ -136,8 +138,6 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
     (item: ListItems[K]) => {
       const next = new URLSearchParams(listParameters);
       next.set("edit", item.id);
-      const parent = ownerId(item);
-      if (parent) next.set("owner", parent);
       return withSearch(path, next);
     },
     [listParameters, path],
@@ -158,6 +158,7 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
 
   const canReorder =
     Boolean(result?.data) &&
+    !includeDeleted &&
     !filterParameters.get("q") &&
     result?.data?.page === 1 &&
     !result.data.hasNext &&
@@ -205,12 +206,6 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
 
   const detailParameters = new URLSearchParams();
   if (editId) detailParameters.set("id", editId);
-  if (resource === "provider-models" && (owner ?? parameters.get("provider_id"))) {
-    detailParameters.set("provider_id", owner ?? parameters.get("provider_id") ?? "");
-  }
-  if (resource === "project-models" && (owner ?? parameters.get("project_id"))) {
-    detailParameters.set("project_id", owner ?? parameters.get("project_id") ?? "");
-  }
   const detailQuery = detailParameters.toString();
   const title = catalogTitles[resource];
   const revisionMismatch = Boolean(status && status.revision !== status.loadedRevision);
@@ -228,8 +223,8 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
           className="h-8 w-48 ps-8 lg:w-64"
           type="search"
           name="q"
-          aria-label="搜索名称或 ID"
-          placeholder="搜索名称或 ID…"
+          aria-label="搜索名称、代号或短 Hash"
+          placeholder="搜索名称、代号或短 Hash…"
           autoComplete="off"
           maxLength={200}
           defaultValue={filterParameters.get("q") ?? ""}
@@ -247,6 +242,22 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
           defaultValue={filterParameters.get(key) ?? ""}
         />
       ))}
+      <label className="flex cursor-pointer items-center gap-1.5 px-1 text-xs text-muted-foreground">
+        <Switch
+          size="sm"
+          checked={includeDeleted}
+          onCheckedChange={(checked) => {
+            const next = new URLSearchParams(filterParameters);
+            if (checked) {
+              next.set("include_deleted", "true");
+            } else {
+              next.delete("include_deleted");
+            }
+            setParameters(next);
+          }}
+        />
+        <Label className="cursor-pointer text-xs font-normal">显示已删除</Label>
+      </label>
       <Button variant="secondary" size="sm" type="submit" className="h-8">
         搜索
       </Button>

@@ -240,35 +240,36 @@ docker run --rm --network "$NET_NAME" \
   "$IMAGE" seed-demo --days 1 >/dev/null
 
 docker exec -i "$PG_NAME" psql -U linguist -d linguist -v ON_ERROR_STOP=1 <<'SQL'
-TRUNCATE catalog_provider_models, catalog_providers, catalog_project_models, catalog_projects, catalog_route_rules, request_logs, daily_model_stats RESTART IDENTITY CASCADE;
-INSERT INTO catalog_providers (id, name, icon, enabled, position, scripts, derived_hooks)
+TRUNCATE catalog_scripts, catalog_provider_models, catalog_providers, catalog_project_models, catalog_projects, catalog_route_rules, request_logs, daily_model_stats RESTART IDENTITY CASCADE;
+INSERT INTO catalog_providers (id, slug, name, icon, enabled, position, derived_hooks)
 VALUES
-  ('mock-tls', 'Mock TLS Provider', 'openai', true, 1,
-   '[{"id":"s1","name":"Tag","enabled":true,"code":"export async function onPrepareAttempt(){ return { kind: \"continue\", request: { headers: { \"x-ci-script\": \"ok\" } } }; }"}]'::jsonb,
-   ARRAY['onPrepareAttempt']),
-  ('public-https', 'Public HTTPS Probe', 'openai', true, 2, '[]'::jsonb, ARRAY[]::text[]);
-INSERT INTO catalog_provider_models (provider_id, id, name, icon, enabled, position, scripts, derived_meta, derived_hooks)
+  ('prv_00000001', 'mock-tls', 'Mock TLS Provider', 'openai', true, 1, ARRAY['onPrepareAttempt']),
+  ('prv_00000002', 'public-https', 'Public HTTPS Probe', 'openai', true, 2, ARRAY[]::text[]);
+INSERT INTO catalog_provider_models (id, provider_id, slug, name, icon, enabled, position, derived_meta, derived_hooks)
 VALUES
-  ('mock-tls', 'mock-model', 'Mock Model', 'openai', true, 1,
-   '[{"id":"m1","name":"URL","enabled":true,"code":"export const meta={url:\"https://linguist-mock:8443\"};"}]'::jsonb,
-   '{"url":"https://linguist-mock:8443"}'::jsonb, ARRAY[]::text[]),
-  ('public-https', 'pub-tls-probe', 'Public TLS Probe', 'openai', true, 1,
-   '[{"id":"m2","name":"URL","enabled":true,"code":"export const meta={url:\"https://api.github.com\"};"}]'::jsonb,
-   '{"url":"https://api.github.com"}'::jsonb, ARRAY[]::text[]);
-INSERT INTO catalog_projects (id, name, icon, enabled, position, api_key)
-VALUES ('coding', 'CI Coding Project', 'openai', true, 1, 'lin-proj-coding-secret');
-INSERT INTO catalog_project_models (project_id, id, name, icon, enabled, position)
+  ('mdl_00000001', 'prv_00000001', 'mock-model', 'Mock Model', 'openai', true, 1, '{"url":"https://linguist-mock:8443"}'::jsonb, ARRAY[]::text[]),
+  ('mdl_00000002', 'prv_00000002', 'pub-tls-probe', 'Public TLS Probe', 'openai', true, 1, '{"url":"https://api.github.com"}'::jsonb, ARRAY[]::text[]);
+INSERT INTO catalog_projects (id, slug, name, icon, enabled, position, api_key)
+VALUES ('prj_00000001', 'coding', 'CI Coding Project', 'openai', true, 1, 'lin-proj-coding-secret');
+INSERT INTO catalog_project_models (id, project_id, slug, name, icon, enabled, position)
 VALUES
-  ('coding', 'smart-coder', 'Smart Coder', 'openai', true, 1),
-  ('coding', 'pub-tls-probe', 'Public TLS Probe', 'openai', true, 2);
-INSERT INTO catalog_route_rules (id, name, icon, enabled, position, scripts, derived_hooks)
+  ('cml_00000001', 'prj_00000001', 'smart-coder', 'Smart Coder', 'openai', true, 1),
+  ('cml_00000002', 'prj_00000001', 'pub-tls-probe', 'Public TLS Probe', 'openai', true, 2);
+INSERT INTO catalog_route_rules (id, slug, name, icon, enabled, position, derived_hooks)
 VALUES
-  ('coding-mock', 'Route Coding to Mock TLS', 'route', true, 1,
-   '[{"id":"r1","name":"Route","enabled":true,"code":"export async function onRoute(ctx){ if(ctx.request.project.id===\"coding\" && ctx.request.callModel.id===\"smart-coder\"){ return { kind: \"selectRoute\", target: { providerId: \"mock-tls\", modelId: \"mock-model\" } }; } }"}]'::jsonb,
-   ARRAY['onRoute']),
-  ('coding-public-tls', 'Route Public TLS Probe', 'route', true, 2,
-   '[{"id":"r2","name":"Route","enabled":true,"code":"export async function onRoute(ctx){ if(ctx.request.project.id===\"coding\" && ctx.request.callModel.id===\"pub-tls-probe\"){ return { kind: \"selectRoute\", target: { providerId: \"public-https\", modelId: \"pub-tls-probe\" } }; } }"}]'::jsonb,
-   ARRAY['onRoute']);
+  ('rte_00000001', 'coding-mock', 'Route Coding to Mock TLS', 'route', true, 1, ARRAY['onRoute']),
+  ('rte_00000002', 'coding-public-tls', 'Route Public TLS Probe', 'route', true, 2, ARRAY['onRoute']);
+INSERT INTO catalog_scripts (id, owner_type, provider_id, slug, position, name, enabled, code, derived_hooks)
+VALUES
+  ('scr_00000001', 'provider', 'prv_00000001', 's1', 0, 'Tag', true, 'export async function onPrepareAttempt(){ return { kind: "continue", request: { headers: { "x-ci-script": "ok" } } }; }', ARRAY['onPrepareAttempt']);
+INSERT INTO catalog_scripts (id, owner_type, provider_model_id, slug, position, name, enabled, code, derived_meta)
+VALUES
+  ('scr_00000002', 'provider_model', 'mdl_00000001', 'm1', 0, 'URL', true, 'export const meta={url:"https://linguist-mock:8443"};', '{"url":"https://linguist-mock:8443"}'::jsonb),
+  ('scr_00000003', 'provider_model', 'mdl_00000002', 'm2', 0, 'URL', true, 'export const meta={url:"https://api.github.com"};', '{"url":"https://api.github.com"}'::jsonb);
+INSERT INTO catalog_scripts (id, owner_type, route_rule_id, slug, position, name, enabled, code, derived_hooks)
+VALUES
+  ('scr_00000004', 'route', 'rte_00000001', 'r1', 0, 'Route', true, 'export async function onRoute(ctx){ if(ctx.request.project.slug==="coding" && ctx.request.callModel.slug==="smart-coder"){ return { kind: "selectRoute", target: { providerId: "prv_00000001", modelId: "mdl_00000001" } }; } }', ARRAY['onRoute']),
+  ('scr_00000005', 'route', 'rte_00000002', 'r2', 0, 'Route', true, 'export async function onRoute(ctx){ if(ctx.request.project.slug==="coding" && ctx.request.callModel.slug==="pub-tls-probe"){ return { kind: "selectRoute", target: { providerId: "prv_00000002", modelId: "mdl_00000002" } }; } }', ARRAY['onRoute']);
 UPDATE catalog_state SET revision = revision + 1 WHERE singleton;
 SQL
 

@@ -12,11 +12,20 @@ export interface JsonObject {
 
 export interface NamedItem {
   id: string;
+  slug: string;
   name: string;
+}
+
+export interface ScriptSummaryItem {
+  id: string;
+  slug: string;
+  name: string;
+  enabled: boolean;
 }
 
 export interface ScriptItem {
   id: string;
+  slug: string;
   name: string;
   enabled: boolean;
   code: string;
@@ -25,8 +34,11 @@ export interface ScriptItem {
 interface CatalogBaseItem extends NamedItem {
   icon: string;
   enabled: boolean;
-  position: number;
+  position: number | null;
+  isDeleted: boolean;
+  deletedAt: string | null;
   scriptCount: number;
+  scriptsSummary: ScriptSummaryItem[];
   derivedTags: string[];
   derivedMeta: JsonObject;
   derivedHooks: string[];
@@ -38,15 +50,44 @@ export interface ParentItem extends CatalogBaseItem {
 
 export interface ProviderModel extends CatalogBaseItem {
   providerId: string;
+  providerSlug: string;
   providerName: string;
 }
 
 export interface ProjectModel extends CatalogBaseItem {
   projectId: string;
+  projectSlug: string;
   projectName: string;
 }
 
 export type CatalogRoute = CatalogBaseItem;
+
+export type ScriptOwnerType =
+  | "provider"
+  | "provider_model"
+  | "project"
+  | "project_model"
+  | "route";
+
+export interface GlobalScriptItem {
+  id: string;
+  slug: string;
+  name: string;
+  enabled: boolean;
+  position: number | null;
+  ownerType: ScriptOwnerType;
+  ownerId: string;
+  ownerSlug: string;
+  ownerName: string;
+  parentOwnerId: string | null;
+  derivedTags: string[];
+  derivedHooks: string[];
+  isDeleted: boolean;
+  deletedAt: string | null;
+  updatedAt: string;
+  code?: string;
+  derivedMeta?: JsonObject;
+}
 
 export interface ListItems {
   providers: ParentItem;
@@ -85,6 +126,14 @@ export interface CatalogDetails<T extends CatalogResource> {
 
 export interface CatalogPageData<T extends CatalogResource> {
   items: ListItems[T][];
+  page: number;
+  pageSize: number;
+  hasNext: boolean;
+  revision: number;
+}
+
+export interface GlobalScriptsPageData {
+  items: GlobalScriptItem[];
   page: number;
   pageSize: number;
   hasNext: boolean;

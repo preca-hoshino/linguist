@@ -184,7 +184,8 @@ fn compile_code(
     scope: ScriptScope,
 ) -> (Vec<ScriptItem>, CompiledScriptChain) {
     let items = vec![ScriptItem {
-        id: id.to_string(),
+        id: format!("scr_{:08x}", id.len()),
+        slug: id.to_string(),
         name: id.to_string(),
         enabled: true,
         code: code.to_string(),
@@ -194,6 +195,7 @@ fn compile_code(
 }
 
 /// Builds mock supply-side providers wired to `mock_base_url`.
+#[allow(clippy::too_many_lines)]
 fn e2e_providers(engine: &ScriptEngine, mock_base_url: &str) -> Vec<ProviderConfig> {
     let (provider_hook_scripts, provider_hook_compiled) = compile_code(
         engine,
@@ -258,6 +260,7 @@ fn e2e_providers(engine: &ScriptEngine, mock_base_url: &str) -> Vec<ProviderConf
     vec![
         ProviderConfig {
             id: "primary-prov".to_string(),
+            slug: "primary-prov".to_string(),
             name: "Primary".to_string(),
             icon: "openai".to_string(),
             enabled: true,
@@ -266,6 +269,8 @@ fn e2e_providers(engine: &ScriptEngine, mock_base_url: &str) -> Vec<ProviderConf
             compiled: p1_c,
             models: vec![ModelConfig {
                 id: "m-primary".to_string(),
+                provider_id: "primary-prov".to_string(),
+                slug: "m-primary".to_string(),
                 name: "Primary Model".to_string(),
                 icon: "openai".to_string(),
                 enabled: true,
@@ -275,6 +280,7 @@ fn e2e_providers(engine: &ScriptEngine, mock_base_url: &str) -> Vec<ProviderConf
         },
         ProviderConfig {
             id: "fallback-prov".to_string(),
+            slug: "fallback-prov".to_string(),
             name: "Fallback".to_string(),
             icon: "qwen-color".to_string(),
             enabled: true,
@@ -283,6 +289,8 @@ fn e2e_providers(engine: &ScriptEngine, mock_base_url: &str) -> Vec<ProviderConf
             compiled: p2_c,
             models: vec![ModelConfig {
                 id: "m-fallback".to_string(),
+                provider_id: "fallback-prov".to_string(),
+                slug: "m-fallback".to_string(),
                 name: "Fallback Model".to_string(),
                 icon: "qwen-color".to_string(),
                 enabled: true,
@@ -305,6 +313,7 @@ fn e2e_projects(engine: &ScriptEngine) -> Vec<ProjectConfig> {
     vec![
         ProjectConfig {
             id: "default".to_string(),
+            slug: "default".to_string(),
             name: "Default".to_string(),
             api_key: "lin-proj-default-secret".to_string(),
             icon: "copilot-color".to_string(),
@@ -313,6 +322,8 @@ fn e2e_projects(engine: &ScriptEngine) -> Vec<ProjectConfig> {
             compiled: CompiledScriptChain::default(),
             call_models: vec![CallModelConfig {
                 id: "m-fallback".to_string(),
+                project_id: "default".to_string(),
+                slug: "m-fallback".to_string(),
                 name: "Fallback Passthrough".to_string(),
                 icon: "codex-color".to_string(),
                 enabled: true,
@@ -322,6 +333,7 @@ fn e2e_projects(engine: &ScriptEngine) -> Vec<ProjectConfig> {
         },
         ProjectConfig {
             id: "coding".to_string(),
+            slug: "coding".to_string(),
             name: "VS Code Coding".to_string(),
             api_key: "lin-proj-coding-secret".to_string(),
             icon: "githubcopilot".to_string(),
@@ -330,6 +342,8 @@ fn e2e_projects(engine: &ScriptEngine) -> Vec<ProjectConfig> {
             compiled: CompiledScriptChain::default(),
             call_models: vec![CallModelConfig {
                 id: "smart-coder".to_string(),
+                project_id: "coding".to_string(),
+                slug: "smart-coder".to_string(),
                 name: "Smart Coder".to_string(),
                 icon: "cursor".to_string(),
                 enabled: true,
@@ -357,6 +371,7 @@ fn e2e_routes(engine: &ScriptEngine) -> Vec<RouteRuleConfig> {
     vec![
         RouteRuleConfig {
             id: "coding-smart".to_string(),
+            slug: "coding-smart".to_string(),
             name: "Coding Smart".to_string(),
             icon: "route".to_string(),
             enabled: true,
@@ -366,6 +381,7 @@ fn e2e_routes(engine: &ScriptEngine) -> Vec<RouteRuleConfig> {
         },
         RouteRuleConfig {
             id: "default-pass".to_string(),
+            slug: "default-pass".to_string(),
             name: "Default Pass".to_string(),
             icon: "route".to_string(),
             enabled: true,

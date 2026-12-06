@@ -83,16 +83,14 @@ pub async fn evaluate_record_billing(
                     .as_ref()
                     .and_then(|c| c.find_project(&rec.project_id))
                     .map_or_else(
-                        || fallback_entity(&rec.project_id, &rec.project_name),
+                        || fallback_entity(&rec.project_id),
                         crate::models::ProjectConfig::to_entity_info,
                     ),
                 call_model: snapshot
                     .as_ref()
-                    .and_then(|c| {
-                        c.resolve_project_and_call_model(&rec.project_id, &rec.call_model_id)
-                    })
+                    .and_then(|c| c.find_call_model_by_id(&rec.call_model_id))
                     .map_or_else(
-                        || fallback_entity(&rec.call_model_id, &rec.call_model_name),
+                        || fallback_entity(&rec.call_model_id),
                         |(_, cm)| cm.to_entity_info(),
                     ),
                 provider: provider.to_provider_info(),
@@ -229,10 +227,11 @@ pub fn scrub_secret_in_value(val: &mut Value, secret: &str) {
 }
 
 /// Builds a minimal `EntityInfo` fallback when a snapshot entity is missing.
-fn fallback_entity(id: &str, name: &str) -> crate::models::EntityInfo {
+fn fallback_entity(id: &str) -> crate::models::EntityInfo {
     crate::models::EntityInfo {
         id: id.to_string(),
-        name: name.to_string(),
+        slug: id.to_string(),
+        name: id.to_string(),
         icon: String::new(),
         tags: Vec::new(),
         meta: serde_json::Map::new(),
