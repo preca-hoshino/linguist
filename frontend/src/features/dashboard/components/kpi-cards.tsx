@@ -4,7 +4,7 @@ import { LobeIcon } from "@/components/lobe-icon";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { formatInteger, formatLatencyParts, formatTokens } from "../api";
+import { formatInteger, formatTokens } from "../api";
 import type { OverviewSummary } from "../types";
 
 interface DashboardKpiCardsProps {
@@ -52,17 +52,12 @@ export function DashboardKpiCards({
 
   const totalRequests = summary?.totalRequests ?? 0;
   const todayRequests = summary?.todayRequests ?? 0;
-  const errorRequests = summary?.errorRequests;
-  const hasHealthMetrics = typeof errorRequests === "number";
+  const errorRequests = summary?.errorRequests ?? 0;
   const successRate =
-    hasHealthMetrics && totalRequests > 0
+    totalRequests > 0
       ? Math.max(0, Math.min(100, ((totalRequests - errorRequests) / totalRequests) * 100))
-      : hasHealthMetrics
-        ? 100
-        : (summary?.cacheHitRate ?? 0);
+      : 100;
 
-  const latency = formatLatencyParts(summary?.avgTtftMs);
-  const decodeTps = summary?.avgDecodeTps;
   const currentRpm = summary?.currentRpm;
   const currentTpm = summary?.currentTpm;
   const hasRealtimeRates =
@@ -164,37 +159,24 @@ export function DashboardKpiCards({
         </Card>
       )}
 
-      {/* 3. 服务健康度 / 延迟卡 (吸收老项目 SuccessRateCard + LatencyCard) */}
+      {/* 3. 请求成功率卡 (吸收老项目 SuccessRateCard) */}
       {showOverviewSkeleton ? (
         <KpiCardSkeleton
-          title={hasHealthMetrics ? "服务健康度" : "缓存命中率"}
+          title="请求成功率"
           icon={<ShieldCheck className="size-4 text-muted-foreground" />}
         />
       ) : (
         <Card className="gap-4 py-5">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-0">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              {hasHealthMetrics ? "请求成功率" : "缓存命中率"}
-            </CardTitle>
+            <CardTitle className="text-sm font-medium text-muted-foreground">请求成功率</CardTitle>
             <ShieldCheck className="size-4 text-muted-foreground" />
           </CardHeader>
           <CardContent className="pt-0">
-            <div className="flex items-baseline justify-between gap-2">
-              <div className="flex items-baseline">
-                <span className="mono text-3xl font-bold tracking-tight">
-                  {successRate.toFixed(1)}
-                </span>
-                <span className="mono ml-1 text-xl font-bold text-muted-foreground">%</span>
-              </div>
-              {latency.value !== "—" ? (
-                <div className="mono text-xs text-muted-foreground">
-                  TTFT{" "}
-                  <span className="font-semibold text-foreground">
-                    {latency.value}
-                    {latency.unit}
-                  </span>
-                </div>
-              ) : null}
+            <div className="flex items-baseline">
+              <span className="mono text-3xl font-bold tracking-tight">
+                {successRate.toFixed(1)}
+              </span>
+              <span className="mono ml-1 text-xl font-bold text-muted-foreground">%</span>
             </div>
 
             <div className="mt-4 flex flex-col gap-1.5">
@@ -204,22 +186,19 @@ export function DashboardKpiCards({
                   style={{ width: `${Math.max(0, Math.min(100, successRate)).toFixed(1)}%` }}
                 />
               </div>
-              <div className="mono flex items-center justify-between text-[11px] text-muted-foreground">
-                {hasHealthMetrics ? (
-                  <>
-                    <span>{formatInteger(errorRequests)} 异常</span>
-                    <span>
-                      {typeof decodeTps === "number" && decodeTps > 0
-                        ? `${decodeTps.toFixed(1)} tok/s`
-                        : `${formatInteger(totalRequests)} 总请求`}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <span>命中 {formatTokens(summary?.cacheReadTokens ?? 0)}</span>
-                    <span>输入 {formatTokens(summary?.inputTokens ?? 0)}</span>
-                  </>
-                )}
+              <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                <span>
+                  <span className="mono font-medium text-foreground">
+                    {formatInteger(errorRequests)}
+                  </span>{" "}
+                  异常
+                </span>
+                <span>
+                  <span className="mono font-medium text-foreground">
+                    {formatInteger(totalRequests)}
+                  </span>{" "}
+                  总请求
+                </span>
               </div>
             </div>
           </CardContent>
