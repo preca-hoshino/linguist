@@ -12,6 +12,7 @@ use tracing::{info, warn};
 
 use super::postgres::PgCatalogProvider;
 use super::{CatalogProvider, RuntimeCatalog};
+use crate::realtime::{RealtimeHub, RealtimeSignal};
 use crate::redis_store::RedisStore;
 
 /// Returns the Redis Pub/Sub channel name for catalog revision notifications.
@@ -29,6 +30,19 @@ pub async fn start(
     store: PgCatalogProvider,
     redis: Option<RedisStore>,
 ) -> Result<Arc<ArcSwap<RuntimeCatalog>>> {
+    start_with_realtime(store, redis, None).await
+}
+
+/// Loads the initial PostgreSQL catalog snapshot and spawns the background revision poller
+/// with an optional [`RealtimeHub`] to emit [`RealtimeSignal::CatalogChanged`] on updates.
+///
+/// # Errors
+/// Returns an error if PostgreSQL contains un-migrated v0.1.0 tables or invalid catalog data.
+pub async fn start_with_realtime(
+    store: PgCatalogProvider,
+    redis: Option<RedisStore>,
+    realtime: Option<Arc<RealtimeHub>>,
+) -> Result<Arc<ArcSwap<RuntimeCatalog>>> {
     store.ensure_v3_schema().await?;
     let initial = store
         .load_catalog()
@@ -44,7 +58,13 @@ pub async fn start(
         tokio::spawn(subscribe_catalog_updates(redis_store, Arc::clone(&wake)));
     }
     let poll_secs = if use_pubsub { 15 } else { 2 };
-    tokio::spawn(refresh_runtime(store, Arc::clone(&active), wake, poll_secs));
+    tokio::spawn(refresh_runtime(
+        store,
+        Arc::clone(&active),
+        wake,
+        poll_secs,
+        realtime,
+    ));
     Ok(active)
 }
 
@@ -90,6 +110,7 @@ async fn refresh_runtime(
     active: Arc<ArcSwap<RuntimeCatalog>>,
     wake: Arc<Notify>,
     poll_secs: u64,
+    realtime: Option<Arc<RealtimeHub>>,
 ) {
     let mut ticks = time::interval(Duration::from_secs(poll_secs));
     ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -98,20 +119,28 @@ async fn refresh_runtime(
             _ = ticks.tick() => {}
             () = wake.notified() => {}
         }
-        if let Err(err) = refresh_once(&store, &active).await {
+        if let Err(err) = refresh_once(&store, &active, realtime.as_ref()).await {
             warn!(error = %err, "PostgreSQL catalog refresh failed; keeping loaded configuration");
         }
     }
 }
 
 /// Applies a committed revision only after full loading and script compilation succeed.
-async fn refresh_once(store: &PgCatalogProvider, active: &ArcSwap<RuntimeCatalog>) -> Result<()> {
+async fn refresh_once(
+    store: &PgCatalogProvider,
+    active: &ArcSwap<RuntimeCatalog>,
+    realtime: Option<&Arc<RealtimeHub>>,
+) -> Result<()> {
     let loaded = active.load().revision();
     if store.revision().await? != loaded {
         let next = store.load_catalog().await?;
-        if next.revision() != loaded {
-            info!(revision = next.revision(), "activated PostgreSQL catalog");
+        let rev = next.revision();
+        if rev != loaded {
+            info!(revision = rev, "activated PostgreSQL catalog");
             active.store(Arc::new(next));
+            if let Some(hub) = realtime {
+                hub.emit(RealtimeSignal::CatalogChanged { revision: rev });
+            }
         }
     }
     Ok(())

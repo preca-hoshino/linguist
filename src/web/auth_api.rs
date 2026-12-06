@@ -256,6 +256,12 @@ async fn logout_handler(State(state): State<AppState>, request: Request) -> Resp
                 }
                 if let Err(err) = revoke_session(pool, state.redis.as_ref(), raw_token).await {
                     warn!(error = %err, "failed to revoke admin session on logout");
+                } else {
+                    state
+                        .realtime
+                        .emit(crate::realtime::RealtimeSignal::SessionRevoked {
+                            session_id: session.session_id,
+                        });
                 }
             }
             Ok(None) => {}

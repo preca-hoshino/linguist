@@ -95,10 +95,12 @@ pub fn start(state: &AppState) {
 
     let client = state.http_client.clone();
     let catalog = Arc::clone(&state.catalog);
+    let realtime = Arc::clone(&state.realtime);
     tokio::spawn(async move {
         loop {
-            if let Err(error) = refresh(&pool, &client, &catalog, &target).await {
-                warn!(%error, "failed to refresh billing reference rates");
+            match refresh(&pool, &client, &catalog, &target).await {
+                Ok(()) => realtime.emit(crate::realtime::RealtimeSignal::BillingFxUpdated),
+                Err(error) => warn!(%error, "failed to refresh billing reference rates"),
             }
             tokio::time::sleep(Duration::from_hours(6)).await;
         }
@@ -118,9 +120,13 @@ pub fn refresh_after_catalog_change(state: &AppState) {
     };
     let client = state.http_client.clone();
     let catalog = Arc::clone(&state.catalog);
+    let realtime = Arc::clone(&state.realtime);
     tokio::spawn(async move {
-        if let Err(error) = refresh(&pool, &client, &catalog, &target).await {
-            warn!(%error, "failed to refresh billing reference rates after catalog change");
+        match refresh(&pool, &client, &catalog, &target).await {
+            Ok(()) => realtime.emit(crate::realtime::RealtimeSignal::BillingFxUpdated),
+            Err(error) => {
+                warn!(%error, "failed to refresh billing reference rates after catalog change");
+            }
         }
     });
 }

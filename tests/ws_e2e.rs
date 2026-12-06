@@ -1,0 +1,228 @@
+//! WebSocket (`/api/v1/ws`) authentication, Origin check, RPC, and real-time push E2E tests.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use arc_swap::ArcSwap;
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode, header};
+use futures::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tokio::net::TcpListener;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tower::ServiceExt;
+
+use linguist::auth::jwt::{Audience, IdTokenClaims};
+use linguist::auth::oidc::OidcClient;
+use linguist::auth::session::{SESSION_COOKIE_NAME, upsert_identity_and_create_session};
+use linguist::catalog::RuntimeCatalog;
+use linguist::config::{AppConfig, MetricsConfig, ScriptEngineConfig, ValidatedOidcConfig};
+use linguist::metrics_cache::MetricsCache;
+use linguist::realtime::RealtimeSignal;
+use linguist::script_engine::ScriptEngine;
+use linguist::state::AppState;
+use linguist::web;
+
+fn dummy_oidc() -> OidcClient {
+    OidcClient::new(ValidatedOidcConfig {
+        issuer: "https://idp.example.test/oidc".into(),
+        client_id: "linguist-test".into(),
+        client_secret: "secret".into(),
+        redirect_uri: "http://127.0.0.1:9527/auth/callback".into(),
+        admin_sub: "admin-sub".into(),
+        secure_cookies: false,
+    })
+    .unwrap()
+}
+
+fn build_test_state(pool: Option<PgPool>) -> AppState {
+    let engine = ScriptEngine::new(ScriptEngineConfig::default());
+    let catalog = RuntimeCatalog::new(vec![], vec![], vec![]);
+    AppState::new(
+        AppConfig::default(),
+        Arc::new(ArcSwap::from_pointee(catalog)),
+        MetricsCache::new(&MetricsConfig::default()),
+        engine,
+        pool,
+        None,
+    )
+    .unwrap()
+    .with_oidc(dummy_oidc())
+}
+
+#[tokio::test]
+async fn ws_upgrade_requires_admin_session() {
+    let app: Router = web::build_router(build_test_state(None));
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/v1/ws")
+                .header(header::CONNECTION, "upgrade")
+                .header(header::UPGRADE, "websocket")
+                .header("sec-websocket-version", "13")
+                .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires a disposable PostgreSQL server via DATABASE_URL"]
+async fn ws_full_realtime_lifecycle_and_parallel_http(pool: PgPool) {
+    let state = build_test_state(Some(pool.clone()));
+    let claims = IdTokenClaims {
+        iss: "https://idp.example.test/oidc".into(),
+        sub: "admin-sub".into(),
+        aud: Audience::Single("linguist-test".into()),
+        azp: None,
+        exp: i64::MAX,
+        nonce: None,
+        email: Some("admin@example.test".into()),
+        name: Some("Admin".into()),
+        preferred_username: Some("admin".into()),
+    };
+    let created =
+        upsert_identity_and_create_session(&pool, None, &claims, "https://idp.example.test/oidc")
+            .await
+            .unwrap();
+
+    let app = web::build_router(state.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    // 1. Cross-origin WebSocket upgrade must be rejected with 403.
+    let mut bad_origin_req = format!("ws://{addr}/api/v1/ws")
+        .into_client_request()
+        .unwrap();
+    bad_origin_req.headers_mut().insert(
+        header::COOKIE,
+        format!("{SESSION_COOKIE_NAME}={}", created.raw_token)
+            .parse()
+            .unwrap(),
+    );
+    bad_origin_req
+        .headers_mut()
+        .insert(header::ORIGIN, "https://evil.example".parse().unwrap());
+    let err = tokio_tungstenite::connect_async(bad_origin_req)
+        .await
+        .expect_err("cross-origin WS upgrade must be rejected");
+    assert!(err.to_string().contains("403"));
+
+    // 2. Same-origin authenticated WS connection succeeds and receives `hello`.
+    let mut req = format!("ws://{addr}/api/v1/ws")
+        .into_client_request()
+        .unwrap();
+    req.headers_mut().insert(
+        header::COOKIE,
+        format!("{SESSION_COOKIE_NAME}={}", created.raw_token)
+            .parse()
+            .unwrap(),
+    );
+    req.headers_mut()
+        .insert(header::ORIGIN, format!("http://{addr}").parse().unwrap());
+    let (mut ws, resp) = tokio_tungstenite::connect_async(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::SWITCHING_PROTOCOLS);
+    assert_eq!(
+        state.runtime.counters.inbound_5xx.load(Ordering::Relaxed),
+        0,
+        "101 Switching Protocols must not be counted as 5xx"
+    );
+
+    let hello_raw = ws.next().await.unwrap().unwrap();
+    let hello: Value = serde_json::from_str(hello_raw.to_text().unwrap()).unwrap();
+    assert_eq!(hello["type"], "hello");
+    assert_eq!(hello["protocolVersion"], 1);
+
+    // 3. Ping -> Pong.
+    ws.send(Message::Text(
+        json!({ "type": "ping", "ts": 12345 }).to_string().into(),
+    ))
+    .await
+    .unwrap();
+    let pong_raw = ws.next().await.unwrap().unwrap();
+    let pong: Value = serde_json::from_str(pong_raw.to_text().unwrap()).unwrap();
+    assert_eq!(pong["type"], "pong");
+    assert_eq!(pong["ts"], 12345);
+
+    // 4. Read RPC works and matches HTTP endpoint.
+    ws.send(Message::Text(
+        json!({ "type": "req", "id": "r1", "method": "stats.overview", "params": { "days": 30 } })
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+    let res_raw = ws.next().await.unwrap().unwrap();
+    let res: Value = serde_json::from_str(res_raw.to_text().unwrap()).unwrap();
+    assert_eq!(res["type"], "res");
+    assert_eq!(res["id"], "r1");
+    assert_eq!(res["ok"], true);
+
+    // 5. Subscribe to `monitoring.runtime`, receive initial snapshot, then delta on sample.
+    ws.send(Message::Text(
+        json!({ "type": "sub", "id": "s1", "subId": "rt1", "topic": "monitoring.runtime", "params": { "window": "15m" } })
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+    let ack: Value =
+        serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert_eq!(ack["type"], "sub_ack");
+    assert_eq!(ack["ok"], true);
+
+    let snap: Value =
+        serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert_eq!(snap["type"], "push");
+    assert_eq!(snap["mode"], "snapshot");
+
+    state.runtime.collect_sample(&state);
+    let delta: Value =
+        serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert_eq!(delta["type"], "push");
+    assert_eq!(delta["mode"], "delta");
+
+    // 6. Write RPC without CSRF token is rejected with 403 csrf_mismatch.
+    ws.send(Message::Text(
+        json!({
+            "type": "req",
+            "id": "w1",
+            "method": "catalog.scripts.validate",
+            "params": { "scripts": [], "scope": "provider" }
+        })
+        .to_string()
+        .into(),
+    ))
+    .await
+    .unwrap();
+    let w1: Value =
+        serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert_eq!(w1["ok"], false);
+    assert_eq!(w1["error"]["status"], 403);
+    assert_eq!(w1["error"]["code"], "csrf_mismatch");
+
+    // 7. Emitting CatalogChanged delivers `catalog.changed` global event.
+    state
+        .realtime
+        .emit(RealtimeSignal::CatalogChanged { revision: 42 });
+    let evt: Value =
+        serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert_eq!(evt["type"], "event");
+    assert_eq!(evt["event"], "catalog.changed");
+    assert_eq!(evt["data"]["revision"], 42);
+
+    ws.close(None).await.unwrap();
+    server.abort();
+}

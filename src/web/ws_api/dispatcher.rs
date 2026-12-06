@@ -1,0 +1,387 @@
+//! WebSocket RPC method dispatcher and topic snapshot/delta evaluator.
+
+use axum::http::StatusCode;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::auth::session::AdminSession;
+use crate::catalog::secrets::tokens_equal;
+use crate::state::AppState;
+use crate::web::api_error::ApiError;
+use crate::web::billing_api::{
+    AttemptsQuery, DashboardQuery, FxQuery, ReportQuery, query_billing_attempts_value,
+    query_billing_dashboard_value, query_billing_report_value, query_fx_value,
+};
+use crate::web::catalog_api::{
+    DryRunInput, Parameters as CatalogParameters, ReorderInput, ValidateScriptsInput,
+    create_catalog_value, delete_catalog_value, dry_run_value, query_catalog_detail_value,
+    query_catalog_list_value, query_catalog_status_value, reorder_catalog_value,
+    update_catalog_value, validate_scripts_value,
+};
+use crate::web::stats_api::{
+    DailyModelsQuery, LeaderboardQuery, MonitoringQuery, OverviewQuery, RecentRequestsQuery,
+    RuntimeMonitoringQuery, query_daily_models_value, query_leaderboard_value,
+    query_monitoring_cost_value, query_monitoring_errors_value, query_monitoring_performance_value,
+    query_monitoring_routing_value, query_monitoring_runtime_value, query_monitoring_traffic_value,
+    query_overview_value, query_recent_requests_value,
+};
+use crate::web::ws_api::protocol::{PushMode, WsErrorPayload};
+
+/// Parameters wrapper for `catalog.*` methods requiring a `resource` path segment.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CatalogResourceParams {
+    /// Catalog resource name (`providers`, `provider-models`, `projects`, `project-models`, `routes`, `scripts`).
+    resource: String,
+    /// Query parameters for list/detail/delete.
+    #[serde(flatten)]
+    query: CatalogParameters,
+}
+
+/// Parameters wrapper for `catalog.create` and `catalog.update`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CatalogWriteParams {
+    /// Catalog resource name.
+    resource: String,
+    /// Resource payload object.
+    payload: Value,
+}
+
+/// Parameters wrapper for `catalog.reorder`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CatalogReorderParams {
+    /// Catalog resource name.
+    resource: String,
+    /// Reorder payload.
+    #[serde(flatten)]
+    input: ReorderInput,
+}
+
+/// Converts an [`ApiError`] into a wire [`WsErrorPayload`].
+pub(super) fn to_ws_error(err: ApiError) -> WsErrorPayload {
+    WsErrorPayload {
+        status: err.status.as_u16(),
+        code: err.code,
+        message: err.message,
+    }
+}
+
+/// Deserializes an optional JSON value (defaulting `Value::Null` to `{}`) into `T`.
+fn parse_params<T: serde::de::DeserializeOwned>(params: Value) -> Result<T, ApiError> {
+    let normalized = if params.is_null() { json!({}) } else { params };
+    serde_json::from_value(normalized).map_err(|err| {
+        ApiError::with_message(StatusCode::BAD_REQUEST, "invalid_params", err.to_string())
+    })
+}
+
+/// Verifies `csrfToken` for state-changing WebSocket RPC calls.
+fn verify_ws_csrf(session: &AdminSession, csrf_token: Option<&str>) -> Result<(), ApiError> {
+    let provided = csrf_token.unwrap_or("");
+    if tokens_equal(session.csrf_token.as_bytes(), provided.as_bytes()) {
+        Ok(())
+    } else {
+        Err(ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch"))
+    }
+}
+
+/// Executes a one-shot WebSocket RPC method, enforcing CSRF on write operations.
+pub(super) async fn dispatch_rpc(
+    state: &AppState,
+    session: &AdminSession,
+    method: &str,
+    params: Value,
+    csrf_token: Option<&str>,
+) -> Result<Value, ApiError> {
+    if method == "auth.me" {
+        return Ok(json!({
+            "authenticated": true,
+            "subject": session.subject,
+            "email": session.email,
+            "displayName": session.display_name,
+            "csrfToken": session.csrf_token,
+            "expiresAt": session.expires_at,
+        }));
+    }
+    if let Some(res) = dispatch_read_rpc(state, method, &params).await {
+        return res;
+    }
+    dispatch_write_rpc(state, session, method, params, csrf_token).await
+}
+
+/// Dispatches read-only telemetry, monitoring, billing, and catalog RPC methods.
+async fn dispatch_read_rpc(
+    state: &AppState,
+    method: &str,
+    params: &Value,
+) -> Option<Result<Value, ApiError>> {
+    match method {
+        "stats.overview" => Some(match parse_params::<OverviewQuery>(params.clone()) {
+            Ok(query) => query_overview_value(state, &query, false).await,
+            Err(err) => Err(err),
+        }),
+        "stats.leaderboard" => Some(match parse_params::<LeaderboardQuery>(params.clone()) {
+            Ok(query) => query_leaderboard_value(state, &query, false).await,
+            Err(err) => Err(err),
+        }),
+        "stats.dailyModels" => Some(match parse_params::<DailyModelsQuery>(params.clone()) {
+            Ok(query) => query_daily_models_value(state, &query, false).await,
+            Err(err) => Err(err),
+        }),
+        "stats.recentRequests" => Some(match parse_params::<RecentRequestsQuery>(params.clone()) {
+            Ok(query) => query_recent_requests_value(state, &query).await,
+            Err(err) => Err(err),
+        }),
+        "monitoring.traffic" => Some(match parse_params::<MonitoringQuery>(params.clone()) {
+            Ok(query) => query_monitoring_traffic_value(state, &query, false).await,
+            Err(err) => Err(err),
+        }),
+        "monitoring.performance" => Some(match parse_params::<MonitoringQuery>(params.clone()) {
+            Ok(query) => query_monitoring_performance_value(state, &query, false).await,
+            Err(err) => Err(err),
+        }),
+        "monitoring.routing" => Some(match parse_params::<MonitoringQuery>(params.clone()) {
+            Ok(query) => query_monitoring_routing_value(state, &query, false).await,
+            Err(err) => Err(err),
+        }),
+        "monitoring.errors" => Some(match parse_params::<MonitoringQuery>(params.clone()) {
+            Ok(query) => query_monitoring_errors_value(state, &query, false).await,
+            Err(err) => Err(err),
+        }),
+        "monitoring.cost" => Some(match parse_params::<MonitoringQuery>(params.clone()) {
+            Ok(query) => query_monitoring_cost_value(state, &query, false).await,
+            Err(err) => Err(err),
+        }),
+        "monitoring.runtime" => Some(
+            parse_params::<RuntimeMonitoringQuery>(params.clone())
+                .and_then(|query| query_monitoring_runtime_value(state, &query)),
+        ),
+        "billing.fx" => Some(match parse_params::<FxQuery>(params.clone()) {
+            Ok(query) => query_fx_value(state, &query).await,
+            Err(err) => Err(err),
+        }),
+        "billing.dashboard" => Some(match parse_params::<DashboardQuery>(params.clone()) {
+            Ok(query) => query_billing_dashboard_value(state, &query).await,
+            Err(err) => Err(err),
+        }),
+        "billing.report" => Some(match parse_params::<ReportQuery>(params.clone()) {
+            Ok(query) => query_billing_report_value(state, &query).await,
+            Err(err) => Err(err),
+        }),
+        "billing.attempts" => Some(match parse_params::<AttemptsQuery>(params.clone()) {
+            Ok(query) => query_billing_attempts_value(state, &query).await,
+            Err(err) => Err(err),
+        }),
+        "catalog.status" => Some(query_catalog_status_value(state).await),
+        "catalog.list" => Some(
+            match parse_params::<CatalogResourceParams>(params.clone()) {
+                Ok(p) => query_catalog_list_value(state, &p.resource, &p.query).await,
+                Err(err) => Err(err),
+            },
+        ),
+        "catalog.detail" => Some(
+            match parse_params::<CatalogResourceParams>(params.clone()) {
+                Ok(p) => query_catalog_detail_value(state, &p.resource, &p.query).await,
+                Err(err) => Err(err),
+            },
+        ),
+        _ => None,
+    }
+}
+
+/// Dispatches CSRF-protected write and simulation RPC methods.
+async fn dispatch_write_rpc(
+    state: &AppState,
+    session: &AdminSession,
+    method: &str,
+    params: Value,
+    csrf_token: Option<&str>,
+) -> Result<Value, ApiError> {
+    match method {
+        "catalog.create" => {
+            verify_ws_csrf(session, csrf_token)?;
+            let p: CatalogWriteParams = parse_params(params)?;
+            create_catalog_value(state, &p.resource, p.payload).await
+        }
+        "catalog.update" => {
+            verify_ws_csrf(session, csrf_token)?;
+            let p: CatalogWriteParams = parse_params(params)?;
+            update_catalog_value(state, &p.resource, p.payload).await
+        }
+        "catalog.delete" => {
+            verify_ws_csrf(session, csrf_token)?;
+            let p: CatalogResourceParams = parse_params(params)?;
+            delete_catalog_value(state, &p.resource, &p.query).await
+        }
+        "catalog.reorder" => {
+            verify_ws_csrf(session, csrf_token)?;
+            let p: CatalogReorderParams = parse_params(params)?;
+            reorder_catalog_value(state, &p.resource, &p.input).await
+        }
+        "catalog.scripts.validate" => {
+            verify_ws_csrf(session, csrf_token)?;
+            let input: ValidateScriptsInput = parse_params(params)?;
+            validate_scripts_value(state, &input)
+        }
+        "catalog.dryRun" => {
+            verify_ws_csrf(session, csrf_token)?;
+            let input: DryRunInput = parse_params(params)?;
+            dry_run_value(state, &input).await
+        }
+        _ => Err(ApiError::with_message(
+            StatusCode::NOT_FOUND,
+            "unknown_method",
+            format!("unknown RPC method '{method}'"),
+        )),
+    }
+}
+
+/// Validates whether a topic name and its parameters are supported for subscriptions.
+pub(super) fn validate_subscription(topic: &str, params: &Value) -> Result<(), ApiError> {
+    match topic {
+        "stats.overview" => {
+            let _: OverviewQuery = parse_params(params.clone())?;
+            Ok(())
+        }
+        "stats.leaderboard" => {
+            let _: LeaderboardQuery = parse_params(params.clone())?;
+            Ok(())
+        }
+        "stats.dailyModels" => {
+            let _: DailyModelsQuery = parse_params(params.clone())?;
+            Ok(())
+        }
+        "stats.recentRequests" => {
+            let _: RecentRequestsQuery = parse_params(params.clone())?;
+            Ok(())
+        }
+        "monitoring.traffic"
+        | "monitoring.performance"
+        | "monitoring.routing"
+        | "monitoring.errors"
+        | "monitoring.cost" => {
+            let _: MonitoringQuery = parse_params(params.clone())?;
+            Ok(())
+        }
+        "monitoring.runtime" => {
+            let _: RuntimeMonitoringQuery = parse_params(params.clone())?;
+            Ok(())
+        }
+        "billing.dashboard" => {
+            let _: DashboardQuery = parse_params(params.clone())?;
+            Ok(())
+        }
+        "catalog.status" => Ok(()),
+        "catalog.list" | "catalog.detail" => {
+            let _: CatalogResourceParams = parse_params(params.clone())?;
+            Ok(())
+        }
+        _ => Err(ApiError::with_message(
+            StatusCode::NOT_FOUND,
+            "unknown_topic",
+            format!("unknown subscription topic '{topic}'"),
+        )),
+    }
+}
+
+/// Computes a topic push payload (`snapshot` on initial subscribe, or `delta` for runtime updates).
+pub(super) async fn evaluate_topic_push(
+    state: &AppState,
+    topic: &str,
+    params: &Value,
+    is_initial: bool,
+) -> Result<(PushMode, Value), ApiError> {
+    if topic == "monitoring.runtime" {
+        return evaluate_runtime_topic(state, params, is_initial);
+    }
+    let bypass_cache = !is_initial;
+    let val = match topic {
+        "stats.overview" => {
+            let query: OverviewQuery = parse_params(params.clone())?;
+            query_overview_value(state, &query, bypass_cache).await?
+        }
+        "stats.leaderboard" => {
+            let query: LeaderboardQuery = parse_params(params.clone())?;
+            query_leaderboard_value(state, &query, bypass_cache).await?
+        }
+        "stats.dailyModels" => {
+            let query: DailyModelsQuery = parse_params(params.clone())?;
+            query_daily_models_value(state, &query, bypass_cache).await?
+        }
+        "stats.recentRequests" => {
+            let query: RecentRequestsQuery = parse_params(params.clone())?;
+            query_recent_requests_value(state, &query).await?
+        }
+        "monitoring.traffic" => {
+            let query: MonitoringQuery = parse_params(params.clone())?;
+            query_monitoring_traffic_value(state, &query, bypass_cache).await?
+        }
+        "monitoring.performance" => {
+            let query: MonitoringQuery = parse_params(params.clone())?;
+            query_monitoring_performance_value(state, &query, bypass_cache).await?
+        }
+        "monitoring.routing" => {
+            let query: MonitoringQuery = parse_params(params.clone())?;
+            query_monitoring_routing_value(state, &query, bypass_cache).await?
+        }
+        "monitoring.errors" => {
+            let query: MonitoringQuery = parse_params(params.clone())?;
+            query_monitoring_errors_value(state, &query, bypass_cache).await?
+        }
+        "monitoring.cost" => {
+            let query: MonitoringQuery = parse_params(params.clone())?;
+            query_monitoring_cost_value(state, &query, bypass_cache).await?
+        }
+        "billing.dashboard" => {
+            let query: DashboardQuery = parse_params(params.clone())?;
+            query_billing_dashboard_value(state, &query).await?
+        }
+        "catalog.status" => query_catalog_status_value(state).await?,
+        "catalog.list" => {
+            let p: CatalogResourceParams = parse_params(params.clone())?;
+            query_catalog_list_value(state, &p.resource, &p.query).await?
+        }
+        "catalog.detail" => {
+            let p: CatalogResourceParams = parse_params(params.clone())?;
+            query_catalog_detail_value(state, &p.resource, &p.query).await?
+        }
+        _ => return Err(ApiError::new(StatusCode::NOT_FOUND, "unknown_topic")),
+    };
+    Ok((PushMode::Snapshot, val))
+}
+
+/// Evaluates `monitoring.runtime` as a full `snapshot` on subscribe or an incremental `delta`.
+fn evaluate_runtime_topic(
+    state: &AppState,
+    params: &Value,
+    is_initial: bool,
+) -> Result<(PushMode, Value), ApiError> {
+    let query: RuntimeMonitoringQuery = parse_params(params.clone())?;
+    let window = query
+        .window
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("15m");
+    let full = state.runtime.build_response(state, window);
+    if is_initial {
+        let val = serde_json::to_value(full).map_err(|err| {
+            ApiError::with_message(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "serialization_error",
+                err.to_string(),
+            )
+        })?;
+        Ok((PushMode::Snapshot, val))
+    } else {
+        let delta = json!({
+            "window": full.window,
+            "intervalSecs": full.interval_secs,
+            "snapshot": full.snapshot,
+            "channels": full.channels,
+            "sample": full.samples.last().cloned(),
+        });
+        Ok((PushMode::Delta, delta))
+    }
+}

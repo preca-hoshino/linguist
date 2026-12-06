@@ -87,6 +87,19 @@ impl LogWriterHandle {
         tz_offset_secs: i32,
         engine: crate::script_engine::ScriptEngine,
     ) -> Self {
+        Self::spawn_with_realtime(pool, config, tz_offset_secs, engine, None)
+    }
+
+    /// Spawns the background log writer task with an optional [`crate::realtime::RealtimeHub`]
+    /// to broadcast `LogsPersisted` events after each committed batch.
+    #[must_use]
+    pub fn spawn_with_realtime(
+        pool: PgPool,
+        config: DatabaseConfig,
+        tz_offset_secs: i32,
+        engine: crate::script_engine::ScriptEngine,
+        realtime: Option<std::sync::Arc<crate::realtime::RealtimeHub>>,
+    ) -> Self {
         let (tx, mut rx) = mpsc::channel::<LogWriterMsg>(1024);
         let counters = std::sync::Arc::new(LogWriterCounters::default());
         let worker_counters = std::sync::Arc::clone(&counters);
@@ -98,6 +111,7 @@ impl LogWriterHandle {
                 engine,
                 &mut rx,
                 &worker_counters,
+                realtime.as_ref(),
             )
             .await;
         });
@@ -449,6 +463,7 @@ async fn run_log_writer_loop(
     engine: crate::script_engine::ScriptEngine,
     rx: &mut mpsc::Receiver<LogWriterMsg>,
     counters: &LogWriterCounters,
+    realtime: Option<&std::sync::Arc<crate::realtime::RealtimeHub>>,
 ) {
     let mut batch: Vec<RequestLogRecord> = Vec::with_capacity(LOG_BATCH_MAX_SIZE);
 
@@ -490,6 +505,7 @@ async fn run_log_writer_loop(
             &engine,
             &mut batch,
             counters,
+            realtime,
         )
         .await;
         for ack in pending_acks {
@@ -509,6 +525,7 @@ async fn flush_log_batch(
     engine: &crate::script_engine::ScriptEngine,
     batch: &mut Vec<RequestLogRecord>,
     counters: &LogWriterCounters,
+    realtime: Option<&std::sync::Arc<crate::realtime::RealtimeHub>>,
 ) {
     if batch.is_empty() {
         return;
@@ -528,6 +545,11 @@ async fn flush_log_batch(
                 counters
                     .persisted
                     .fetch_add(count, std::sync::atomic::Ordering::Relaxed);
+                if let Some(hub) = realtime
+                    && count > 0
+                {
+                    hub.emit(crate::realtime::RealtimeSignal::LogsPersisted { count });
+                }
                 break;
             }
             Err(err) => {

@@ -20,6 +20,7 @@ use linguist::catalog::{CatalogProvider, RuntimeCatalog, sync};
 use linguist::config::AppConfig;
 use linguist::db::{self, LogWriterHandle};
 use linguist::metrics_cache::MetricsCache;
+use linguist::realtime::RealtimeHub;
 use linguist::redis_store::RedisStore;
 use linguist::script_engine::ScriptEngine;
 use linguist::script_engine::pipeline::{
@@ -284,10 +285,13 @@ async fn run_serve(cfg: AppConfig) -> Result<()> {
     let oidc_client = OidcClient::new(oidc_config)?;
     let pool = db::init_db_pool(&cfg.database).await?;
     let redis_store = RedisStore::connect(&cfg.redis).await?;
+    let realtime = RealtimeHub::new();
+    realtime.attach_redis(redis_store.clone()).await;
     let engine = ScriptEngine::new(cfg.script_engine.clone());
-    let catalog_swap = sync::start(
+    let catalog_swap = sync::start_with_realtime(
         PgCatalogProvider::new(pool.clone(), secrets, engine.clone()),
         redis_store.clone(),
+        Some(std::sync::Arc::clone(&realtime)),
     )
     .await?;
     let metrics = MetricsCache::new(&cfg.metrics);
@@ -297,13 +301,15 @@ async fn run_serve(cfg: AppConfig) -> Result<()> {
     }
 
     let tz_offset = db::timezone_offset_secs(&cfg.ui.timezone);
-    let log_writer = LogWriterHandle::spawn(
+    let log_writer = LogWriterHandle::spawn_with_realtime(
         pool.clone(),
         cfg.database.clone(),
         tz_offset,
         engine.clone(),
+        Some(std::sync::Arc::clone(&realtime)),
     );
     let log_writer_shutdown = log_writer.clone();
+    let realtime_shutdown = std::sync::Arc::clone(&realtime);
 
     db::log_system_event(
         &pool,
@@ -323,7 +329,8 @@ async fn run_serve(cfg: AppConfig) -> Result<()> {
         Some(log_writer),
     )?
     .with_oidc(oidc_client)
-    .with_redis(redis_store);
+    .with_redis(redis_store)
+    .with_realtime(realtime);
 
     linguist::billing::fx::start(&state);
     linguist::runtime_metrics::start_sampler(&state);
@@ -340,7 +347,10 @@ async fn run_serve(cfg: AppConfig) -> Result<()> {
     info!(%addr, "Linguist gateway & telemetry dashboard listening");
     let graceful_secs = cfg.server.graceful_shutdown_secs.max(1);
     axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            realtime_shutdown.shutdown();
+        })
         .await
         .context("Axum HTTP server terminated unexpectedly")?;
 

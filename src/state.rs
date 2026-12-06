@@ -13,6 +13,7 @@ use crate::config::AppConfig;
 use crate::db::LogWriterHandle;
 use crate::metrics_cache::MetricsCache;
 use crate::models::RequestLogRecord;
+use crate::realtime::RealtimeHub;
 use crate::redis_store::RedisStore;
 use crate::runtime_metrics::RuntimeMetrics;
 use crate::script_engine::ScriptEngine;
@@ -40,6 +41,8 @@ pub struct AppState {
     pub redis: Option<RedisStore>,
     /// In-process runtime telemetry & HTTP byte/request counters.
     pub runtime: Arc<RuntimeMetrics>,
+    /// Real-time event hub for WebSocket subscriptions and graceful connection shutdown.
+    pub realtime: Arc<RealtimeHub>,
 }
 
 impl AppState {
@@ -74,6 +77,7 @@ impl AppState {
             oidc: None,
             redis: None,
             runtime: Arc::new(RuntimeMetrics::new()),
+            realtime: RealtimeHub::new(),
         })
     }
 
@@ -88,6 +92,13 @@ impl AppState {
     #[must_use]
     pub fn with_redis(mut self, redis: Option<RedisStore>) -> Self {
         self.redis = redis;
+        self
+    }
+
+    /// Configures a shared [`RealtimeHub`] instance.
+    #[must_use]
+    pub fn with_realtime(mut self, realtime: Arc<RealtimeHub>) -> Self {
+        self.realtime = realtime;
         self
     }
 

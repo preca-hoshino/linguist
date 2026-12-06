@@ -33,7 +33,8 @@ The chat-completions endpoint does not impose a request-body size limit, so long
 - **PostgreSQL is the sole configuration source.** All five catalog dimensions (`providers`, `provider-models`, `projects`, `project-models`, `routes`) are stored in PostgreSQL and managed via the OIDC + CSRF protected Web Console or API.
 - The gateway compiles and validates all script chains on load and swaps complete in-memory `ArcSwap` snapshots atomically without interrupting active requests.
 - `LINGUIST_CATALOG_KEY` is a shared 32-byte random hex key. Back it up separately from the database; it encrypts upstream provider credentials with ChaCha20-Poly1305 AEAD. Project API keys are stored in plaintext on `catalog_projects.api_key` and compared in constant time.
-- Console and telemetry access (`/api/v1/stats/*`, `/api/v1/catalog/*`, `/api/v1/billing/*`) is protected by OIDC Authorization Code + PKCE login (`[oidc]` in `config.toml`, client secret in `client_secret_file`, and `LINGUIST_OIDC_ADMIN_SUB` for exact admin `sub` matching) with an 8-hour `HttpOnly` session cookie.
+- Console and telemetry access (`/api/v1/stats/*`, `/api/v1/catalog/*`, `/api/v1/billing/*`, `/api/v1/ws`) is protected by OIDC Authorization Code + PKCE login (`[oidc]` in `config.toml`, client secret in `client_secret_file`, and `LINGUIST_OIDC_ADMIN_SUB` for exact admin `sub` matching) with an 8-hour `HttpOnly` session cookie.
+- The Web Console uses a multiplexed WebSocket channel at `/api/v1/ws` for real-time telemetry and catalog synchronization while retaining all HTTP REST APIs in parallel. If deploying behind a reverse proxy (e.g. Nginx/Caddy), ensure `/api/v1/ws` forwards `Upgrade` and `Connection: upgrade` headers (and if blocked, the UI automatically falls back to HTTP polling).
 
 ### Cost tracking (`onBilling`)
 
