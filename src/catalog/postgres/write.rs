@@ -1247,7 +1247,7 @@ export async function onIngress(ctx: IngressContext) {
 
 /// Validates and returns an existing immutable short-hash ID for update operations.
 fn require_existing_id(raw: Option<&str>, kind: EntityKind, label: &str) -> Result<String> {
-    let trimmed = raw.map(str::trim).unwrap_or_default();
+    let trimmed = raw.map_or("", str::trim);
     ensure!(
         short_id::is_valid_for_kind(trimmed, kind),
         "invalid {label} short-hash id '{trimmed}'"
