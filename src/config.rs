@@ -26,6 +26,45 @@ pub struct AppConfig {
     pub billing: BillingConfig,
     /// OIDC authentication settings for the admin console and telemetry dashboard.
     pub oidc: OidcConfig,
+    /// WebSocket real-time synchronization settings.
+    pub ws: WsConfig,
+}
+
+/// WebSocket real-time synchronization limits and push throttling settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WsConfig {
+    /// Maximum concurrent authenticated WebSocket connections.
+    pub max_connections: usize,
+    /// Maximum active topic subscriptions per WebSocket connection.
+    pub max_subscriptions_per_conn: usize,
+    /// Maximum inbound WebSocket message payload size in bytes.
+    pub max_message_bytes: usize,
+    /// Bounded outbound message queue size per connection.
+    pub outbound_queue_size: usize,
+    /// Server-suggested heartbeat interval in seconds.
+    pub heartbeat_interval_secs: u64,
+    /// Idle timeout in seconds before closing silent WebSocket connections.
+    pub idle_timeout_secs: u64,
+    /// Minimum interval in milliseconds between `stats.recentRequests` pushes.
+    pub logs_push_min_interval_ms: u64,
+    /// Minimum interval in milliseconds between aggregated stats/monitoring pushes.
+    pub stats_push_min_interval_ms: u64,
+}
+
+impl Default for WsConfig {
+    fn default() -> Self {
+        Self {
+            max_connections: 64,
+            max_subscriptions_per_conn: 32,
+            max_message_bytes: 2 * 1024 * 1024,
+            outbound_queue_size: 128,
+            heartbeat_interval_secs: 20,
+            idle_timeout_secs: 60,
+            logs_push_min_interval_ms: 1000,
+            stats_push_min_interval_ms: 2000,
+        }
+    }
 }
 
 /// OIDC provider and client settings for admin authentication.

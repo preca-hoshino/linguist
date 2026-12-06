@@ -61,3 +61,14 @@ redirect_uri = "https://linguist.example.com/auth/callback"
 
 # 只包含 client secret 的文件路径
 client_secret_file = "./secrets/oidc-client-secret"
+
+[ws]
+# 控制台 WebSocket 实时同步连接与节流配置（均有默认值，可按需调整）
+max_connections = 64
+max_subscriptions_per_conn = 32
+max_message_bytes = 2097152
+outbound_queue_size = 128
+heartbeat_interval_secs = 20
+idle_timeout_secs = 60
+logs_push_min_interval_ms = 1000
+stats_push_min_interval_ms = 2000

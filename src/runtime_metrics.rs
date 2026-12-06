@@ -48,16 +48,20 @@ pub enum RouteGroup {
     Healthz = 5,
     /// Static SPA assets and `/icons/*`
     Static = 6,
+    /// `GET /api/v1/ws` WebSocket real-time sync channel
+    WebSocket = 7,
 }
 
 impl RouteGroup {
     /// Total number of route groups.
-    const COUNT: usize = 7;
+    const COUNT: usize = 8;
 
     /// Classifies an incoming request URI path into a `RouteGroup`.
     #[must_use]
     pub fn classify(path: &str) -> Self {
-        if path.starts_with("/model/") {
+        if path == "/api/v1/ws" {
+            Self::WebSocket
+        } else if path.starts_with("/model/") {
             if path.ends_with("/chat/completions") {
                 Self::ProxyChat
             } else {
@@ -87,6 +91,7 @@ impl RouteGroup {
             Self::Auth => ("auth", "OIDC 鉴权 (/auth/*)"),
             Self::Healthz => ("healthz", "健康检查 (/healthz)"),
             Self::Static => ("static", "前端静态资源与图标"),
+            Self::WebSocket => ("ws_realtime", "实时同步 WebSocket (/api/v1/ws)"),
         }
     }
 
@@ -97,6 +102,7 @@ impl RouteGroup {
             Self::ProxyModels,
             Self::StatsApi,
             Self::AdminApi,
+            Self::WebSocket,
             Self::Auth,
             Self::Healthz,
             Self::Static,
@@ -186,6 +192,17 @@ pub struct RuntimeCounters {
     pub prep_us_sum: AtomicU64,
     /// Count of recorded prep durations.
     pub prep_count: AtomicU64,
+
+    /// Active authenticated WebSocket connections.
+    pub active_ws_connections: AtomicU64,
+    /// Cumulative inbound WebSocket frames/messages.
+    pub ws_messages_in: AtomicU64,
+    /// Cumulative outbound WebSocket frames/messages.
+    pub ws_messages_out: AtomicU64,
+    /// Cumulative inbound WebSocket payload bytes.
+    pub ws_bytes_in: AtomicU64,
+    /// Cumulative outbound WebSocket payload bytes.
+    pub ws_bytes_out: AtomicU64,
 }
 
 /// Process memory/CPU/FD snapshot read from `sysinfo` and Linux procfs/cgroup.
@@ -476,6 +493,12 @@ pub struct RuntimeSnapshot {
     pub redis_last_latency_ms: f64,
     /// Cumulative Redis hit rate percentage (`0.0..=100.0`).
     pub redis_hit_rate: f64,
+    /// Active authenticated WebSocket connections.
+    pub active_ws_connections: u64,
+    /// Cumulative inbound WebSocket messages.
+    pub ws_messages_in: u64,
+    /// Cumulative outbound WebSocket messages.
+    pub ws_messages_out: u64,
 }
 
 /// One row in the runtime HTTP channel breakdown table.
@@ -846,6 +869,10 @@ impl RuntimeMetrics {
             }
             guard.coarse.push_back(agg);
         }
+        drop(guard);
+        state
+            .realtime
+            .emit(crate::realtime::RealtimeSignal::RuntimeSampled);
     }
 
     /// Builds the full `/api/v1/stats/monitoring/runtime` response for `window`.
@@ -989,6 +1016,9 @@ impl RuntimeMetrics {
             redis_errors: redis_stats.errors,
             redis_last_latency_ms,
             redis_hit_rate,
+            active_ws_connections: self.counters.active_ws_connections.load(Ordering::Relaxed),
+            ws_messages_in: self.counters.ws_messages_in.load(Ordering::Relaxed),
+            ws_messages_out: self.counters.ws_messages_out.load(Ordering::Relaxed),
         };
 
         let mut channels = Vec::with_capacity(RouteGroup::COUNT + 2);
@@ -1002,18 +1032,33 @@ impl RuntimeMetrics {
             } else {
                 0.0
             };
+            let (inflight, rx_bytes, tx_bytes) = if grp == RouteGroup::WebSocket {
+                (
+                    self.counters.active_ws_connections.load(Ordering::Relaxed),
+                    c.req_bytes.load(Ordering::Relaxed)
+                        + self.counters.ws_bytes_in.load(Ordering::Relaxed),
+                    c.resp_bytes.load(Ordering::Relaxed)
+                        + self.counters.ws_bytes_out.load(Ordering::Relaxed),
+                )
+            } else {
+                (
+                    c.inflight.load(Ordering::Relaxed),
+                    c.req_bytes.load(Ordering::Relaxed),
+                    c.resp_bytes.load(Ordering::Relaxed),
+                )
+            };
             channels.push(HttpChannelRow {
                 key: key.to_string(),
                 label: label.to_string(),
                 direction: "inbound",
                 total_requests: c.total.load(Ordering::Relaxed),
-                inflight: c.inflight.load(Ordering::Relaxed),
+                inflight,
                 s2xx: c.s2xx.load(Ordering::Relaxed),
                 s4xx: c.s4xx.load(Ordering::Relaxed),
                 s5xx_or_err: c.s5xx.load(Ordering::Relaxed),
                 avg_duration_ms,
-                rx_bytes: c.req_bytes.load(Ordering::Relaxed),
-                tx_bytes: c.resp_bytes.load(Ordering::Relaxed),
+                rx_bytes,
+                tx_bytes,
             });
         }
 
@@ -1412,6 +1457,7 @@ pub async fn inbound_http_middleware(
 
     let resp = next.run(req).await;
     let status = resp.status().as_u16();
+    let is_upgrade = status == axum::http::StatusCode::SWITCHING_PROTOCOLS.as_u16();
     let is_sse = resp.status().is_success()
         && resp
             .headers()
@@ -1419,7 +1465,7 @@ pub async fn inbound_http_middleware(
             .and_then(|v| v.to_str().ok())
             .is_some_and(|ct| ct.to_ascii_lowercase().contains("text/event-stream"));
 
-    if (200..300).contains(&status) {
+    if is_upgrade || (200..300).contains(&status) {
         rt.counters.inbound_2xx.fetch_add(1, Ordering::Relaxed);
         grp.s2xx.fetch_add(1, Ordering::Relaxed);
     } else if (300..400).contains(&status) {
@@ -1430,6 +1476,19 @@ pub async fn inbound_http_middleware(
     } else {
         rt.counters.inbound_5xx.fetch_add(1, Ordering::Relaxed);
         grp.s5xx.fetch_add(1, Ordering::Relaxed);
+    }
+
+    if is_upgrade {
+        // Preserve Hyper's upgrade extension untouched for WebSocket handshakes and end HTTP timing now.
+        let mut guard = InboundStreamGuard {
+            runtime: rt,
+            group,
+            started,
+            is_sse: false,
+            recorded_end: false,
+        };
+        guard.finish();
+        return resp;
     }
 
     if is_sse {
@@ -1476,6 +1535,7 @@ mod tests {
             RouteGroup::classify("/api/v1/catalog/providers"),
             RouteGroup::AdminApi
         );
+        assert_eq!(RouteGroup::classify("/api/v1/ws"), RouteGroup::WebSocket);
         assert_eq!(RouteGroup::classify("/auth/login"), RouteGroup::Auth);
         assert_eq!(RouteGroup::classify("/healthz"), RouteGroup::Healthz);
         assert_eq!(RouteGroup::classify("/assets/app.js"), RouteGroup::Static);

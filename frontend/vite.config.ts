@@ -76,7 +76,10 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      "/api": "http://127.0.0.1:9527",
+      "/api": {
+        target: "http://127.0.0.1:9527",
+        ws: true,
+      },
       "/auth": "http://127.0.0.1:9527",
       "/icons": "http://127.0.0.1:9527",
       "/healthz": "http://127.0.0.1:9527",

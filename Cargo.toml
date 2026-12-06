@@ -13,7 +13,7 @@ categories = ["web-programming::http-server", "command-line-utilities"]
 anyhow = "1.0"
 arc-swap = "1.7"
 async-trait = "0.1"
-axum = "0.8"
+axum = { version = "0.8", features = ["ws"] }
 boa_engine = "0.20"
 bytes = "1.10"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
@@ -39,6 +39,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1.16", features = ["v4", "serde"] }
 
 [dev-dependencies]
+tokio-tungstenite = "0.26"
 tower = { version = "0.5", features = ["util"] }
 
 [lints.rust]
