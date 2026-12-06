@@ -1,6 +1,6 @@
 import { Activity, Coins, ShieldCheck, Wallet } from "lucide-react";
+import { currencyFlag, formatCompactCurrencyAmount } from "@/lib/currency";
 import { money, type BillingDashboard } from "@/features/logs/api";
-import { LobeIcon } from "@/components/lobe-icon";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -30,15 +30,27 @@ function KpiCardSkeleton({ title, icon }: { title: string; icon: React.ReactNode
   );
 }
 
-function formatBillingSummary(billing: BillingDashboard): string {
+function resolveBillingDisplay(billing: BillingDashboard): {
+  currency: string | null;
+  compactAmount: string;
+  exactSummary: string;
+} {
   if (billing.convertedTotal !== null && billing.displayCurrency) {
-    const hasForeign = billing.totals.some((total) => total.currency !== billing.displayCurrency);
-    return `${hasForeign ? "≈ " : ""}${money(billing.convertedTotal, billing.displayCurrency)}`;
+    return {
+      currency: billing.displayCurrency,
+      compactAmount: formatCompactCurrencyAmount(billing.convertedTotal),
+      exactSummary: money(billing.convertedTotal, billing.displayCurrency),
+    };
   }
-  if (billing.totals.length > 0) {
-    return billing.totals.map((total) => money(total.amount, total.currency)).join(" · ");
+  const primary = billing.totals[0];
+  if (primary) {
+    return {
+      currency: primary.currency,
+      compactAmount: formatCompactCurrencyAmount(primary.amount),
+      exactSummary: billing.totals.map((t) => money(t.amount, t.currency)).join(" · "),
+    };
   }
-  return "—";
+  return { currency: null, compactAmount: "—", exactSummary: "—" };
 }
 
 export function DashboardKpiCards({
@@ -205,7 +217,7 @@ export function DashboardKpiCards({
         </Card>
       )}
 
-      {/* 4. 周期消费 + 最常用模型卡 */}
+      {/* 4. 周期消费卡 */}
       {billingLoading && !billing ? (
         <KpiCardSkeleton
           title="周期消费"
@@ -219,12 +231,37 @@ export function DashboardKpiCards({
           </CardHeader>
           <CardContent className="pt-0">
             {billing ? (
-              <div
-                className="mono truncate text-3xl font-bold tracking-tight"
-                title={formatBillingSummary(billing)}
-              >
-                {formatBillingSummary(billing)}
-              </div>
+              (() => {
+                const display = resolveBillingDisplay(billing);
+                if (!display.currency) {
+                  return (
+                    <div className="mono text-3xl font-bold tracking-tight text-muted-foreground">
+                      —
+                    </div>
+                  );
+                }
+                const flag = currencyFlag(display.currency);
+                return (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <div className="inline-flex cursor-default items-baseline gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-lg font-semibold text-muted-foreground">
+                          {flag ? (
+                            <span className="text-xl leading-none" aria-hidden="true">
+                              {flag}
+                            </span>
+                          ) : null}
+                          <span className="mono">{display.currency}</span>
+                        </span>
+                        <span className="mono text-3xl font-bold tracking-tight text-foreground">
+                          {display.compactAmount}
+                        </span>
+                      </div>
+                    </TooltipTrigger>
+                    <TooltipContent className="mono">{display.exactSummary}</TooltipContent>
+                  </Tooltip>
+                );
+              })()
             ) : (
               <div className="mono text-3xl font-bold tracking-tight text-muted-foreground">
                 —
@@ -232,26 +269,11 @@ export function DashboardKpiCards({
             )}
 
             <div className="mt-4 flex items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span className="mono shrink-0">
+              <span className="mono">
                 {billing
                   ? `未计价 ${formatInteger(billing.unpriced)}`
                   : billingError || "暂无账单数据"}
               </span>
-              {summary?.topModel ? (
-                <div
-                  className="flex min-w-0 items-center gap-1.5 rounded-md border bg-muted/40 px-1.5 py-0.5"
-                  title={`最常用: ${summary.topModel.modelName}`}
-                >
-                  <LobeIcon
-                    slug={summary.topModel.modelIcon}
-                    label={summary.topModel.modelName}
-                    size={13}
-                  />
-                  <span className="truncate text-[11px] font-medium text-foreground">
-                    {summary.topModel.modelName}
-                  </span>
-                </div>
-              ) : null}
             </div>
           </CardContent>
         </Card>

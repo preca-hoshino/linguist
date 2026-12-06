@@ -92,16 +92,33 @@ export function getBillingAttempts(requestUid: string, page: number, signal: Abo
   });
 }
 
-export function getBillingDashboard(projectId: string, providerId: string, requestUids: string[], signal: AbortSignal) {
+export function getBillingDashboard(
+  projectId: string,
+  providerId: string,
+  requestUids: string[],
+  signal: AbortSignal,
+  displayCurrency?: string,
+) {
+  const currency = displayCurrency?.trim() || undefined;
   return transportRpc<BillingDashboard>({
     method: "billing.dashboard",
-    params: { projectId: projectId || null, providerId: providerId || null, requestUids },
+    params: {
+      projectId: projectId || null,
+      providerId: providerId || null,
+      ...(currency ? { displayCurrency: currency } : {}),
+      requestUids,
+    },
     signal,
     httpFallback: (sig) =>
       statsRequest<BillingDashboard>("", sig ?? signal, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ projectId: projectId || null, providerId: providerId || null, requestUids }),
+        body: JSON.stringify({
+          projectId: projectId || null,
+          providerId: providerId || null,
+          ...(currency ? { displayCurrency: currency } : {}),
+          requestUids,
+        }),
       }),
   }).catch((err: unknown) => {
     if (err instanceof WsRpcError) throw new BillingError(err.status, err.code);

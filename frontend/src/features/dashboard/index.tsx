@@ -87,6 +87,7 @@ export function DashboardPage() {
     params: {
       projectId: null,
       providerId: null,
+      ...(preferences.displayCurrency ? { displayCurrency: preferences.displayCurrency } : {}),
       requestUids: [],
     },
     pollIntervalMs: effectivePollMs,
@@ -99,7 +100,8 @@ export function DashboardPage() {
       setBilling(null);
       setBillingErrorMessage(billingError(err));
     },
-    httpFetcher: (signal) => getBillingDashboard("", "", [], signal),
+    httpFetcher: (signal) =>
+      getBillingDashboard("", "", [], signal, preferences.displayCurrency),
   });
 
   const errorMsg = overviewSub.errorMsg ?? leaderboardSub.errorMsg ?? dailySub.errorMsg;

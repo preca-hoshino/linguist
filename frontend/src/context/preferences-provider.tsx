@@ -11,6 +11,7 @@ export interface UserPreferences {
   pollingIntervalMs: PollingIntervalMs;
   defaultMonitoringRange: TimeRangeKey;
   defaultLogsPageSize: LogsPageSize;
+  displayCurrency: string;
   tableDensity: TableDensity;
   editorFontSize: number;
   editorWordWrap: boolean;
@@ -24,6 +25,7 @@ const DEFAULT_PREFERENCES: UserPreferences = {
   pollingIntervalMs: 5000,
   defaultMonitoringRange: "24h",
   defaultLogsPageSize: 20,
+  displayCurrency: "",
   tableDensity: "comfortable",
   editorFontSize: 13,
   editorWordWrap: true,
@@ -64,6 +66,11 @@ function loadPreferences(): UserPreferences {
         parsed.defaultLogsPageSize === 100
           ? parsed.defaultLogsPageSize
           : DEFAULT_PREFERENCES.defaultLogsPageSize,
+      displayCurrency:
+        typeof parsed.displayCurrency === "string" &&
+        (parsed.displayCurrency === "" || /^[A-Z]{3}$/.test(parsed.displayCurrency))
+          ? parsed.displayCurrency
+          : DEFAULT_PREFERENCES.displayCurrency,
       tableDensity:
         parsed.tableDensity === "compact" || parsed.tableDensity === "comfortable"
           ? parsed.tableDensity

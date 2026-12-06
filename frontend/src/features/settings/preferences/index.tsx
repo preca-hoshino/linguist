@@ -1,4 +1,5 @@
 import { toast } from "sonner";
+import { DISPLAY_CURRENCIES } from "@/lib/currency";
 import type { TransportMode } from "@/lib/transport";
 import {
   usePreferences,
@@ -117,6 +118,33 @@ export function PreferencesSettings() {
               <SelectItem value="100">100 条 / 页</SelectItem>
             </SelectContent>
           </Select>
+        </div>
+
+        <div className="grid gap-2">
+          <Label htmlFor="pref-currency">显示币种</Label>
+          <Select
+            value={preferences.displayCurrency || "__auto__"}
+            onValueChange={(val) => {
+              const next = val === "__auto__" ? "" : val;
+              updatePreferences({ displayCurrency: next });
+              toast.success(next ? `已切换显示币种为 ${next}` : "已恢复跟随服务端默认币种");
+            }}
+          >
+            <SelectTrigger id="pref-currency" className="w-64">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__auto__">跟随服务端默认</SelectItem>
+              {DISPLAY_CURRENCIES.map((c) => (
+                <SelectItem key={c.code} value={c.code}>
+                  {c.flag} {c.code} · {c.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <p className="text-xs text-muted-foreground">
+            首页周期消费卡片按所选币种参考汇率折算显示，并优先使用国旗标识。
+          </p>
         </div>
 
         <div className="space-y-4 rounded-lg border p-4">
