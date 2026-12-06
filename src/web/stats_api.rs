@@ -21,6 +21,7 @@ use crate::models::{
 };
 use crate::monitoring_db::{self, MonitoringFilter};
 use crate::state::AppState;
+use crate::web::api_error::ApiError;
 
 /// Registers read-only telemetry API routes.
 pub fn router() -> Router<AppState> {
@@ -59,74 +60,74 @@ pub fn router() -> Router<AppState> {
 }
 
 /// Query parameters for `/api/v1/stats/overview`.
-#[derive(Debug, Deserialize)]
-struct OverviewQuery {
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct OverviewQuery {
     /// Optional project filter.
-    #[serde(default)]
-    project_id: Option<String>,
+    #[serde(default, alias = "projectId")]
+    pub project_id: Option<String>,
     /// Optional provider filter.
-    #[serde(default)]
-    provider_id: Option<String>,
+    #[serde(default, alias = "providerId")]
+    pub provider_id: Option<String>,
     /// Number of calendar days to include (default 365 for 53-week wall).
     #[serde(default)]
-    days: Option<u32>,
+    pub days: Option<u32>,
 }
 
 /// Query parameters for `/api/v1/stats/leaderboard`.
-#[derive(Debug, Deserialize)]
-struct LeaderboardQuery {
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct LeaderboardQuery {
     /// Optional project filter.
-    #[serde(default)]
-    project_id: Option<String>,
+    #[serde(default, alias = "projectId")]
+    pub project_id: Option<String>,
     /// Optional provider filter.
-    #[serde(default)]
-    provider_id: Option<String>,
+    #[serde(default, alias = "providerId")]
+    pub provider_id: Option<String>,
     /// Time window in days (`None` or `0` = all time).
     #[serde(default)]
-    days: Option<u32>,
+    pub days: Option<u32>,
     /// Sort column (`avg_decode_tps`, `p50_decode_tps`, `p90_decode_tps`, `avg_ttft_ms`).
     #[serde(default)]
-    sort: Option<String>,
+    pub sort: Option<String>,
 }
 
 /// Query parameters for `/api/v1/stats/daily-models`.
-#[derive(Debug, Deserialize)]
-struct DailyModelsQuery {
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct DailyModelsQuery {
     /// Optional project filter.
-    #[serde(default)]
-    project_id: Option<String>,
+    #[serde(default, alias = "projectId")]
+    pub project_id: Option<String>,
     /// Optional provider filter.
-    #[serde(default)]
-    provider_id: Option<String>,
+    #[serde(default, alias = "providerId")]
+    pub provider_id: Option<String>,
     /// Number of days to return (7, 14, 30, 90).
     #[serde(default)]
-    days: Option<u32>,
+    pub days: Option<u32>,
 }
 
 /// Query parameters for `/api/v1/stats/recent-requests`.
-#[derive(Debug, Deserialize)]
-struct RecentRequestsQuery {
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct RecentRequestsQuery {
     /// Optional project filter.
-    #[serde(default)]
-    project_id: Option<String>,
+    #[serde(default, alias = "projectId")]
+    pub project_id: Option<String>,
     /// Optional provider filter.
-    #[serde(default)]
-    provider_id: Option<String>,
+    #[serde(default, alias = "providerId")]
+    pub provider_id: Option<String>,
     /// Optional model filter.
-    #[serde(default)]
-    model_id: Option<String>,
+    #[serde(default, alias = "modelId")]
+    pub model_id: Option<String>,
     /// Optional status filter (`all`, `success`, `error`).
     #[serde(default)]
-    status: Option<String>,
+    pub status: Option<String>,
     /// One-based page index (default 1).
     #[serde(default)]
-    page: Option<u32>,
+    pub page: Option<u32>,
     /// Page size (default 20, max 100).
-    #[serde(default)]
-    page_size: Option<u32>,
+    #[serde(default, alias = "pageSize")]
+    pub page_size: Option<u32>,
     /// Legacy alias for `page_size`.
     #[serde(default)]
-    limit: Option<u32>,
+    pub limit: Option<u32>,
 }
 
 /// Normalizes empty strings to `None`.
@@ -143,13 +144,15 @@ fn monitoring_cache_ttl(range: &str) -> u64 {
     }
 }
 
-/// Reads a cached JSON response from Redis when enabled, or computes and caches it.
-async fn cached_stats_response<T, F, Fut>(
+/// Reads a cached JSON response from Redis when enabled (unless `bypass_cache`),
+/// or computes, caches, and returns it as `serde_json::Value`.
+async fn cached_stats_value<T, F, Fut>(
     state: &AppState,
     subkey: &str,
     ttl_secs: u64,
+    bypass_cache: bool,
     compute: F,
-) -> Response
+) -> Result<Value, ApiError>
 where
     T: Serialize,
     F: FnOnce() -> Fut,
@@ -159,9 +162,9 @@ where
         .redis
         .as_ref()
         .map(|r| r.key(&format!("sys:stats:{subkey}")));
-    if let (Some(redis), Some(key)) = (&state.redis, &cache_key) {
+    if !bypass_cache && let (Some(redis), Some(key)) = (&state.redis, &cache_key) {
         match redis.get_json::<Value>(key).await {
-            Ok(Some(cached)) => return Json(cached).into_response(),
+            Ok(Some(cached)) => return Ok(cached),
             Ok(None) => {}
             Err(err) => warn!(error = %err, "Redis stats cache read failed; querying PostgreSQL"),
         }
@@ -169,25 +172,41 @@ where
 
     match compute().await {
         Ok(resp) => {
+            let val = serde_json::to_value(&resp).map_err(|err| {
+                ApiError::with_message(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "serialization_error",
+                    err.to_string(),
+                )
+            })?;
             if let (Some(redis), Some(key)) = (&state.redis, &cache_key)
-                && let Err(err) = redis.set_json_ex(key, &resp, ttl_secs).await
+                && let Err(err) = redis.set_json_ex(key, &val, ttl_secs).await
             {
                 warn!(error = %err, "Redis stats cache write failed");
             }
-            Json(resp).into_response()
+            Ok(val)
         }
-        Err(err) => db_error_response(&err),
+        Err(err) => Err(db_api_error(&err)),
     }
 }
 
-/// `GET /api/v1/stats/overview` handler.
-async fn overview_handler(
-    State(state): State<AppState>,
-    Query(query): Query<OverviewQuery>,
-) -> Response {
+/// Converts a `Result<Value, ApiError>` into an Axum HTTP response.
+fn value_or_error_response(res: Result<Value, ApiError>) -> Response {
+    match res {
+        Ok(val) => Json(val).into_response(),
+        Err(err) => err.into_response(),
+    }
+}
+
+/// Computes `/api/v1/stats/overview` payload for HTTP and WebSocket channels.
+pub(crate) async fn query_overview_value(
+    state: &AppState,
+    query: &OverviewQuery,
+    bypass_cache: bool,
+) -> Result<Value, ApiError> {
     let catalog = state.catalog.load();
     let Some(pool) = &state.db_pool else {
-        return Json(OverviewResponse {
+        return to_api_value(OverviewResponse {
             title: state.config.ui.title.clone(),
             timezone: state.config.ui.timezone.clone(),
             projects: catalog
@@ -223,8 +242,7 @@ async fn overview_handler(
                 top_model: None,
             },
             days: Vec::new(),
-        })
-        .into_response();
+        });
     };
 
     let days = query.days.unwrap_or(365);
@@ -237,7 +255,7 @@ async fn overview_handler(
         provider_id.unwrap_or(""),
         state.config.ui.timezone
     );
-    cached_stats_response(&state, &cache_key, 30, || {
+    cached_stats_value(state, &cache_key, 30, bypass_cache, || {
         db::query_overview(
             pool,
             &catalog,
@@ -250,13 +268,22 @@ async fn overview_handler(
     .await
 }
 
-/// `GET /api/v1/stats/leaderboard` handler.
-async fn leaderboard_handler(
+/// `GET /api/v1/stats/overview` handler.
+async fn overview_handler(
     State(state): State<AppState>,
-    Query(query): Query<LeaderboardQuery>,
+    Query(query): Query<OverviewQuery>,
 ) -> Response {
+    value_or_error_response(query_overview_value(&state, &query, false).await)
+}
+
+/// Computes `/api/v1/stats/leaderboard` payload for HTTP and WebSocket channels.
+pub(crate) async fn query_leaderboard_value(
+    state: &AppState,
+    query: &LeaderboardQuery,
+    bypass_cache: bool,
+) -> Result<Value, ApiError> {
     let Some(pool) = &state.db_pool else {
-        return Json(json!([])).into_response();
+        return Ok(json!([]));
     };
     let catalog = state.catalog.load();
     let days = query.days.filter(|&d| d > 0);
@@ -272,7 +299,7 @@ async fn leaderboard_handler(
         state.config.ui.leaderboard_min_requests
     );
 
-    cached_stats_response(&state, &cache_key, 30, || {
+    cached_stats_value(state, &cache_key, 30, bypass_cache, || {
         db::query_leaderboard(
             pool,
             &catalog,
@@ -286,13 +313,22 @@ async fn leaderboard_handler(
     .await
 }
 
-/// `GET /api/v1/stats/daily-models` handler.
-async fn daily_models_handler(
+/// `GET /api/v1/stats/leaderboard` handler.
+async fn leaderboard_handler(
     State(state): State<AppState>,
-    Query(query): Query<DailyModelsQuery>,
+    Query(query): Query<LeaderboardQuery>,
 ) -> Response {
+    value_or_error_response(query_leaderboard_value(&state, &query, false).await)
+}
+
+/// Computes `/api/v1/stats/daily-models` payload for HTTP and WebSocket channels.
+pub(crate) async fn query_daily_models_value(
+    state: &AppState,
+    query: &DailyModelsQuery,
+    bypass_cache: bool,
+) -> Result<Value, ApiError> {
     let Some(pool) = &state.db_pool else {
-        return Json(json!([])).into_response();
+        return Ok(json!([]));
     };
     let days = query.days.unwrap_or(state.config.ui.default_days_range);
     let project_id = clean_opt(query.project_id.as_deref());
@@ -306,7 +342,7 @@ async fn daily_models_handler(
     );
 
     let catalog = state.catalog.load();
-    cached_stats_response(&state, &cache_key, 30, || {
+    cached_stats_value(state, &cache_key, 30, bypass_cache, || {
         db::query_daily_models(
             pool,
             &catalog,
@@ -319,18 +355,26 @@ async fn daily_models_handler(
     .await
 }
 
-/// `GET /api/v1/stats/recent-requests` handler.
-async fn recent_requests_handler(
+/// `GET /api/v1/stats/daily-models` handler.
+async fn daily_models_handler(
     State(state): State<AppState>,
-    Query(query): Query<RecentRequestsQuery>,
+    Query(query): Query<DailyModelsQuery>,
 ) -> Response {
+    value_or_error_response(query_daily_models_value(&state, &query, false).await)
+}
+
+/// Computes `/api/v1/stats/recent-requests` payload for HTTP and WebSocket channels.
+pub(crate) async fn query_recent_requests_value(
+    state: &AppState,
+    query: &RecentRequestsQuery,
+) -> Result<Value, ApiError> {
     let catalog = state.catalog.load();
     let page = query.page.unwrap_or(1).max(1);
     let page_size = query.page_size.or(query.limit).unwrap_or(20).clamp(1, 100);
     let display_currency = state.config.billing.display_currency.as_deref();
     let Some(pool) = &state.db_pool else {
         let (projects, providers, models) = db::catalog_filter_options(&catalog);
-        return Json(RecentRequestsResponse {
+        return to_api_value(RecentRequestsResponse {
             items: Vec::new(),
             page,
             page_size,
@@ -341,8 +385,7 @@ async fn recent_requests_handler(
             projects,
             providers,
             models,
-        })
-        .into_response();
+        });
     };
 
     match db::query_recent_requests(
@@ -358,32 +401,40 @@ async fn recent_requests_handler(
     )
     .await
     {
-        Ok(resp) => Json(resp).into_response(),
-        Err(err) => db_error_response(&err),
+        Ok(resp) => to_api_value(resp),
+        Err(err) => Err(db_api_error(&err)),
     }
 }
 
+/// `GET /api/v1/stats/recent-requests` handler.
+async fn recent_requests_handler(
+    State(state): State<AppState>,
+    Query(query): Query<RecentRequestsQuery>,
+) -> Response {
+    value_or_error_response(query_recent_requests_value(&state, &query).await)
+}
+
 /// Query parameters for `/api/v1/stats/monitoring/*`.
-#[derive(Debug, Deserialize)]
-struct MonitoringQuery {
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct MonitoringQuery {
     /// Time range (`1h`, `6h`, `24h`, `7d`, `30d`, `90d`).
     #[serde(default)]
-    range: Option<String>,
+    pub range: Option<String>,
     /// Bucket granularity (`auto`, `minute`, `hour`, `day`).
     #[serde(default)]
-    granularity: Option<String>,
+    pub granularity: Option<String>,
     /// Optional project filter.
-    #[serde(default)]
-    project_id: Option<String>,
+    #[serde(default, alias = "projectId")]
+    pub project_id: Option<String>,
     /// Optional provider filter.
-    #[serde(default)]
-    provider_id: Option<String>,
+    #[serde(default, alias = "providerId")]
+    pub provider_id: Option<String>,
     /// Optional model filter.
-    #[serde(default)]
-    model_id: Option<String>,
+    #[serde(default, alias = "modelId")]
+    pub model_id: Option<String>,
     /// Optional stream filter (`all`, `stream`, `non_stream`) for performance queries.
-    #[serde(default)]
-    stream_mode: Option<String>,
+    #[serde(default, alias = "streamMode")]
+    pub stream_mode: Option<String>,
 }
 
 /// Builds a normalized Redis cache subkey for `/api/v1/stats/monitoring/*`.
@@ -416,15 +467,16 @@ fn as_monitoring_filter(query: &MonitoringQuery) -> MonitoringFilter<'_> {
     }
 }
 
-/// `GET /api/v1/stats/monitoring/traffic` handler.
-async fn monitoring_traffic_handler(
-    State(state): State<AppState>,
-    Query(query): Query<MonitoringQuery>,
-) -> Response {
+/// Computes `/api/v1/stats/monitoring/traffic` payload for HTTP and WebSocket channels.
+pub(crate) async fn query_monitoring_traffic_value(
+    state: &AppState,
+    query: &MonitoringQuery,
+    bypass_cache: bool,
+) -> Result<Value, ApiError> {
     let catalog = state.catalog.load();
-    let filter = as_monitoring_filter(&query);
+    let filter = as_monitoring_filter(query);
     let Some(pool) = &state.db_pool else {
-        return Json(TrafficMonitoringResponse {
+        return to_api_value(TrafficMonitoringResponse {
             meta: monitoring_db::build_meta(
                 &catalog,
                 &state.config.ui,
@@ -437,26 +489,34 @@ async fn monitoring_traffic_handler(
             distribution_by_project: Vec::new(),
             distribution_by_provider: Vec::new(),
             distribution_by_call_model: Vec::new(),
-        })
-        .into_response();
+        });
     };
     let cache_key = monitoring_cache_key("traffic", &filter, &state.config.ui.timezone, "");
     let ttl = monitoring_cache_ttl(filter.range);
-    cached_stats_response(&state, &cache_key, ttl, || {
+    cached_stats_value(state, &cache_key, ttl, bypass_cache, || {
         monitoring_db::query_traffic_monitoring(pool, &catalog, &state.config.ui, &filter)
     })
     .await
 }
 
-/// `GET /api/v1/stats/monitoring/performance` handler.
-async fn monitoring_performance_handler(
+/// `GET /api/v1/stats/monitoring/traffic` handler.
+async fn monitoring_traffic_handler(
     State(state): State<AppState>,
     Query(query): Query<MonitoringQuery>,
 ) -> Response {
+    value_or_error_response(query_monitoring_traffic_value(&state, &query, false).await)
+}
+
+/// Computes `/api/v1/stats/monitoring/performance` payload for HTTP and WebSocket channels.
+pub(crate) async fn query_monitoring_performance_value(
+    state: &AppState,
+    query: &MonitoringQuery,
+    bypass_cache: bool,
+) -> Result<Value, ApiError> {
     let catalog = state.catalog.load();
-    let filter = as_monitoring_filter(&query);
+    let filter = as_monitoring_filter(query);
     let Some(pool) = &state.db_pool else {
-        return Json(PerformanceMonitoringResponse {
+        return to_api_value(PerformanceMonitoringResponse {
             meta: monitoring_db::build_meta(
                 &catalog,
                 &state.config.ui,
@@ -469,26 +529,34 @@ async fn monitoring_performance_handler(
             ttft_histogram: Vec::new(),
             provider_benchmarks: Vec::new(),
             stream_comparison: Vec::new(),
-        })
-        .into_response();
+        });
     };
     let cache_key = monitoring_cache_key("performance", &filter, &state.config.ui.timezone, "");
     let ttl = monitoring_cache_ttl(filter.range);
-    cached_stats_response(&state, &cache_key, ttl, || {
+    cached_stats_value(state, &cache_key, ttl, bypass_cache, || {
         monitoring_db::query_performance_monitoring(pool, &catalog, &state.config.ui, &filter)
     })
     .await
 }
 
-/// `GET /api/v1/stats/monitoring/routing` handler.
-async fn monitoring_routing_handler(
+/// `GET /api/v1/stats/monitoring/performance` handler.
+async fn monitoring_performance_handler(
     State(state): State<AppState>,
     Query(query): Query<MonitoringQuery>,
 ) -> Response {
+    value_or_error_response(query_monitoring_performance_value(&state, &query, false).await)
+}
+
+/// Computes `/api/v1/stats/monitoring/routing` payload for HTTP and WebSocket channels.
+pub(crate) async fn query_monitoring_routing_value(
+    state: &AppState,
+    query: &MonitoringQuery,
+    bypass_cache: bool,
+) -> Result<Value, ApiError> {
     let catalog = state.catalog.load();
-    let filter = as_monitoring_filter(&query);
+    let filter = as_monitoring_filter(query);
     let Some(pool) = &state.db_pool else {
-        return Json(RoutingMonitoringResponse {
+        return to_api_value(RoutingMonitoringResponse {
             meta: monitoring_db::build_meta(
                 &catalog,
                 &state.config.ui,
@@ -508,26 +576,34 @@ async fn monitoring_routing_handler(
             attempt_distribution: Vec::new(),
             call_model_mappings: Vec::new(),
             token_sources: Vec::new(),
-        })
-        .into_response();
+        });
     };
     let cache_key = monitoring_cache_key("routing", &filter, &state.config.ui.timezone, "");
     let ttl = monitoring_cache_ttl(filter.range);
-    cached_stats_response(&state, &cache_key, ttl, || {
+    cached_stats_value(state, &cache_key, ttl, bypass_cache, || {
         monitoring_db::query_routing_monitoring(pool, &catalog, &state.config.ui, &filter)
     })
     .await
 }
 
-/// `GET /api/v1/stats/monitoring/errors` handler.
-async fn monitoring_errors_handler(
+/// `GET /api/v1/stats/monitoring/routing` handler.
+async fn monitoring_routing_handler(
     State(state): State<AppState>,
     Query(query): Query<MonitoringQuery>,
 ) -> Response {
+    value_or_error_response(query_monitoring_routing_value(&state, &query, false).await)
+}
+
+/// Computes `/api/v1/stats/monitoring/errors` payload for HTTP and WebSocket channels.
+pub(crate) async fn query_monitoring_errors_value(
+    state: &AppState,
+    query: &MonitoringQuery,
+    bypass_cache: bool,
+) -> Result<Value, ApiError> {
     let catalog = state.catalog.load();
-    let filter = as_monitoring_filter(&query);
+    let filter = as_monitoring_filter(query);
     let Some(pool) = &state.db_pool else {
-        return Json(ErrorsMonitoringResponse {
+        return to_api_value(ErrorsMonitoringResponse {
             meta: monitoring_db::build_meta(
                 &catalog,
                 &state.config.ui,
@@ -541,26 +617,34 @@ async fn monitoring_errors_handler(
             by_model: Vec::new(),
             by_project: Vec::new(),
             status_breakdown: Vec::new(),
-        })
-        .into_response();
+        });
     };
     let cache_key = monitoring_cache_key("errors", &filter, &state.config.ui.timezone, "");
     let ttl = monitoring_cache_ttl(filter.range);
-    cached_stats_response(&state, &cache_key, ttl, || {
+    cached_stats_value(state, &cache_key, ttl, bypass_cache, || {
         monitoring_db::query_errors_monitoring(pool, &catalog, &state.config.ui, &filter)
     })
     .await
 }
 
-/// `GET /api/v1/stats/monitoring/cost` handler.
-async fn monitoring_cost_handler(
+/// `GET /api/v1/stats/monitoring/errors` handler.
+async fn monitoring_errors_handler(
     State(state): State<AppState>,
     Query(query): Query<MonitoringQuery>,
 ) -> Response {
+    value_or_error_response(query_monitoring_errors_value(&state, &query, false).await)
+}
+
+/// Computes `/api/v1/stats/monitoring/cost` payload for HTTP and WebSocket channels.
+pub(crate) async fn query_monitoring_cost_value(
+    state: &AppState,
+    query: &MonitoringQuery,
+    bypass_cache: bool,
+) -> Result<Value, ApiError> {
     let catalog = state.catalog.load();
-    let filter = as_monitoring_filter(&query);
+    let filter = as_monitoring_filter(query);
     let Some(pool) = &state.db_pool else {
-        return Json(CostMonitoringResponse {
+        return to_api_value(CostMonitoringResponse {
             meta: monitoring_db::build_meta(
                 &catalog,
                 &state.config.ui,
@@ -578,8 +662,7 @@ async fn monitoring_cost_handler(
             rank_by_provider: Vec::new(),
             billing_status_counts: Vec::new(),
             detail_rows: Vec::new(),
-        })
-        .into_response();
+        });
     };
     let display = state
         .config
@@ -589,7 +672,7 @@ async fn monitoring_cost_handler(
         .unwrap_or("");
     let cache_key = monitoring_cache_key("cost", &filter, &state.config.ui.timezone, display);
     let ttl = monitoring_cache_ttl(filter.range);
-    cached_stats_response(&state, &cache_key, ttl, || {
+    cached_stats_value(state, &cache_key, ttl, bypass_cache, || {
         monitoring_db::query_cost_monitoring(
             pool,
             &catalog,
@@ -601,12 +684,29 @@ async fn monitoring_cost_handler(
     .await
 }
 
+/// `GET /api/v1/stats/monitoring/cost` handler.
+async fn monitoring_cost_handler(
+    State(state): State<AppState>,
+    Query(query): Query<MonitoringQuery>,
+) -> Response {
+    value_or_error_response(query_monitoring_cost_value(&state, &query, false).await)
+}
+
 /// Query parameters for `/api/v1/stats/monitoring/runtime`.
-#[derive(Debug, Deserialize)]
-struct RuntimeMonitoringQuery {
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct RuntimeMonitoringQuery {
     /// Time window (`5m`, `15m`, `1h`, `6h`, `24h`).
     #[serde(default)]
-    window: Option<String>,
+    pub window: Option<String>,
+}
+
+/// Computes `/api/v1/stats/monitoring/runtime` payload for HTTP and WebSocket channels.
+pub(crate) fn query_monitoring_runtime_value(
+    state: &AppState,
+    query: &RuntimeMonitoringQuery,
+) -> Result<Value, ApiError> {
+    let window = clean_opt(query.window.as_deref()).unwrap_or("15m");
+    to_api_value(state.runtime.build_response(state, window))
 }
 
 /// `GET /api/v1/stats/monitoring/runtime` handler.
@@ -614,15 +714,24 @@ async fn monitoring_runtime_handler(
     State(state): State<AppState>,
     Query(query): Query<RuntimeMonitoringQuery>,
 ) -> Response {
-    let window = clean_opt(query.window.as_deref()).unwrap_or("15m");
-    Json(state.runtime.build_response(&state, window)).into_response()
+    value_or_error_response(query_monitoring_runtime_value(&state, &query))
 }
 
-/// Formats a database query error as JSON HTTP 500.
-fn db_error_response(err: &anyhow::Error) -> Response {
-    (
+/// Serializes any response DTO into `serde_json::Value`.
+fn to_api_value<T: Serialize>(resp: T) -> Result<Value, ApiError> {
+    serde_json::to_value(resp).map_err(|err| {
+        ApiError::with_message(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "serialization_error",
+            err.to_string(),
+        )
+    })
+}
+
+/// Formats a database query error as an `ApiError` (HTTP 500).
+fn db_api_error(err: &anyhow::Error) -> ApiError {
+    ApiError::new(
         StatusCode::INTERNAL_SERVER_ERROR,
-        Json(json!({ "error": format!("database query error: {err}") })),
+        format!("database query error: {err}"),
     )
-        .into_response()
 }

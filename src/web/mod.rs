@@ -1,10 +1,12 @@
 //! Embedded static React frontend (`rust-embed`), `LobeHub` SVG serving, SPA fallback,
 //! and combined Axum HTTP router construction.
 
+mod api_error;
 mod auth_api;
 mod billing_api;
 mod catalog_api;
 pub mod stats_api;
+mod ws_api;
 
 use axum::Json;
 use axum::Router;
@@ -56,6 +58,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(catalog_api::router())
         .merge(billing_api::router())
         .merge(auth_api::protected_router())
+        .merge(ws_api::router())
         .route_layer(from_fn_with_state(
             state.clone(),
             auth_api::require_admin_session,

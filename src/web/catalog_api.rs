@@ -16,10 +16,6 @@ use uuid::Uuid;
 use crate::auth::session::AdminSession;
 use crate::catalog::postgres::PgCatalogProvider;
 use crate::catalog::postgres::catalog_status;
-use crate::catalog::postgres::write::{
-    ProjectModelWriteInput, ProjectWriteInput, ProviderModelWriteInput, ProviderWriteInput,
-    RouteWriteInput,
-};
 use crate::catalog::read::{self, Filters, Resource};
 use crate::catalog::secrets::CatalogSecrets;
 use crate::catalog::sync;
@@ -27,6 +23,7 @@ use crate::models::ScriptItem;
 use crate::script_engine::compiler::ScriptScope;
 use crate::script_engine::pipeline::{StageOutcome, prepare_attempt_context, run_routing_stages};
 use crate::state::AppState;
+use crate::web::api_error::ApiError;
 use crate::web::auth_api;
 
 /// Registers catalog read-write endpoints (protected by admin session middleware).
@@ -44,30 +41,41 @@ pub(super) fn router() -> Router<AppState> {
 }
 
 /// Query parameters for lists, details, and deletes.
-#[derive(Debug, Deserialize)]
-struct Parameters {
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct Parameters {
     /// Exact entry short-hash ID, required for detail/delete queries.
-    id: Option<String>,
+    #[serde(default)]
+    pub id: Option<String>,
     /// Search substring.
-    q: Option<String>,
+    #[serde(default)]
+    pub q: Option<String>,
     /// One-indexed page.
-    page: Option<i64>,
+    #[serde(default)]
+    pub page: Option<i64>,
     /// Number of rows before the next-page probe.
-    page_size: Option<i64>,
+    #[serde(default, alias = "pageSize")]
+    pub page_size: Option<i64>,
     /// Provider short-hash scope for upstream models.
-    provider_id: Option<String>,
+    #[serde(default, alias = "providerId")]
+    pub provider_id: Option<String>,
     /// Project short-hash scope for project models or routing.
-    project_id: Option<String>,
+    #[serde(default, alias = "projectId")]
+    pub project_id: Option<String>,
     /// Owner type filter (`provider`, `provider_model`, `project`, `project_model`, `route`) for scripts.
-    owner_type: Option<String>,
+    #[serde(default, alias = "ownerType")]
+    pub owner_type: Option<String>,
     /// Owner short-hash ID filter for scripts.
-    owner_id: Option<String>,
+    #[serde(default, alias = "ownerId")]
+    pub owner_id: Option<String>,
     /// Exported hook filter for scripts.
-    hook: Option<String>,
+    #[serde(default)]
+    pub hook: Option<String>,
     /// Whether to include soft-deleted entries in list queries.
-    include_deleted: Option<bool>,
+    #[serde(default, alias = "includeDeleted")]
+    pub include_deleted: Option<bool>,
     /// Optional expected revision for optimistic concurrency on delete.
-    expected_revision: Option<i64>,
+    #[serde(default, alias = "expectedRevision")]
+    pub expected_revision: Option<i64>,
 }
 
 impl Parameters {
@@ -115,39 +123,39 @@ impl Parameters {
 /// Request payload for `POST /api/v1/catalog/{resource}/reorder`.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ReorderInput {
+pub(crate) struct ReorderInput {
     /// Optional parent ID (`provider_id` or `project_id`) for scoped model tables.
-    parent_id: Option<String>,
+    pub parent_id: Option<String>,
     /// Complete ordered list of IDs.
-    ordered_ids: Vec<String>,
+    pub ordered_ids: Vec<String>,
     /// Optional optimistic concurrency revision.
-    expected_revision: Option<i64>,
+    pub expected_revision: Option<i64>,
 }
 
 /// Request payload for `POST /api/v1/catalog/scripts/validate`.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ValidateScriptsInput {
+pub(crate) struct ValidateScriptsInput {
     /// Script chain to compile and inspect.
-    scripts: Vec<ScriptItem>,
+    pub scripts: Vec<ScriptItem>,
     /// Catalog object type that owns this chain.
-    scope: ScriptScope,
+    pub scope: ScriptScope,
 }
 
 /// Request payload for `POST /api/v1/catalog/dry-run`.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct DryRunInput {
+pub(crate) struct DryRunInput {
     /// Project ID to simulate.
-    project_id: String,
+    pub project_id: String,
     /// Requested model ID.
-    model: String,
+    pub model: String,
     /// Optional stream flag.
     #[serde(default)]
-    stream: bool,
+    pub stream: bool,
     /// Optional custom JSON body fields.
     #[serde(default)]
-    body: Option<Map<String, Value>>,
+    pub body: Option<Map<String, Value>>,
 }
 
 /// Parses `{resource}` path segment into `Resource`.
@@ -164,16 +172,15 @@ fn parse_resource(resource: &str) -> Option<Resource> {
 }
 
 /// Constructs a `PgCatalogProvider` from `AppState`.
-#[allow(clippy::result_large_err)]
-fn build_pg_provider(state: &AppState) -> Result<PgCatalogProvider, Response> {
+fn build_pg_provider(state: &AppState) -> Result<PgCatalogProvider, ApiError> {
     let Some(pool) = state.db_pool.as_ref() else {
-        return Err(unavailable());
+        return Err(unavailable_err());
     };
     let secrets = CatalogSecrets::from_env().map_err(|err| {
-        error_with_msg(
+        ApiError::with_message(
             StatusCode::INTERNAL_SERVER_ERROR,
             "secrets_error",
-            &err.to_string(),
+            err.to_string(),
         )
     })?;
     Ok(PgCatalogProvider::new(
@@ -183,217 +190,140 @@ fn build_pg_provider(state: &AppState) -> Result<PgCatalogProvider, Response> {
     ))
 }
 
-/// Returns committed revision and this instance's loaded revision.
-async fn status(State(state): State<AppState>) -> Response {
+/// Computes `/api/v1/catalog/status` payload for HTTP and WebSocket channels.
+pub(crate) async fn query_catalog_status_value(state: &AppState) -> Result<Value, ApiError> {
     let Some(pool) = &state.db_pool else {
-        return unavailable();
+        return Err(unavailable_err());
     };
     match catalog_status(pool).await {
         Ok(status) => {
             let loaded = state.catalog.load().revision();
             let mut body = json!(status);
             body["loadedRevision"] = json!(loaded);
-            Json(body).into_response()
+            Ok(body)
         }
-        Err(err) => database_error(&err),
+        Err(err) => Err(database_api_error(&err)),
     }
 }
 
-/// Returns a page of entries for the requested resource.
-async fn list(
-    State(state): State<AppState>,
-    Path(resource): Path<String>,
-    query: Result<Query<Parameters>, QueryRejection>,
-) -> Response {
+/// Computes `/api/v1/catalog/{resource}` list payload for HTTP and WebSocket channels.
+pub(crate) async fn query_catalog_list_value(
+    state: &AppState,
+    resource: &str,
+    parameters: &Parameters,
+) -> Result<Value, ApiError> {
     let Some(pool) = &state.db_pool else {
-        return unavailable();
+        return Err(unavailable_err());
     };
-    fetch(pool, &resource, query, false).await
+    fetch_value(pool, resource, parameters, false).await
 }
 
-/// Returns the selected resource's full editable fields.
-async fn detail(
-    State(state): State<AppState>,
-    Path(resource): Path<String>,
-    query: Result<Query<Parameters>, QueryRejection>,
-) -> Response {
+/// Computes `/api/v1/catalog/{resource}/detail` payload for HTTP and WebSocket channels.
+pub(crate) async fn query_catalog_detail_value(
+    state: &AppState,
+    resource: &str,
+    parameters: &Parameters,
+) -> Result<Value, ApiError> {
     let Some(pool) = &state.db_pool else {
-        return unavailable();
+        return Err(unavailable_err());
     };
-    fetch(pool, &resource, query, true).await
+    fetch_value(pool, resource, parameters, true).await
 }
 
-/// Creates a new catalog resource entry.
-async fn create(
-    State(state): State<AppState>,
-    Extension(session): Extension<AdminSession>,
-    headers: HeaderMap,
-    Path(resource): Path<String>,
-    Json(payload): Json<Value>,
-) -> Response {
-    if !auth_api::verify_csrf(&session, &headers) {
-        return error(StatusCode::FORBIDDEN, "csrf_mismatch");
-    }
-    let Some(resource) = parse_resource(&resource) else {
-        return error(StatusCode::NOT_FOUND, "not_found");
+/// Creates a catalog resource entry for HTTP and WebSocket channels.
+pub(crate) async fn create_catalog_value(
+    state: &AppState,
+    resource: &str,
+    payload: Value,
+) -> Result<Value, ApiError> {
+    let Some(resource) = parse_resource(resource) else {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "not_found"));
     };
-    let store = match build_pg_provider(&state) {
-        Ok(s) => s,
-        Err(resp) => return resp,
-    };
+    let store = build_pg_provider(state)?;
 
     let res = match resource {
-        Resource::Providers => match parse_json::<ProviderWriteInput>(payload) {
-            Ok(input) => store.create_provider(input).await,
-            Err(resp) => return resp,
-        },
-        Resource::ProviderModels => match parse_json::<ProviderModelWriteInput>(payload) {
-            Ok(input) => store.create_provider_model(input).await,
-            Err(resp) => return resp,
-        },
-        Resource::Projects => match parse_json::<ProjectWriteInput>(payload) {
-            Ok(input) => store.create_project(input).await,
-            Err(resp) => return resp,
-        },
-        Resource::ProjectModels => match parse_json::<ProjectModelWriteInput>(payload) {
-            Ok(input) => store.create_project_model(input).await,
-            Err(resp) => return resp,
-        },
-        Resource::Routes => match parse_json::<RouteWriteInput>(payload) {
-            Ok(input) => store.create_route(input).await,
-            Err(resp) => return resp,
-        },
+        Resource::Providers => store.create_provider(parse_json(payload)?).await,
+        Resource::ProviderModels => store.create_provider_model(parse_json(payload)?).await,
+        Resource::Projects => store.create_project(parse_json(payload)?).await,
+        Resource::ProjectModels => store.create_project_model(parse_json(payload)?).await,
+        Resource::Routes => store.create_route(parse_json(payload)?).await,
         Resource::Scripts => {
-            return error_with_msg(
+            return Err(ApiError::with_message(
                 StatusCode::BAD_REQUEST,
                 "invalid_operation",
                 "scripts must be created through their owning entity",
-            );
+            ));
         }
     };
 
-    let (rev, created_id) = match res {
-        Ok(val) => val,
-        Err(err) => return write_error(&err),
-    };
-
-    refresh_runtime_after_write(&state, &store, rev, Some(created_id)).await
+    let (rev, created_id) = res.map_err(|err| write_api_error(&err))?;
+    Ok(refresh_runtime_after_write(state, &store, rev, Some(created_id)).await)
 }
 
-/// Updates an existing catalog resource entry.
-async fn update(
-    State(state): State<AppState>,
-    Extension(session): Extension<AdminSession>,
-    headers: HeaderMap,
-    Path(resource): Path<String>,
-    Json(payload): Json<Value>,
-) -> Response {
-    if !auth_api::verify_csrf(&session, &headers) {
-        return error(StatusCode::FORBIDDEN, "csrf_mismatch");
-    }
-    let Some(resource) = parse_resource(&resource) else {
-        return error(StatusCode::NOT_FOUND, "not_found");
+/// Updates an existing catalog resource entry for HTTP and WebSocket channels.
+pub(crate) async fn update_catalog_value(
+    state: &AppState,
+    resource: &str,
+    payload: Value,
+) -> Result<Value, ApiError> {
+    let Some(resource) = parse_resource(resource) else {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "not_found"));
     };
-    let store = match build_pg_provider(&state) {
-        Ok(s) => s,
-        Err(resp) => return resp,
-    };
+    let store = build_pg_provider(state)?;
 
     let res = match resource {
-        Resource::Providers => match parse_json::<ProviderWriteInput>(payload) {
-            Ok(input) => store.update_provider(input).await,
-            Err(resp) => return resp,
-        },
-        Resource::ProviderModels => match parse_json::<ProviderModelWriteInput>(payload) {
-            Ok(input) => store.update_provider_model(input).await,
-            Err(resp) => return resp,
-        },
-        Resource::Projects => match parse_json::<ProjectWriteInput>(payload) {
-            Ok(input) => store.update_project(input).await,
-            Err(resp) => return resp,
-        },
-        Resource::ProjectModels => match parse_json::<ProjectModelWriteInput>(payload) {
-            Ok(input) => store.update_project_model(input).await,
-            Err(resp) => return resp,
-        },
-        Resource::Routes => match parse_json::<RouteWriteInput>(payload) {
-            Ok(input) => store.update_route(input).await,
-            Err(resp) => return resp,
-        },
+        Resource::Providers => store.update_provider(parse_json(payload)?).await,
+        Resource::ProviderModels => store.update_provider_model(parse_json(payload)?).await,
+        Resource::Projects => store.update_project(parse_json(payload)?).await,
+        Resource::ProjectModels => store.update_project_model(parse_json(payload)?).await,
+        Resource::Routes => store.update_route(parse_json(payload)?).await,
         Resource::Scripts => {
-            return error_with_msg(
+            return Err(ApiError::with_message(
                 StatusCode::BAD_REQUEST,
                 "invalid_operation",
                 "scripts must be updated through their owning entity",
-            );
+            ));
         }
     };
 
-    let rev = match res {
-        Ok(rev) => rev,
-        Err(err) => return write_error(&err),
-    };
-
-    refresh_runtime_after_write(&state, &store, rev, None).await
+    let rev = res.map_err(|err| write_api_error(&err))?;
+    Ok(refresh_runtime_after_write(state, &store, rev, None).await)
 }
 
-/// Soft-deletes a catalog resource entry by immutable short-hash `id`.
-async fn remove(
-    State(state): State<AppState>,
-    Extension(session): Extension<AdminSession>,
-    headers: HeaderMap,
-    Path(resource): Path<String>,
-    query: Result<Query<Parameters>, QueryRejection>,
-) -> Response {
-    if !auth_api::verify_csrf(&session, &headers) {
-        return error(StatusCode::FORBIDDEN, "csrf_mismatch");
-    }
-    let Some(resource) = parse_resource(&resource) else {
-        return error(StatusCode::NOT_FOUND, "not_found");
-    };
-    let Ok(Query(parameters)) = query else {
-        return error(StatusCode::BAD_REQUEST, "invalid_query");
+/// Soft-deletes a catalog resource entry for HTTP and WebSocket channels.
+pub(crate) async fn delete_catalog_value(
+    state: &AppState,
+    resource: &str,
+    parameters: &Parameters,
+) -> Result<Value, ApiError> {
+    let Some(resource) = parse_resource(resource) else {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "not_found"));
     };
     if !parameters.validate(resource, true) {
-        return error(StatusCode::BAD_REQUEST, "invalid_query");
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid_query"));
     }
     let Some(id) = parameters.id.as_deref() else {
-        return error(StatusCode::BAD_REQUEST, "invalid_query");
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid_query"));
     };
-    let store = match build_pg_provider(&state) {
-        Ok(s) => s,
-        Err(resp) => return resp,
-    };
-    let rev = match store
+    let store = build_pg_provider(state)?;
+    let rev = store
         .delete_resource(resource, id, parameters.expected_revision)
         .await
-    {
-        Ok(rev) => rev,
-        Err(err) => return write_error(&err),
-    };
-
-    refresh_runtime_after_write(&state, &store, rev, None).await
+        .map_err(|err| write_api_error(&err))?;
+    Ok(refresh_runtime_after_write(state, &store, rev, None).await)
 }
 
-/// Reorders entries in a catalog resource table.
-async fn reorder(
-    State(state): State<AppState>,
-    Extension(session): Extension<AdminSession>,
-    headers: HeaderMap,
-    Path(resource): Path<String>,
-    Json(input): Json<ReorderInput>,
-) -> Response {
-    if !auth_api::verify_csrf(&session, &headers) {
-        return error(StatusCode::FORBIDDEN, "csrf_mismatch");
-    }
-    let Some(resource) = parse_resource(&resource) else {
-        return error(StatusCode::NOT_FOUND, "not_found");
+/// Reorders entries in a catalog resource table for HTTP and WebSocket channels.
+pub(crate) async fn reorder_catalog_value(
+    state: &AppState,
+    resource: &str,
+    input: &ReorderInput,
+) -> Result<Value, ApiError> {
+    let Some(resource) = parse_resource(resource) else {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "not_found"));
     };
-    let store = match build_pg_provider(&state) {
-        Ok(s) => s,
-        Err(resp) => return resp,
-    };
-    let rev = match store
+    let store = build_pg_provider(state)?;
+    let rev = store
         .reorder_resource(
             resource,
             input.parent_id.as_deref(),
@@ -401,57 +331,38 @@ async fn reorder(
             input.expected_revision,
         )
         .await
-    {
-        Ok(rev) => rev,
-        Err(err) => return write_error(&err),
-    };
-
-    refresh_runtime_after_write(&state, &store, rev, None).await
+        .map_err(|err| write_api_error(&err))?;
+    Ok(refresh_runtime_after_write(state, &store, rev, None).await)
 }
 
-/// Compiles and validates a candidate `scripts[]` chain without saving it.
-async fn validate_scripts(
-    State(state): State<AppState>,
-    Extension(session): Extension<AdminSession>,
-    headers: HeaderMap,
-    Json(input): Json<ValidateScriptsInput>,
-) -> Response {
-    if !auth_api::verify_csrf(&session, &headers) {
-        return error(StatusCode::FORBIDDEN, "csrf_mismatch");
-    }
+/// Compiles and validates a candidate `scripts[]` chain for HTTP and WebSocket channels.
+pub(crate) fn validate_scripts_value(
+    state: &AppState,
+    input: &ValidateScriptsInput,
+) -> Result<Value, ApiError> {
     match state.engine.compile_chain(&input.scripts, input.scope) {
-        Ok(chain) => Json(json!({
+        Ok(chain) => Ok(json!({
             "ok": true,
             "contractVersion": crate::script_engine::compiler::SCRIPT_CONTRACT_VERSION,
             "tags": chain.tags,
             "meta": chain.meta,
             "hooks": chain.hooks,
-        }))
-        .into_response(),
-        Err(err) => (
+        })),
+        Err(err) => Err(ApiError::with_message(
             StatusCode::BAD_REQUEST,
-            Json(json!({
-                "ok": false,
-                "error": "script_compile_failed",
-                "message": err.to_string(),
-            })),
-        )
-            .into_response(),
+            "script_compile_failed",
+            err.to_string(),
+        )),
     }
 }
 
-/// Simulates Stages ①..⑤ for a project/model request without sending upstream HTTP traffic.
-async fn dry_run(
-    State(state): State<AppState>,
-    Extension(session): Extension<AdminSession>,
-    headers: HeaderMap,
-    Json(input): Json<DryRunInput>,
-) -> Response {
-    if !auth_api::verify_csrf(&session, &headers) {
-        return error(StatusCode::FORBIDDEN, "csrf_mismatch");
-    }
+/// Simulates Stages ①..⑤ for HTTP and WebSocket channels without sending upstream HTTP traffic.
+pub(crate) async fn dry_run_value(
+    state: &AppState,
+    input: &DryRunInput,
+) -> Result<Value, ApiError> {
     let catalog = state.catalog.load_full();
-    let mut body = input.body.unwrap_or_default();
+    let mut body = input.body.clone().unwrap_or_default();
     body.entry("model".to_string())
         .or_insert_with(|| Value::String(input.model.clone()));
     body.entry("stream".to_string())
@@ -459,7 +370,7 @@ async fn dry_run(
     body.entry("messages".to_string())
         .or_insert_with(|| json!([{ "role": "user", "content": "dry-run" }]));
 
-    let outcome = match run_routing_stages(
+    let outcome = run_routing_stages(
         &catalog,
         &state.metrics,
         &state.engine,
@@ -470,20 +381,16 @@ async fn dry_run(
         BTreeMap::new(),
     )
     .await
-    {
-        Ok(o) => o,
-        Err(err) => {
-            return error_with_msg(StatusCode::BAD_REQUEST, "dry_run_failed", &err.to_string());
-        }
-    };
+    .map_err(|err| {
+        ApiError::with_message(StatusCode::BAD_REQUEST, "dry_run_failed", err.to_string())
+    })?;
 
     match outcome {
-        StageOutcome::Rejected(rej) => Json(json!({
+        StageOutcome::Rejected(rej) => Ok(json!({
             "status": "rejected",
             "statusCode": rej.status_code,
             "message": rej.message,
-        }))
-        .into_response(),
+        })),
         StageOutcome::Ready(plan) => {
             let mut candidates = Vec::new();
             for (idx, ep) in plan.endpoints.iter().enumerate() {
@@ -529,14 +436,135 @@ async fn dry_run(
                     })),
                 }
             }
-            Json(json!({
+            Ok(json!({
                 "status": "ready",
                 "routeRuleId": plan.snapshot_ctx.route.rule_id,
                 "candidates": candidates,
             }))
-            .into_response()
         }
     }
+}
+
+/// Converts a `Result<Value, ApiError>` into an Axum HTTP response.
+fn value_or_error_response(res: Result<Value, ApiError>) -> Response {
+    match res {
+        Ok(val) => Json(val).into_response(),
+        Err(err) => err.into_response(),
+    }
+}
+
+/// Returns committed revision and this instance's loaded revision.
+async fn status(State(state): State<AppState>) -> Response {
+    value_or_error_response(query_catalog_status_value(&state).await)
+}
+
+/// Returns a page of entries for the requested resource.
+async fn list(
+    State(state): State<AppState>,
+    Path(resource): Path<String>,
+    query: Result<Query<Parameters>, QueryRejection>,
+) -> Response {
+    let Ok(Query(parameters)) = query else {
+        return ApiError::new(StatusCode::BAD_REQUEST, "invalid_query").into_response();
+    };
+    value_or_error_response(query_catalog_list_value(&state, &resource, &parameters).await)
+}
+
+/// Returns the selected resource's full editable fields.
+async fn detail(
+    State(state): State<AppState>,
+    Path(resource): Path<String>,
+    query: Result<Query<Parameters>, QueryRejection>,
+) -> Response {
+    let Ok(Query(parameters)) = query else {
+        return ApiError::new(StatusCode::BAD_REQUEST, "invalid_query").into_response();
+    };
+    value_or_error_response(query_catalog_detail_value(&state, &resource, &parameters).await)
+}
+
+/// Creates a new catalog resource entry.
+async fn create(
+    State(state): State<AppState>,
+    Extension(session): Extension<AdminSession>,
+    headers: HeaderMap,
+    Path(resource): Path<String>,
+    Json(payload): Json<Value>,
+) -> Response {
+    if !auth_api::verify_csrf(&session, &headers) {
+        return ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch").into_response();
+    }
+    value_or_error_response(create_catalog_value(&state, &resource, payload).await)
+}
+
+/// Updates an existing catalog resource entry.
+async fn update(
+    State(state): State<AppState>,
+    Extension(session): Extension<AdminSession>,
+    headers: HeaderMap,
+    Path(resource): Path<String>,
+    Json(payload): Json<Value>,
+) -> Response {
+    if !auth_api::verify_csrf(&session, &headers) {
+        return ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch").into_response();
+    }
+    value_or_error_response(update_catalog_value(&state, &resource, payload).await)
+}
+
+/// Soft-deletes a catalog resource entry by immutable short-hash `id`.
+async fn remove(
+    State(state): State<AppState>,
+    Extension(session): Extension<AdminSession>,
+    headers: HeaderMap,
+    Path(resource): Path<String>,
+    query: Result<Query<Parameters>, QueryRejection>,
+) -> Response {
+    if !auth_api::verify_csrf(&session, &headers) {
+        return ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch").into_response();
+    }
+    let Ok(Query(parameters)) = query else {
+        return ApiError::new(StatusCode::BAD_REQUEST, "invalid_query").into_response();
+    };
+    value_or_error_response(delete_catalog_value(&state, &resource, &parameters).await)
+}
+
+/// Reorders entries in a catalog resource table.
+async fn reorder(
+    State(state): State<AppState>,
+    Extension(session): Extension<AdminSession>,
+    headers: HeaderMap,
+    Path(resource): Path<String>,
+    Json(input): Json<ReorderInput>,
+) -> Response {
+    if !auth_api::verify_csrf(&session, &headers) {
+        return ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch").into_response();
+    }
+    value_or_error_response(reorder_catalog_value(&state, &resource, &input).await)
+}
+
+/// Compiles and validates a candidate `scripts[]` chain without saving it.
+async fn validate_scripts(
+    State(state): State<AppState>,
+    Extension(session): Extension<AdminSession>,
+    headers: HeaderMap,
+    Json(input): Json<ValidateScriptsInput>,
+) -> Response {
+    if !auth_api::verify_csrf(&session, &headers) {
+        return ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch").into_response();
+    }
+    value_or_error_response(validate_scripts_value(&state, &input))
+}
+
+/// Simulates Stages ①..⑤ for a project/model request without sending upstream HTTP traffic.
+async fn dry_run(
+    State(state): State<AppState>,
+    Extension(session): Extension<AdminSession>,
+    headers: HeaderMap,
+    Json(input): Json<DryRunInput>,
+) -> Response {
+    if !auth_api::verify_csrf(&session, &headers) {
+        return ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch").into_response();
+    }
+    value_or_error_response(dry_run_value(&state, &input).await)
 }
 
 /// Reloads the runtime catalog and FX rates after a successful DB write.
@@ -545,7 +573,7 @@ async fn refresh_runtime_after_write(
     store: &PgCatalogProvider,
     committed_rev: i64,
     created_id: Option<String>,
-) -> Response {
+) -> Value {
     let loaded = match sync::reload_now(store, &state.catalog).await {
         Ok(rev) => rev,
         Err(err) => {
@@ -562,51 +590,53 @@ async fn refresh_runtime_after_write(
         tracing::warn!(error = %err, "failed to publish catalog revision to Redis Pub/Sub");
     }
     crate::billing::fx::refresh_after_catalog_change(state);
+    state
+        .realtime
+        .emit(crate::realtime::RealtimeSignal::CatalogChanged { revision: loaded });
     if let Some(id) = created_id {
-        Json(json!({ "ok": true, "revision": loaded, "id": id })).into_response()
+        json!({ "ok": true, "revision": loaded, "id": id })
     } else {
-        Json(json!({ "ok": true, "revision": loaded })).into_response()
+        json!({ "ok": true, "revision": loaded })
     }
 }
 
 /// Deserializes a JSON value into a typed write payload or returns 400.
-#[allow(clippy::result_large_err)]
-fn parse_json<T: serde::de::DeserializeOwned>(payload: Value) -> Result<T, Response> {
-    serde_json::from_value(payload)
-        .map_err(|err| error_with_msg(StatusCode::BAD_REQUEST, "invalid_payload", &err.to_string()))
+fn parse_json<T: serde::de::DeserializeOwned>(payload: Value) -> Result<T, ApiError> {
+    serde_json::from_value(payload).map_err(|err| {
+        ApiError::with_message(StatusCode::BAD_REQUEST, "invalid_payload", err.to_string())
+    })
 }
 
 /// Validates query and selects the appropriate list or detail envelope.
-async fn fetch(
+async fn fetch_value(
     pool: &PgPool,
     resource: &str,
-    query: Result<Query<Parameters>, QueryRejection>,
+    parameters: &Parameters,
     is_detail: bool,
-) -> Response {
+) -> Result<Value, ApiError> {
     let Some(resource) = parse_resource(resource) else {
-        return error(StatusCode::NOT_FOUND, "not_found");
-    };
-    let Ok(Query(parameters)) = query else {
-        return error(StatusCode::BAD_REQUEST, "invalid_query");
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "not_found"));
     };
     if !parameters.validate(resource, is_detail) {
-        return error(StatusCode::BAD_REQUEST, "invalid_query");
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid_query"));
     }
     let page = parameters.page.unwrap_or(1);
     let size = parameters.page_size.unwrap_or(25);
     match read::fetch(pool, resource, &parameters.filters(is_detail, page, size)).await {
         Ok((revision, mut items)) if is_detail => items.pop().map_or_else(
-            || error(StatusCode::NOT_FOUND, "not_found"),
-            |item| Json(json!({ "revision": revision, "item": item })).into_response(),
+            || Err(ApiError::new(StatusCode::NOT_FOUND, "not_found")),
+            |item| Ok(json!({ "revision": revision, "item": item })),
         ),
         Ok((revision, mut items)) => {
             let has_next = i64::try_from(items.len()).is_ok_and(|n| n > size);
             if has_next {
                 items.pop();
             }
-            Json(json!({ "revision": revision, "items": items, "page": page, "pageSize": size, "hasNext": has_next })).into_response()
+            Ok(
+                json!({ "revision": revision, "items": items, "page": page, "pageSize": size, "hasNext": has_next }),
+            )
         }
-        Err(err) => database_error(&err),
+        Err(err) => Err(database_api_error(&err)),
     }
 }
 
@@ -615,51 +645,41 @@ fn nonempty(value: Option<&str>) -> bool {
     value.is_some_and(|s| !s.is_empty())
 }
 
-/// Maps write/validation errors to HTTP status codes.
-fn write_error(err: &anyhow::Error) -> Response {
+/// Maps write/validation errors to `ApiError`.
+fn write_api_error(err: &anyhow::Error) -> ApiError {
     let msg = err.to_string();
     if msg.contains("revision_conflict") {
-        error_with_msg(StatusCode::CONFLICT, "revision_conflict", &msg)
+        ApiError::with_message(StatusCode::CONFLICT, "revision_conflict", msg)
     } else if msg.contains("not_found") {
-        error_with_msg(StatusCode::NOT_FOUND, "not_found", &msg)
+        ApiError::with_message(StatusCode::NOT_FOUND, "not_found", msg)
     } else if msg.contains("has_children") {
-        error_with_msg(StatusCode::CONFLICT, "has_children", &msg)
+        ApiError::with_message(StatusCode::CONFLICT, "has_children", msg)
     } else {
-        error_with_msg(StatusCode::BAD_REQUEST, "catalog_write_failed", &msg)
+        ApiError::with_message(StatusCode::BAD_REQUEST, "catalog_write_failed", msg)
     }
 }
 
-/// Keeps internal errors out of HTTP responses.
-fn database_error(err: &sqlx::Error) -> Response {
+/// Keeps internal errors out of HTTP/WS responses.
+fn database_api_error(err: &sqlx::Error) -> ApiError {
     tracing::warn!(error = %err, "catalog read failed");
     match err {
         sqlx::Error::Io(_)
         | sqlx::Error::Tls(_)
         | sqlx::Error::PoolClosed
-        | sqlx::Error::PoolTimedOut => unavailable(),
+        | sqlx::Error::PoolTimedOut => unavailable_err(),
         sqlx::Error::Database(err)
             if err.code().is_some_and(|code| {
                 code.starts_with("08")
                     || matches!(code.as_ref(), "57P01" | "57P02" | "57P03" | "53300")
             }) =>
         {
-            unavailable()
+            unavailable_err()
         }
-        _ => error(StatusCode::INTERNAL_SERVER_ERROR, "catalog_query_failed"),
+        _ => ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "catalog_query_failed"),
     }
 }
 
-/// Returns the catalog-specific unavailable response.
-fn unavailable() -> Response {
-    error(StatusCode::SERVICE_UNAVAILABLE, "catalog_unavailable")
-}
-
-/// Standard catalog error body.
-fn error(status: StatusCode, code: &str) -> Response {
-    (status, Json(json!({ "error": code }))).into_response()
-}
-
-/// Catalog error body with human-readable details.
-fn error_with_msg(status: StatusCode, code: &str, message: &str) -> Response {
-    (status, Json(json!({ "error": code, "message": message }))).into_response()
+/// Returns the catalog-specific unavailable error.
+fn unavailable_err() -> ApiError {
+    ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "catalog_unavailable")
 }

@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 use crate::billing::fx::{RateSnapshot, convert_totals};
 use crate::state::AppState;
+use crate::web::api_error::ApiError;
 
 /// Registers billing endpoints (all protected by the admin session middleware).
 pub(super) fn router() -> Router<AppState> {
@@ -35,21 +36,24 @@ pub(super) fn stats_router() -> Router<AppState> {
 
 /// Source currency for a reference rate.
 #[derive(Debug, Deserialize)]
-struct FxQuery {
+pub(crate) struct FxQuery {
     /// Original currency of the model price.
-    currency: String,
+    pub currency: String,
 }
 
-/// Returns the cached reference rate without contacting the provider in the request path.
-async fn exchange_rate(State(state): State<AppState>, Query(query): Query<FxQuery>) -> Response {
+/// Computes `/api/v1/billing/fx` payload for HTTP and WebSocket channels.
+pub(crate) async fn query_fx_value(state: &AppState, query: &FxQuery) -> Result<Value, ApiError> {
     if query.currency.len() != 3 || !query.currency.bytes().all(|byte| byte.is_ascii_uppercase()) {
-        return fail(StatusCode::BAD_REQUEST, "invalid_query");
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid_query"));
     }
     let Some(target) = state.config.billing.display_currency.as_deref() else {
-        return Json(json!({ "target": null, "rate": null })).into_response();
+        return Ok(json!({ "target": null, "rate": null }));
     };
     let Some(pool) = state.db_pool.as_ref() else {
-        return fail(StatusCode::SERVICE_UNAVAILABLE, "billing_unavailable");
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "billing_unavailable",
+        ));
     };
     let raw: Option<Value> =
         match sqlx::query_scalar("SELECT billing_fx_rates FROM catalog_state WHERE singleton")
@@ -57,11 +61,11 @@ async fn exchange_rate(State(state): State<AppState>, Query(query): Query<FxQuer
             .await
         {
             Ok(value) => value,
-            Err(error) => return database_error(&error.into()),
+            Err(error) => return Err(database_api_error(&error.into())),
         };
     let snapshot: Option<RateSnapshot> = match raw.map(serde_json::from_value).transpose() {
         Ok(value) => value,
-        Err(error) => return database_error(&error.into()),
+        Err(error) => return Err(database_api_error(&error.into())),
     };
     let rate = if query.currency == target {
         Some(Decimal::ONE)
@@ -79,39 +83,56 @@ async fn exchange_rate(State(state): State<AppState>, Query(query): Query<FxQuer
                 .find(|item| item.base == query.currency && item.quote == target)
         })
         .map(|item| item.date);
-    Json(json!({"target":target,"rate":rate.map(|value| value.to_string()),"date":date}))
-        .into_response()
+    Ok(json!({"target":target,"rate":rate.map(|value| value.to_string()),"date":date}))
+}
+
+/// Returns the cached reference rate without contacting the provider in the request path.
+async fn exchange_rate(State(state): State<AppState>, Query(query): Query<FxQuery>) -> Response {
+    billing_http_response(query_fx_value(&state, &query).await)
 }
 
 /// Filters matching the telemetry overview and its visible request rows.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct DashboardQuery {
+pub(crate) struct DashboardQuery {
     /// Optional project identity.
-    project_id: Option<String>,
+    #[serde(default, alias = "project_id")]
+    pub project_id: Option<String>,
     /// Optional provider identity.
-    provider_id: Option<String>,
+    #[serde(default, alias = "provider_id")]
+    pub provider_id: Option<String>,
     /// Identifiers of the visible recent attempts.
-    request_uids: Vec<Uuid>,
+    #[serde(default, alias = "request_uids")]
+    pub request_uids: Vec<Uuid>,
 }
 
-/// Returns cost data for the existing public telemetry dashboard.
-async fn dashboard(State(state): State<AppState>, Json(query): Json<DashboardQuery>) -> Response {
+/// Computes `/api/v1/stats/billing` payload for HTTP and WebSocket channels.
+pub(crate) async fn query_billing_dashboard_value(
+    state: &AppState,
+    query: &DashboardQuery,
+) -> Result<Value, ApiError> {
     if query.request_uids.len() > 50
         || [&query.project_id, &query.provider_id]
             .into_iter()
             .flatten()
             .any(|value| value.contains('\0') || value.len() > 128)
     {
-        return fail(StatusCode::BAD_REQUEST, "invalid_query");
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid_query"));
     }
     let Some(pool) = state.db_pool.as_ref() else {
-        return fail(StatusCode::SERVICE_UNAVAILABLE, "billing_unavailable");
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "billing_unavailable",
+        ));
     };
-    match build_dashboard(pool, &state, &query).await {
-        Ok(result) => Json(result).into_response(),
-        Err(error) => database_error(&error),
-    }
+    build_dashboard(pool, state, query)
+        .await
+        .map_err(|error| database_api_error(&error))
+}
+
+/// Returns cost data for the existing public telemetry dashboard.
+async fn dashboard(State(state): State<AppState>, Json(query): Json<DashboardQuery>) -> Response {
+    billing_http_response(query_billing_dashboard_value(&state, &query).await)
 }
 
 /// Per-day original-currency amounts and count of unpriced attempts.
@@ -252,33 +273,43 @@ async fn build_dashboard(
 
 /// Filters bounded expense reports.
 #[derive(Debug, Deserialize)]
-struct ReportQuery {
+pub(crate) struct ReportQuery {
     /// Inclusive start date in the configured statistics timezone.
-    from: NaiveDate,
+    pub from: NaiveDate,
     /// Inclusive end date in the configured statistics timezone.
-    to: NaiveDate,
+    pub to: NaiveDate,
     /// Optional project identity.
-    project_id: Option<String>,
+    #[serde(default, alias = "projectId")]
+    pub project_id: Option<String>,
     /// Optional provider identity.
-    provider_id: Option<String>,
+    #[serde(default, alias = "providerId")]
+    pub provider_id: Option<String>,
     /// Optional model identity.
-    model_id: Option<String>,
+    #[serde(default, alias = "modelId")]
+    pub model_id: Option<String>,
     /// Page of recent attempts, one-based.
-    page: Option<i64>,
+    #[serde(default)]
+    pub page: Option<i64>,
 }
 
-/// Generates original-currency summaries and one page of attempts.
-async fn report(State(state): State<AppState>, Query(query): Query<ReportQuery>) -> Response {
+/// Computes `/api/v1/billing/report` payload for HTTP and WebSocket channels.
+pub(crate) async fn query_billing_report_value(
+    state: &AppState,
+    query: &ReportQuery,
+) -> Result<Value, ApiError> {
     if query.from > query.to
         || (query.to - query.from).num_days() >= 366
         || query
             .page
             .is_some_and(|page| !(1..=100_000).contains(&page))
     {
-        return fail(StatusCode::BAD_REQUEST, "invalid_query");
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid_query"));
     }
     let Some(pool) = state.db_pool.as_ref() else {
-        return fail(StatusCode::SERVICE_UNAVAILABLE, "billing_unavailable");
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "billing_unavailable",
+        ));
     };
     let offset = crate::db::timezone_offset_secs(&state.config.ui.timezone);
     let bounds = FixedOffset::east_opt(offset).and_then(|timezone| {
@@ -299,12 +330,16 @@ async fn report(State(state): State<AppState>, Query(query): Query<ReportQuery>)
         ))
     });
     let Some((from, to)) = bounds else {
-        return fail(StatusCode::BAD_REQUEST, "invalid_query");
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid_query"));
     };
-    match build_report(pool, &state, &query, from, to).await {
-        Ok(result) => Json(result).into_response(),
-        Err(error) => database_error(&error),
-    }
+    build_report(pool, state, query, from, to)
+        .await
+        .map_err(|error| database_api_error(&error))
+}
+
+/// Generates original-currency summaries and one page of attempts.
+async fn report(State(state): State<AppState>, Query(query): Query<ReportQuery>) -> Response {
+    billing_http_response(query_billing_report_value(&state, &query).await)
 }
 
 /// Queries the report and converts only when all source currencies have usable rates.
@@ -425,29 +460,42 @@ async fn build_report(
 
 /// Query for all upstream attempts of one original request.
 #[derive(Debug, Deserialize)]
-struct AttemptsQuery {
+pub(crate) struct AttemptsQuery {
     /// Identifier of any logged attempt in the group.
-    request_uid: Uuid,
+    #[serde(alias = "requestUid")]
+    pub request_uid: Uuid,
     /// One-based page of attempts.
-    page: Option<i64>,
+    #[serde(default)]
+    pub page: Option<i64>,
 }
 
-/// Lists the complete retry chain, including attempts outside the report filters.
-async fn attempts(State(state): State<AppState>, Query(query): Query<AttemptsQuery>) -> Response {
+/// Computes `/api/v1/billing/attempts` and `/api/v1/stats/billing/attempts` payload.
+pub(crate) async fn query_billing_attempts_value(
+    state: &AppState,
+    query: &AttemptsQuery,
+) -> Result<Value, ApiError> {
     if query
         .page
         .is_some_and(|page| !(1..=100_000).contains(&page))
     {
-        return fail(StatusCode::BAD_REQUEST, "invalid_query");
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid_query"));
     }
     let Some(pool) = state.db_pool.as_ref() else {
-        return fail(StatusCode::SERVICE_UNAVAILABLE, "billing_unavailable");
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "billing_unavailable",
+        ));
     };
-    match fetch_attempts(pool, &state, &query).await {
-        Ok(Some(result)) => Json(result).into_response(),
-        Ok(None) => fail(StatusCode::NOT_FOUND, "request_not_found"),
-        Err(error) => database_error(&error),
+    match fetch_attempts(pool, state, query).await {
+        Ok(Some(result)) => Ok(result),
+        Ok(None) => Err(ApiError::new(StatusCode::NOT_FOUND, "request_not_found")),
+        Err(error) => Err(database_api_error(&error)),
     }
+}
+
+/// Lists the complete retry chain, including attempts outside the report filters.
+async fn attempts(State(state): State<AppState>, Query(query): Query<AttemptsQuery>) -> Response {
+    billing_http_response(query_billing_attempts_value(&state, &query).await)
 }
 
 /// Reads one retry chain and its snapshot from the same database revision.
@@ -533,18 +581,23 @@ fn attempt_json(
     }))
 }
 
-/// Converts an internal database failure to a safe response.
-fn database_error(error: &anyhow::Error) -> Response {
+/// Converts an internal database failure to a safe `ApiError`.
+fn database_api_error(error: &anyhow::Error) -> ApiError {
     tracing::warn!(%error, "billing request failed");
-    fail(StatusCode::SERVICE_UNAVAILABLE, "billing_unavailable")
+    ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "billing_unavailable")
 }
 
-/// Returns a short machine-readable error.
-fn fail(status: StatusCode, code: &str) -> Response {
-    (
-        status,
-        [(header::CACHE_CONTROL, "no-store")],
-        Json(json!({"error": code})),
-    )
-        .into_response()
+/// Converts a billing `Result<Value, ApiError>` into an HTTP response with `no-store` on error.
+fn billing_http_response(res: Result<Value, ApiError>) -> Response {
+    match res {
+        Ok(val) => Json(val).into_response(),
+        Err(err) => {
+            let mut resp = err.into_response();
+            resp.headers_mut().insert(
+                header::CACHE_CONTROL,
+                axum::http::HeaderValue::from_static("no-store"),
+            );
+            resp
+        }
+    }
 }
