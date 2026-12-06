@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Pause, Play, RefreshCw } from "lucide-react";
 import { usePreferences } from "@/context/preferences-provider";
+import { useRealtimeSubscription } from "@/hooks/use-realtime-subscription";
 import { fetchRecentRequests } from "@/features/dashboard/api";
 import type { RecentRequestsResponse } from "@/features/dashboard/types";
 import { ConfigDrawer } from "@/components/config-drawer";
@@ -24,25 +25,40 @@ export function RequestLogsPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(preferences.defaultLogsPageSize);
 
-  const [autoRefresh, setAutoRefresh] = useState(preferences.pollingIntervalMs > 0);
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const [lastUpdated, setLastUpdated] = useState<string | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [autoRefresh, setAutoRefresh] = useState(
+    preferences.transportMode === "ws" || preferences.pollingIntervalMs > 0,
+  );
   const [data, setData] = useState<RecentRequestsResponse | null>(null);
   const [selectedRequestUid, setSelectedRequestUid] = useState<string | null>(null);
 
-  const pending = useRef<AbortController | null>(null);
+  const effectivePollMs =
+    preferences.pollingIntervalMs > 0 ? preferences.pollingIntervalMs : 5000;
 
-  const loadLogs = useCallback(
-    async (skipIfPending = false) => {
-      if (skipIfPending && pending.current) return;
-      pending.current?.abort();
-      const controller = new AbortController();
-      pending.current = controller;
-      const { signal } = controller;
-      setIsRefreshing(true);
-      try {
-        const resp = await fetchRecentRequests(
+  useEffect(() => {
+    setAutoRefresh(preferences.transportMode === "ws" || preferences.pollingIntervalMs > 0);
+  }, [preferences.pollingIntervalMs, preferences.transportMode]);
+
+  const { isLiveWs, isRefreshing, lastUpdated, errorMsg, refreshNow } =
+    useRealtimeSubscription<RecentRequestsResponse>({
+      topic: "stats.recentRequests",
+      params: {
+        projectId: selectedProject,
+        providerId: selectedProvider,
+        modelId: selectedModel,
+        status: selectedStatus,
+        page,
+        pageSize,
+      },
+      pollIntervalMs: effectivePollMs,
+      autoRefresh,
+      onData: (resp) => {
+        setData(resp);
+        if (resp.totalPages > 0 && page > resp.totalPages) {
+          setPage(resp.totalPages);
+        }
+      },
+      httpFetcher: (signal) =>
+        fetchRecentRequests(
           {
             projectId: selectedProject,
             providerId: selectedProvider,
@@ -52,52 +68,8 @@ export function RequestLogsPage() {
             pageSize,
           },
           signal,
-        );
-        if (signal.aborted) return;
-        setData(resp);
-        if (resp.totalPages > 0 && page > resp.totalPages) {
-          setPage(resp.totalPages);
-        }
-        setErrorMsg(null);
-        setLastUpdated(new Date().toLocaleTimeString("zh-CN", { hour12: false }));
-      } catch (err) {
-        if (!signal.aborted) {
-          setErrorMsg(err instanceof Error ? err.message : "请求日志加载失败");
-        }
-      } finally {
-        if (pending.current === controller) {
-          pending.current = null;
-          if (!signal.aborted) setIsRefreshing(false);
-        }
-      }
-    },
-    [selectedProject, selectedProvider, selectedModel, selectedStatus, page, pageSize],
-  );
-
-  useEffect(() => {
-    void loadLogs();
-    return () => {
-      pending.current?.abort();
-      pending.current = null;
-    };
-  }, [loadLogs]);
-
-  const effectivePollMs =
-    preferences.pollingIntervalMs > 0 ? preferences.pollingIntervalMs : 5000;
-
-  useEffect(() => {
-    setAutoRefresh(preferences.pollingIntervalMs > 0);
-  }, [preferences.pollingIntervalMs]);
-
-  useEffect(() => {
-    if (!autoRefresh) return undefined;
-    const timer = window.setInterval(() => {
-      void loadLogs(true);
-    }, effectivePollMs);
-    return () => {
-      window.clearInterval(timer);
-    };
-  }, [autoRefresh, effectivePollMs, loadLogs]);
+        ),
+    });
 
   return (
     <>
@@ -132,12 +104,14 @@ export function RequestLogsPage() {
               {autoRefresh ? (
                 <>
                   <Pause className="size-3.5" />
-                  自动轮询 {Math.round((preferences.pollingIntervalMs || 5000) / 1000)}s
+                  {isLiveWs
+                    ? "实时推送中"
+                    : `自动轮询 ${Math.round((preferences.pollingIntervalMs || 5000) / 1000)}s`}
                 </>
               ) : (
                 <>
                   <Play className="size-3.5" />
-                  已暂停轮询
+                  已暂停
                 </>
               )}
             </Button>
@@ -147,9 +121,7 @@ export function RequestLogsPage() {
               size="sm"
               className="gap-1.5"
               disabled={isRefreshing}
-              onClick={() => {
-                void loadLogs();
-              }}
+              onClick={refreshNow}
             >
               <RefreshCw className={isRefreshing ? "size-3.5 animate-spin" : "size-3.5"} />
               刷新

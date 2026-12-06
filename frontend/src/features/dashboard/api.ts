@@ -1,3 +1,4 @@
+import { transportRpc } from "@/lib/transport";
 import type {
   DailyModelDay,
   LeaderboardItem,
@@ -76,7 +77,12 @@ export async function fetchOverview(
     provider_id: providerId,
     days,
   });
-  return fetchJson<OverviewResponse>(`/api/v1/stats/overview${qs}`, signal);
+  return transportRpc<OverviewResponse>({
+    method: "stats.overview",
+    params: { projectId, providerId, days },
+    signal,
+    httpFallback: (sig) => fetchJson<OverviewResponse>(`/api/v1/stats/overview${qs}`, sig),
+  });
 }
 
 export async function fetchLeaderboard(
@@ -92,7 +98,12 @@ export async function fetchLeaderboard(
     days,
     sort,
   });
-  return fetchJson<LeaderboardItem[]>(`/api/v1/stats/leaderboard${qs}`, signal);
+  return transportRpc<LeaderboardItem[]>({
+    method: "stats.leaderboard",
+    params: { projectId, providerId, ...(days !== undefined ? { days } : {}), sort },
+    signal,
+    httpFallback: (sig) => fetchJson<LeaderboardItem[]>(`/api/v1/stats/leaderboard${qs}`, sig),
+  });
 }
 
 export async function fetchDailyModels(
@@ -106,7 +117,12 @@ export async function fetchDailyModels(
     provider_id: providerId,
     days,
   });
-  return fetchJson<DailyModelDay[]>(`/api/v1/stats/daily-models${qs}`, signal);
+  return transportRpc<DailyModelDay[]>({
+    method: "stats.dailyModels",
+    params: { projectId, providerId, days },
+    signal,
+    httpFallback: (sig) => fetchJson<DailyModelDay[]>(`/api/v1/stats/daily-models${qs}`, sig),
+  });
 }
 
 export interface RecentRequestsParams {
@@ -130,5 +146,18 @@ export async function fetchRecentRequests(
     page: params.page,
     page_size: params.pageSize,
   });
-  return fetchJson<RecentRequestsResponse>(`/api/v1/stats/recent-requests${qs}`, signal);
+  return transportRpc<RecentRequestsResponse>({
+    method: "stats.recentRequests",
+    params: {
+      projectId: params.projectId,
+      providerId: params.providerId,
+      modelId: params.modelId,
+      status: params.status,
+      page: params.page,
+      pageSize: params.pageSize,
+    },
+    signal,
+    httpFallback: (sig) =>
+      fetchJson<RecentRequestsResponse>(`/api/v1/stats/recent-requests${qs}`, sig),
+  });
 }

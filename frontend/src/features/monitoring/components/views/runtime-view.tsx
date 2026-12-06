@@ -109,8 +109,8 @@ export function RuntimeView({ data, loading }: RuntimeViewProps) {
         <StatKpiCard
           title="在途并发 & 活跃 SSE 流"
           value={`${snap?.inboundInflight ?? 0} / ${snap?.activeSseStreams ?? 0}`}
-          subValue={`出站在途 ${snap?.outboundInflight ?? 0}`}
-          helpText="当前正在处理的入站 HTTP 请求数 / 活跃 SSE 长流连接数"
+          subValue={`出站在途 ${snap?.outboundInflight ?? 0} · 活跃 WS ${snap?.activeWsConnections ?? 0}`}
+          helpText="当前正在处理的入站 HTTP 请求数 / 活跃 SSE 长流连接数与控制台 WebSocket 连接数"
           tone={(snap?.activeSseStreams ?? 0) > 0 ? "green" : "default"}
         />
         <StatKpiCard

@@ -1,3 +1,6 @@
+import { transportRpc } from "@/lib/transport";
+import { WsRpcError } from "@/lib/ws-client";
+
 export interface BillingAttempt {
   requestUid: string;
   parentRequestUid: string | null;
@@ -61,19 +64,48 @@ async function request<T>(path: string, signal: AbortSignal, init?: RequestInit)
 }
 
 export function getReferenceRate(currency: string, signal: AbortSignal) {
-  return request<{ target: string | null; rate: string | null; date: string | null }>(`fx?${new URLSearchParams({ currency })}`, signal);
+  return transportRpc<{ target: string | null; rate: string | null; date: string | null }>({
+    method: "billing.fx",
+    params: { currency },
+    signal,
+    httpFallback: (sig) =>
+      request<{ target: string | null; rate: string | null; date: string | null }>(
+        `fx?${new URLSearchParams({ currency })}`,
+        sig ?? signal,
+      ),
+  }).catch((err: unknown) => {
+    if (err instanceof WsRpcError) throw new BillingError(err.status, err.code);
+    throw err;
+  });
 }
 
 export function getBillingAttempts(requestUid: string, page: number, signal: AbortSignal) {
   const query = new URLSearchParams({ request_uid: requestUid, page: String(page) });
-  return statsRequest<BillingAttemptGroup>(`attempts?${query}`, signal);
+  return transportRpc<BillingAttemptGroup>({
+    method: "billing.attempts",
+    params: { requestUid, page },
+    signal,
+    httpFallback: (sig) => statsRequest<BillingAttemptGroup>(`attempts?${query}`, sig ?? signal),
+  }).catch((err: unknown) => {
+    if (err instanceof WsRpcError) throw new BillingError(err.status, err.code);
+    throw err;
+  });
 }
 
 export function getBillingDashboard(projectId: string, providerId: string, requestUids: string[], signal: AbortSignal) {
-  return statsRequest<BillingDashboard>("", signal, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ projectId: projectId || null, providerId: providerId || null, requestUids }),
+  return transportRpc<BillingDashboard>({
+    method: "billing.dashboard",
+    params: { projectId: projectId || null, providerId: providerId || null, requestUids },
+    signal,
+    httpFallback: (sig) =>
+      statsRequest<BillingDashboard>("", sig ?? signal, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ projectId: projectId || null, providerId: providerId || null, requestUids }),
+      }),
+  }).catch((err: unknown) => {
+    if (err instanceof WsRpcError) throw new BillingError(err.status, err.code);
+    throw err;
   });
 }
 

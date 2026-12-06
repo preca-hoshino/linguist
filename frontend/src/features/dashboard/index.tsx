@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Pause, Play, RefreshCw } from "lucide-react";
 import { usePreferences } from "@/context/preferences-provider";
+import { useRealtimeSubscription } from "@/hooks/use-realtime-subscription";
 import { getBillingDashboard, billingError, type BillingDashboard } from "@/features/logs/api";
 import { ConfigDrawer } from "@/components/config-drawer";
 import { Header } from "@/components/layout/header";
@@ -37,10 +38,9 @@ export function DashboardPage() {
   const [leaderboardSort, setLeaderboardSort] = useState<LeaderboardSort>("avg_decode_tps");
   const [dailyDays, setDailyDays] = useState(30);
 
-  const [autoRefresh, setAutoRefresh] = useState(preferences.pollingIntervalMs > 0);
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const [lastUpdated, setLastUpdated] = useState<string | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [autoRefresh, setAutoRefresh] = useState(
+    preferences.transportMode === "ws" || preferences.pollingIntervalMs > 0,
+  );
 
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [leaderboard, setLeaderboard] = useState<LeaderboardItem[]>([]);
@@ -50,96 +50,97 @@ export function DashboardPage() {
     data: BillingDashboard | null;
     error: string;
   } | null>(null);
-  const [billingRefresh, setBillingRefresh] = useState(0);
   const billingKey = JSON.stringify([selectedProject, selectedProvider]);
   const billing = billingResult?.key === billingKey ? billingResult.data : null;
   const billingErrorMessage = billingResult?.key === billingKey ? billingResult.error : "";
-
-  const pending = useRef<AbortController | null>(null);
-  const loadAll = useCallback(
-    async (skipIfPending = false) => {
-      if (skipIfPending && pending.current) return;
-      pending.current?.abort();
-      const controller = new AbortController();
-      pending.current = controller;
-      const { signal } = controller;
-      setIsRefreshing(true);
-      try {
-        const [ov, lb, dm] = await Promise.all([
-          fetchOverview(selectedProject, selectedProvider, 365, signal),
-          fetchLeaderboard(
-            selectedProject,
-            selectedProvider,
-            leaderboardDays > 0 ? leaderboardDays : undefined,
-            leaderboardSort,
-            signal,
-          ),
-          fetchDailyModels(selectedProject, selectedProvider, dailyDays, signal),
-        ]);
-        if (signal.aborted) return;
-        setOverview(ov);
-        setLeaderboard(lb);
-        setDailyModels(dm);
-        setBillingRefresh((current) => current + 1);
-        setErrorMsg(null);
-        setLastUpdated(new Date().toLocaleTimeString("zh-CN", { hour12: false }));
-      } catch (err) {
-        if (!signal.aborted) {
-          setErrorMsg(err instanceof Error ? err.message : "Failed to load telemetry");
-        }
-      } finally {
-        if (pending.current === controller) {
-          pending.current = null;
-          if (!signal.aborted) setIsRefreshing(false);
-          controller.abort();
-        }
-      }
-    },
-    [selectedProject, selectedProvider, leaderboardDays, leaderboardSort, dailyDays],
-  );
-
-  useEffect(() => {
-    void loadAll();
-    return () => {
-      pending.current?.abort();
-      pending.current = null;
-    };
-  }, [loadAll]);
 
   const effectivePollMs =
     preferences.pollingIntervalMs > 0 ? preferences.pollingIntervalMs : 5000;
 
   useEffect(() => {
-    setAutoRefresh(preferences.pollingIntervalMs > 0);
-  }, [preferences.pollingIntervalMs]);
+    setAutoRefresh(preferences.transportMode === "ws" || preferences.pollingIntervalMs > 0);
+  }, [preferences.pollingIntervalMs, preferences.transportMode]);
 
-  useEffect(() => {
-    if (!autoRefresh) return undefined;
-    const timer = window.setInterval(() => {
-      void loadAll(true);
-    }, effectivePollMs);
-    return () => {
-      window.clearInterval(timer);
-    };
-  }, [autoRefresh, effectivePollMs, loadAll]);
+  const overviewSub = useRealtimeSubscription<OverviewResponse>({
+    topic: "stats.overview",
+    params: { projectId: selectedProject, providerId: selectedProvider, days: 365 },
+    pollIntervalMs: effectivePollMs,
+    autoRefresh,
+    onData: (data) => {
+      setOverview(data);
+    },
+    httpFetcher: (signal) => fetchOverview(selectedProject, selectedProvider, 365, signal),
+  });
 
-  useEffect(() => {
-    const controller = new AbortController();
-    void getBillingDashboard(selectedProject, selectedProvider, [], controller.signal)
-      .then((data) => {
-        if (!controller.signal.aborted) {
-          setBillingResult({ key: billingKey, data, error: "" });
-        }
-      })
-      .catch((error: unknown) => {
-        if (!controller.signal.aborted) {
-          setBillingResult({ key: billingKey, data: null, error: billingError(error) });
-        }
-      });
-    return () => {
-      controller.abort();
-    };
-  }, [billingKey, billingRefresh, selectedProject, selectedProvider]);
+  const leaderboardSub = useRealtimeSubscription<LeaderboardItem[]>({
+    topic: "stats.leaderboard",
+    params: {
+      projectId: selectedProject,
+      providerId: selectedProvider,
+      ...(leaderboardDays > 0 ? { days: leaderboardDays } : {}),
+      sort: leaderboardSort,
+    },
+    pollIntervalMs: effectivePollMs,
+    autoRefresh,
+    onData: (data) => {
+      setLeaderboard(data);
+    },
+    httpFetcher: (signal) =>
+      fetchLeaderboard(
+        selectedProject,
+        selectedProvider,
+        leaderboardDays > 0 ? leaderboardDays : undefined,
+        leaderboardSort,
+        signal,
+      ),
+  });
+
+  const dailySub = useRealtimeSubscription<DailyModelDay[]>({
+    topic: "stats.dailyModels",
+    params: { projectId: selectedProject, providerId: selectedProvider, days: dailyDays },
+    pollIntervalMs: effectivePollMs,
+    autoRefresh,
+    onData: (data) => {
+      setDailyModels(data);
+    },
+    httpFetcher: (signal) =>
+      fetchDailyModels(selectedProject, selectedProvider, dailyDays, signal),
+  });
+
+  const billingSub = useRealtimeSubscription<BillingDashboard>({
+    topic: "billing.dashboard",
+    params: {
+      projectId: selectedProject || null,
+      providerId: selectedProvider || null,
+      requestUids: [],
+    },
+    pollIntervalMs: effectivePollMs,
+    autoRefresh,
+    onData: (data) => {
+      setBillingResult({ key: billingKey, data, error: "" });
+    },
+    onError: (err) => {
+      setBillingResult({ key: billingKey, data: null, error: billingError(err) });
+    },
+    httpFetcher: (signal) =>
+      getBillingDashboard(selectedProject, selectedProvider, [], signal),
+  });
+
+  const isRefreshing =
+    overviewSub.isRefreshing ||
+    leaderboardSub.isRefreshing ||
+    dailySub.isRefreshing ||
+    billingSub.isRefreshing;
+  const errorMsg = overviewSub.errorMsg ?? leaderboardSub.errorMsg ?? dailySub.errorMsg;
+  const lastUpdated =
+    overviewSub.lastUpdated ?? leaderboardSub.lastUpdated ?? dailySub.lastUpdated;
+
+  const refreshAll = useCallback(() => {
+    overviewSub.refreshNow();
+    leaderboardSub.refreshNow();
+    dailySub.refreshNow();
+    billingSub.refreshNow();
+  }, [billingSub, dailySub, leaderboardSub, overviewSub]);
 
   return (
     <>
@@ -215,7 +216,9 @@ export function DashboardPage() {
               {autoRefresh ? (
                 <>
                   <Pause className="size-3.5" />
-                  轮询 {Math.round((preferences.pollingIntervalMs || 5000) / 1000)}s
+                  {overviewSub.isLiveWs
+                    ? "实时同步中"
+                    : `轮询 ${Math.round((preferences.pollingIntervalMs || 5000) / 1000)}s`}
                 </>
               ) : (
                 <>
@@ -231,9 +234,7 @@ export function DashboardPage() {
               size="sm"
               className="gap-1.5"
               disabled={isRefreshing}
-              onClick={() => {
-                void loadAll();
-              }}
+              onClick={refreshAll}
             >
               <RefreshCw className={isRefreshing ? "size-3.5 animate-spin" : "size-3.5"} />
               立即刷新

@@ -1,3 +1,4 @@
+import { transportRpc } from "@/lib/transport";
 import type {
   CostMonitoringResponse,
   ErrorsMonitoringResponse,
@@ -41,64 +42,111 @@ async function fetchMonitoringJson<T>(url: string, signal?: AbortSignal): Promis
   return (await res.json()) as T;
 }
 
+function toWsMonitoringParams(params: MonitoringQueryParams): Record<string, unknown> {
+  return {
+    range: params.range,
+    granularity: params.granularity,
+    projectId: params.projectId,
+    providerId: params.providerId,
+    modelId: params.modelId,
+    ...(params.streamMode && params.streamMode !== "all" ? { streamMode: params.streamMode } : {}),
+  };
+}
+
 export function fetchTrafficMonitoring(
   params: MonitoringQueryParams,
   signal?: AbortSignal,
 ): Promise<TrafficMonitoringResponse> {
-  return fetchMonitoringJson<TrafficMonitoringResponse>(
-    `/api/v1/stats/monitoring/traffic${buildMonitoringQuery(params)}`,
+  return transportRpc<TrafficMonitoringResponse>({
+    method: "monitoring.traffic",
+    params: toWsMonitoringParams(params),
     signal,
-  );
+    httpFallback: (sig) =>
+      fetchMonitoringJson<TrafficMonitoringResponse>(
+        `/api/v1/stats/monitoring/traffic${buildMonitoringQuery(params)}`,
+        sig,
+      ),
+  });
 }
 
 export function fetchPerformanceMonitoring(
   params: MonitoringQueryParams,
   signal?: AbortSignal,
 ): Promise<PerformanceMonitoringResponse> {
-  return fetchMonitoringJson<PerformanceMonitoringResponse>(
-    `/api/v1/stats/monitoring/performance${buildMonitoringQuery(params)}`,
+  return transportRpc<PerformanceMonitoringResponse>({
+    method: "monitoring.performance",
+    params: toWsMonitoringParams(params),
     signal,
-  );
+    httpFallback: (sig) =>
+      fetchMonitoringJson<PerformanceMonitoringResponse>(
+        `/api/v1/stats/monitoring/performance${buildMonitoringQuery(params)}`,
+        sig,
+      ),
+  });
 }
 
 export function fetchRoutingMonitoring(
   params: MonitoringQueryParams,
   signal?: AbortSignal,
 ): Promise<RoutingMonitoringResponse> {
-  return fetchMonitoringJson<RoutingMonitoringResponse>(
-    `/api/v1/stats/monitoring/routing${buildMonitoringQuery(params)}`,
+  return transportRpc<RoutingMonitoringResponse>({
+    method: "monitoring.routing",
+    params: toWsMonitoringParams(params),
     signal,
-  );
+    httpFallback: (sig) =>
+      fetchMonitoringJson<RoutingMonitoringResponse>(
+        `/api/v1/stats/monitoring/routing${buildMonitoringQuery(params)}`,
+        sig,
+      ),
+  });
 }
 
 export function fetchErrorsMonitoring(
   params: MonitoringQueryParams,
   signal?: AbortSignal,
 ): Promise<ErrorsMonitoringResponse> {
-  return fetchMonitoringJson<ErrorsMonitoringResponse>(
-    `/api/v1/stats/monitoring/errors${buildMonitoringQuery(params)}`,
+  return transportRpc<ErrorsMonitoringResponse>({
+    method: "monitoring.errors",
+    params: toWsMonitoringParams(params),
     signal,
-  );
+    httpFallback: (sig) =>
+      fetchMonitoringJson<ErrorsMonitoringResponse>(
+        `/api/v1/stats/monitoring/errors${buildMonitoringQuery(params)}`,
+        sig,
+      ),
+  });
 }
 
 export function fetchCostMonitoring(
   params: MonitoringQueryParams,
   signal?: AbortSignal,
 ): Promise<CostMonitoringResponse> {
-  return fetchMonitoringJson<CostMonitoringResponse>(
-    `/api/v1/stats/monitoring/cost${buildMonitoringQuery(params)}`,
+  return transportRpc<CostMonitoringResponse>({
+    method: "monitoring.cost",
+    params: toWsMonitoringParams(params),
     signal,
-  );
+    httpFallback: (sig) =>
+      fetchMonitoringJson<CostMonitoringResponse>(
+        `/api/v1/stats/monitoring/cost${buildMonitoringQuery(params)}`,
+        sig,
+      ),
+  });
 }
 
 export function fetchRuntimeMonitoring(
   windowKey: RuntimeWindowKey,
   signal?: AbortSignal,
 ): Promise<RuntimeMonitoringResponse> {
-  return fetchMonitoringJson<RuntimeMonitoringResponse>(
-    `/api/v1/stats/monitoring/runtime?window=${encodeURIComponent(windowKey)}`,
+  return transportRpc<RuntimeMonitoringResponse>({
+    method: "monitoring.runtime",
+    params: { window: windowKey },
     signal,
-  );
+    httpFallback: (sig) =>
+      fetchMonitoringJson<RuntimeMonitoringResponse>(
+        `/api/v1/stats/monitoring/runtime?window=${encodeURIComponent(windowKey)}`,
+        sig,
+      ),
+  });
 }
 
 export function formatCompactNumber(value: number): string {

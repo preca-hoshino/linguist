@@ -1,5 +1,7 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { ExternalLink, RefreshCw } from "lucide-react";
+import { usePreferences } from "@/context/preferences-provider";
+import { useRealtimeSubscription } from "@/hooks/use-realtime-subscription";
 import { getCatalogStatus } from "@/features/catalog/api";
 import type { CatalogStatus } from "@/features/catalog/types";
 import {
@@ -7,7 +9,10 @@ import {
   formatBytes,
   formatUptime,
 } from "@/features/monitoring/api";
-import type { RuntimeMonitoringResponse } from "@/features/monitoring/types";
+import type {
+  RuntimeMonitoringDelta,
+  RuntimeMonitoringResponse,
+} from "@/features/monitoring/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -15,28 +20,42 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ContentSection } from "../components/content-section";
 
 export function SystemSettings() {
+  const { preferences } = usePreferences();
   const [status, setStatus] = useState<CatalogStatus | null>(null);
   const [runtime, setRuntime] = useState<RuntimeMonitoringResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [nonce, setNonce] = useState(0);
+  const pollMs = preferences.pollingIntervalMs > 0 ? preferences.pollingIntervalMs : 5000;
 
-  useEffect(() => {
-    const controller = new AbortController();
-    setLoading(true);
-    void Promise.allSettled([
-      getCatalogStatus(controller.signal),
-      fetchRuntimeMonitoring("15m", controller.signal),
-    ]).then(([catRes, rtRes]) => {
-      if (controller.signal.aborted) return;
-      if (catRes.status === "fulfilled") setStatus(catRes.value);
-      if (rtRes.status === "fulfilled") setRuntime(rtRes.value);
-      setLoading(false);
-    });
-    return () => {
-      controller.abort();
-    };
-  }, [nonce]);
+  const statusSub = useRealtimeSubscription<CatalogStatus>({
+    topic: "catalog.status",
+    pollIntervalMs: pollMs,
+    onData: (data) => {
+      setStatus(data);
+    },
+    httpFetcher: (signal) => getCatalogStatus(signal),
+  });
 
+  const runtimeSub = useRealtimeSubscription<RuntimeMonitoringResponse | RuntimeMonitoringDelta>({
+    topic: "monitoring.runtime",
+    params: { window: "15m" },
+    pollIntervalMs: pollMs,
+    onData: (payload, mode) => {
+      if (mode === "delta") {
+        const delta = payload as RuntimeMonitoringDelta;
+        setRuntime((prev) => ({
+          window: delta.window,
+          intervalSecs: delta.intervalSecs,
+          snapshot: delta.snapshot,
+          channels: delta.channels,
+          samples: prev?.samples ?? [],
+        }));
+      } else {
+        setRuntime(payload as RuntimeMonitoringResponse);
+      }
+    },
+    httpFetcher: (signal) => fetchRuntimeMonitoring("15m", signal),
+  });
+
+  const loading = statusSub.isRefreshing || runtimeSub.isRefreshing;
   const snap = runtime?.snapshot;
   const revSynced = status ? status.revision === status.loadedRevision : true;
 
@@ -47,14 +66,17 @@ export function SystemSettings() {
     >
       <div className="space-y-6">
         <div className="flex items-center justify-between">
-          <span className="text-xs text-muted-foreground">实时拉取服务端只读状态</span>
+          <span className="text-xs text-muted-foreground">
+            {statusSub.isLiveWs ? "WebSocket 实时同步中" : "HTTP 轮询同步服务端状态"}
+          </span>
           <Button
             type="button"
             variant="outline"
             size="sm"
             className="gap-1.5"
             onClick={() => {
-              setNonce((n) => n + 1);
+              statusSub.refreshNow();
+              runtimeSub.refreshNow();
             }}
             disabled={loading}
           >
@@ -129,8 +151,10 @@ export function SystemSettings() {
                   </dd>
                 </div>
                 <div className="rounded-lg border p-3">
-                  <dt className="text-xs text-muted-foreground">活跃 SSE 流</dt>
-                  <dd className="mono mt-1 font-semibold">{snap?.activeSseStreams ?? "—"}</dd>
+                  <dt className="text-xs text-muted-foreground">活跃 SSE / WS</dt>
+                  <dd className="mono mt-1 font-semibold">
+                    {snap ? `${snap.activeSseStreams} / ${snap.activeWsConnections ?? 0}` : "—"}
+                  </dd>
                 </div>
                 <div className="rounded-lg border p-3">
                   <dt className="text-xs text-muted-foreground">Redis 缓存</dt>

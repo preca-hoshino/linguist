@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/auth-provider";
+import { useRealtime } from "@/context/realtime-provider";
 import { cn } from "@/lib/utils";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { LobeIcon } from "@/components/lobe-icon";
@@ -202,7 +203,9 @@ export function CatalogDialog<K extends CatalogResource>({
   onClose,
 }: CatalogDialogProps<K>) {
   const { csrfToken, handleUnauthorized } = useAuth();
+  const { onEvent } = useRealtime();
   const [attempt, setAttempt] = useState(0);
+  const [remoteConflictRev, setRemoteConflictRev] = useState<number | null>(null);
   const [initialForm, setInitialForm] = useState<FormState>(() =>
     defaultForm(resource, defaultParentId, currentRevision),
   );
@@ -273,6 +276,25 @@ export function CatalogDialog<K extends CatalogResource>({
     () => JSON.stringify(form) !== JSON.stringify(initialForm),
     [form, initialForm],
   );
+
+  useEffect(() => {
+    if (mode !== "edit") return undefined;
+    return onEvent("catalog.changed", (data) => {
+      const rev =
+        typeof data === "object" && data !== null && "revision" in data
+          ? (data as { revision?: unknown }).revision
+          : undefined;
+      if (typeof rev === "number" && result?.data && rev === result.data.revision) {
+        return;
+      }
+      if (isDirty) {
+        setRemoteConflictRev(typeof rev === "number" ? rev : (result?.data?.revision ?? 0) + 1);
+      } else {
+        setRemoteConflictRev(null);
+        setAttempt((a) => a + 1);
+      }
+    });
+  }, [isDirty, mode, onEvent, result?.data]);
 
   const activeScript = form.scripts[activeScriptIdx] ?? null;
   const loadingEdit = mode === "edit" && !result;
@@ -1120,6 +1142,26 @@ export function CatalogDialog<K extends CatalogResource>({
               </div>
             </div>
           )}
+
+          {remoteConflictRev !== null ? (
+            <div className="flex items-center justify-between gap-2 border-t bg-amber-500/10 px-5 py-2 text-xs text-amber-700 dark:text-amber-300">
+              <span>
+                配置已被其他会话更新至 r{remoteConflictRev}，当前表单包含未保存修改。
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 text-xs"
+                onClick={() => {
+                  setRemoteConflictRev(null);
+                  setAttempt((a) => a + 1);
+                }}
+              >
+                放弃修改并重载
+              </Button>
+            </div>
+          ) : null}
 
           {errorMsg ? (
             <div className="border-t bg-destructive/5 px-5 py-2.5 text-xs text-destructive">

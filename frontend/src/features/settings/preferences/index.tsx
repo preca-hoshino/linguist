@@ -1,4 +1,5 @@
 import { toast } from "sonner";
+import type { TransportMode } from "@/lib/transport";
 import {
   usePreferences,
   type LogsPageSize,
@@ -27,7 +28,31 @@ export function PreferencesSettings() {
     >
       <div className="space-y-6">
         <div className="grid gap-2">
-          <Label htmlFor="pref-polling">自动轮询间隔</Label>
+          <Label htmlFor="pref-transport">数据同步通道</Label>
+          <Select
+            value={preferences.transportMode}
+            onValueChange={(val) => {
+              updatePreferences({ transportMode: val as TransportMode });
+              toast.success(
+                val === "ws" ? "已切换至 WebSocket 实时同步" : "已切换至 HTTP 轮询模式",
+              );
+            }}
+          >
+            <SelectTrigger id="pref-transport" className="w-64">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="ws">WebSocket 实时同步（推荐）</SelectItem>
+              <SelectItem value="http">HTTP 定时轮询（并行保留）</SelectItem>
+            </SelectContent>
+          </Select>
+          <p className="text-xs text-muted-foreground">
+            默认通过单条 WebSocket 长连接实时接收服务端事件推送；若反代阻断 WS 升级将自动降级至 HTTP 通道。
+          </p>
+        </div>
+
+        <div className="grid gap-2">
+          <Label htmlFor="pref-polling">HTTP 降级 / 轮询间隔</Label>
           <Select
             value={String(preferences.pollingIntervalMs)}
             onValueChange={(val) => {
@@ -47,7 +72,7 @@ export function PreferencesSettings() {
             </SelectContent>
           </Select>
           <p className="text-xs text-muted-foreground">
-            作用于统计总览、多维监控与请求日志页的后台自动刷新策略。
+            仅在切换为 HTTP 轮询模式或 WebSocket 自动降级时生效。
           </p>
         </div>
 

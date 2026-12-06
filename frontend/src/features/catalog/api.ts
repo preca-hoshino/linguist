@@ -1,3 +1,5 @@
+import { transportRpc } from "@/lib/transport";
+import { WsRpcError } from "@/lib/ws-client";
 import type {
   CatalogDetails,
   CatalogPageData,
@@ -41,12 +43,46 @@ async function requestJson<T>(path: string, init: RequestInit): Promise<T> {
   return body as T;
 }
 
+function searchToParams(search: string): Record<string, unknown> {
+  const params = new URLSearchParams(search);
+  const result: Record<string, unknown> = {};
+  for (const [key, val] of params.entries()) {
+    if (key === "page" || key === "page_size" || key === "expected_revision") {
+      const n = Number(val);
+      if (!Number.isNaN(n)) result[key] = n;
+    } else if (key === "include_deleted") {
+      result[key] = val === "true";
+    } else {
+      result[key] = val;
+    }
+  }
+  return result;
+}
+
+async function catalogTransport<T>(
+  options: Parameters<typeof transportRpc<T>>[0],
+): Promise<T> {
+  try {
+    return await transportRpc<T>(options);
+  } catch (err) {
+    if (err instanceof WsRpcError) {
+      throw new CatalogError(err.status, err.code, err.detail);
+    }
+    throw err;
+  }
+}
+
 export function listCatalog<T extends CatalogResource>(
   resource: T,
   search: string,
   signal: AbortSignal,
 ) {
-  return requestJson<CatalogPageData<T>>(`${resource}?${search}`, { signal });
+  return catalogTransport<CatalogPageData<T>>({
+    method: "catalog.list",
+    params: { resource, ...searchToParams(search) },
+    signal,
+    httpFallback: (sig) => requestJson<CatalogPageData<T>>(`${resource}?${search}`, { signal: sig }),
+  });
 }
 
 export function getCatalogDetails<T extends CatalogResource>(
@@ -54,22 +90,43 @@ export function getCatalogDetails<T extends CatalogResource>(
   search: string,
   signal: AbortSignal,
 ) {
-  return requestJson<CatalogDetails<T>>(`${resource}/detail?${search}`, { signal });
+  return catalogTransport<CatalogDetails<T>>({
+    method: "catalog.detail",
+    params: { resource, ...searchToParams(search) },
+    signal,
+    httpFallback: (sig) =>
+      requestJson<CatalogDetails<T>>(`${resource}/detail?${search}`, { signal: sig }),
+  });
 }
 
 export function listGlobalScripts(search: string, signal: AbortSignal) {
-  return requestJson<GlobalScriptsPageData>(`scripts?${search}`, { signal });
+  return catalogTransport<GlobalScriptsPageData>({
+    method: "catalog.list",
+    params: { resource: "scripts", ...searchToParams(search) },
+    signal,
+    httpFallback: (sig) => requestJson<GlobalScriptsPageData>(`scripts?${search}`, { signal: sig }),
+  });
 }
 
 export function getGlobalScriptDetail(id: string, signal: AbortSignal) {
-  return requestJson<{ revision: number; item: GlobalScriptItem }>(
-    `scripts/detail?id=${encodeURIComponent(id)}`,
-    { signal },
-  );
+  return catalogTransport<{ revision: number; item: GlobalScriptItem }>({
+    method: "catalog.detail",
+    params: { resource: "scripts", id },
+    signal,
+    httpFallback: (sig) =>
+      requestJson<{ revision: number; item: GlobalScriptItem }>(
+        `scripts/detail?id=${encodeURIComponent(id)}`,
+        { signal: sig },
+      ),
+  });
 }
 
 export function getCatalogStatus(signal: AbortSignal) {
-  return requestJson<CatalogStatus>("status", { signal });
+  return catalogTransport<CatalogStatus>({
+    method: "catalog.status",
+    signal,
+    httpFallback: (sig) => requestJson<CatalogStatus>("status", { signal: sig }),
+  });
 }
 
 export function createCatalogItem(
@@ -77,13 +134,20 @@ export function createCatalogItem(
   payload: Record<string, unknown>,
   csrfToken: string,
 ) {
-  return requestJson<{ ok: boolean; revision: number; id: string }>(resource, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-CSRF-Token": csrfToken,
-    },
-    body: JSON.stringify(payload),
+  return catalogTransport<{ ok: boolean; revision: number; id: string }>({
+    method: "catalog.create",
+    params: { resource, payload },
+    csrfToken,
+    isMutation: true,
+    httpFallback: () =>
+      requestJson<{ ok: boolean; revision: number; id: string }>(resource, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrfToken,
+        },
+        body: JSON.stringify(payload),
+      }),
   });
 }
 
@@ -92,13 +156,20 @@ export function updateCatalogItem(
   payload: Record<string, unknown>,
   csrfToken: string,
 ) {
-  return requestJson<{ ok: boolean; revision: number }>(resource, {
-    method: "PUT",
-    headers: {
-      "Content-Type": "application/json",
-      "X-CSRF-Token": csrfToken,
-    },
-    body: JSON.stringify(payload),
+  return catalogTransport<{ ok: boolean; revision: number }>({
+    method: "catalog.update",
+    params: { resource, payload },
+    csrfToken,
+    isMutation: true,
+    httpFallback: () =>
+      requestJson<{ ok: boolean; revision: number }>(resource, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrfToken,
+        },
+        body: JSON.stringify(payload),
+      }),
   });
 }
 
@@ -107,11 +178,18 @@ export function deleteCatalogItem(
   query: string,
   csrfToken: string,
 ) {
-  return requestJson<{ ok: boolean; revision: number }>(`${resource}?${query}`, {
-    method: "DELETE",
-    headers: {
-      "X-CSRF-Token": csrfToken,
-    },
+  return catalogTransport<{ ok: boolean; revision: number }>({
+    method: "catalog.delete",
+    params: { resource, ...searchToParams(query) },
+    csrfToken,
+    isMutation: true,
+    httpFallback: () =>
+      requestJson<{ ok: boolean; revision: number }>(`${resource}?${query}`, {
+        method: "DELETE",
+        headers: {
+          "X-CSRF-Token": csrfToken,
+        },
+      }),
   });
 }
 
@@ -120,13 +198,20 @@ export function reorderCatalogItems(
   payload: { parentId?: string; orderedIds: string[]; expectedRevision?: number },
   csrfToken: string,
 ) {
-  return requestJson<{ ok: boolean; revision: number }>(`${resource}/reorder`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-CSRF-Token": csrfToken,
-    },
-    body: JSON.stringify(payload),
+  return catalogTransport<{ ok: boolean; revision: number }>({
+    method: "catalog.reorder",
+    params: { resource, ...payload },
+    csrfToken,
+    isMutation: true,
+    httpFallback: () =>
+      requestJson<{ ok: boolean; revision: number }>(`${resource}/reorder`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrfToken,
+        },
+        body: JSON.stringify(payload),
+      }),
   });
 }
 
@@ -135,13 +220,20 @@ export function validateScripts(
   scope: ScriptScope,
   csrfToken: string,
 ) {
-  return requestJson<ValidateScriptsResult>("scripts/validate", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-CSRF-Token": csrfToken,
-    },
-    body: JSON.stringify({ scripts, scope }),
+  return catalogTransport<ValidateScriptsResult>({
+    method: "catalog.scripts.validate",
+    params: { scripts, scope },
+    csrfToken,
+    isMutation: true,
+    httpFallback: () =>
+      requestJson<ValidateScriptsResult>("scripts/validate", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrfToken,
+        },
+        body: JSON.stringify({ scripts, scope }),
+      }),
   });
 }
 
@@ -149,13 +241,20 @@ export function dryRunCatalog(
   payload: { projectId: string; model: string; stream: boolean },
   csrfToken: string,
 ) {
-  return requestJson<DryRunResult>("dry-run", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-CSRF-Token": csrfToken,
-    },
-    body: JSON.stringify(payload),
+  return catalogTransport<DryRunResult>({
+    method: "catalog.dryRun",
+    params: payload,
+    csrfToken,
+    isMutation: true,
+    httpFallback: () =>
+      requestJson<DryRunResult>("dry-run", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrfToken,
+        },
+        body: JSON.stringify(payload),
+      }),
   });
 }
 

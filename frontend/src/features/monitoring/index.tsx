@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import { Pause, Play, RefreshCw } from "lucide-react";
 import { usePreferences } from "@/context/preferences-provider";
+import { useRealtimeSubscription } from "@/hooks/use-realtime-subscription";
 import { ConfigDrawer } from "@/components/config-drawer";
 import { Header } from "@/components/layout/header";
 import { Main } from "@/components/layout/main";
@@ -40,6 +41,7 @@ import type {
   MonitoringMeta,
   PerformanceMonitoringResponse,
   RoutingMonitoringResponse,
+  RuntimeMonitoringDelta,
   RuntimeMonitoringResponse,
   RuntimeWindowKey,
   StreamModeKey,
@@ -107,10 +109,9 @@ export function DataMonitoringPage() {
   const [selectedModel, setSelectedModel] = useState("");
   const [streamMode, setStreamMode] = useState<StreamModeKey>("all");
 
-  const [autoRefresh, setAutoRefresh] = useState(preferences.pollingIntervalMs > 0);
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const [lastUpdated, setLastUpdated] = useState<string | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [autoRefresh, setAutoRefresh] = useState(
+    preferences.transportMode === "ws" || preferences.pollingIntervalMs > 0,
+  );
 
   const [usageData, setUsageData] = useState<TrafficMonitoringResponse | null>(null);
   const [perfData, setPerfData] = useState<PerformanceMonitoringResponse | null>(null);
@@ -119,97 +120,107 @@ export function DataMonitoringPage() {
   const [costData, setCostData] = useState<CostMonitoringResponse | null>(null);
   const [runtimeData, setRuntimeData] = useState<RuntimeMonitoringResponse | null>(null);
 
-  const pending = useRef<AbortController | null>(null);
-
-  const loadDimension = useCallback(
-    async (skipIfPending = false) => {
-      if (skipIfPending && pending.current) return;
-      pending.current?.abort();
-      const controller = new AbortController();
-      pending.current = controller;
-      const { signal } = controller;
-      setIsRefreshing(true);
-
-      const params = {
-        range,
-        granularity,
-        projectId: selectedProject,
-        providerId: selectedProvider,
-        modelId: selectedModel,
-        streamMode,
-      };
-
-      try {
-        if (dimension === "usage") {
-          const resp = await fetchTrafficMonitoring(params, signal);
-          if (!signal.aborted) setUsageData(resp);
-        } else if (dimension === "performance") {
-          const resp = await fetchPerformanceMonitoring(params, signal);
-          if (!signal.aborted) setPerfData(resp);
-        } else if (dimension === "routing") {
-          const resp = await fetchRoutingMonitoring(params, signal);
-          if (!signal.aborted) setRoutingData(resp);
-        } else if (dimension === "errors") {
-          const resp = await fetchErrorsMonitoring(params, signal);
-          if (!signal.aborted) setErrorsData(resp);
-        } else if (dimension === "cost") {
-          const resp = await fetchCostMonitoring(params, signal);
-          if (!signal.aborted) setCostData(resp);
-        } else {
-          const resp = await fetchRuntimeMonitoring(runtimeWindow, signal);
-          if (!signal.aborted) setRuntimeData(resp);
-        }
-        if (!signal.aborted) {
-          setErrorMsg(null);
-          setLastUpdated(new Date().toLocaleTimeString("zh-CN", { hour12: false }));
-        }
-      } catch (err) {
-        if (!signal.aborted) {
-          setErrorMsg(err instanceof Error ? err.message : "监控数据加载失败");
-        }
-      } finally {
-        if (pending.current === controller) {
-          pending.current = null;
-          if (!signal.aborted) setIsRefreshing(false);
-        }
-      }
-    },
-    [
-      dimension,
-      range,
-      granularity,
-      runtimeWindow,
-      selectedProject,
-      selectedProvider,
-      selectedModel,
-      streamMode,
-    ],
-  );
-
-  useEffect(() => {
-    void loadDimension();
-    return () => {
-      pending.current?.abort();
-      pending.current = null;
-    };
-  }, [loadDimension]);
-
   const effectivePollMs =
     preferences.pollingIntervalMs > 0 ? preferences.pollingIntervalMs : 5000;
 
   useEffect(() => {
-    setAutoRefresh(preferences.pollingIntervalMs > 0);
-  }, [preferences.pollingIntervalMs]);
+    setAutoRefresh(preferences.transportMode === "ws" || preferences.pollingIntervalMs > 0);
+  }, [preferences.pollingIntervalMs, preferences.transportMode]);
 
-  useEffect(() => {
-    if (!autoRefresh) return undefined;
-    const timer = window.setInterval(() => {
-      void loadDimension(true);
-    }, effectivePollMs);
-    return () => {
-      window.clearInterval(timer);
+  const activeTopic = useMemo(() => {
+    if (dimension === "usage") return "monitoring.traffic";
+    if (dimension === "performance") return "monitoring.performance";
+    if (dimension === "routing") return "monitoring.routing";
+    if (dimension === "errors") return "monitoring.errors";
+    if (dimension === "cost") return "monitoring.cost";
+    return "monitoring.runtime";
+  }, [dimension]);
+
+  const activeParams = useMemo(() => {
+    if (dimension === "runtime") {
+      return { window: runtimeWindow };
+    }
+    return {
+      range,
+      granularity,
+      projectId: selectedProject,
+      providerId: selectedProvider,
+      modelId: selectedModel,
+      ...(streamMode !== "all" ? { streamMode } : {}),
     };
-  }, [autoRefresh, effectivePollMs, loadDimension]);
+  }, [dimension, granularity, range, runtimeWindow, selectedModel, selectedProject, selectedProvider, streamMode]);
+
+  const { isLiveWs, isRefreshing, lastUpdated, errorMsg, refreshNow } =
+    useRealtimeSubscription<unknown>({
+      topic: activeTopic,
+      params: activeParams,
+      pollIntervalMs: effectivePollMs,
+      autoRefresh,
+      onData: (payload, mode) => {
+        if (dimension === "usage") {
+          setUsageData(payload as TrafficMonitoringResponse);
+        } else if (dimension === "performance") {
+          setPerfData(payload as PerformanceMonitoringResponse);
+        } else if (dimension === "routing") {
+          setRoutingData(payload as RoutingMonitoringResponse);
+        } else if (dimension === "errors") {
+          setErrorsData(payload as ErrorsMonitoringResponse);
+        } else if (dimension === "cost") {
+          setCostData(payload as CostMonitoringResponse);
+        } else if (mode === "delta") {
+          const delta = payload as RuntimeMonitoringDelta;
+          const maxSamples =
+            delta.window === "5m"
+              ? 60
+              : delta.window === "15m"
+                ? 180
+                : delta.window === "1h"
+                  ? 720
+                  : delta.window === "6h"
+                    ? 360
+                    : 1440;
+          setRuntimeData((prev) => {
+            if (!prev || prev.window !== delta.window) {
+              return {
+                window: delta.window,
+                intervalSecs: delta.intervalSecs,
+                snapshot: delta.snapshot,
+                channels: delta.channels,
+                samples: delta.sample ? [delta.sample] : [],
+              };
+            }
+            const nextSamples = delta.sample
+              ? [...prev.samples, delta.sample].slice(-maxSamples)
+              : prev.samples;
+            return {
+              window: delta.window,
+              intervalSecs: delta.intervalSecs,
+              snapshot: delta.snapshot,
+              channels: delta.channels,
+              samples: nextSamples,
+            };
+          });
+        } else {
+          setRuntimeData(payload as RuntimeMonitoringResponse);
+        }
+      },
+      httpFetcher: (signal) => {
+        const params = {
+          range,
+          granularity,
+          projectId: selectedProject,
+          providerId: selectedProvider,
+          modelId: selectedModel,
+          streamMode,
+        };
+        if (dimension === "usage") return fetchTrafficMonitoring(params, signal);
+        if (dimension === "performance") return fetchPerformanceMonitoring(params, signal);
+        if (dimension === "routing") return fetchRoutingMonitoring(params, signal);
+        if (dimension === "errors") return fetchErrorsMonitoring(params, signal);
+        if (dimension === "cost") return fetchCostMonitoring(params, signal);
+        return fetchRuntimeMonitoring(runtimeWindow, signal);
+      },
+    });
 
   const activeMeta: MonitoringMeta | undefined =
     (dimension === "usage" ? usageData?.meta : undefined) ??
@@ -265,7 +276,9 @@ export function DataMonitoringPage() {
               {autoRefresh ? (
                 <>
                   <Pause className="size-3.5" />
-                  {Math.round((preferences.pollingIntervalMs || 5000) / 1000)}s 刷新
+                  {isLiveWs
+                    ? "实时同步中"
+                    : `${Math.round((preferences.pollingIntervalMs || 5000) / 1000)}s 刷新`}
                 </>
               ) : (
                 <>
@@ -281,9 +294,7 @@ export function DataMonitoringPage() {
               size="sm"
               className="gap-1.5"
               disabled={isRefreshing}
-              onClick={() => {
-                void loadDimension();
-              }}
+              onClick={refreshNow}
             >
               <RefreshCw className={isRefreshing ? "size-3.5 animate-spin" : "size-3.5"} />
               刷新

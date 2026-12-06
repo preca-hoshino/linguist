@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { setTransportMode, type TransportMode } from "@/lib/transport";
 import type { TimeRangeKey } from "@/features/monitoring/types";
 
 export type TableDensity = "comfortable" | "compact";
@@ -6,6 +7,7 @@ export type PollingIntervalMs = 0 | 5000 | 15000 | 30000 | 60000;
 export type LogsPageSize = 20 | 50 | 100;
 
 export interface UserPreferences {
+  transportMode: TransportMode;
   pollingIntervalMs: PollingIntervalMs;
   defaultMonitoringRange: TimeRangeKey;
   defaultLogsPageSize: LogsPageSize;
@@ -18,6 +20,7 @@ export interface UserPreferences {
 const STORAGE_KEY = "linguist-ui-preferences";
 
 const DEFAULT_PREFERENCES: UserPreferences = {
+  transportMode: "ws",
   pollingIntervalMs: 5000,
   defaultMonitoringRange: "24h",
   defaultLogsPageSize: 20,
@@ -34,6 +37,10 @@ function loadPreferences(): UserPreferences {
     if (!raw) return DEFAULT_PREFERENCES;
     const parsed = JSON.parse(raw) as Partial<UserPreferences>;
     return {
+      transportMode:
+        parsed.transportMode === "ws" || parsed.transportMode === "http"
+          ? parsed.transportMode
+          : DEFAULT_PREFERENCES.transportMode,
       pollingIntervalMs:
         parsed.pollingIntervalMs === 0 ||
         parsed.pollingIntervalMs === 5000 ||
@@ -99,6 +106,7 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
       // Ignore storage quota errors.
     }
     window.document.documentElement.dataset.density = preferences.tableDensity;
+    setTransportMode(preferences.transportMode);
   }, [preferences]);
 
   const value = useMemo<PreferencesContextValue>(

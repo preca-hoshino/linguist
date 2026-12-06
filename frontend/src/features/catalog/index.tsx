@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { AlertTriangle, ChevronLeft, ChevronRight, Play, Plus, RefreshCw, Search as SearchIcon, X } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/auth-provider";
+import { useRealtime } from "@/context/realtime-provider";
 import { useSearch } from "@/context/search-provider";
 import { ConfigDrawer } from "@/components/config-drawer";
 import { Header } from "@/components/layout/header";
@@ -76,6 +77,7 @@ interface CatalogPageProps<K extends CatalogResource> {
 
 export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPageProps<K>) {
   const { csrfToken, handleUnauthorized } = useAuth();
+  const { onEvent } = useRealtime();
   const { setDryRunOpen } = useSearch();
   const [parameters, setParameters] = useSearchParams();
   const navigate = useNavigate();
@@ -116,6 +118,19 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
     setActionError("");
     setAttempt((value) => value + 1);
   }, []);
+
+  useEffect(() => {
+    return onEvent("catalog.changed", (data) => {
+      const rev =
+        typeof data === "object" && data !== null && "revision" in data
+          ? (data as { revision?: unknown }).revision
+          : undefined;
+      if (typeof rev === "number" && status && rev === status.revision) {
+        return;
+      }
+      refresh();
+    });
+  }, [onEvent, refresh, status]);
 
   function applyFilters(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();

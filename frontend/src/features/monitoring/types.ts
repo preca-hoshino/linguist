@@ -459,6 +459,9 @@ export interface RuntimeSnapshot {
   redisErrors: number;
   redisLastLatencyMs: number;
   redisHitRate: number;
+  activeWsConnections?: number;
+  wsMessagesIn?: number;
+  wsMessagesOut?: number;
 }
 
 export interface HttpChannelRow {
@@ -481,4 +484,12 @@ export interface RuntimeMonitoringResponse {
   snapshot: RuntimeSnapshot;
   channels: HttpChannelRow[];
   samples: RuntimeSample[];
+}
+
+export interface RuntimeMonitoringDelta {
+  window: string;
+  intervalSecs: number;
+  snapshot: RuntimeSnapshot;
+  channels: HttpChannelRow[];
+  sample: RuntimeSample | null;
 }
