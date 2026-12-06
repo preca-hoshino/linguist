@@ -563,6 +563,24 @@ pub struct OverviewSummary {
     pub cache_hit_rate: f64,
     /// Total request count.
     pub total_requests: i64,
+    /// Non-2xx / failed request count across the active range.
+    #[serde(default)]
+    pub error_requests: i64,
+    /// Average time-to-first-token in milliseconds across the active range.
+    #[serde(default)]
+    pub avg_ttft_ms: Option<f64>,
+    /// Average decode throughput in tokens/sec across the active range.
+    #[serde(default)]
+    pub avg_decode_tps: Option<f64>,
+    /// Average gateway overhead in milliseconds if available.
+    #[serde(default)]
+    pub avg_gateway_overhead_ms: Option<f64>,
+    /// Rolling 5-minute requests per minute.
+    #[serde(default)]
+    pub current_rpm: f64,
+    /// Rolling 5-minute tokens per minute.
+    #[serde(default)]
+    pub current_tpm: f64,
     /// Current consecutive active days streak.
     pub active_streak_days: i64,
     /// Most-used model summary if available.

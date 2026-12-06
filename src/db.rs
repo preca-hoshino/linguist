@@ -1154,6 +1154,135 @@ async fn query_top_model(
     }))
 }
 
+/// Queries rolling 5-minute request and token rates for `OverviewSummary`.
+async fn query_recent_rates(
+    pool: &PgPool,
+    project_id: Option<&str>,
+    provider_id: Option<&str>,
+) -> Result<(f64, f64)> {
+    let row = sqlx::query(
+        r"
+        SELECT
+            COUNT(*)::BIGINT AS recent_requests,
+            COALESCE(SUM(total_tokens), 0)::BIGINT AS recent_tokens
+        FROM request_logs
+        WHERE created_at >= NOW() - INTERVAL '5 minutes'
+          AND ($1::TEXT IS NULL OR project_id = $1)
+          AND ($2::TEXT IS NULL OR provider_id = $2)
+        ",
+    )
+    .bind(project_id)
+    .bind(provider_id)
+    .fetch_one(pool)
+    .await?;
+    let req_count: i64 = row.try_get("recent_requests")?;
+    let tok_sum: i64 = row.try_get("recent_tokens")?;
+    #[allow(clippy::cast_precision_loss)]
+    let req_per_min = (req_count as f64) / 5.0;
+    #[allow(clippy::cast_precision_loss)]
+    let tok_per_min = (tok_sum as f64) / 5.0;
+    Ok((req_per_min, tok_per_min))
+}
+
+/// Intermediate daily aggregates for `query_overview`.
+struct OverviewDayAggregates {
+    /// Per-day contribution cells.
+    days: Vec<ContributionDayCell>,
+    /// Set of dates with at least one request.
+    active_dates: HashSet<NaiveDate>,
+    /// Accumulated total tokens.
+    sum_total: i64,
+    /// Accumulated input tokens.
+    sum_input: i64,
+    /// Accumulated output tokens.
+    sum_output: i64,
+    /// Accumulated cache-read tokens.
+    sum_cache: i64,
+    /// Accumulated total requests.
+    sum_requests: i64,
+    /// Accumulated 2xx requests.
+    sum_success: i64,
+    /// Accumulated TTFT sum in milliseconds.
+    sum_ttft_ms: f64,
+    /// Accumulated generation duration sum in milliseconds.
+    sum_gen_ms: f64,
+}
+
+/// Fetches daily model stats rows and accumulates totals for `query_overview`.
+async fn query_overview_day_aggregates(
+    pool: &PgPool,
+    start_date: NaiveDate,
+    project_id: Option<&str>,
+    provider_id: Option<&str>,
+) -> Result<OverviewDayAggregates> {
+    let day_rows = sqlx::query(
+        r"
+        SELECT
+            stat_date,
+            COALESCE(SUM(total_tokens), 0)::BIGINT AS total_tokens,
+            COALESCE(SUM(input_tokens), 0)::BIGINT AS input_tokens,
+            COALESCE(SUM(output_tokens), 0)::BIGINT AS output_tokens,
+            COALESCE(SUM(cache_read_tokens), 0)::BIGINT AS cache_read_tokens,
+            COALESCE(SUM(request_count), 0)::BIGINT AS request_count,
+            COALESCE(SUM(success_count), 0)::BIGINT AS success_count,
+            COALESCE(SUM(sum_ttft_ms), 0)::DOUBLE PRECISION AS sum_ttft_ms,
+            COALESCE(SUM(sum_generation_duration_ms), 0)::DOUBLE PRECISION AS sum_generation_duration_ms
+        FROM daily_model_stats
+        WHERE stat_date >= $1
+          AND ($2::TEXT IS NULL OR project_id = $2)
+          AND ($3::TEXT IS NULL OR provider_id = $3)
+        GROUP BY stat_date
+        ORDER BY stat_date ASC
+        ",
+    )
+    .bind(start_date)
+    .bind(project_id)
+    .bind(provider_id)
+    .fetch_all(pool)
+    .await?;
+
+    let mut agg = OverviewDayAggregates {
+        days: Vec::with_capacity(day_rows.len()),
+        active_dates: HashSet::new(),
+        sum_total: 0,
+        sum_input: 0,
+        sum_output: 0,
+        sum_cache: 0,
+        sum_requests: 0,
+        sum_success: 0,
+        sum_ttft_ms: 0.0,
+        sum_gen_ms: 0.0,
+    };
+
+    for row in day_rows {
+        let cell = ContributionDayCell {
+            date: row.try_get("stat_date")?,
+            total_tokens: row.try_get("total_tokens")?,
+            input_tokens: row.try_get("input_tokens")?,
+            output_tokens: row.try_get("output_tokens")?,
+            cache_read_tokens: row.try_get("cache_read_tokens")?,
+            request_count: row.try_get("request_count")?,
+        };
+        let row_success: i64 = row.try_get("success_count")?;
+        let row_ttft_ms: f64 = row.try_get("sum_ttft_ms")?;
+        let row_gen_ms: f64 = row.try_get("sum_generation_duration_ms")?;
+        if cell.request_count > 0 {
+            agg.active_dates.insert(cell.date);
+        }
+        agg.sum_total += cell.total_tokens;
+        agg.sum_input += cell.input_tokens;
+        agg.sum_output += cell.output_tokens;
+        agg.sum_cache += cell.cache_read_tokens;
+        agg.sum_requests += cell.request_count;
+        agg.sum_success += row_success;
+        agg.sum_ttft_ms += row_ttft_ms;
+        agg.sum_gen_ms += row_gen_ms;
+        agg.days.push(cell);
+    }
+
+    Ok(agg)
+}
+
 /// Queries overview KPIs, filter entities, and daily contribution wall data.
 ///
 /// # Errors
@@ -1171,61 +1300,29 @@ pub async fn query_overview(
     let clamped_days = i64::from(days.clamp(7, 371));
     let start_date = today - Duration::days(clamped_days - 1);
 
-    let day_rows = sqlx::query(
-        r"
-        SELECT
-            stat_date,
-            COALESCE(SUM(total_tokens), 0)::BIGINT AS total_tokens,
-            COALESCE(SUM(input_tokens), 0)::BIGINT AS input_tokens,
-            COALESCE(SUM(output_tokens), 0)::BIGINT AS output_tokens,
-            COALESCE(SUM(cache_read_tokens), 0)::BIGINT AS cache_read_tokens,
-            COALESCE(SUM(request_count), 0)::BIGINT AS request_count
-        FROM daily_model_stats
-        WHERE stat_date >= $1
-          AND ($2::TEXT IS NULL OR project_id = $2)
-          AND ($3::TEXT IS NULL OR provider_id = $3)
-        GROUP BY stat_date
-        ORDER BY stat_date ASC
-        ",
-    )
-    .bind(start_date)
-    .bind(project_id)
-    .bind(provider_id)
-    .fetch_all(pool)
-    .await?;
-
-    let mut days_vec = Vec::with_capacity(day_rows.len());
-    let mut active_dates = HashSet::new();
-    let (mut sum_total, mut sum_input, mut sum_output, mut sum_cache, mut sum_requests) =
-        (0i64, 0i64, 0i64, 0i64, 0i64);
-
-    for row in day_rows {
-        let cell = ContributionDayCell {
-            date: row.try_get("stat_date")?,
-            total_tokens: row.try_get("total_tokens")?,
-            input_tokens: row.try_get("input_tokens")?,
-            output_tokens: row.try_get("output_tokens")?,
-            cache_read_tokens: row.try_get("cache_read_tokens")?,
-            request_count: row.try_get("request_count")?,
-        };
-        if cell.request_count > 0 {
-            active_dates.insert(cell.date);
-        }
-        sum_total += cell.total_tokens;
-        sum_input += cell.input_tokens;
-        sum_output += cell.output_tokens;
-        sum_cache += cell.cache_read_tokens;
-        sum_requests += cell.request_count;
-        days_vec.push(cell);
-    }
-
-    let active_streak_days = compute_streak_days(&active_dates, today);
+    let agg = query_overview_day_aggregates(pool, start_date, project_id, provider_id).await?;
+    let active_streak_days = compute_streak_days(&agg.active_dates, today);
     #[allow(clippy::cast_precision_loss)]
-    let cache_hit_rate = if sum_input > 0 {
-        ((sum_cache as f64) * 100.0 / (sum_input as f64)).min(100.0)
+    let cache_hit_rate = if agg.sum_input > 0 {
+        ((agg.sum_cache as f64) * 100.0 / (agg.sum_input as f64)).min(100.0)
     } else {
         0.0
     };
+    let error_requests = (agg.sum_requests - agg.sum_success).max(0);
+    #[allow(clippy::cast_precision_loss)]
+    let avg_ttft_ms = if agg.sum_requests > 0 && agg.sum_ttft_ms > 0.0 {
+        Some(agg.sum_ttft_ms / (agg.sum_requests as f64))
+    } else {
+        None
+    };
+    #[allow(clippy::cast_precision_loss)]
+    let avg_decode_tps = if agg.sum_gen_ms > 0.0 && agg.sum_output > 0 {
+        Some((agg.sum_output as f64) * 1000.0 / agg.sum_gen_ms)
+    } else {
+        None
+    };
+
+    let (req_per_min, tok_per_min) = query_recent_rates(pool, project_id, provider_id).await?;
     let top_model = query_top_model(pool, catalog, start_date, project_id, provider_id).await?;
 
     let projects = catalog
@@ -1257,16 +1354,22 @@ pub async fn query_overview(
         projects,
         providers,
         summary: OverviewSummary {
-            total_tokens: sum_total,
-            input_tokens: sum_input,
-            output_tokens: sum_output,
-            cache_read_tokens: sum_cache,
+            total_tokens: agg.sum_total,
+            input_tokens: agg.sum_input,
+            output_tokens: agg.sum_output,
+            cache_read_tokens: agg.sum_cache,
             cache_hit_rate,
-            total_requests: sum_requests,
+            total_requests: agg.sum_requests,
+            error_requests,
+            avg_ttft_ms,
+            avg_decode_tps,
+            avg_gateway_overhead_ms: None,
+            current_rpm: req_per_min,
+            current_tpm: tok_per_min,
             active_streak_days,
             top_model,
         },
-        days: days_vec,
+        days: agg.days,
     })
 }
 
