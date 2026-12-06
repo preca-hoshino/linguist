@@ -60,6 +60,7 @@ import {
   type CatalogResource,
   type DetailItems,
   type ScriptItem,
+  type ScriptScope,
   type ValidateScriptsResult,
 } from "../types";
 
@@ -88,6 +89,21 @@ function PlainCode({
 const CodeEditor = lazy(() =>
   import("./code-editor").catch(() => ({ default: PlainCode })),
 );
+
+const scriptScopeByResource: Record<CatalogResource, ScriptScope> = {
+  providers: "provider",
+  "provider-models": "model",
+  projects: "project",
+  "project-models": "callModel",
+  routes: "route",
+};
+const scriptHookByResource: Record<CatalogResource, string> = {
+  providers: "onPrepareAttempt",
+  "provider-models": "onPrepareAttempt",
+  projects: "onIngress",
+  "project-models": "onIngress",
+  routes: "onRoute",
+};
 
 interface FormState {
   id: string;
@@ -245,7 +261,7 @@ export function CatalogDialog<K extends CatalogResource>({
       id: `script-${idx}`,
       name: `Script ${idx}`,
       enabled: true,
-      code: `export function onRequest(ctx: ScriptContext) {\n  return ctx;\n}\n`,
+      code: `export async function ${scriptHookByResource[resource]}(ctx) {\n  return undefined;\n}\n`,
     };
     const nextIdx = form.scripts.length;
     setForm((prev) => ({ ...prev, scripts: [...prev.scripts, unit] }));
@@ -292,7 +308,8 @@ export function CatalogDialog<K extends CatalogResource>({
     setValidation(null);
     setValidating(true);
     try {
-      const res = await validateScripts(form.scripts, csrfToken);
+      const scriptScope = scriptScopeByResource[resource];
+      const res = await validateScripts(form.scripts, scriptScope, csrfToken);
       setValidation(res);
       if (res.ok) {
         toast.success("脚本链编译校验通过");
@@ -610,7 +627,7 @@ export function CatalogDialog<K extends CatalogResource>({
                 <div className="space-y-1">
                   <p className="text-sm font-medium">暂无脚本单元</p>
                   <p className="text-xs text-muted-foreground">
-                    点击右上角「添加脚本」编写 onRequest / onBilling TypeScript 脚本
+                    点击右上角「添加脚本」编写 v2 生命周期脚本
                   </p>
                 </div>
                 <Button type="button" variant="outline" size="sm" onClick={addScript} className="gap-1.5">

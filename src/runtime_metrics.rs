@@ -438,10 +438,10 @@ pub struct RuntimeSnapshot {
     pub metrics_cache_samples: usize,
     /// Active `RuntimeCatalog` revision.
     pub catalog_revision: i64,
-    /// Total `onRequest` executions.
-    pub script_on_request_calls: u64,
-    /// Total `onRequest` errors.
-    pub script_on_request_errors: u64,
+    /// Total v2 lifecycle hook executions.
+    pub script_lifecycle_calls: u64,
+    /// Total v2 lifecycle hook errors.
+    pub script_lifecycle_errors: u64,
     /// Total `onBilling` executions.
     pub script_on_billing_calls: u64,
     /// Total `onBilling` errors.
@@ -708,8 +708,8 @@ impl RuntimeMetrics {
         let prep_us_total = self.counters.prep_us_sum.load(Ordering::Relaxed);
         let prep_cnt_total = self.counters.prep_count.load(Ordering::Relaxed);
 
-        let cur_script_calls = script_stats.on_request_calls + script_stats.on_billing_calls;
-        let cur_script_errs = script_stats.on_request_errors + script_stats.on_billing_errors;
+        let cur_script_calls = script_stats.lifecycle_calls + script_stats.on_billing_calls;
+        let cur_script_errs = script_stats.lifecycle_errors + script_stats.on_billing_errors;
         let cur_redis_hits = redis_stats.hits;
         let cur_redis_misses = redis_stats.misses;
         let cur_redis_writes = redis_stats.writes;
@@ -970,8 +970,8 @@ impl RuntimeMetrics {
             metrics_cache_endpoints: mc_endpoints,
             metrics_cache_samples: mc_samples,
             catalog_revision,
-            script_on_request_calls: script_stats.on_request_calls,
-            script_on_request_errors: script_stats.on_request_errors,
+            script_lifecycle_calls: script_stats.lifecycle_calls,
+            script_lifecycle_errors: script_stats.lifecycle_errors,
             script_on_billing_calls: script_stats.on_billing_calls,
             script_on_billing_errors: script_stats.on_billing_errors,
             script_http_calls: script_stats.http_calls,

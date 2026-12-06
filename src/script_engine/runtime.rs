@@ -15,7 +15,7 @@ use boa_engine::builtins::promise::PromiseState;
 use boa_engine::job::{FutureJob, JobQueue, NativeJob};
 use boa_engine::object::ObjectInitializer;
 use boa_engine::object::builtins::JsPromise;
-use boa_engine::property::{Attribute, PropertyDescriptor, PropertyKey};
+use boa_engine::property::{Attribute, PropertyKey};
 use boa_engine::{
     Context, JsArgs, JsNativeError, JsObject, JsResult, JsString, JsValue, NativeFunction, Source,
     js_string,
@@ -25,11 +25,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tokio::sync::{mpsc, oneshot, watch};
 
-use crate::catalog::RuntimeCatalog;
 use crate::config::ScriptEngineConfig;
-use crate::models::{CompiledScriptUnit, EntityInfo, ProviderInfo, RejectDirective, ScriptContext};
-use crate::script_engine::compiler::host_hooks_for_mb;
-use crate::script_engine::pipeline::StageOutcome;
+use crate::models::{CompiledScriptUnit, EntityInfo, ProviderInfo};
+use crate::script_engine::compiler::{HOOK_SPECS, HookPhase, host_hooks_for_mb};
 
 /// Maximum response body size accepted by `linguist.http` (1 MiB).
 const MAX_HTTP_BODY_BYTES: usize = 1024 * 1024;
@@ -137,7 +135,7 @@ pub struct BillingInput {
     pub project: EntityInfo,
     /// Consume-side call model descriptor.
     pub call_model: EntityInfo,
-    /// Supply-side provider descriptor (includes `apiKey`).
+    /// Supply-side provider descriptor (host-bound credential reference only; no secret material).
     pub provider: ProviderInfo,
     /// Supply-side model descriptor.
     pub model: EntityInfo,
@@ -256,13 +254,13 @@ impl HttpCache {
     }
 }
 
-/// Snapshot of script engine execution and `linguist.http` cache metrics.
+/// Snapshot of script engine lifecycle execution and `linguist.http` cache metrics.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ScriptRuntimeStats {
-    /// Total `onRequest` hook invocations.
-    pub on_request_calls: u64,
-    /// Total `onRequest` hook failures/timeouts.
-    pub on_request_errors: u64,
+    /// Total lifecycle hook invocations, excluding `onBilling`.
+    pub lifecycle_calls: u64,
+    /// Total lifecycle hook failures/timeouts, excluding `onBilling`.
+    pub lifecycle_errors: u64,
     /// Total `onBilling` chain invocations.
     pub on_billing_calls: u64,
     /// Total `onBilling` chain failures/timeouts.
@@ -284,10 +282,10 @@ pub struct ScriptRuntimeStats {
 /// Atomic counters shared across `ScriptRuntimePool` workers and `HttpContext`.
 #[derive(Debug, Default)]
 struct ScriptRuntimeCounters {
-    /// Total `onRequest` hook invocations.
-    on_request_calls: std::sync::atomic::AtomicU64,
-    /// Total `onRequest` hook failures/timeouts.
-    on_request_errors: std::sync::atomic::AtomicU64,
+    /// Total lifecycle hook invocations, excluding `onBilling`.
+    lifecycle_calls: std::sync::atomic::AtomicU64,
+    /// Total lifecycle hook failures/timeouts, excluding `onBilling`.
+    lifecycle_errors: std::sync::atomic::AtomicU64,
     /// Total `onBilling` chain invocations.
     on_billing_calls: std::sync::atomic::AtomicU64,
     /// Total `onBilling` chain failures/timeouts.
@@ -321,9 +319,6 @@ struct HttpContext {
 struct HostInvocationSlot {
     /// Shared billing draft buffer (populated during `onBilling` runs).
     draft: Rc<RefCell<DraftBuffer>>,
-    /// Deferred large JSON fields (`"body.messages"`, `"body.tools"`, `"route.candidates"`)
-    /// materialized lazily only when JS accesses or mutates them.
-    deferred: Rc<RefCell<HashMap<&'static str, Value>>>,
     /// HTTP helper context.
     http: HttpContext,
     /// Remaining HTTP call budget for this invocation.
@@ -656,42 +651,18 @@ impl JobQueue for TokioJobQueue {
 
 /// Request sent to a `LocalSet` worker thread.
 enum RuntimeJob {
-    /// Execute one `CompiledScriptUnit::onRequest` against `ScriptContext`.
-    Request {
+    /// Execute one `CompiledScriptUnit` lifecycle hook against a JSON context.
+    Lifecycle {
         /// Monotonic compile ID for module factory caching.
         compile_id: u64,
         /// Pre-compiled JS factory source.
         js_code: String,
-        /// Input context.
-        input_ctx: Box<ScriptContext>,
+        /// Registered lifecycle hook name.
+        hook: String,
+        /// JSON context passed as the hook's sole argument.
+        input: Box<Value>,
         /// Completion channel.
-        reply: oneshot::Sender<Result<ScriptContext>>,
-    },
-    /// Execute Stages ①..③ (`project` -> `callModel` -> `routes[]`) in a single worker hop.
-    RoutingBatch {
-        /// Active catalog snapshot.
-        catalog: Arc<RuntimeCatalog>,
-        /// Resolved project ID.
-        project_id: String,
-        /// Resolved call-model ID.
-        call_model_id: String,
-        /// Initial `ScriptContext`.
-        input_ctx: Box<ScriptContext>,
-        /// Completion channel.
-        reply: oneshot::Sender<Result<StageOutcome<ScriptContext>>>,
-    },
-    /// Execute Stages ④..⑤ (`model` -> `provider`) in a single worker hop.
-    AttemptBatch {
-        /// Active catalog snapshot.
-        catalog: Arc<RuntimeCatalog>,
-        /// Target provider ID.
-        provider_id: String,
-        /// Target model ID.
-        model_id: String,
-        /// Prepared attempt `ScriptContext`.
-        input_ctx: Box<ScriptContext>,
-        /// Completion channel.
-        reply: oneshot::Sender<Result<StageOutcome<ScriptContext>>>,
+        reply: oneshot::Sender<Result<Option<Value>>>,
     },
     /// Execute an ordered list of `onBilling` units against `BillingInput`.
     Billing {
@@ -732,36 +703,14 @@ fn spawn_worker_thread(idx: usize, http_ctx: HttpContext) -> mpsc::Sender<Runtim
 /// Dispatches a single `RuntimeJob` inside the worker thread's `LocalSet`.
 async fn dispatch_runtime_job(job: RuntimeJob, hc: HttpContext) {
     match job {
-        RuntimeJob::Request {
+        RuntimeJob::Lifecycle {
             compile_id,
             js_code,
-            input_ctx,
+            hook,
+            input,
             reply,
         } => {
-            let res = run_request_unit_local(compile_id, &js_code, &input_ctx, hc).await;
-            let _ = reply.send(res);
-        }
-        RuntimeJob::RoutingBatch {
-            catalog,
-            project_id,
-            call_model_id,
-            input_ctx,
-            reply,
-        } => {
-            let res =
-                run_routing_batch_local(&catalog, &project_id, &call_model_id, *input_ctx, hc)
-                    .await;
-            let _ = reply.send(res);
-        }
-        RuntimeJob::AttemptBatch {
-            catalog,
-            provider_id,
-            model_id,
-            input_ctx,
-            reply,
-        } => {
-            let res =
-                run_attempt_batch_local(&catalog, &provider_id, &model_id, *input_ctx, hc).await;
+            let res = run_lifecycle_hook_local(compile_id, &js_code, &hook, &input, hc).await;
             let _ = reply.send(res);
         }
         RuntimeJob::Billing {
@@ -829,8 +778,8 @@ impl ScriptRuntimePool {
     pub fn stats(&self) -> ScriptRuntimeStats {
         let entries = self.http_cache.entries.lock().map_or(0, |g| g.len());
         ScriptRuntimeStats {
-            on_request_calls: self.counters.on_request_calls.load(Ordering::Relaxed),
-            on_request_errors: self.counters.on_request_errors.load(Ordering::Relaxed),
+            lifecycle_calls: self.counters.lifecycle_calls.load(Ordering::Relaxed),
+            lifecycle_errors: self.counters.lifecycle_errors.load(Ordering::Relaxed),
             on_billing_calls: self.counters.on_billing_calls.load(Ordering::Relaxed),
             on_billing_errors: self.counters.on_billing_errors.load(Ordering::Relaxed),
             http_calls: self.counters.http_calls.load(Ordering::Relaxed),
@@ -845,113 +794,84 @@ impl ScriptRuntimePool {
         }
     }
 
-    /// Executes a single `onRequest` unit asynchronously on a worker thread.
+    /// Executes one v2 lifecycle hook using a JSON-only input.
     ///
     /// # Errors
-    /// Returns an error if the worker is unavailable, JS throws, or CPU/IO limits are exceeded.
-    pub async fn execute_request_unit(
+    /// Returns an error if the hook is not exported, throws, or violates the registered contract.
+    pub async fn execute_lifecycle_hook(
         &self,
         compile_id: u64,
         js_code: &str,
-        input_ctx: &ScriptContext,
-    ) -> Result<ScriptContext> {
+        hooks: &[String],
+        hook: &str,
+        context: &Value,
+    ) -> Result<Option<Value>> {
+        let spec = HOOK_SPECS
+            .iter()
+            .find(|spec| spec.name == hook)
+            .ok_or_else(|| anyhow!("unregistered lifecycle hook '{hook}'"))?;
+        if !hooks.iter().any(|registered| registered == hook) {
+            bail!("compiled script does not export lifecycle hook '{hook}'");
+        }
         let idx = self.rr.fetch_add(1, Ordering::Relaxed) % self.workers.len();
         let (tx, rx) = oneshot::channel();
         self.workers[idx]
-            .send(RuntimeJob::Request {
+            .send(RuntimeJob::Lifecycle {
                 compile_id,
                 js_code: js_code.to_string(),
-                input_ctx: Box::new(input_ctx.clone()),
+                hook: hook.to_string(),
+                input: Box::new(context.clone()),
                 reply: tx,
             })
             .await
             .map_err(|_| anyhow!("script worker pool channel closed"))?;
         self.counters
-            .on_request_calls
+            .lifecycle_calls
             .fetch_add(1, Ordering::Relaxed);
-        let res = rx
+        let result = rx
             .await
-            .map_err(|_| anyhow!("script worker dropped request"))?;
-        if res.is_err() {
+            .map_err(|_| anyhow!("script worker dropped lifecycle hook task"))?;
+        if result.is_err() {
             self.counters
-                .on_request_errors
+                .lifecycle_errors
                 .fetch_add(1, Ordering::Relaxed);
         }
-        res
-    }
-
-    /// Executes Stages ①..③ (`project` -> `callModel` -> `routes[]`) in a single worker dispatch.
-    ///
-    /// # Errors
-    /// Returns an error if the worker is unavailable, JS throws, or CPU/IO limits are exceeded.
-    pub async fn execute_routing_batch(
-        &self,
-        catalog: Arc<RuntimeCatalog>,
-        project_id: &str,
-        call_model_id: &str,
-        input_ctx: ScriptContext,
-    ) -> Result<StageOutcome<ScriptContext>> {
-        let idx = self.rr.fetch_add(1, Ordering::Relaxed) % self.workers.len();
-        let (tx, rx) = oneshot::channel();
-        self.workers[idx]
-            .send(RuntimeJob::RoutingBatch {
-                catalog,
-                project_id: project_id.to_string(),
-                call_model_id: call_model_id.to_string(),
-                input_ctx: Box::new(input_ctx),
-                reply: tx,
-            })
-            .await
-            .map_err(|_| anyhow!("script worker pool channel closed"))?;
-        self.counters
-            .on_request_calls
-            .fetch_add(1, Ordering::Relaxed);
-        let res = rx
-            .await
-            .map_err(|_| anyhow!("script worker dropped routing batch"))?;
-        if res.is_err() {
-            self.counters
-                .on_request_errors
-                .fetch_add(1, Ordering::Relaxed);
+        if spec.has_decision {
+            let output = result.as_ref().ok().and_then(Option::as_ref);
+            let allowed: &[&str] = match hook {
+                "onIngress" => &["continue", "reject", "respondLocal"],
+                "onRoute" => &["continue", "skip", "selectRoute", "reject"],
+                "onPrepareAttempt" => &["continue", "patchRequest", "reject"],
+                "onResponseHeaders" => &["continue", "configureResponse"],
+                "onResponse" => &["continue", "replaceJson"],
+                "onStreamEvent" => &["continue", "replaceDelta", "dropDelta"],
+                "onUpstreamError" => &[
+                    "continue",
+                    "passThrough",
+                    "nextCandidate",
+                    "normalizeError",
+                    "emptyCompletion",
+                ],
+                "onFinalize" => &["continue", "audit"],
+                _ => &[],
+            };
+            if let Some(output) = output {
+                let object = output
+                    .as_object()
+                    .ok_or_else(|| anyhow!("hook '{hook}' must return an action object"))?;
+                let kind = object
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| anyhow!("hook '{hook}' action is missing required 'kind'"))?;
+                if !allowed.contains(&kind) {
+                    bail!("hook '{hook}' returned unknown action '{kind}'");
+                }
+            }
         }
-        res
-    }
-
-    /// Executes Stages ④..⑤ (`model` -> `provider`) in a single worker dispatch.
-    ///
-    /// # Errors
-    /// Returns an error if the worker is unavailable, JS throws, or CPU/IO limits are exceeded.
-    pub async fn execute_attempt_batch(
-        &self,
-        catalog: Arc<RuntimeCatalog>,
-        provider_id: &str,
-        model_id: &str,
-        input_ctx: ScriptContext,
-    ) -> Result<StageOutcome<ScriptContext>> {
-        let idx = self.rr.fetch_add(1, Ordering::Relaxed) % self.workers.len();
-        let (tx, rx) = oneshot::channel();
-        self.workers[idx]
-            .send(RuntimeJob::AttemptBatch {
-                catalog,
-                provider_id: provider_id.to_string(),
-                model_id: model_id.to_string(),
-                input_ctx: Box::new(input_ctx),
-                reply: tx,
-            })
-            .await
-            .map_err(|_| anyhow!("script worker pool channel closed"))?;
-        self.counters
-            .on_request_calls
-            .fetch_add(1, Ordering::Relaxed);
-        let res = rx
-            .await
-            .map_err(|_| anyhow!("script worker dropped attempt batch"))?;
-        if res.is_err() {
-            self.counters
-                .on_request_errors
-                .fetch_add(1, Ordering::Relaxed);
+        if hook == "onBilling" && result.as_ref().is_ok_and(Option::is_some) {
+            bail!("hook 'onBilling' must return undefined");
         }
-        res
+        result
     }
 
     /// Executes an ordered `onBilling` chain (`Provider` -> `Model`) asynchronously.
@@ -992,20 +912,19 @@ impl ScriptRuntimePool {
 fn register_slot(
     http: HttpContext,
     draft: Rc<RefCell<DraftBuffer>>,
-    deferred: Rc<RefCell<HashMap<&'static str, Value>>>,
     max_http_calls: usize,
     default_net_timeout_ms: u64,
+    allow_network: bool,
 ) -> (u64, SlotGuard) {
     let slot_id = NEXT_SLOT_ID.fetch_add(1, Ordering::Relaxed);
     let guard = SlotGuard(slot_id);
     let slot = HostInvocationSlot {
         draft,
-        deferred,
         http,
         http_calls_used: Rc::new(AtomicUsize::new(0)),
         max_http_calls,
         default_net_timeout_ms,
-        allow_network: true,
+        allow_network,
     };
     HOST_SLOTS.with(|map| {
         map.borrow_mut().insert(slot_id, slot);
@@ -1013,644 +932,84 @@ fn register_slot(
     (slot_id, guard)
 }
 
-/// Extracts heavy fields (`body.messages`, `body.tools`, and optionally `route.candidates`)
-/// from `ctx` into `deferred`, converts the slim `ScriptContext` into Boa, and attaches
-/// standard ECMAScript `Object.defineProperty` lazy getters/setters.
-fn build_lazy_js_context(
-    boa: &mut Context,
-    ctx: &mut ScriptContext,
-    deferred: &Rc<RefCell<HashMap<&'static str, Value>>>,
-    defer_candidates: bool,
-) -> Result<JsValue> {
-    let mut def = deferred.borrow_mut();
-    if let Some(messages) = ctx.request.body.remove("messages") {
-        def.insert("body.messages", messages);
-    }
-    if let Some(tools) = ctx.request.body.remove("tools") {
-        def.insert("body.tools", tools);
-    }
-    let saved_candidates = if defer_candidates && !ctx.route.candidates.is_empty() {
-        let taken = std::mem::take(&mut ctx.route.candidates);
-        let val = serde_json::to_value(&taken).context("failed to serialize route.candidates")?;
-        def.insert("route.candidates", val);
-        Some(taken)
-    } else {
-        None
+/// Executes a single registered v2 lifecycle hook inside a warm Boa VM.
+async fn run_lifecycle_hook_local(
+    compile_id: u64,
+    js_code: &str,
+    hook: &str,
+    input: &Value,
+    http: HttpContext,
+) -> Result<Option<Value>> {
+    let spec = HOOK_SPECS
+        .iter()
+        .find(|spec| spec.name == hook)
+        .ok_or_else(|| anyhow!("unregistered lifecycle hook '{hook}'"))?;
+    let cpu_limit = Duration::from_millis(http.config.timeout_ms.max(1));
+    let (slot_id, _guard) = register_slot(
+        http.clone(),
+        Rc::new(RefCell::new(DraftBuffer::default())),
+        http.config.max_http_calls_per_stage,
+        http.config.net_timeout_ms.max(100),
+        spec.phase != HookPhase::ResponseHeaders
+            && spec.phase != HookPhase::Response
+            && spec.phase != HookPhase::StreamEvent,
+    );
+
+    let mut vm = acquire_warm_vm(&http.config)?;
+    vm.prepare(slot_id, cpu_limit);
+    let module_obj = vm.instantiate_module(compile_id, js_code)?;
+    let hook_fn = module_obj
+        .get(js_string!(hook), &mut vm.boa)
+        .map_err(|err| anyhow!("failed reading lifecycle hook '{hook}': {err}"))?;
+    let Some(callable) = hook_fn.as_callable() else {
+        vm.tainted = true;
+        bail!("registered lifecycle hook '{hook}' is not callable");
     };
-    drop(def);
-
-    let ctx_json =
-        serde_json::to_value(&*ctx).context("failed to serialize ScriptContext to JSON value")?;
-    let ctx_val = JsValue::from_json(&ctx_json, boa)
-        .map_err(|err| anyhow!("failed to convert ScriptContext JSON into JS VM: {err}"))?;
-
-    // Restore on `ctx` immediately so `ctx` stays intact for `enforce_readonly_fields`.
-    if let Some(cands) = saved_candidates {
-        ctx.route.candidates = cands;
-    }
-
-    if let Some(ctx_obj) = ctx_val.as_object() {
-        if let Ok(req_val) = ctx_obj.get(js_string!("request"), boa)
-            && let Some(req_obj) = req_val.as_object()
-            && let Ok(body_val) = req_obj.get(js_string!("body"), boa)
-            && let Some(body_obj) = body_val.as_object()
-        {
-            let def_ref = deferred.borrow();
-            if def_ref.contains_key("body.messages") {
-                define_lazy_prop(boa, body_obj, "messages", "body.messages")?;
-            }
-            if def_ref.contains_key("body.tools") {
-                define_lazy_prop(boa, body_obj, "tools", "body.tools")?;
-            }
-        }
-        if defer_candidates
-            && deferred.borrow().contains_key("route.candidates")
-            && let Ok(route_val) = ctx_obj.get(js_string!("route"), boa)
-            && let Some(route_obj) = route_val.as_object()
-        {
-            define_lazy_prop(boa, route_obj, "candidates", "route.candidates")?;
-        }
-    }
-
-    Ok(ctx_val)
-}
-
-/// Defines a lazy getter/setter property on `target_obj` backed by `HostInvocationSlot::deferred`.
-fn define_lazy_prop(
-    boa: &mut Context,
-    target_obj: &JsObject,
-    prop_name: &'static str,
-    deferred_key: &'static str,
-) -> Result<()> {
-    let getter = NativeFunction::from_copy_closure(move |this, _args, ctx| {
-        lazy_get_prop(this, ctx, prop_name, deferred_key)
-    })
-    .to_js_function(boa.realm());
-    let setter = NativeFunction::from_copy_closure(move |this, args, ctx| {
-        lazy_set_prop(this, args, ctx, prop_name, deferred_key)
-    })
-    .to_js_function(boa.realm());
-
-    let desc = PropertyDescriptor::builder()
-        .get(getter)
-        .set(setter)
-        .enumerable(true)
-        .configurable(true)
-        .build();
-    target_obj
-        .define_property_or_throw(js_string!(prop_name), desc, boa)
-        .map_err(|err| anyhow!("failed to define lazy property '{prop_name}': {err}"))?;
-    Ok(())
-}
-
-/// Getter callback that materializes a deferred JSON field into a regular JS data property on first access.
-fn lazy_get_prop(
-    this: &JsValue,
-    ctx: &mut Context,
-    prop_name: &'static str,
-    deferred_key: &'static str,
-) -> JsResult<JsValue> {
-    let slot_id = active_slot_id(ctx)?;
-    let raw_val = HOST_SLOTS.with(|map| {
-        let map_ref = map.borrow();
-        let slot = map_ref
-            .get(&slot_id)
-            .ok_or_else(|| JsNativeError::typ().with_message("expired host slot"))?;
-        Ok::<_, boa_engine::JsError>(slot.deferred.borrow_mut().remove(deferred_key))
-    })?;
-
-    let Some(json_val) = raw_val else {
-        return Ok(JsValue::undefined());
-    };
-    let js_val = JsValue::from_json(&json_val, ctx).map_err(|err| {
-        JsNativeError::typ().with_message(format!("failed to materialize {prop_name}: {err}"))
-    })?;
-    if let Some(obj) = this.as_object() {
-        let desc = PropertyDescriptor::builder()
-            .value(js_val.clone())
-            .writable(true)
-            .enumerable(true)
-            .configurable(true)
-            .build();
-        let _ = obj.define_property_or_throw(js_string!(prop_name), desc, ctx);
-    }
-    Ok(js_val)
-}
-
-/// Setter callback that overwrites a deferred property with a normal JS data property.
-fn lazy_set_prop(
-    this: &JsValue,
-    args: &[JsValue],
-    ctx: &mut Context,
-    prop_name: &'static str,
-    deferred_key: &'static str,
-) -> JsResult<JsValue> {
-    let slot_id = active_slot_id(ctx)?;
-    HOST_SLOTS.with(|map| {
-        if let Some(slot) = map.borrow().get(&slot_id) {
-            slot.deferred.borrow_mut().remove(deferred_key);
-        }
-    });
-    let new_val = args.get_or_undefined(0).clone();
-    if let Some(obj) = this.as_object() {
-        let desc = PropertyDescriptor::builder()
-            .value(new_val)
-            .writable(true)
-            .enumerable(true)
-            .configurable(true)
-            .build();
-        obj.define_property_or_throw(js_string!(prop_name), desc, ctx)?;
-    }
-    Ok(JsValue::undefined())
-}
-
-/// Extracts `ScriptContext` from `final_val`, restoring any untouched deferred fields.
-fn extract_lazy_js_context(
-    boa: &mut Context,
-    final_val: &JsValue,
-    deferred: &Rc<RefCell<HashMap<&'static str, Value>>>,
-    original: &ScriptContext,
-) -> Result<ScriptContext> {
-    // Check which deferred properties are still present on the JS objects (if JS `delete`d one,
-    // `has_own_property` is false and we must NOT restore it).
-    let (has_messages, has_tools, has_candidates) = if let Some(ctx_obj) = final_val.as_object() {
-        let (hm, ht) = if let Ok(req_val) = ctx_obj.get(js_string!("request"), boa)
-            && let Some(req_obj) = req_val.as_object()
-            && let Ok(body_val) = req_obj.get(js_string!("body"), boa)
-            && let Some(body_obj) = body_val.as_object()
-        {
-            (
-                body_obj
-                    .has_own_property(js_string!("messages"), boa)
-                    .unwrap_or(false),
-                body_obj
-                    .has_own_property(js_string!("tools"), boa)
-                    .unwrap_or(false),
-            )
-        } else {
-            (false, false)
-        };
-        let hc = if let Ok(route_val) = ctx_obj.get(js_string!("route"), boa)
-            && let Some(route_obj) = route_val.as_object()
-        {
-            route_obj
-                .has_own_property(js_string!("candidates"), boa)
-                .unwrap_or(false)
-        } else {
-            false
-        };
-        (hm, ht, hc)
-    } else {
-        (false, false, false)
-    };
-
-    // Temporarily delete un-materialized accessor properties before `to_json` so `to_json`
-    // does NOT invoke getters on untouched fields!
-    let mut def = deferred.borrow_mut();
-    if let Some(ctx_obj) = final_val.as_object() {
-        if let Ok(req_val) = ctx_obj.get(js_string!("request"), boa)
-            && let Some(req_obj) = req_val.as_object()
-            && let Ok(body_val) = req_obj.get(js_string!("body"), boa)
-            && let Some(body_obj) = body_val.as_object()
-        {
-            if def.contains_key("body.messages") {
-                let _ = body_obj.delete_property_or_throw(js_string!("messages"), boa);
-            }
-            if def.contains_key("body.tools") {
-                let _ = body_obj.delete_property_or_throw(js_string!("tools"), boa);
-            }
-        }
-        if def.contains_key("route.candidates")
-            && let Ok(route_val) = ctx_obj.get(js_string!("route"), boa)
-            && let Some(route_obj) = route_val.as_object()
-        {
-            let _ = route_obj.delete_property_or_throw(js_string!("candidates"), boa);
-        }
-    }
-
-    let mut json_out = final_val
-        .to_json(boa)
-        .map_err(|err| anyhow!("failed to extract ScriptContext JSON output: {err}"))?;
-    normalize_whole_json_numbers(&mut json_out);
-    if def.contains_key("route.candidates")
-        && let Some(route_map) = json_out.get_mut("route").and_then(Value::as_object_mut)
-    {
-        route_map
-            .entry("candidates")
-            .or_insert_with(|| Value::Array(Vec::new()));
-    }
-
-    let mut mutated: ScriptContext = serde_json::from_value(json_out)
-        .context("script mutated ScriptContext into incompatible shape")?;
-
-    if has_messages && let Some(v) = def.remove("body.messages") {
-        mutated.request.body.insert("messages".to_string(), v);
-    }
-    if has_tools && let Some(v) = def.remove("body.tools") {
-        mutated.request.body.insert("tools".to_string(), v);
-    }
-    if has_candidates && let Some(v) = def.remove("route.candidates") {
-        mutated.route.candidates =
-            serde_json::from_value(v).context("failed to restore route.candidates")?;
-    }
-
-    enforce_readonly_fields(original, &mut mutated);
-    Ok(mutated)
-}
-
-/// Calls `onRequest(ctx_val)` on an instantiated JS module, awaiting only if a Promise is returned.
-async fn invoke_on_request_module(
-    vm: &mut WarmBoaVm,
-    unit_compile_id: u64,
-    unit_js_code: &str,
-    ctx_val: JsValue,
-    cpu_limit: Duration,
-) -> Result<JsValue> {
-    let t0 = Instant::now();
-    let module_obj = vm.instantiate_module(unit_compile_id, unit_js_code)?;
-    let on_req = module_obj
-        .get(js_string!("onRequest"), &mut vm.boa)
-        .map_err(|err| anyhow!("script error reading onRequest: {err}"))?;
-
-    let ret_val = if let Some(callable) = on_req.as_callable() {
-        callable
-            .call(
-                &JsValue::undefined(),
-                std::slice::from_ref(&ctx_val),
-                &mut vm.boa,
-            )
-            .map_err(|err| anyhow!("script runtime error: {err}"))?
-    } else {
-        JsValue::undefined()
-    };
-
-    if vm.job_queue.record_cpu(t0.elapsed()) {
+    let input_value = JsValue::from_json(input, &mut vm.boa)
+        .map_err(|err| anyhow!("failed converting lifecycle context: {err}"))?;
+    let started = Instant::now();
+    let returned = callable
+        .call(
+            &JsValue::undefined(),
+            std::slice::from_ref(&input_value),
+            &mut vm.boa,
+        )
+        .map_err(|err| anyhow!("lifecycle hook '{hook}' runtime error: {err}"))?;
+    if vm.job_queue.record_cpu(started.elapsed()) {
         vm.tainted = true;
         bail!(
-            "script CPU execution exceeded {}ms budget",
+            "lifecycle hook '{hook}' exceeded {}ms CPU budget",
             cpu_limit.as_millis()
         );
     }
-
-    let is_promise = ret_val
+    let resolved = if returned
         .as_object()
-        .is_some_and(|obj| JsPromise::from_object(obj.clone()).is_ok());
-
-    let resolved = if is_promise {
-        match resolve_js_promise(&mut vm.boa, &vm.job_queue, ret_val, cpu_limit).await {
-            Ok(v) => v,
-            Err(e) => {
-                vm.tainted = true;
-                return Err(e);
-            }
+        .is_some_and(|obj| JsPromise::from_object(obj.clone()).is_ok())
+    {
+        if !spec.is_async {
+            vm.tainted = true;
+            bail!("synchronous lifecycle hook '{hook}' returned a Promise");
         }
+        resolve_js_promise(&mut vm.boa, &vm.job_queue, returned, cpu_limit).await?
     } else {
-        ret_val
+        if spec.is_async {
+            // Async functions always return a Promise, so a non-Promise result signals invalid runtime behavior.
+            vm.tainted = true;
+            bail!("asynchronous lifecycle hook '{hook}' did not return a Promise");
+        }
+        returned
     };
-
-    if resolved.is_object() && !resolved.is_null() {
-        Ok(resolved)
+    let output = if resolved.is_null_or_undefined() {
+        None
     } else {
-        Ok(ctx_val)
-    }
-}
-
-/// Reads `ctx.reject` from `ctx_val` if non-null/non-undefined.
-fn check_js_reject(boa: &mut Context, ctx_val: &JsValue) -> Result<Option<RejectDirective>> {
-    let Some(obj) = ctx_val.as_object() else {
-        return Ok(None);
-    };
-    let reject_val = obj
-        .get(js_string!("reject"), boa)
-        .map_err(|err| anyhow!("failed to read ctx.reject: {err}"))?;
-    if reject_val.is_null_or_undefined() {
-        return Ok(None);
-    }
-    let json_val = reject_val
-        .to_json(boa)
-        .map_err(|err| anyhow!("failed to serialize ctx.reject: {err}"))?;
-    let rej: RejectDirective =
-        serde_json::from_value(json_val).context("invalid ctx.reject shape")?;
-    Ok(Some(rej))
-}
-
-/// Runs a single `onRequest` module unit inside the current `LocalSet` using a warm Boa VM.
-async fn run_request_unit_local(
-    compile_id: u64,
-    js_code: &str,
-    input_ctx: &ScriptContext,
-    http: HttpContext,
-) -> Result<ScriptContext> {
-    let cpu_limit = Duration::from_millis(http.config.timeout_ms.max(1));
-    let deferred = Rc::new(RefCell::new(HashMap::new()));
-    let (slot_id, _guard) = register_slot(
-        http.clone(),
-        Rc::new(RefCell::new(DraftBuffer::default())),
-        Rc::clone(&deferred),
-        http.config.max_http_calls_per_stage,
-        http.config.net_timeout_ms.max(100),
-    );
-
-    let mut vm = acquire_warm_vm(&http.config)?;
-    vm.prepare(slot_id, cpu_limit);
-
-    let mut working_ctx = input_ctx.clone();
-    let ctx_val = build_lazy_js_context(&mut vm.boa, &mut working_ctx, &deferred, false)?;
-    let final_val =
-        match invoke_on_request_module(&mut vm, compile_id, js_code, ctx_val, cpu_limit).await {
-            Ok(v) => v,
-            Err(e) => {
-                vm.tainted = true;
-                return Err(e);
-            }
-        };
-
-    let res = extract_lazy_js_context(&mut vm.boa, &final_val, &deferred, input_ctx);
-    if res.is_err() {
-        vm.tainted = true;
-    }
-    release_warm_vm(vm);
-    res
-}
-
-/// Runs all `onRequest` units in `units`, returning `Err(RejectDirective)` if rejected.
-async fn run_stage_units(
-    vm: &mut WarmBoaVm,
-    units: &[CompiledScriptUnit],
-    mut ctx_val: JsValue,
-    cpu_limit: Duration,
-) -> Result<std::result::Result<JsValue, RejectDirective>> {
-    for unit in units {
-        if !unit.has_on_request {
-            continue;
-        }
-        ctx_val =
-            match invoke_on_request_module(vm, unit.compile_id, &unit.js_code, ctx_val, cpu_limit)
-                .await
-            {
-                Ok(v) => v,
-                Err(e) => {
-                    vm.tainted = true;
-                    return Err(e);
-                }
-            };
-        if let Some(rej) = check_js_reject(&mut vm.boa, &ctx_val)? {
-            return Ok(Err(rej));
-        }
-    }
-    Ok(Ok(ctx_val))
-}
-
-/// Runs Stage ③ ordered route responsibility chain, returning `(ctx_val, matched_rule_id)`.
-async fn run_route_rules(
-    vm: &mut WarmBoaVm,
-    routes: &[crate::models::RouteRuleConfig],
-    mut ctx_val: JsValue,
-    cpu_limit: Duration,
-) -> Result<std::result::Result<(JsValue, Option<String>), RejectDirective>> {
-    if let Some(obj) = ctx_val.as_object() {
-        let _ = obj.set(
-            js_string!("stage"),
-            JsValue::new(js_string!("route")),
-            false,
-            &mut vm.boa,
-        );
-    }
-
-    let mut matched_rule_id: Option<String> = None;
-    for rule in routes {
-        if !rule.enabled {
-            continue;
-        }
-        if let Some(obj) = ctx_val.as_object() {
-            let info_json = serde_json::to_value(rule.to_entity_info())
-                .context("failed to serialize routeInfo")?;
-            let info_val = JsValue::from_json(&info_json, &mut vm.boa)
-                .map_err(|err| anyhow!("failed to convert routeInfo: {err}"))?;
-            let _ = obj.set(js_string!("routeInfo"), info_val, false, &mut vm.boa);
-        }
-
-        ctx_val = match run_stage_units(vm, &rule.compiled.units, ctx_val, cpu_limit).await? {
-            Ok(v) => v,
-            Err(rej) => return Ok(Err(rej)),
-        };
-
-        if let Some(obj) = ctx_val.as_object()
-            && let Ok(route_val) = obj.get(js_string!("route"), &mut vm.boa)
-            && let Some(route_obj) = route_val.as_object()
-            && route_obj
-                .get(js_string!("target"), &mut vm.boa)
-                .is_ok_and(|t| !t.is_null_or_undefined())
-        {
-            matched_rule_id = Some(rule.id.clone());
-            let _ = route_obj.set(
-                js_string!("ruleId"),
-                JsValue::new(js_string!(rule.id.as_str())),
-                false,
-                &mut vm.boa,
-            );
-            let cont = route_obj
-                .get(js_string!("continue"), &mut vm.boa)
-                .is_ok_and(|v| v.as_boolean() == Some(true));
-            if !cont {
-                break;
-            }
-            let _ = route_obj.set(
-                js_string!("continue"),
-                JsValue::new(false),
-                false,
-                &mut vm.boa,
-            );
-        }
-    }
-
-    if let Some(obj) = ctx_val.as_object() {
-        let _ = obj.set(js_string!("routeInfo"), JsValue::null(), false, &mut vm.boa);
-    }
-    Ok(Ok((ctx_val, matched_rule_id)))
-}
-
-/// Executes Stages ①..③ (`project` -> `callModel` -> `routes[]`) inside one warm Boa VM.
-async fn run_routing_batch_local(
-    catalog: &RuntimeCatalog,
-    project_id: &str,
-    call_model_id: &str,
-    mut input_ctx: ScriptContext,
-    http: HttpContext,
-) -> Result<StageOutcome<ScriptContext>> {
-    let Some((project, call_model)) =
-        catalog.resolve_project_and_call_model(project_id, call_model_id)
-    else {
-        return Ok(StageOutcome::Rejected(RejectDirective {
-            status_code: 404,
-            message: format!(
-                "Project '{project_id}' or call model '{call_model_id}' is not configured or disabled"
-            ),
-        }));
-    };
-
-    let cpu_limit = Duration::from_millis(http.config.timeout_ms.max(1));
-    let deferred = Rc::new(RefCell::new(HashMap::new()));
-    let (slot_id, _guard) = register_slot(
-        http.clone(),
-        Rc::new(RefCell::new(DraftBuffer::default())),
-        Rc::clone(&deferred),
-        http.config.max_http_calls_per_stage,
-        http.config.net_timeout_ms.max(100),
-    );
-
-    let mut vm = acquire_warm_vm(&http.config)?;
-    vm.prepare(slot_id, cpu_limit);
-
-    let original_snapshot = input_ctx.clone();
-    let ctx_val = build_lazy_js_context(&mut vm.boa, &mut input_ctx, &deferred, false)?;
-
-    // Stage ①: Project script chain
-    let ctx_val =
-        match run_stage_units(&mut vm, &project.compiled.units, ctx_val, cpu_limit).await? {
-            Ok(v) => v,
-            Err(rej) => {
-                release_warm_vm(vm);
-                return Ok(StageOutcome::Rejected(rej));
-            }
-        };
-
-    // Stage ②: CallModel script chain
-    if let Some(obj) = ctx_val.as_object() {
-        let _ = obj.set(
-            js_string!("stage"),
-            JsValue::new(js_string!("callModel")),
-            false,
-            &mut vm.boa,
-        );
-    }
-    let ctx_val =
-        match run_stage_units(&mut vm, &call_model.compiled.units, ctx_val, cpu_limit).await? {
-            Ok(v) => v,
-            Err(rej) => {
-                release_warm_vm(vm);
-                return Ok(StageOutcome::Rejected(rej));
-            }
-        };
-
-    // Stage ③: Ordered Route responsibility chain
-    let (ctx_val, matched_rule_id) =
-        match run_route_rules(&mut vm, &catalog.routes, ctx_val, cpu_limit).await? {
-            Ok(pair) => pair,
-            Err(rej) => {
-                release_warm_vm(vm);
-                return Ok(StageOutcome::Rejected(rej));
-            }
-        };
-
-    let mut final_original = original_snapshot;
-    final_original.stage = crate::models::ScriptStage::Route;
-    final_original.route_info = None;
-    final_original.route.rule_id = matched_rule_id;
-
-    let res = extract_lazy_js_context(&mut vm.boa, &ctx_val, &deferred, &final_original);
-    if res.is_err() {
-        vm.tainted = true;
-    }
-    release_warm_vm(vm);
-    Ok(StageOutcome::Ready(res?))
-}
-
-/// Executes Stages ④..⑤ (`model` -> `provider`) inside one warm Boa VM.
-async fn run_attempt_batch_local(
-    catalog: &RuntimeCatalog,
-    provider_id: &str,
-    model_id: &str,
-    mut input_ctx: ScriptContext,
-    http: HttpContext,
-) -> Result<StageOutcome<ScriptContext>> {
-    let Some((provider, model)) = catalog.find_model(provider_id, model_id) else {
-        bail!("route selected missing provider/model endpoint {provider_id}/{model_id}");
-    };
-
-    let cpu_limit = Duration::from_millis(http.config.timeout_ms.max(1));
-    let deferred = Rc::new(RefCell::new(HashMap::new()));
-    let (slot_id, _guard) = register_slot(
-        http.clone(),
-        Rc::new(RefCell::new(DraftBuffer::default())),
-        Rc::clone(&deferred),
-        http.config.max_http_calls_per_stage,
-        http.config.net_timeout_ms.max(100),
-    );
-
-    let mut vm = acquire_warm_vm(&http.config)?;
-    vm.prepare(slot_id, cpu_limit);
-
-    let mut original_snapshot = input_ctx.clone();
-    let mut ctx_val = build_lazy_js_context(&mut vm.boa, &mut input_ctx, &deferred, true)?;
-
-    // Stage ④: Model script chain
-    for unit in &model.compiled.units {
-        if !unit.has_on_request {
-            continue;
-        }
-        ctx_val = match invoke_on_request_module(
-            &mut vm,
-            unit.compile_id,
-            &unit.js_code,
-            ctx_val,
-            cpu_limit,
+        Some(
+            resolved
+                .to_json(&mut vm.boa)
+                .map_err(|err| anyhow!("hook '{hook}' result is not JSON-serializable: {err}"))?,
         )
-        .await
-        {
-            Ok(v) => v,
-            Err(e) => {
-                vm.tainted = true;
-                return Err(e);
-            }
-        };
-        if let Some(rej) = check_js_reject(&mut vm.boa, &ctx_val)? {
-            release_warm_vm(vm);
-            return Ok(StageOutcome::Rejected(rej));
-        }
-    }
-
-    // Stage ⑤: Provider script chain
-    original_snapshot.stage = crate::models::ScriptStage::Provider;
-    if let Some(obj) = ctx_val.as_object() {
-        let _ = obj.set(
-            js_string!("stage"),
-            JsValue::new(js_string!("provider")),
-            false,
-            &mut vm.boa,
-        );
-    }
-    for unit in &provider.compiled.units {
-        if !unit.has_on_request {
-            continue;
-        }
-        ctx_val = match invoke_on_request_module(
-            &mut vm,
-            unit.compile_id,
-            &unit.js_code,
-            ctx_val,
-            cpu_limit,
-        )
-        .await
-        {
-            Ok(v) => v,
-            Err(e) => {
-                vm.tainted = true;
-                return Err(e);
-            }
-        };
-        if let Some(rej) = check_js_reject(&mut vm.boa, &ctx_val)? {
-            release_warm_vm(vm);
-            return Ok(StageOutcome::Rejected(rej));
-        }
-    }
-
-    let res = extract_lazy_js_context(&mut vm.boa, &ctx_val, &deferred, &original_snapshot);
-    if res.is_err() {
-        vm.tainted = true;
-    }
+    };
     release_warm_vm(vm);
-    Ok(StageOutcome::Ready(res?))
+    Ok(output)
 }
 
 /// Runs an ordered chain of `onBilling` modules (`Provider` -> `Model`) sharing one `b.draft`
@@ -1662,14 +1021,12 @@ async fn run_billing_chain_local(
 ) -> Result<BillingExecutionOutput> {
     let cpu_limit = Duration::from_millis(http.config.timeout_ms.max(1));
     let draft_rc = Rc::new(RefCell::new(DraftBuffer::default()));
-    let deferred = Rc::new(RefCell::new(HashMap::new()));
-
     let (slot_id, _guard) = register_slot(
         http.clone(),
         Rc::clone(&draft_rc),
-        deferred,
         http.config.max_http_calls_billing,
         http.config.billing_net_timeout_ms.max(100),
+        true,
     );
 
     let mut vm = acquire_warm_vm(&http.config)?;
@@ -2787,52 +2144,4 @@ fn is_private_or_reserved_ip(ip: IpAddr) -> bool {
                     .is_some_and(|v4| is_private_or_reserved_ip(IpAddr::V4(v4)))
         }
     }
-}
-
-/// Converts JS whole-number `f64` values back to JSON integers.
-fn normalize_whole_json_numbers(val: &mut Value) {
-    match val {
-        Value::Number(num) => {
-            if !num.is_i64()
-                && !num.is_u64()
-                && let Some(f) = num.as_f64()
-                && f.is_finite()
-                && f.fract() == 0.0
-                && (-9_007_199_254_740_991.0..=9_007_199_254_740_991.0).contains(&f)
-            {
-                #[allow(clippy::cast_possible_truncation)]
-                let int_val = f as i64;
-                *num = serde_json::Number::from(int_val);
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                normalize_whole_json_numbers(item);
-            }
-        }
-        Value::Object(map) => {
-            for item in map.values_mut() {
-                normalize_whole_json_numbers(item);
-            }
-        }
-        _ => {}
-    }
-}
-
-/// Restores read-only fields on `mutated` from `original` so scripts cannot forge
-/// immutable stage/entity/request metadata.
-fn enforce_readonly_fields(original: &ScriptContext, mutated: &mut ScriptContext) {
-    mutated.stage = original.stage;
-    mutated.project.clone_from(&original.project);
-    mutated.call_model.clone_from(&original.call_model);
-    mutated.route_info.clone_from(&original.route_info);
-    mutated.provider.clone_from(&original.provider);
-    mutated.model.clone_from(&original.model);
-    mutated.route.rule_id.clone_from(&original.route.rule_id);
-    mutated.request.uid.clone_from(&original.request.uid);
-    mutated.request.attempt = original.request.attempt;
-    mutated
-        .request
-        .signals
-        .clone_from(&original.request.signals);
 }

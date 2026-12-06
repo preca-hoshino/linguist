@@ -27,6 +27,7 @@ use linguist::models::{
     RouteRuleConfig, ScriptItem,
 };
 use linguist::script_engine::ScriptEngine;
+use linguist::script_engine::compiler::ScriptScope;
 use linguist::state::AppState;
 use linguist::web;
 
@@ -180,6 +181,7 @@ fn compile_code(
     engine: &ScriptEngine,
     id: &str,
     code: &str,
+    scope: ScriptScope,
 ) -> (Vec<ScriptItem>, CompiledScriptChain) {
     let items = vec![ScriptItem {
         id: id.to_string(),
@@ -187,36 +189,71 @@ fn compile_code(
         enabled: true,
         code: code.to_string(),
     }];
-    let compiled = engine.compile_chain(&items).unwrap();
+    let compiled = engine.compile_chain(&items, scope).unwrap();
     (items, compiled)
 }
 
 /// Builds mock supply-side providers wired to `mock_base_url`.
 fn e2e_providers(engine: &ScriptEngine, mock_base_url: &str) -> Vec<ProviderConfig> {
+    let (provider_hook_scripts, provider_hook_compiled) = compile_code(
+        engine,
+        "p1-response",
+        "export function onResponseHeaders() { return { kind: 'configureResponse', headers: { 'x-response-hook': 'applied' }, buffer: 'none' }; } export function onResponse(ctx) { return { kind: 'replaceJson', body: { ...ctx.originalJson, choices: [{ index: 0, message: { role: 'assistant', content: 'sanitized' }, finish_reason: 'stop' }] } }; }",
+        ScriptScope::Provider,
+    );
     let (p1_s, p1_c) = compile_code(
         engine,
         "p1",
-        "export function onRequest(ctx) { ctx.request.headers['x-prov-tag'] = 'primary'; return ctx; }",
+        "export async function onPrepareAttempt() { return { kind: 'continue', request: { headers: { 'x-prov-tag': 'primary' } } }; }",
+        ScriptScope::Provider,
     );
+    let (p1_error_scripts, p1_error_compiled) = compile_code(
+        engine,
+        "p1-upstream-error",
+        "export async function onUpstreamError(ctx) { if ([401, 403, 429].includes(ctx.error.statusCode)) return { kind: 'nextCandidate' }; return { kind: 'passThrough' }; }",
+        ScriptScope::Provider,
+    );
+    let mut p1_s = p1_s;
+    p1_s.extend(provider_hook_scripts);
+    p1_s.extend(p1_error_scripts);
+    let mut p1_c = p1_c;
+    p1_c.units.extend(provider_hook_compiled.units);
+    p1_c.units.extend(p1_error_compiled.units);
+    p1_c.hooks.extend(provider_hook_compiled.hooks);
+    p1_c.hooks.extend(p1_error_compiled.hooks);
     let (m1_s, m1_c) = compile_code(
         engine,
         "m1",
         &format!(
             "export const meta = {{ url: '{mock_base_url}/primary', supportsReasoningEffort: ['xhigh'], toolCalling: true, vision: true, thinking: true, streaming: true, maxInputTokens: 128000, maxOutputTokens: 16000 }};\n\
-             export function onRequest(ctx) {{ ctx.request.body.reasoning_effort = 'xhigh'; return ctx; }}"
+             export async function onPrepareAttempt() {{ return {{ kind: 'patchRequest', patch: {{ body: {{ reasoning_effort: 'xhigh' }} }} }}; }}"
         ),
+        ScriptScope::Model,
+    );
+    let (p2_event_scripts, p2_event_compiled) = compile_code(
+        engine,
+        "p2-stream-event",
+        "export function onResponseHeaders() { return { kind: 'configureResponse', headers: { 'x-response-hook': 'applied' }, buffer: 'whole' }; } export function onStreamEvent(ctx) { if (ctx.event.data.includes('Hello ')) return { kind: 'dropDelta' }; if (ctx.event.data.includes('Linguist!')) return { kind: 'replaceDelta', delta: 'filtered' }; return { kind: 'continue' }; }",
+        ScriptScope::Provider,
     );
     let (p2_s, p2_c) = compile_code(
         engine,
         "p2",
-        "export function onRequest(ctx) { ctx.request.headers['x-prov-tag'] = 'fallback-clean'; return ctx; }",
+        "export async function onPrepareAttempt() { return { kind: 'continue', request: { headers: { 'x-prov-tag': 'fallback-clean' } } }; }",
+        ScriptScope::Provider,
     );
+    let mut p2_s = p2_s;
+    p2_s.extend(p2_event_scripts);
+    let mut p2_c = p2_c;
+    p2_c.units.extend(p2_event_compiled.units);
+    p2_c.hooks.extend(p2_event_compiled.hooks);
     let (m2_s, m2_c) = compile_code(
         engine,
         "m2",
         &format!(
             "export const meta = {{ url: '{mock_base_url}/fallback', supportsReasoningEffort: ['high'], toolCalling: true, vision: true, thinking: true, streaming: true, maxInputTokens: 128000, maxOutputTokens: 16000 }};"
         ),
+        ScriptScope::Model,
     );
     vec![
         ProviderConfig {
@@ -262,7 +299,8 @@ fn e2e_projects(engine: &ScriptEngine) -> Vec<ProjectConfig> {
         engine,
         "cm1",
         "export const meta = { defaultEffort: 'high' };\n\
-         export function onRequest(ctx) { ctx.request.body.reasoning_effort ??= ctx.callModel.meta.defaultEffort; return ctx; }",
+         export async function onIngress() { return { kind: 'continue', request: { body: { reasoning_effort: 'high' } } }; }",
+        ScriptScope::CallModel,
     );
     vec![
         ProjectConfig {
@@ -307,24 +345,14 @@ fn e2e_routes(engine: &ScriptEngine) -> Vec<RouteRuleConfig> {
     let (r1_s, r1_c) = compile_code(
         engine,
         "r1",
-        "export function onRequest(ctx) {\n\
-           if (ctx.project.id === 'coding' && ctx.callModel.id === 'smart-coder') {\n\
-             ctx.route.target = { providerId: 'primary-prov', modelId: 'm-primary', maxAttempts: 1 };\n\
-             ctx.route.fallbacks = [{ providerId: 'fallback-prov', modelId: 'm-fallback', maxAttempts: 1 }];\n\
-             ctx.route.rewriteResponseModel = true;\n\
-           }\n\
-           return ctx;\n\
-         }",
+        "export async function onRoute(ctx) { if (ctx.request.project.id === 'coding' && ctx.request.callModel.id === 'smart-coder') return { kind: 'selectRoute', target: { providerId: 'primary-prov', modelId: 'm-primary' }, fallbacks: [{ providerId: 'fallback-prov', modelId: 'm-fallback' }] }; return undefined; }",
+        ScriptScope::Route,
     );
     let (r2_s, r2_c) = compile_code(
         engine,
         "r2",
-        "export function onRequest(ctx) {\n\
-           const match = ctx.route.candidates.find(c => c.model.id === ctx.callModel.id);\n\
-           if (!match) { ctx.reject = { statusCode: 404, message: 'Not found' }; return ctx; }\n\
-           ctx.route.target = { providerId: match.provider.id, modelId: match.model.id };\n\
-           return ctx;\n\
-         }",
+        "export async function onRoute(ctx) { const match = ctx.candidates.find(c => c.model.id === ctx.request.callModel.id); if (!match) return { kind: 'reject', statusCode: 404, message: 'Not found' }; return { kind: 'selectRoute', target: { providerId: match.provider.id, modelId: match.model.id } }; }",
+        ScriptScope::Route,
     );
     vec![
         RouteRuleConfig {
@@ -447,13 +475,8 @@ async fn streaming_timeout_tracks_inactivity_not_total_duration() {
     let (r_s, r_c) = compile_code(
         &engine,
         "r1",
-        "export function onRequest(ctx) {\n\
-           if (ctx.project.id === 'coding' && ctx.callModel.id === 'smart-coder') {\n\
-             ctx.route.target = { providerId: 'primary-prov', modelId: 'm-primary', maxAttempts: 1 };\n\
-             ctx.route.rewriteResponseModel = true;\n\
-           }\n\
-           return ctx;\n\
-         }",
+        "export async function onRoute() { return { kind: 'selectRoute', target: { providerId: 'primary-prov', modelId: 'm-primary' } }; }",
+        ScriptScope::Route,
     );
     routes[0].scripts = r_s;
     routes[0].compiled = r_c;
@@ -530,14 +553,8 @@ async fn endpoint_retries_are_bounded_and_start_over_for_each_request() {
     let (r_s, r_c) = compile_code(
         &engine,
         "r1",
-        "export function onRequest(ctx) {\n\
-           ctx.route.target = { providerId: 'primary-prov', modelId: 'm-primary', maxAttempts: 2 };\n\
-           ctx.route.fallbacks = [\n\
-             { providerId: 'primary-prov', modelId: 'm-primary', maxAttempts: 5 },\n\
-             { providerId: 'fallback-prov', modelId: 'm-fallback' }\n\
-           ];\n\
-           return ctx;\n\
-         }",
+        "export async function onRoute() { return { kind: 'selectRoute', target: { providerId: 'primary-prov', modelId: 'm-primary', maxAttempts: 2 }, fallbacks: [{ providerId: 'fallback-prov', modelId: 'm-fallback' }] }; }",
+        ScriptScope::Route,
     );
     routes[0].scripts = r_s;
     routes[0].compiled = r_c;
@@ -546,7 +563,8 @@ async fn endpoint_retries_are_bounded_and_start_over_for_each_request() {
         let (p_s, p_c) = compile_code(
             &engine,
             "attempt",
-            "export function onRequest(ctx) { ctx.request.headers['x-attempt'] = String(ctx.request.attempt); return ctx; }",
+            "export async function onPrepareAttempt(ctx) { return { kind: 'continue', request: { headers: { 'x-attempt': String(ctx.request.attempt) } } }; }",
+            ScriptScope::Provider,
         );
         provider.scripts = p_s;
         provider.compiled = p_c;
@@ -631,11 +649,12 @@ async fn gateway_prices_each_attempt_from_its_captured_price(pool: sqlx::PgPool)
         "m2-billing",
         &format!(
             "export const meta = {{ url: '{mock_url}/fallback', currencies: ['USD'] }};\n\
-             export function onBilling(b) {{\n\
+             export async function onBilling(b) {{\n\
                const spec = {{ currency: 'USD', tiers: [{{ minInputTokens: 0, inputPrice: '2', outputPrice: '8' }}] }};\n\
                linguist.tierBilling(b, spec);\n\
              }}"
         ),
+        ScriptScope::Model,
     );
     providers[1].models[0].scripts = m2_s;
     providers[1].models[0].compiled = m2_c;
@@ -749,7 +768,12 @@ async fn gateway_e2e_project_scoped_auth_fallback_snapshot_and_rewrite() {
     }
     assert!(full_sse.contains("\"model\":\"smart-coder\""));
     assert!(!full_sse.contains("\"model\":\"m-fallback\""));
-    assert!(full_sse.contains("Linguist!"));
+    assert!(full_sse.contains("filtered"));
+    assert!(!full_sse.contains("Hello "));
+    assert!(!full_sse.contains("Linguist!"));
+    assert!(full_sse.contains("\"finish_reason\":\"stop\""));
+    assert!(full_sse.contains("\"usage\":{"));
+    assert!(full_sse.contains("data: [DONE]"));
 
     {
         let primaries = mock_state.primary_calls.lock().unwrap();
@@ -793,6 +817,52 @@ async fn gateway_e2e_project_scoped_auth_fallback_snapshot_and_rewrite() {
     assert_eq!(passthrough.status(), StatusCode::OK);
     let passthrough_json: Value = passthrough.json().await.unwrap();
     assert_eq!(passthrough_json["model"], json!("m-fallback"));
+
+    // A provider-scoped synchronous response transform executes only after the selected route
+    // succeeds, and does not affect the non-selected fallback provider.
+    mock_state
+        .primary_statuses
+        .lock()
+        .unwrap()
+        .push_back(StatusCode::OK);
+    let transformed = post_chat(
+        &client,
+        coding.clone(),
+        Some("lin-proj-coding-secret"),
+        "smart-coder",
+        false,
+    )
+    .await;
+    assert_eq!(transformed.status(), StatusCode::OK);
+    assert_eq!(transformed.headers()["x-response-hook"], "applied");
+    let transformed_json: Value = transformed.json().await.unwrap();
+    assert_eq!(
+        transformed_json["choices"][0]["message"]["content"],
+        json!("sanitized")
+    );
+
+    // 401 from primary triggers `onUpstreamError` -> `nextCandidate` fallback even though
+    // 401 is not in the default `fallback_status_codes`.
+    mock_state
+        .primary_statuses
+        .lock()
+        .unwrap()
+        .push_back(StatusCode::UNAUTHORIZED);
+    let auth_fallback = post_chat(
+        &client,
+        coding.clone(),
+        Some("lin-proj-coding-secret"),
+        "smart-coder",
+        false,
+    )
+    .await;
+    assert_eq!(auth_fallback.status(), StatusCode::OK);
+    let auth_fallback_json: Value = auth_fallback.json().await.unwrap();
+    assert_eq!(auth_fallback_json["model"], json!("smart-coder"));
+    assert_eq!(
+        auth_fallback_json["choices"][0]["message"]["content"],
+        json!("ok")
+    );
 
     // An upstream model that exists but is not declared as a callModel must not be callable,
     // neither by bare id nor by `provider/model`.

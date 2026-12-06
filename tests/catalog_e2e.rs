@@ -27,6 +27,7 @@ use linguist::models::{
     RouteRuleConfig, ScriptItem,
 };
 use linguist::script_engine::ScriptEngine;
+use linguist::script_engine::compiler::ScriptScope;
 use linguist::state::AppState;
 use linguist::web;
 
@@ -51,6 +52,7 @@ fn compile_single(
     engine: &ScriptEngine,
     id: &str,
     code: &str,
+    scope: ScriptScope,
 ) -> (Vec<ScriptItem>, linguist::models::CompiledScriptChain) {
     let items = vec![ScriptItem {
         id: id.to_string(),
@@ -58,7 +60,7 @@ fn compile_single(
         enabled: true,
         code: code.to_string(),
     }];
-    let compiled = engine.compile_chain(&items).unwrap();
+    let compiled = engine.compile_chain(&items, scope).unwrap();
     (items, compiled)
 }
 
@@ -69,11 +71,13 @@ async fn catalog_endpoints_require_auth_and_db() {
         &engine,
         "m",
         "export const meta = { url: 'https://api.openai.com/v1/chat/completions' };",
+        ScriptScope::Model,
     );
     let (r_scripts, r_compiled) = compile_single(
         &engine,
         "r",
-        "export function onRequest(ctx) { ctx.route.target = { providerId: 'openai', modelId: 'gpt-4o' }; return ctx; }",
+        "export async function onRoute(ctx) { return undefined; }",
+        ScriptScope::Route,
     );
     let catalog = RuntimeCatalog::new(
         vec![ProviderConfig {
@@ -243,7 +247,7 @@ async fn pg_catalog_crud_reorder_and_runtime_reload(pool: PgPool) {
                 id: "route".into(),
                 name: "Route".into(),
                 enabled: true,
-                code: "export function onRequest(ctx) { ctx.route.target = { providerId: 'p1', modelId: 'm1' }; return ctx; }".into(),
+                code: "export async function onRoute(ctx) { const candidate = ctx.candidates.find(c => c.provider.id === 'p1' && c.model.id === 'm1'); if (!candidate) return { kind: 'reject', statusCode: 404, message: 'Missing test route target' }; return { kind: 'selectRoute', target: { providerId: candidate.provider.id, modelId: candidate.model.id } }; }".into(),
             }],
             expected_revision: Some(rev4),
         })

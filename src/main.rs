@@ -1,5 +1,6 @@
 //! Linguist CLI entrypoint (`serve`, `check-config`, `dry-run`, `seed-demo`).
 
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -161,6 +162,7 @@ async fn run_dry_run(cfg: &AppConfig, project_id: &str, model: &str, stream: boo
         project_id,
         model,
         body,
+        BTreeMap::new(),
     )
     .await?;
 

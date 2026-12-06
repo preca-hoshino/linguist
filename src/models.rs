@@ -30,7 +30,7 @@ const fn default_true() -> bool {
     true
 }
 
-/// Pre-compiled executable representation of a single enabled `ScriptItem`.
+/// Pre-compiled executable representation of one enabled script unit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompiledScriptUnit {
     /// Process-unique monotonic identifier for VM module caching.
@@ -39,11 +39,11 @@ pub struct CompiledScriptUnit {
     pub id: String,
     /// Script display name.
     pub name: String,
-    /// Transpiled JavaScript source ready for module execution.
+    /// Transpiled JavaScript source ready for lifecycle hook execution.
     pub js_code: String,
-    /// Whether this script exports `onRequest` (or uses legacy inline statement form).
-    pub has_on_request: bool,
-    /// Whether this script exports `onBilling`.
+    /// Names of v2 lifecycle hooks exported by this unit.
+    pub hooks: Vec<String>,
+    /// Whether the v2 onBilling hook is exported.
     pub has_on_billing: bool,
 }
 
@@ -54,7 +54,7 @@ pub struct CompiledScriptChain {
     pub tags: Vec<String>,
     /// Shallow-merged `export const meta` across enabled scripts (later overwrites earlier).
     pub meta: Map<String, Value>,
-    /// Distinct hook names exported (`"onRequest"`, `"onBilling"`).
+    /// Distinct registered v2 hook names exported in lifecycle order.
     pub hooks: Vec<String>,
     /// Ordered compiled units for enabled scripts that export at least one runtime hook.
     pub units: Vec<CompiledScriptUnit>,
@@ -200,7 +200,7 @@ pub struct EntityInfo {
     pub meta: Map<String, Value>,
 }
 
-/// Supply-side provider descriptor exposed in stages ④, ⑤, and `onBilling` (`ProviderInfo`).
+/// Supply-side provider descriptor exposed to lifecycle hooks without credential material.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderInfo {
@@ -214,8 +214,8 @@ pub struct ProviderInfo {
     pub tags: Vec<String>,
     /// Merged `export const meta` declared by the provider's scripts.
     pub meta: Map<String, Value>,
-    /// Upstream API key (populated only in stages ④, ⑤, and `onBilling`; scrubbed before logging).
-    pub api_key: String,
+    /// Host-bound reference to the credential selected for this provider.
+    pub credential_ref: String,
 }
 
 /// Route state exposed as `ctx.route`.
@@ -320,9 +320,9 @@ pub struct RequestState {
     /// Whether the gateway injects `stream_options.include_usage = true` for streaming calls.
     #[serde(default = "default_true")]
     pub inject_stream_options: bool,
-    /// Optional per-request upstream timeout override in seconds.
+    /// Optional per-request upstream timeout override in milliseconds (scripts may only tighten it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub timeout_secs: Option<u64>,
+    pub timeout_ms: Option<u64>,
     /// Optional per-request list of HTTP status codes triggering fallback.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_status_codes: Option<Vec<u16>>,
@@ -423,6 +423,14 @@ pub struct RequestLogRecord {
     pub is_stream: bool,
     /// HTTP status code from upstream or gateway rejection.
     pub status_code: i32,
+    /// Upstream HTTP status code observed for this attempt, if headers were received.
+    pub upstream_status_code: Option<i32>,
+    /// Upstream result classification (`success`, `http_error`, `stream_error`, `transport_error`).
+    pub upstream_outcome: Option<String>,
+    /// Downstream HTTP status code delivered to the caller, if applicable.
+    pub downstream_status_code: Option<i32>,
+    /// Downstream delivery outcome (`delivered`, `empty_completion`, `normalized_error`, `fallback_retry`, `error`).
+    pub downstream_outcome: Option<String>,
     /// Prompt tokens consumed.
     pub input_tokens: i64,
     /// Completion tokens generated.
@@ -1627,7 +1635,7 @@ impl ProviderConfig {
         }
     }
 
-    /// Converts into `ProviderInfo` (including `apiKey`) for stages ④, ⑤, and `onBilling`.
+    /// Converts into a host-bound credential reference for prepare-attempt and billing hooks.
     #[must_use]
     pub fn to_provider_info(&self) -> ProviderInfo {
         ProviderInfo {
@@ -1636,7 +1644,7 @@ impl ProviderConfig {
             icon: self.icon.clone(),
             tags: self.compiled.tags.clone(),
             meta: self.compiled.meta.clone(),
-            api_key: self.api_key.clone(),
+            credential_ref: self.id.clone(),
         }
     }
 }
@@ -1778,6 +1786,7 @@ mod tests {
         assert!(!sanitized.contains("sk-secret-provider"));
 
         let full = serde_json::to_string(&provider.to_provider_info()).unwrap_or_default();
-        assert!(full.contains("sk-secret-provider"));
+        assert!(!full.contains("sk-secret-provider"));
+        assert!(full.contains("deepseek"));
     }
 }

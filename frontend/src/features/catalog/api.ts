@@ -5,6 +5,7 @@ import type {
   CatalogStatus,
   DryRunResult,
   ScriptItem,
+  ScriptScope,
   ValidateScriptsResult,
 } from "./types";
 
@@ -116,14 +117,18 @@ export function reorderCatalogItems(
   });
 }
 
-export function validateScripts(scripts: ScriptItem[], csrfToken: string) {
+export function validateScripts(
+  scripts: ScriptItem[],
+  scope: ScriptScope,
+  csrfToken: string,
+) {
   return requestJson<ValidateScriptsResult>("scripts/validate", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       "X-CSRF-Token": csrfToken,
     },
-    body: JSON.stringify({ scripts }),
+    body: JSON.stringify({ scripts, scope }),
   });
 }
 

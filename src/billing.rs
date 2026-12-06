@@ -37,7 +37,7 @@ impl BillingResult {
 }
 
 /// Evaluates the `Provider` -> `Model` `onBilling` script chain for a completed request record,
-/// applies optional `usageOverrides`, and scrubs any leaked provider `apiKey` from log fields.
+/// applies optional `usageOverrides`, and defensively scrubs provider credentials from persisted fields.
 #[allow(clippy::too_many_lines)]
 pub async fn evaluate_record_billing(
     engine: &ScriptEngine,
@@ -53,17 +53,21 @@ pub async fn evaluate_record_billing(
     let result = if rec.status_code >= 400 && rec.raw_usage.is_none() {
         BillingResult::unavailable("unbilled_error")
     } else if let Some((provider, model)) = provider_and_model {
-        let mut units = Vec::new();
-        for u in &provider.compiled.units {
-            if u.has_on_billing {
-                units.push(u.clone());
-            }
-        }
-        for u in &model.compiled.units {
-            if u.has_on_billing {
-                units.push(u.clone());
-            }
-        }
+        let mut units = provider
+            .compiled
+            .units
+            .iter()
+            .filter(|unit| unit.hooks.iter().any(|hook| hook == "onBilling"))
+            .cloned()
+            .collect::<Vec<_>>();
+        units.extend(
+            model
+                .compiled
+                .units
+                .iter()
+                .filter(|unit| unit.hooks.iter().any(|hook| hook == "onBilling"))
+                .cloned(),
+        );
 
         if units.is_empty() {
             BillingResult::unavailable("unpriced")

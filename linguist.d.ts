@@ -1,4 +1,13 @@
-export interface EntityInfo {
+/**
+ * Linguist v2 script authoring contract.
+ * Scripts are standalone TypeScript/JavaScript modules exporting only named lifecycle hooks,
+ * `tags`, and `meta`. Legacy `onRequest`, inline script bodies, and default exports are invalid.
+ */
+type ScriptScope = "project" | "callModel" | "route" | "model" | "provider";
+type JsonPrimitive = string | number | boolean | null;
+type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
+
+interface EntityInfo {
   readonly id: string;
   readonly name: string;
   readonly icon: string;
@@ -6,19 +15,16 @@ export interface EntityInfo {
   readonly meta: Readonly<Record<string, unknown>>;
 }
 
-export interface ProviderInfo extends EntityInfo {
-  /** Only populated in stage ④ Model / ⑤ Provider / onBilling; scrubbed from persisted logs. */
-  readonly apiKey: string;
+interface RequestSummary {
+  readonly requestId: string;
+  readonly attemptId?: string;
+  readonly attempt: number;
+  readonly isStream: boolean;
+  readonly project: EntityInfo;
+  readonly callModel: EntityInfo;
 }
 
-export interface RouteEndpoint {
-  providerId: string;
-  modelId: string;
-  /** Total attempts for this endpoint, including the first (1-5; default: 1). */
-  maxAttempts?: number;
-}
-
-export interface CandidateItem {
+interface CandidateItem {
   readonly provider: EntityInfo;
   readonly model: EntityInfo;
   readonly metrics: {
@@ -29,57 +35,148 @@ export interface CandidateItem {
   };
 }
 
-export interface ScriptContext {
-  readonly stage: "project" | "callModel" | "route" | "model" | "provider";
-  readonly project: EntityInfo;
-  readonly callModel: EntityInfo;
-  readonly routeInfo: EntityInfo | null;
-  readonly provider: ProviderInfo | null;
-  readonly model: EntityInfo | null;
-
-  route: {
-    readonly ruleId: string | null;
-    candidates: CandidateItem[];
-    target: RouteEndpoint | null;
-    fallbacks: RouteEndpoint[];
-    continue?: boolean;
-    rewriteResponseModel: boolean;
-  };
-
-  request: {
-    readonly uid: string;
-    readonly attempt: number;
-    url: string;
-    headers: Record<string, string>;
-    body: Record<string, unknown>;
-    injectStreamOptions: boolean;
-    timeoutSecs?: number;
-    retryStatusCodes?: number[];
-    readonly signals: {
-      readonly isStream: boolean;
-      readonly hasVisionImages: boolean;
-      readonly hasTools: boolean;
-      readonly messageCount: number;
-      readonly estimatedInputChars: number;
-    };
-  };
-
-  state: Record<string, unknown>;
-  reject: { statusCode: number; message: string } | null;
+interface RouteEndpoint {
+  readonly providerId: string;
+  readonly modelId: string;
+  /** Maximum attempts for this endpoint, including its initial request. */
+  readonly maxAttempts?: number;
 }
 
-export type CostItemKind = "input" | "output" | "cache_read" | "cache_write" | "other";
+interface RequestPatch {
+  readonly headers?: Readonly<Record<string, string | null>>;
+  readonly body?: Readonly<Record<string, JsonValue>>;
+  readonly timeoutMs?: number;
+}
 
-export interface BillingDraft {
+/** Input presented after client authentication, once per client request. */
+interface IngressContext {
+  readonly request: RequestSummary & {
+    readonly method: string;
+    readonly path: string;
+    readonly headers: Readonly<Record<string, string>>;
+    readonly body: Readonly<Record<string, JsonValue>>;
+  };
+  readonly constraints: {
+    readonly allowedProviderIds: readonly string[] | null;
+    readonly maxAttempts: number | null;
+    readonly state: Readonly<Record<string, JsonValue>>;
+  };
+}
+
+interface IngressConstraintsPatch {
+  readonly allowedProviderIds?: readonly string[];
+  readonly maxAttempts?: number;
+}
+
+type IngressDecision =
+  | { readonly kind: "continue"; readonly request?: RequestPatch; readonly statePatch?: Readonly<Record<string, JsonValue>>; readonly constraints?: IngressConstraintsPatch }
+  | { readonly kind: "reject"; readonly statusCode: number; readonly message: string }
+  | { readonly kind: "respondLocal"; readonly statusCode: number; readonly headers?: Readonly<Record<string, string>>; readonly body: JsonValue };
+
+/** Candidate selection happens once; the host validates and freezes the resulting plan. */
+interface RouteContext {
+  readonly request: RequestSummary & { readonly body: Readonly<Record<string, JsonValue>> };
+  readonly candidates: readonly CandidateItem[];
+  readonly constraints: {
+    readonly allowedProviderIds: readonly string[] | null;
+    readonly maxAttempts: number | null;
+  };
+  readonly state: Readonly<Record<string, JsonValue>>;
+}
+
+type RouteDecision =
+  | { readonly kind: "continue"; readonly statePatch?: Readonly<Record<string, JsonValue>> }
+  | { readonly kind: "skip"; readonly statePatch?: Readonly<Record<string, JsonValue>> }
+  | { readonly kind: "selectRoute"; readonly target: RouteEndpoint; readonly fallbacks?: readonly RouteEndpoint[]; readonly statePatch?: Readonly<Record<string, JsonValue>> }
+  | { readonly kind: "reject"; readonly statusCode: number; readonly message: string };
+
+/** Per-upstream-attempt preparation. Credentials are host-bound references, never secrets. */
+interface PrepareAttemptContext {
+  readonly request: RequestSummary & { readonly body: Readonly<Record<string, JsonValue>>; readonly headers: Readonly<Record<string, string>> };
+  readonly route: { readonly ruleId: string | null; readonly target: RouteEndpoint; readonly attempt: number };
+  readonly provider: EntityInfo & { readonly credentialRef: string };
+  readonly model: EntityInfo & { readonly upstreamModel: string };
+}
+
+type PrepareAttemptDecision =
+  | { readonly kind: "continue"; readonly request?: RequestPatch; readonly statePatch?: Readonly<Record<string, JsonValue>> }
+  | { readonly kind: "patchRequest"; readonly patch: RequestPatch; readonly statePatch?: Readonly<Record<string, JsonValue>> }
+  | { readonly kind: "reject"; readonly statusCode: number; readonly message: string };
+
+interface UpstreamResponseSummary {
+  readonly statusCode: number;
+  readonly protocol: string;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly contentType: string | null;
+}
+
+interface ResponseHeadersContext {
+  readonly request: RequestSummary;
+  readonly upstream: UpstreamResponseSummary;
+  readonly state: Readonly<Record<string, JsonValue>>;
+}
+
+type ResponseHeadersDecision =
+  | { readonly kind: "continue"; readonly statePatch?: Readonly<Record<string, JsonValue>> }
+  | { readonly kind: "configureResponse"; readonly headers?: Readonly<Record<string, string | null>>; readonly buffer: "none" | "prefix" | "whole"; readonly statePatch?: Readonly<Record<string, JsonValue>> };
+
+interface ResponseContext {
+  readonly request: RequestSummary;
+  readonly upstream: UpstreamResponseSummary;
+  readonly originalJson: JsonValue;
+  readonly responseState: Readonly<Record<string, JsonValue>>;
+}
+
+type ResponseDecision =
+  | { readonly kind: "continue"; readonly statePatch?: Readonly<Record<string, JsonValue>> }
+  | { readonly kind: "replaceJson"; readonly body: JsonValue; readonly statePatch?: Readonly<Record<string, JsonValue>> };
+
+interface StreamEventContext {
+  readonly request: RequestSummary;
+  readonly upstream: UpstreamResponseSummary;
+  /** One parsed SSE event; transport chunks and protected protocol events are host-owned. */
+  readonly event: { readonly event: string | null; readonly data: string };
+  readonly responseState: Readonly<Record<string, JsonValue>>;
+}
+
+type StreamEventDecision =
+  | { readonly kind: "continue"; readonly statePatch?: Readonly<Record<string, JsonValue>> }
+  | { readonly kind: "replaceDelta"; readonly delta: string; readonly statePatch?: Readonly<Record<string, JsonValue>> }
+  | { readonly kind: "dropDelta"; readonly statePatch?: Readonly<Record<string, JsonValue>> };
+
+interface UpstreamErrorContext {
+  readonly request: RequestSummary;
+  readonly error: {
+    readonly category: "http" | "application" | "connection" | "timeout" | "protocol" | "stream";
+    readonly message: string;
+    readonly statusCode: number | null;
+    readonly code: string | null;
+    readonly type: string | null;
+  };
+  readonly downstream: { readonly committed: boolean; readonly statusCode: number | null };
+}
+
+type UpstreamErrorDecision =
+  | { readonly kind: "continue" }
+  | { readonly kind: "passThrough" }
+  | { readonly kind: "nextCandidate" }
+  | { readonly kind: "normalizeError"; readonly statusCode: number; readonly body: JsonValue }
+  | { readonly kind: "emptyCompletion" };
+
+type CostItemKind = "input" | "output" | "cache_read" | "cache_write" | "other";
+interface BillingLineItem {
+  readonly label: string;
+  readonly amount: string | number;
+  readonly kind?: CostItemKind;
+  readonly quantity?: string;
+  readonly unitPrice?: string;
+}
+
+/** Draft mutations are consumed only by the host billing pipeline after an upstream attempt. */
+interface BillingDraft {
   setCurrency(currency: string): void;
   setStatus(status: "priced" | "estimated" | "free" | "unpriced"): void;
-  addItem(item: {
-    label: string;
-    amount: string | number;
-    kind?: CostItemKind;
-    quantity?: string;
-    unitPrice?: string;
-  }): void;
+  addItem(item: BillingLineItem): void;
   addInput(label: string, amount: string | number, quantity?: string, unitPrice?: string): void;
   addOutput(label: string, amount: string | number, quantity?: string, unitPrice?: string): void;
   addCacheRead(label: string, amount: string | number, quantity?: string, unitPrice?: string): void;
@@ -88,7 +185,7 @@ export interface BillingDraft {
   setTotal(currency: string, amount: string | number, label?: string): void;
   reset(): void;
   freeze(): void;
-  setMeta(key: string, value: unknown): void;
+  setMeta(key: string, value: JsonValue): void;
   overrideUsage(patch: {
     inputTokens?: number;
     outputTokens?: number;
@@ -99,10 +196,16 @@ export interface BillingDraft {
   }): void;
 }
 
-export interface BillingContext {
+interface ProviderInfo extends EntityInfo {
+  /** Host-bound credential reference only; the secret remains in the gateway. */
+  readonly credentialRef: string;
+}
+
+interface BillingContext {
   readonly requestStartedAtUtc: string;
   readonly completedAtUtc: string;
   readonly attempt: number;
+  /** Upstream HTTP status code recorded for this attempt. */
   readonly statusCode: number;
   readonly isStream: boolean;
   readonly interrupted: boolean;
@@ -110,7 +213,7 @@ export interface BillingContext {
   readonly callModel: EntityInfo;
   readonly provider: ProviderInfo;
   readonly model: EntityInfo;
-  readonly state: Readonly<Record<string, unknown>>;
+  readonly state: Readonly<Record<string, JsonValue>>;
   readonly timings: {
     readonly ttftMs: number;
     readonly totalDurationMs: number;
@@ -125,37 +228,47 @@ export interface BillingContext {
     readonly reasoning: number;
     readonly total: number;
     readonly extra: Readonly<Record<string, number>>;
-    readonly source: "upstream_usage" | "fallback_estimated";
+    readonly source: "upstream_usage" | "fallback_estimated" | "upstream_error";
   };
-  readonly rawUsage: Readonly<Record<string, unknown>> | null;
+  readonly rawUsage: JsonValue | null;
   readonly draft: BillingDraft;
 }
 
-export interface StandardPriceTier {
-  minInputTokens: number;
-  inputPrice: string;
-  outputPrice: string;
-  cacheReadPrice?: string | null;
-  cacheWriteMode: "input" | "separate" | "unsupported";
-  cacheWritePrice?: string | null;
+interface FinalizeContext {
+  readonly request: RequestSummary;
+  readonly route: { readonly ruleId: string | null; readonly attempts: number };
+  readonly upstream: { readonly statusCode: number | null; readonly outcome: string };
+  readonly downstream: { readonly statusCode: number | null; readonly outcome: string };
+  readonly state: Readonly<Record<string, JsonValue>>;
 }
 
-export interface StandardPricingSpec {
-  currency: string;
-  source?: string;
-  maxInputTokens?: number | null;
-  tiers: StandardPriceTier[];
+type FinalizeDecision =
+  | { readonly kind: "continue"; readonly audit?: Readonly<Record<string, JsonValue>> }
+  | { readonly kind: "audit"; readonly fields: Readonly<Record<string, JsonValue>> };
+
+/** The only executable exports accepted by the v2 compiler. */
+interface LifecycleHooks {
+  onIngress?: (context: IngressContext) => Promise<IngressDecision | undefined>;
+  onRoute?: (context: RouteContext) => Promise<RouteDecision | undefined>;
+  onPrepareAttempt?: (context: PrepareAttemptContext) => Promise<PrepareAttemptDecision | undefined>;
+  onResponseHeaders?: (context: ResponseHeadersContext) => ResponseHeadersDecision | undefined;
+  onResponse?: (context: ResponseContext) => ResponseDecision | undefined;
+  onStreamEvent?: (context: StreamEventContext) => StreamEventDecision | undefined;
+  onUpstreamError?: (context: UpstreamErrorContext) => Promise<UpstreamErrorDecision | undefined>;
+  onBilling?: (context: BillingContext) => Promise<void | undefined>;
+  onFinalize?: (context: FinalizeContext) => Promise<FinalizeDecision | undefined>;
 }
 
-export interface HttpFetchOptions {
+interface HttpFetchOptions {
   method?: "GET" | "POST" | "PUT" | "DELETE";
   headers?: Record<string, string>;
-  body?: string | Record<string, unknown>;
+  body?: string | Record<string, JsonValue>;
   timeoutMs?: number;
   cacheKey?: string;
   cacheTtlSecs?: number;
 }
 
+/** Host helpers are capability-gated by lifecycle stage; response hooks are synchronous/no-network. */
 declare const linguist: {
   costPerMillion(tokens: number, ratePerMillion: string | number): string;
   decAdd(...values: Array<string | number>): string;
@@ -167,3 +280,31 @@ declare const linguist: {
     fetchText(url: string, options?: HttpFetchOptions): Promise<{ status: number; body: string }>;
   };
 };
+
+interface StandardPriceTier {
+  minInputTokens: number;
+  inputPrice: string;
+  outputPrice: string;
+  cacheReadPrice?: string | null;
+  cacheWriteMode: "input" | "separate" | "unsupported";
+  cacheWritePrice?: string | null;
+}
+
+interface StandardPricingSpec {
+  currency: string;
+  source?: string;
+  maxInputTokens?: number | null;
+  tiers: StandardPriceTier[];
+}
+
+const tags: readonly string[];
+const meta: Readonly<Record<string, unknown>>;
+const onIngress: LifecycleHooks["onIngress"];
+const onRoute: LifecycleHooks["onRoute"];
+const onPrepareAttempt: LifecycleHooks["onPrepareAttempt"];
+const onResponseHeaders: LifecycleHooks["onResponseHeaders"];
+const onResponse: LifecycleHooks["onResponse"];
+const onStreamEvent: LifecycleHooks["onStreamEvent"];
+const onUpstreamError: LifecycleHooks["onUpstreamError"];
+const onBilling: LifecycleHooks["onBilling"];
+const onFinalize: LifecycleHooks["onFinalize"];

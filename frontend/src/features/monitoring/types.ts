@@ -440,8 +440,8 @@ export interface RuntimeSnapshot {
   metricsCacheEndpoints: number;
   metricsCacheSamples: number;
   catalogRevision: number;
-  scriptOnRequestCalls: number;
-  scriptOnRequestErrors: number;
+  scriptLifecycleCalls: number;
+  scriptLifecycleErrors: number;
   scriptOnBillingCalls: number;
   scriptOnBillingErrors: number;
   scriptHttpCalls: number;

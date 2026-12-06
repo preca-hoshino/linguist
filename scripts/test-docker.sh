@@ -244,8 +244,8 @@ TRUNCATE catalog_provider_models, catalog_providers, catalog_project_models, cat
 INSERT INTO catalog_providers (id, name, icon, enabled, position, scripts, derived_hooks)
 VALUES
   ('mock-tls', 'Mock TLS Provider', 'openai', true, 1,
-   '[{"id":"s1","name":"Tag","enabled":true,"code":"export function onRequest(ctx){ ctx.request.headers[\"x-ci-script\"]=\"ok\"; return ctx; }"}]'::jsonb,
-   ARRAY['onRequest']),
+   '[{"id":"s1","name":"Tag","enabled":true,"code":"export async function onPrepareAttempt(){ return { kind: \"continue\", request: { headers: { \"x-ci-script\": \"ok\" } } }; }"}]'::jsonb,
+   ARRAY['onPrepareAttempt']),
   ('public-https', 'Public HTTPS Probe', 'openai', true, 2, '[]'::jsonb, ARRAY[]::text[]);
 INSERT INTO catalog_provider_models (provider_id, id, name, icon, enabled, position, scripts, derived_meta, derived_hooks)
 VALUES
@@ -264,11 +264,11 @@ VALUES
 INSERT INTO catalog_route_rules (id, name, icon, enabled, position, scripts, derived_hooks)
 VALUES
   ('coding-mock', 'Route Coding to Mock TLS', 'route', true, 1,
-   '[{"id":"r1","name":"Route","enabled":true,"code":"export function onRequest(ctx){ if(ctx.project.id===\"coding\" && ctx.callModel.id===\"smart-coder\"){ ctx.route.target={providerId:\"mock-tls\",modelId:\"mock-model\"}; ctx.route.rewriteResponseModel=true; } return ctx; }"}]'::jsonb,
-   ARRAY['onRequest']),
+   '[{"id":"r1","name":"Route","enabled":true,"code":"export async function onRoute(ctx){ if(ctx.request.project.id===\"coding\" && ctx.request.callModel.id===\"smart-coder\"){ return { kind: \"selectRoute\", target: { providerId: \"mock-tls\", modelId: \"mock-model\" } }; } }"}]'::jsonb,
+   ARRAY['onRoute']),
   ('coding-public-tls', 'Route Public TLS Probe', 'route', true, 2,
-   '[{"id":"r2","name":"Route","enabled":true,"code":"export function onRequest(ctx){ if(ctx.project.id===\"coding\" && ctx.callModel.id===\"pub-tls-probe\"){ ctx.route.target={providerId:\"public-https\",modelId:\"pub-tls-probe\"}; ctx.route.rewriteResponseModel=false; } return ctx; }"}]'::jsonb,
-   ARRAY['onRequest']);
+   '[{"id":"r2","name":"Route","enabled":true,"code":"export async function onRoute(ctx){ if(ctx.request.project.id===\"coding\" && ctx.request.callModel.id===\"pub-tls-probe\"){ return { kind: \"selectRoute\", target: { providerId: \"public-https\", modelId: \"pub-tls-probe\" } }; } }"}]'::jsonb,
+   ARRAY['onRoute']);
 UPDATE catalog_state SET revision = revision + 1 WHERE singleton;
 SQL
 

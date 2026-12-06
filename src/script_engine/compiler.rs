@@ -7,14 +7,165 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
+
 /// Monotonic ID generator for compiled script units.
 static NEXT_COMPILE_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Metadata for one v2 lifecycle hook.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HookSpec {
+    /// Exported hook name.
+    pub name: &'static str,
+    /// Script object kinds permitted to declare this hook.
+    pub allowed_scope: &'static [&'static str],
+    /// Whether the hook must be declared with `async`.
+    pub is_async: bool,
+    /// Host capability required by this hook, if any.
+    pub required_capability: Option<&'static str>,
+    /// Whether this hook returns a validated action object when defined.
+    pub has_decision: bool,
+    /// Lifecycle phase used by runtime dispatch and diagnostics.
+    pub phase: HookPhase,
+}
+
+/// Lifecycle phase assigned to each registered hook.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HookPhase {
+    /// Authenticated inbound request preprocessing.
+    Ingress,
+    /// Route candidate selection.
+    Route,
+    /// Per-attempt outbound request preparation.
+    PrepareAttempt,
+    /// Upstream headers before downstream response commit.
+    ResponseHeaders,
+    /// Complete non-streaming success body transformation.
+    Response,
+    /// Parsed, non-protected SSE event transformation.
+    StreamEvent,
+    /// Classified upstream failure handling.
+    UpstreamError,
+    /// Billing after an upstream attempt.
+    Billing,
+    /// Request finalization and audit.
+    Finalize,
+}
+
+/// Version of the single script contract understood by this compiler.
+pub const SCRIPT_CONTRACT_VERSION: u32 = 2;
+
+/// Directory object type that owns a script chain. Hook scopes are checked at compile time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ScriptScope {
+    /// Project-level request policy.
+    Project,
+    /// Client-facing model alias rules.
+    CallModel,
+    /// Route-selection policy.
+    Route,
+    /// Provider-specific upstream model adapter.
+    Model,
+    /// Provider-wide upstream adapter.
+    Provider,
+}
+
+impl ScriptScope {
+    /// Canonical name used in diagnostics and APIs.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Project => "project",
+            Self::CallModel => "callModel",
+            Self::Route => "route",
+            Self::Model => "model",
+            Self::Provider => "provider",
+        }
+    }
+}
+
+/// Canonical registry of the lifecycle hooks accepted by the v2 compiler.
+pub const HOOK_SPECS: [HookSpec; 9] = [
+    HookSpec {
+        name: "onIngress",
+        allowed_scope: &["project", "callModel"],
+        is_async: true,
+        required_capability: None,
+        has_decision: true,
+        phase: HookPhase::Ingress,
+    },
+    HookSpec {
+        name: "onRoute",
+        allowed_scope: &["route"],
+        is_async: true,
+        required_capability: None,
+        has_decision: true,
+        phase: HookPhase::Route,
+    },
+    HookSpec {
+        name: "onPrepareAttempt",
+        allowed_scope: &["model", "provider"],
+        is_async: true,
+        required_capability: None,
+        has_decision: true,
+        phase: HookPhase::PrepareAttempt,
+    },
+    HookSpec {
+        name: "onResponseHeaders",
+        allowed_scope: &["provider", "model", "route", "callModel", "project"],
+        is_async: false,
+        required_capability: None,
+        has_decision: true,
+        phase: HookPhase::ResponseHeaders,
+    },
+    HookSpec {
+        name: "onResponse",
+        allowed_scope: &["provider", "model", "route", "callModel", "project"],
+        is_async: false,
+        required_capability: None,
+        has_decision: true,
+        phase: HookPhase::Response,
+    },
+    HookSpec {
+        name: "onStreamEvent",
+        allowed_scope: &["provider", "model", "route", "callModel", "project"],
+        is_async: false,
+        required_capability: None,
+        has_decision: true,
+        phase: HookPhase::StreamEvent,
+    },
+    HookSpec {
+        name: "onUpstreamError",
+        allowed_scope: &["provider", "model", "route", "callModel", "project"],
+        is_async: true,
+        required_capability: None,
+        has_decision: true,
+        phase: HookPhase::UpstreamError,
+    },
+    HookSpec {
+        name: "onBilling",
+        allowed_scope: &["provider", "model"],
+        is_async: true,
+        required_capability: None,
+        has_decision: false,
+        phase: HookPhase::Billing,
+    },
+    HookSpec {
+        name: "onFinalize",
+        allowed_scope: &["route", "callModel", "project"],
+        is_async: true,
+        required_capability: None,
+        has_decision: true,
+        phase: HookPhase::Finalize,
+    },
+];
 
 use anyhow::{Context as AnyhowContext, Result, anyhow, bail};
 use boa_engine::context::HostHooks;
 use boa_engine::job::IdleJobQueue;
 use boa_engine::realm::Realm;
-use boa_engine::{Context, JsNativeError, JsResult, JsString, Source, js_string};
+use boa_engine::{Context, JsNativeError, JsResult, JsString, Source};
 use serde_json::{Map, Value};
 
 use crate::models::{CompiledScriptChain, CompiledScriptUnit, ScriptItem};
@@ -75,28 +226,24 @@ struct ExtractedUnit {
     meta: Map<String, Value>,
     /// Executable JS factory source.
     js_code: String,
-    /// Whether `onRequest` is exported.
-    has_on_request: bool,
-    /// Whether `onBilling` is exported.
+    /// Names of registered v2 lifecycle hooks exported by this unit.
+    hooks: Vec<String>,
+    /// Whether the v2 onBilling hook is exported.
     has_on_billing: bool,
 }
 
-/// Compiles and validates an ordered chain of `ScriptItem`s offline (without network access),
-/// merging `tags` (deduplicated union) and `meta` (shallow merge, later overwrites earlier)
-/// across all enabled scripts.
+/// Compiles an ordered script chain and validates each exported hook against its owning scope.
 ///
 /// # Errors
-/// Returns an error if any enabled script has invalid syntax, throws during top-level
-/// declaration evaluation, or exports non-array `tags` / non-object `meta`.
+/// Returns an error if an enabled script is invalid or exports a hook disallowed in `scope`.
 pub fn compile_script_chain(
     scripts: &[ScriptItem],
     cpu_timeout_ms: u64,
     memory_limit_mb: u64,
+    scope: ScriptScope,
 ) -> Result<CompiledScriptChain> {
     let mut chain = CompiledScriptChain::default();
     let mut seen_tags = HashSet::new();
-    let mut has_req = false;
-    let mut has_bill = false;
 
     for (idx, item) in scripts.iter().enumerate() {
         if !item.enabled {
@@ -111,6 +258,24 @@ pub fn compile_script_chain(
                     item.id
                 )
             })?;
+        for hook in &unit.hooks {
+            let Some(spec) = HOOK_SPECS.iter().find(|spec| spec.name == hook) else {
+                bail!(
+                    "script '{}' ('{}') exports unregistered hook '{hook}'",
+                    item.name,
+                    item.id
+                );
+            };
+            if !spec.allowed_scope.contains(&scope.as_str()) {
+                bail!(
+                    "script '{}' ('{}') hook '{}' is not allowed on {} objects",
+                    item.name,
+                    item.id,
+                    hook,
+                    scope.as_str()
+                );
+            }
+        }
 
         for tag in unit.tags {
             if seen_tags.insert(tag.clone()) {
@@ -120,41 +285,39 @@ pub fn compile_script_chain(
         for (k, v) in unit.meta {
             chain.meta.insert(k, v);
         }
-        if unit.has_on_request {
-            has_req = true;
-        }
-        if unit.has_on_billing {
-            has_bill = true;
-        }
-        if unit.has_on_request || unit.has_on_billing {
+        if !unit.hooks.is_empty() {
             chain.units.push(CompiledScriptUnit {
                 compile_id: NEXT_COMPILE_ID.fetch_add(1, Ordering::Relaxed),
                 id: item.id.clone(),
                 name: item.name.clone(),
                 js_code: unit.js_code,
-                has_on_request: unit.has_on_request,
+                hooks: unit.hooks,
                 has_on_billing: unit.has_on_billing,
             });
         }
     }
 
-    if has_req {
-        chain.hooks.push("onRequest".to_string());
-    }
-    if has_bill {
-        chain.hooks.push("onBilling".to_string());
+    for spec in HOOK_SPECS {
+        if chain
+            .units
+            .iter()
+            .any(|unit| unit.hooks.iter().any(|name| name == spec.name))
+        {
+            chain.hooks.push(spec.name.to_string());
+        }
     }
     Ok(chain)
 }
 
 /// Compiles one script source, evaluates top-level declarations in an isolated offline VM,
-/// and extracts `tags`, `meta`, and exported hook flags.
+/// and extracts metadata and registered v2 hook names.
+#[allow(clippy::too_many_lines)]
 fn compile_single_script(
     source: &str,
     cpu_timeout_ms: u64,
     memory_limit_mb: u64,
 ) -> Result<ExtractedUnit> {
-    let js_factory = prepare_module_factory_js(source);
+    let js_factory = prepare_module_factory_js(source)?;
     let mut boa = boa_engine::context::ContextBuilder::new()
         .host_hooks(host_hooks_for_mb(memory_limit_mb))
         .job_queue(Rc::new(IdleJobQueue))
@@ -169,11 +332,13 @@ fn compile_single_script(
     let probe = format!(
         "{js_factory}\n\
          const __m = __linguist_module();\n\
+         const __names = Object.keys(__m);\n\
          JSON.stringify({{\n\
            tags: __m.tags === undefined ? null : __m.tags,\n\
            meta: __m.meta === undefined ? null : __m.meta,\n\
-           hasOnRequest: typeof __m.onRequest === 'function',\n\
-           hasOnBilling: typeof __m.onBilling === 'function'\n\
+           exports: __names,\n\
+           hooks: __names.filter(name => name !== 'tags' && name !== 'meta' && typeof __m[name] === 'function'),\n\
+           asyncHooks: __names.filter(name => name !== 'tags' && name !== 'meta' && typeof __m[name] === 'function' && Object.prototype.toString.call(__m[name]) === '[object AsyncFunction]')\n\
          }});"
     );
 
@@ -222,61 +387,123 @@ fn compile_single_script(
         Some(_) => bail!("exported `meta` must be a plain object"),
     };
 
-    let has_on_request = parsed
-        .get("hasOnRequest")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let has_on_billing = parsed
-        .get("hasOnBilling")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let exports = parsed
+        .get("exports")
+        .and_then(Value::as_array)
+        .ok_or_else(|| anyhow!("compile probe did not return exported names"))?
+        .iter()
+        .map(|name| {
+            name.as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| anyhow!("export names must be strings"))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    for name in &exports {
+        if name == "onRequest" {
+            bail!("legacy export `onRequest` is not supported; export a v2 lifecycle hook by name");
+        }
+        if name == "default" {
+            bail!("default exports are not supported; export named v2 lifecycle hooks");
+        }
+        if name != "tags" && name != "meta" && !HOOK_SPECS.iter().any(|spec| spec.name == name) {
+            bail!("unsupported script export `{name}`");
+        }
+    }
 
-    let _ = js_string!("");
+    let hooks = parsed
+        .get("hooks")
+        .and_then(Value::as_array)
+        .ok_or_else(|| anyhow!("compile probe did not return hook exports"))?
+        .iter()
+        .map(|hook| {
+            hook.as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| anyhow!("hook export names must be strings"))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let async_hooks = parsed
+        .get("asyncHooks")
+        .and_then(Value::as_array)
+        .ok_or_else(|| anyhow!("compile probe did not return async hook exports"))?
+        .iter()
+        .map(|hook| {
+            hook.as_str()
+                .ok_or_else(|| anyhow!("async hook names must be strings"))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    for spec in HOOK_SPECS {
+        if exports.iter().any(|name| name == spec.name)
+            && !hooks.iter().any(|name| name == spec.name)
+        {
+            bail!("exported hook `{}` must be a function", spec.name);
+        }
+        let hook_is_async = async_hooks.contains(&spec.name);
+        if hooks.iter().any(|name| name == spec.name) && hook_is_async != spec.is_async {
+            let expected = if spec.is_async {
+                "async"
+            } else {
+                "synchronous"
+            };
+            bail!("hook `{}` must be declared {expected}", spec.name);
+        }
+    }
+    let has_on_billing = hooks.iter().any(|hook| hook == "onBilling");
 
     Ok(ExtractedUnit {
         tags,
         meta,
         js_code: js_factory,
-        has_on_request,
+        hooks,
         has_on_billing,
     })
 }
 
-/// Strips TypeScript annotations and transforms ES module `export` statements (or legacy
-/// inline statements) into a `function __linguist_module()` factory returning
-/// `{ tags, meta, onRequest, onBilling }`.
-#[must_use]
-pub fn prepare_module_factory_js(source: &str) -> String {
+/// Transforms named ES module exports into a `function __linguist_module()` factory.
+/// Only `tags`, `meta`, and registered v2 lifecycle hooks are allowed. Legacy inline statements,
+/// `onRequest`, default exports, and unknown exports return errors.
+///
+/// # Errors
+/// Returns an error for unsupported exports or legacy inline source.
+pub fn prepare_module_factory_js(source: &str) -> Result<String> {
     let stripped = strip_typescript_annotations(source);
     let tokens = tokenize(&stripped);
     let (body, exports) = rewrite_exports(&tokens);
 
     if exports.is_empty() {
-        let trimmed = body.trim();
-        if trimmed.is_empty() {
-            return "function __linguist_module() { return {}; }".to_string();
+        if body.trim().is_empty() {
+            return Ok("function __linguist_module() { return {}; }".to_string());
         }
-        return format!(
-            "function __linguist_module() {{\n\
-               async function __linguist_inline(ctx) {{\n{body}\n}}\n\
-               return {{ onRequest: __linguist_inline }};\n\
-             }}"
-        );
+        bail!("legacy inline scripts are not supported; use named exports");
     }
 
-    let mut ret_entries = Vec::with_capacity(exports.len());
-    for (export_name, local_name) in exports {
+    let mut seen_exports = HashSet::new();
+    for (export_name, _) in &exports {
+        if !seen_exports.insert(export_name) {
+            bail!("duplicate export `{export_name}`");
+        }
+        if export_name == "onRequest" {
+            bail!("legacy export `onRequest` is not supported; export a v2 lifecycle hook by name");
+        }
         if export_name == "default" {
-            ret_entries.push(format!("onRequest: {local_name}"));
-        } else {
-            ret_entries.push(format!("{export_name}: {local_name}"));
+            bail!("default exports are not supported; export named v2 lifecycle hooks");
+        }
+        if export_name != "tags"
+            && export_name != "meta"
+            && !HOOK_SPECS.iter().any(|spec| spec.name == export_name)
+        {
+            bail!("unsupported script export `{export_name}`");
         }
     }
 
-    format!(
+    let ret_entries = exports
+        .into_iter()
+        .map(|(export_name, local_name)| format!("{export_name}: {local_name}"))
+        .collect::<Vec<_>>();
+
+    Ok(format!(
         "function __linguist_module() {{\n{body}\n  return {{ {} }};\n}}",
         ret_entries.join(", ")
-    )
+    ))
 }
 
 /// Rewrites top-level `export` declarations into ordinary local bindings and returns
@@ -1114,4 +1341,190 @@ fn skip_type_expr(tokens: &[Token], mut idx: usize, stop: TypeStop) -> usize {
     }
 
     idx
+}
+
+#[cfg(test)]
+mod v2_contract_tests {
+    #![allow(
+        clippy::assert_is_empty,
+        clippy::cloned_ref_to_slice_refs,
+        clippy::expect_used,
+        clippy::needless_raw_string_hashes,
+        clippy::unwrap_used
+    )]
+    use super::{HOOK_SPECS, SCRIPT_CONTRACT_VERSION, ScriptScope, compile_script_chain};
+    use crate::models::ScriptItem;
+
+    fn item(code: &str) -> ScriptItem {
+        ScriptItem {
+            id: "script-1".into(),
+            name: "Script One".into(),
+            enabled: true,
+            code: code.into(),
+        }
+    }
+
+    #[test]
+    fn registry_is_v2_and_contains_lifecycle_hooks_in_order() {
+        assert_eq!(SCRIPT_CONTRACT_VERSION, 2);
+        let names: Vec<_> = HOOK_SPECS.iter().map(|spec| spec.name).collect();
+        assert_eq!(
+            names,
+            [
+                "onIngress",
+                "onRoute",
+                "onPrepareAttempt",
+                "onResponseHeaders",
+                "onResponse",
+                "onStreamEvent",
+                "onUpstreamError",
+                "onBilling",
+                "onFinalize",
+            ]
+        );
+    }
+
+    #[test]
+    fn compiles_named_v2_hooks_without_claiming_request_runtime_support() {
+        let source = r#"
+            export async function onFinalize() {}
+            export function onResponse() {}
+        "#;
+        let chain = compile_script_chain(&[item(source)], 1_000, 32, ScriptScope::Project)
+            .expect("project v2 hooks compile");
+        assert_eq!(chain.hooks, ["onResponse", "onFinalize"]);
+        assert_eq!(chain.units.len(), 1);
+        assert_eq!(chain.units[0].hooks, ["onFinalize", "onResponse"]);
+        assert!(!chain.units[0].has_on_billing);
+
+        let billing = compile_script_chain(
+            &[item("export async function onBilling() {}")],
+            1_000,
+            32,
+            ScriptScope::Model,
+        )
+        .expect("model billing hook compiles");
+        assert_eq!(billing.hooks, ["onBilling"]);
+        assert!(billing.units[0].has_on_billing);
+    }
+
+    #[test]
+    fn rejects_legacy_inline_default_unknown_and_incorrect_hook_definitions() {
+        for code in [
+            "ctx.request.body.x = 1;",
+            "export default function legacy() {}",
+            "export function onRequest() {}",
+            "export function onUnregistered() {}",
+            "export function onIngress() {}",
+            "export async function onResponse() {}",
+            "export const onResponse = 42;",
+        ] {
+            assert!(
+                compile_script_chain(&[item(code)], 1_000, 32, ScriptScope::Project).is_err(),
+                "accepted: {code}"
+            );
+        }
+    }
+
+    #[test]
+    #[allow(clippy::assert_is_empty)]
+    fn accepts_metadata_exports_without_runtime_units() {
+        let chain = compile_script_chain(
+            &[item(
+                "export const tags = ['vision']; export const meta = { maxTokens: 12 };",
+            )],
+            1_000,
+            32,
+            ScriptScope::Project,
+        )
+        .expect("metadata-only script compiles");
+        assert_eq!(chain.tags, ["vision"]);
+        assert_eq!(chain.meta["maxTokens"], 12);
+        assert!(chain.units.is_empty());
+        assert!(chain.hooks.is_empty());
+    }
+
+    #[test]
+    #[allow(clippy::cloned_ref_to_slice_refs)]
+    fn scoped_compilation_accepts_only_hooks_allowed_on_the_owner() {
+        let ingress = item("export async function onIngress() {}");
+        assert!(compile_script_chain(&[ingress.clone()], 1_000, 32, ScriptScope::Project).is_ok());
+        assert!(compile_script_chain(&[ingress], 1_000, 32, ScriptScope::Provider).is_err());
+
+        let route = item("export async function onRoute() {}");
+        assert!(compile_script_chain(&[route.clone()], 1_000, 32, ScriptScope::Route).is_ok());
+        assert!(compile_script_chain(&[route], 1_000, 32, ScriptScope::CallModel).is_err());
+
+        let billing = item("export async function onBilling() {}");
+        assert!(compile_script_chain(&[billing.clone()], 1_000, 32, ScriptScope::Model).is_ok());
+        assert!(compile_script_chain(&[billing], 1_000, 32, ScriptScope::Project).is_err());
+    }
+
+    #[test]
+    #[allow(clippy::assert_is_empty)]
+    fn disabled_scripts_do_not_contribute_metadata_or_hooks() {
+        let mut disabled = item("export function onResponse() {}");
+        disabled.enabled = false;
+        let chain = compile_script_chain(&[disabled], 1_000, 32, ScriptScope::Project)
+            .expect("disabled unit is skipped");
+        assert!(chain.units.is_empty());
+        assert!(chain.hooks.is_empty());
+    }
+
+    #[test]
+    #[allow(clippy::expect_used)]
+    fn scoped_compilation_validates_every_hook_in_a_unit() {
+        let mixed = item("export function onResponse() {} export async function onRoute() {}");
+        let err = compile_script_chain(&[mixed], 1_000, 32, ScriptScope::Project)
+            .expect_err("onRoute is invalid in the project scope");
+        assert!(format!("{err:#}").contains("onRoute"));
+    }
+
+    #[test]
+    fn registry_execution_contract_matches_compiler_validation() {
+        let scope_from_name = |scope: &str| match scope {
+            "project" => Some(ScriptScope::Project),
+            "callModel" => Some(ScriptScope::CallModel),
+            "route" => Some(ScriptScope::Route),
+            "model" => Some(ScriptScope::Model),
+            "provider" => Some(ScriptScope::Provider),
+            _ => None,
+        };
+
+        for spec in HOOK_SPECS {
+            let scope =
+                scope_from_name(spec.allowed_scope[0]).expect("hook registry scopes are canonical");
+            let async_keyword = if spec.is_async { "async " } else { "" };
+            let valid_source = format!("export {async_keyword}function {}() {{}}", spec.name);
+            let valid = compile_script_chain(&[item(&valid_source)], 1_000, 32, scope);
+            assert!(
+                valid.is_ok(),
+                "{} should match its registry entry",
+                spec.name
+            );
+
+            let wrong_async_keyword = if spec.is_async { "" } else { "async " };
+            let wrong_source = format!("export {wrong_async_keyword}function {}() {{}}", spec.name);
+            let wrong = compile_script_chain(&[item(&wrong_source)], 1_000, 32, scope);
+            assert!(
+                wrong.is_err(),
+                "{} must enforce async={}",
+                spec.name,
+                spec.is_async
+            );
+        }
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn registry_records_scope_and_execution_contract() {
+        let spec = |name| HOOK_SPECS.iter().find(|spec| spec.name == name).unwrap();
+        assert_eq!(spec("onIngress").allowed_scope, ["project", "callModel"]);
+        assert!(spec("onIngress").is_async);
+        assert_eq!(spec("onResponse").allowed_scope.len(), 5);
+        assert!(!spec("onResponse").is_async);
+        assert_eq!(spec("onBilling").allowed_scope, ["provider", "model"]);
+        assert!(spec("onBilling").is_async);
+        assert_eq!(spec("onBilling").required_capability, None);
+    }
 }

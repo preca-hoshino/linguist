@@ -621,7 +621,8 @@ async fn insert_request_log_rows_batch(
             ttft_ms, total_duration_ms, generation_duration_ms, decode_tps, e2e_tps, \
             finish_reason, reasoning_effort, token_source, script_state, \
             billing_amount, billing_currency, billing_status, billing_details, extra_tokens, \
-            gateway_overhead_ms, routing_ms, attempt_prep_ms, upstream_header_ms \
+            gateway_overhead_ms, routing_ms, attempt_prep_ms, upstream_header_ms, \
+            upstream_status_code, upstream_outcome, downstream_status_code, downstream_outcome \
         ) ",
     );
 
@@ -669,7 +670,11 @@ async fn insert_request_log_rows_batch(
                 .push_bind(rec.gateway_overhead_ms)
                 .push_bind(rec.routing_ms)
                 .push_bind(rec.attempt_prep_ms)
-                .push_bind(rec.upstream_header_ms);
+                .push_bind(rec.upstream_header_ms)
+                .push_bind(rec.upstream_status_code)
+                .push_bind(&rec.upstream_outcome)
+                .push_bind(rec.downstream_status_code)
+                .push_bind(&rec.downstream_outcome);
         },
     );
     qb.push(" ON CONFLICT (request_uid) DO NOTHING RETURNING request_uid, id");
@@ -1031,6 +1036,10 @@ fn build_demo_record(
         route_rule_id: rule_id.to_string(),
         is_stream: true,
         status_code: 200,
+        upstream_status_code: Some(200),
+        upstream_outcome: Some("success".to_string()),
+        downstream_status_code: Some(200),
+        downstream_outcome: Some("delivered".to_string()),
         input_tokens,
         output_tokens,
         cache_read_tokens,

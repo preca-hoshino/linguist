@@ -1,5 +1,7 @@
 //! Authenticated read-write catalog administration, script validation, and dry-run endpoints.
 
+use std::collections::BTreeMap;
+
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Extension, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -22,6 +24,7 @@ use crate::catalog::read::{self, Filters, Resource};
 use crate::catalog::secrets::CatalogSecrets;
 use crate::catalog::sync;
 use crate::models::ScriptItem;
+use crate::script_engine::compiler::ScriptScope;
 use crate::script_engine::pipeline::{StageOutcome, prepare_attempt_context, run_routing_stages};
 use crate::state::AppState;
 use crate::web::auth_api;
@@ -113,6 +116,8 @@ struct ReorderInput {
 struct ValidateScriptsInput {
     /// Script chain to compile and inspect.
     scripts: Vec<ScriptItem>,
+    /// Catalog object type that owns this chain.
+    scope: ScriptScope,
 }
 
 /// Request payload for `POST /api/v1/catalog/dry-run`.
@@ -390,9 +395,10 @@ async fn validate_scripts(
     if !auth_api::verify_csrf(&session, &headers) {
         return error(StatusCode::FORBIDDEN, "csrf_mismatch");
     }
-    match state.engine.compile_chain(&input.scripts) {
+    match state.engine.compile_chain(&input.scripts, input.scope) {
         Ok(chain) => Json(json!({
             "ok": true,
+            "contractVersion": crate::script_engine::compiler::SCRIPT_CONTRACT_VERSION,
             "tags": chain.tags,
             "meta": chain.meta,
             "hooks": chain.hooks,
@@ -437,6 +443,7 @@ async fn dry_run(
         &input.project_id,
         &input.model,
         body,
+        BTreeMap::new(),
     )
     .await
     {

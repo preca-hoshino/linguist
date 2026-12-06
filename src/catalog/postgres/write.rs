@@ -8,6 +8,7 @@ use super::PgCatalogProvider;
 use super::validation::validate_script_items;
 use crate::catalog::read::Resource;
 use crate::models::{CompiledScriptChain, ScriptItem, infer_model_icon, infer_provider_icon};
+use crate::script_engine::compiler::ScriptScope;
 
 /// Payload for creating or updating a Provider.
 #[derive(Debug, Clone, Deserialize)]
@@ -142,11 +143,12 @@ impl PgCatalogProvider {
         &self,
         scripts: &[ScriptItem],
         owner: &str,
+        scope: ScriptScope,
     ) -> Result<CompiledScriptChain> {
         validate_script_items(scripts, owner)?;
         let engine = self.engine.clone();
         let list = scripts.to_vec();
-        tokio::task::spawn_blocking(move || engine.compile_chain(&list))
+        tokio::task::spawn_blocking(move || engine.compile_chain(&list, scope))
             .await
             .context("script compilation task panicked")?
     }
@@ -202,7 +204,11 @@ impl PgCatalogProvider {
         ensure!(!name.is_empty(), "provider name must not be blank");
         let icon = resolve_icon(&input.icon, || infer_provider_icon(&id, &name));
         let compiled = self
-            .compile_and_validate_scripts(&input.scripts, &format!("provider '{id}'"))
+            .compile_and_validate_scripts(
+                &input.scripts,
+                &format!("provider '{id}'"),
+                ScriptScope::Provider,
+            )
             .await?;
         let sealed = self
             .secrets
@@ -247,7 +253,11 @@ impl PgCatalogProvider {
         ensure!(!name.is_empty(), "provider name must not be blank");
         let icon = resolve_icon(&input.icon, || infer_provider_icon(&id, &name));
         let compiled = self
-            .compile_and_validate_scripts(&input.scripts, &format!("provider '{id}'"))
+            .compile_and_validate_scripts(
+                &input.scripts,
+                &format!("provider '{id}'"),
+                ScriptScope::Provider,
+            )
             .await?;
 
         let mut tx = self.pool.begin().await?;
@@ -308,7 +318,11 @@ impl PgCatalogProvider {
         let name = input.name.trim().to_string();
         ensure!(!name.is_empty(), "model name must not be blank");
         let compiled = self
-            .compile_and_validate_scripts(&input.scripts, &format!("model '{pid}/{id}'"))
+            .compile_and_validate_scripts(
+                &input.scripts,
+                &format!("model '{pid}/{id}'"),
+                ScriptScope::Model,
+            )
             .await?;
 
         let mut tx = self.pool.begin().await?;
@@ -362,7 +376,11 @@ impl PgCatalogProvider {
         let name = input.name.trim().to_string();
         ensure!(!name.is_empty(), "model name must not be blank");
         let compiled = self
-            .compile_and_validate_scripts(&input.scripts, &format!("model '{pid}/{id}'"))
+            .compile_and_validate_scripts(
+                &input.scripts,
+                &format!("model '{pid}/{id}'"),
+                ScriptScope::Model,
+            )
             .await?;
 
         let mut tx = self.pool.begin().await?;
@@ -413,7 +431,11 @@ impl PgCatalogProvider {
         ensure!(!api_key.is_empty(), "project apiKey must not be empty");
         let icon = resolve_icon(&input.icon, || "copilot-color".to_string());
         let compiled = self
-            .compile_and_validate_scripts(&input.scripts, &format!("project '{id}'"))
+            .compile_and_validate_scripts(
+                &input.scripts,
+                &format!("project '{id}'"),
+                ScriptScope::Project,
+            )
             .await?;
 
         let mut tx = self.pool.begin().await?;
@@ -457,7 +479,11 @@ impl PgCatalogProvider {
         ensure!(!api_key.is_empty(), "project apiKey must not be empty");
         let icon = resolve_icon(&input.icon, || "copilot-color".to_string());
         let compiled = self
-            .compile_and_validate_scripts(&input.scripts, &format!("project '{id}'"))
+            .compile_and_validate_scripts(
+                &input.scripts,
+                &format!("project '{id}'"),
+                ScriptScope::Project,
+            )
             .await?;
 
         let mut tx = self.pool.begin().await?;
@@ -503,7 +529,11 @@ impl PgCatalogProvider {
         let name = input.name.trim().to_string();
         ensure!(!name.is_empty(), "callModel name must not be blank");
         let compiled = self
-            .compile_and_validate_scripts(&input.scripts, &format!("callModel '{pid}/{id}'"))
+            .compile_and_validate_scripts(
+                &input.scripts,
+                &format!("callModel '{pid}/{id}'"),
+                ScriptScope::CallModel,
+            )
             .await?;
 
         let mut tx = self.pool.begin().await?;
@@ -557,7 +587,11 @@ impl PgCatalogProvider {
         let name = input.name.trim().to_string();
         ensure!(!name.is_empty(), "callModel name must not be blank");
         let compiled = self
-            .compile_and_validate_scripts(&input.scripts, &format!("callModel '{pid}/{id}'"))
+            .compile_and_validate_scripts(
+                &input.scripts,
+                &format!("callModel '{pid}/{id}'"),
+                ScriptScope::CallModel,
+            )
             .await?;
 
         let mut tx = self.pool.begin().await?;
@@ -606,7 +640,11 @@ impl PgCatalogProvider {
         ensure!(!name.is_empty(), "route name must not be blank");
         let icon = resolve_icon(&input.icon, || "openrouter".to_string());
         let compiled = self
-            .compile_and_validate_scripts(&input.scripts, &format!("route '{id}'"))
+            .compile_and_validate_scripts(
+                &input.scripts,
+                &format!("route '{id}'"),
+                ScriptScope::Route,
+            )
             .await?;
 
         let mut tx = self.pool.begin().await?;
@@ -647,7 +685,11 @@ impl PgCatalogProvider {
         ensure!(!name.is_empty(), "route name must not be blank");
         let icon = resolve_icon(&input.icon, || "openrouter".to_string());
         let compiled = self
-            .compile_and_validate_scripts(&input.scripts, &format!("route '{id}'"))
+            .compile_and_validate_scripts(
+                &input.scripts,
+                &format!("route '{id}'"),
+                ScriptScope::Route,
+            )
             .await?;
 
         let mut tx = self.pool.begin().await?;
@@ -877,7 +919,7 @@ impl PgCatalogProvider {
                 name: "峰谷动态计费".to_string(),
                 enabled: true,
                 code: r#"export const meta = { baseUrl: "https://api.deepseek.com", currency: "CNY" };
-export function onBilling(b: BillingContext): void {
+export async function onBilling(b: BillingContext): Promise<void> {
   const p = b.model.meta.pricing as { input: string; cacheHit: string; output: string } | undefined;
   if (!p || !b.rawUsage) return;
   const started = new Date(b.requestStartedAtUtc);
@@ -929,13 +971,13 @@ export const meta = {
                 id: "budget".to_string(),
                 name: "字符预算拦截".to_string(),
                 enabled: true,
-                code: r"export const meta = { maxCharsLimit: 400000 };
-export function onRequest(ctx: ScriptContext): void {
-  const limit = Number(ctx.project.meta.maxCharsLimit ?? 400000);
-  if (ctx.request.signals.estimatedInputChars > limit) {
-    ctx.reject = { statusCode: 400, message: `Exceeded project char budget: ${limit}` };
+                code: r#"export const meta = { maxCharsLimit: 400000 };
+export async function onIngress(ctx: IngressContext) {
+  const limit = Number(ctx.request.project.meta.maxCharsLimit ?? 400000);
+  if (ctx.request.body.messages?.length && ctx.request.body.messages.length > limit) {
+    return { kind: "reject", statusCode: 400, message: `Exceeded project char budget: ${limit}` };
   }
-}"
+}"#
                 .to_string(),
             }],
             expected_revision: None,
@@ -953,8 +995,10 @@ export function onRequest(ctx: ScriptContext): void {
                 name: "默认参数预设".to_string(),
                 enabled: true,
                 code: r#"export const meta = { defaultEffort: "high" };
-export function onRequest(ctx: ScriptContext): void {
-  ctx.request.body.reasoning_effort ??= ctx.callModel.meta.defaultEffort;
+export async function onIngress(ctx: IngressContext) {
+  if (ctx.request.body.reasoning_effort == null) {
+    return { kind: "continue", request: { body: { reasoning_effort: ctx.request.callModel.meta.defaultEffort } } };
+  }
 }"#
                 .to_string(),
             }],
@@ -971,21 +1015,21 @@ export function onRequest(ctx: ScriptContext): void {
                 id: "select".to_string(),
                 name: "按标签与测速选路".to_string(),
                 enabled: true,
-                code: r#"export function onRequest(ctx: ScriptContext): void {
-  if (ctx.project.id !== "coding" || ctx.callModel.id !== "smart-coder") return;
-  const pool = ctx.route.candidates.filter((c) => {
-    if (ctx.request.signals.hasVisionImages && !c.model.tags.includes("vision")) return false;
-    if (ctx.request.signals.hasTools && !c.model.tags.includes("tools")) return false;
+                code: r#"export async function onRoute(ctx: RouteContext) {
+  if (ctx.request.project.id !== "coding" || ctx.request.callModel.id !== "smart-coder") return;
+  const pool = ctx.candidates.filter((c) => {
+    if (ctx.request.body.messages && ctx.request.body.messages.some((m: any) => Array.isArray(m.content) && m.content.some((p: any) => p.type === "image_url")) && !c.model.tags.includes("vision")) return false;
+    if (Array.isArray(ctx.request.body.tools) && ctx.request.body.tools.length > 0 && !c.model.tags.includes("tools")) return false;
     return true;
   });
-  if (pool.length === 0) {
-    ctx.reject = { statusCode: 400, message: "No eligible upstream model" };
-    return;
-  }
+  if (pool.length === 0) return { kind: "reject", statusCode: 400, message: "No eligible upstream model" };
   pool.sort((a, b) => (b.metrics.avgDecodeTps ?? 80) - (a.metrics.avgDecodeTps ?? 80));
-  ctx.route.rewriteResponseModel = true;
-  ctx.route.target = { providerId: pool[0].provider.id, modelId: pool[0].model.id, maxAttempts: 2 };
-  ctx.route.fallbacks = pool.slice(1, 3).map((c) => ({ providerId: c.provider.id, modelId: c.model.id }));
+  return {
+    kind: "selectRoute",
+    target: { providerId: pool[0].provider.id, modelId: pool[0].model.id, maxAttempts: 2 },
+    fallbacks: pool.slice(1, 3).map((c) => ({ providerId: c.provider.id, modelId: c.model.id })),
+    statePatch: { rewriteResponseModel: true },
+  };
 }"#.to_string(),
             }],
             expected_revision: None,

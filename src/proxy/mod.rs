@@ -3,7 +3,7 @@
 
 pub mod stream_inspector;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -15,14 +15,17 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use chrono::Utc;
+use futures::StreamExt;
+use futures::stream::{self, BoxStream};
 use reqwest::header::CONTENT_TYPE;
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::catalog::RuntimeCatalog;
 use crate::metrics_cache::MetricSample;
-use crate::models::{RequestLogRecord, ScriptContext};
+use crate::models::{CompiledScriptUnit, RequestLogRecord, ScriptContext};
 use crate::proxy::stream_inspector::{
     CompletionCallback, InspectedByteStream, InspectionMetadata, StreamTelemetryTracker,
 };
@@ -116,7 +119,7 @@ async fn project_chat_completions(
     if let Some(err_resp) = verify_project_auth(&catalog, &project_id, &headers) {
         return err_resp;
     }
-    handle_routed_chat(state, catalog, &project_id, body, t_ingress).await
+    handle_routed_chat(state, catalog, &project_id, body, t_ingress, headers).await
 }
 
 /// Sub-millisecond gateway processing timings (in milliseconds) captured prior to upstream transmission.
@@ -155,6 +158,7 @@ async fn handle_routed_chat(
     project_id: &str,
     body: Value,
     t_ingress: Instant,
+    incoming_headers: HeaderMap,
 ) -> Response {
     let Value::Object(body_map) = body else {
         return openai_error(
@@ -186,6 +190,7 @@ async fn handle_routed_chat(
         project_id,
         &requested_model,
         body_map,
+        script_visible_headers(&incoming_headers),
     )
     .await
     {
@@ -209,6 +214,28 @@ async fn handle_routed_chat(
     }
 }
 
+/// Upstream status and classification attached to an attempt response.
+#[derive(Debug, Clone)]
+struct UpstreamSummary {
+    /// HTTP status observed from the upstream service, if headers arrived.
+    status_code: Option<u16>,
+    /// Stable upstream result classification.
+    outcome: &'static str,
+}
+
+/// Wraps an attempt response with upstream-only information for finalization.
+fn annotate_upstream_response(
+    mut response: Response,
+    status_code: Option<u16>,
+    outcome: &'static str,
+) -> Response {
+    response.extensions_mut().insert(UpstreamSummary {
+        status_code,
+        outcome,
+    });
+    response
+}
+
 /// Outcome of trying a single upstream endpoint.
 enum AttemptOutcome {
     /// Final HTTP response ready for downstream client.
@@ -226,17 +253,213 @@ async fn dispatch_plan(
     plan: RoutingPlan,
     routing_ms: f64,
 ) -> Response {
+    let finalize_ctx = plan.snapshot_ctx.clone();
+    let (response, attempts) =
+        dispatch_plan_inner(state, catalog, parent_uid, plan, routing_ms).await;
+    let upstream = response.extensions().get::<UpstreamSummary>().cloned();
+    let upstream_status = upstream.as_ref().and_then(|summary| summary.status_code);
+    let upstream_outcome = upstream.as_ref().map_or_else(
+        || {
+            if attempts == 0 {
+                "not_attempted"
+            } else {
+                "not_recorded"
+            }
+        },
+        |summary| summary.outcome,
+    );
+    let downstream_status = response.status().as_u16();
+    finalize_response_body(
+        response,
+        state.clone(),
+        Arc::clone(catalog),
+        finalize_ctx,
+        attempts,
+        upstream_status,
+        upstream_outcome,
+        downstream_status,
+    )
+}
+
+/// Per-body stream wrapper that invokes `onFinalize` once delivery completes or disconnects.
+struct FinalizeBodyState {
+    /// Underlying response body byte stream.
+    source: BoxStream<'static, Result<bytes::Bytes, std::io::Error>>,
+    /// Shared gateway application state.
+    state: AppState,
+    /// Catalog snapshot captured for this request.
+    catalog: Arc<RuntimeCatalog>,
+    /// Frozen request context snapshot.
+    ctx: ScriptContext,
+    /// Number of upstream attempts executed.
+    attempt_count: usize,
+    /// Final upstream HTTP status code, if any.
+    upstream_status: Option<u16>,
+    /// Final upstream outcome classification.
+    upstream_outcome: String,
+    /// Downstream HTTP status code returned to caller.
+    downstream_status: u16,
+    /// Guards against running `onFinalize` more than once.
+    finalized: bool,
+}
+
+impl FinalizeBodyState {
+    /// Runs `onFinalize` once with the observed `downstream_outcome`.
+    async fn finalize(&mut self, downstream_outcome: &str) {
+        if self.finalized {
+            return;
+        }
+        self.finalized = true;
+        match run_finalize_hooks(
+            &self.state,
+            &self.catalog,
+            &self.ctx,
+            self.attempt_count,
+            self.upstream_status,
+            &self.upstream_outcome,
+            self.downstream_status,
+            downstream_outcome,
+        )
+        .await
+        {
+            Ok(audit) => schedule_finalize_audit(&self.state, &self.ctx, &audit),
+            Err(err) => {
+                warn!(request_id = %self.ctx.request.uid, error = %err, "onFinalize script failed");
+            }
+        }
+    }
+}
+
+impl Drop for FinalizeBodyState {
+    fn drop(&mut self) {
+        if self.finalized {
+            return;
+        }
+        self.finalized = true;
+        let state = self.state.clone();
+        let catalog = Arc::clone(&self.catalog);
+        let ctx = self.ctx.clone();
+        let attempt_count = self.attempt_count;
+        let upstream_status = self.upstream_status;
+        let upstream_outcome = self.upstream_outcome.clone();
+        let downstream_status = self.downstream_status;
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                match run_finalize_hooks(
+                    &state,
+                    &catalog,
+                    &ctx,
+                    attempt_count,
+                    upstream_status,
+                    &upstream_outcome,
+                    downstream_status,
+                    "disconnected",
+                )
+                .await
+                {
+                    Ok(audit) => schedule_finalize_audit(&state, &ctx, &audit),
+                    Err(err) => warn!(request_id = %ctx.request.uid, error = %err, "onFinalize script failed after client disconnect"),
+                }
+            });
+        }
+    }
+}
+
+/// Wraps the response body stream so `onFinalize` fires on normal completion or client disconnect.
+#[allow(clippy::too_many_arguments)]
+fn finalize_response_body(
+    response: Response,
+    state: AppState,
+    catalog: Arc<RuntimeCatalog>,
+    ctx: ScriptContext,
+    attempt_count: usize,
+    upstream_status: Option<u16>,
+    upstream_outcome: &str,
+    downstream_status: u16,
+) -> Response {
+    let (parts, body) = response.into_parts();
+    let source: BoxStream<'static, Result<bytes::Bytes, std::io::Error>> = Box::pin(
+        body.into_data_stream()
+            .map(|item| item.map_err(std::io::Error::other)),
+    );
+    let wrapped = stream::unfold(
+        FinalizeBodyState {
+            source,
+            state,
+            catalog,
+            ctx,
+            attempt_count,
+            upstream_status,
+            upstream_outcome: upstream_outcome.to_string(),
+            downstream_status,
+            finalized: false,
+        },
+        |mut wrapped| async move {
+            match wrapped.source.next().await {
+                Some(Ok(bytes)) => Some((Ok(bytes), wrapped)),
+                Some(Err(err)) => {
+                    wrapped.finalize("disconnected").await;
+                    Some((Err(err), wrapped))
+                }
+                None => {
+                    let outcome = if (200..300).contains(&wrapped.downstream_status) {
+                        "delivered"
+                    } else {
+                        "rejected"
+                    };
+                    wrapped.finalize(outcome).await;
+                    None
+                }
+            }
+        },
+    );
+    Response::from_parts(parts, Body::from_stream(wrapped))
+}
+
+/// Dispatches a frozen plan and reports the number of endpoints actually attempted.
+async fn dispatch_plan_inner(
+    state: &AppState,
+    catalog: &Arc<RuntimeCatalog>,
+    parent_uid: Uuid,
+    plan: RoutingPlan,
+    routing_ms: f64,
+) -> (Response, usize) {
+    if let Some(local) = &plan.local_response {
+        let status =
+            StatusCode::from_u16(local.status_code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        let mut headers = HeaderMap::new();
+        for (name, value) in &local.headers {
+            let Ok(name) = HeaderName::try_from(name.as_str()) else {
+                continue;
+            };
+            if is_protected_response_header(&name) {
+                continue;
+            }
+            if let Ok(value) = HeaderValue::from_str(value) {
+                headers.insert(name, value);
+            }
+        }
+        headers
+            .entry(CONTENT_TYPE)
+            .or_insert(HeaderValue::from_static("application/json"));
+        return (
+            (status, headers, Json(local.body.clone())).into_response(),
+            0,
+        );
+    }
     let total = plan.endpoints.len();
+    let mut attempts = 0;
     let mut last_error_response: Option<(StatusCode, Vec<u8>, Option<String>)> = None;
 
     for (idx, endpoint) in plan.endpoints.iter().enumerate() {
         let has_more = idx + 1 < total;
+        attempts += 1;
         match try_single_endpoint(
             state, catalog, parent_uid, &plan, idx, endpoint, has_more, routing_ms,
         )
         .await
         {
-            AttemptOutcome::Respond(resp) => return resp,
+            AttemptOutcome::Respond(resp) => return (resp, attempts),
             AttemptOutcome::Retry(err_payload) => {
                 if err_payload.is_some() {
                     last_error_response = err_payload;
@@ -252,13 +475,16 @@ async fn dispatch_plan(
             .and_then(|s| HeaderValue::from_str(s).ok())
             .unwrap_or_else(|| HeaderValue::from_static("application/json"));
         resp_headers.insert(HeaderName::from_static("content-type"), ct_val);
-        return (status, resp_headers, err_bytes).into_response();
+        return ((status, resp_headers, err_bytes).into_response(), attempts);
     }
 
-    openai_error(
-        StatusCode::BAD_GATEWAY,
-        "All upstream route candidates failed or were unavailable",
-        "no_available_upstream",
+    (
+        openai_error(
+            StatusCode::BAD_GATEWAY,
+            "All upstream route candidates failed or were unavailable",
+            "no_available_upstream",
+        ),
+        attempts,
     )
 }
 
@@ -298,16 +524,6 @@ async fn try_single_endpoint(
     {
         Ok(StageOutcome::Ready(ctx)) => ctx,
         Ok(StageOutcome::Rejected(reject)) => {
-            if has_more {
-                warn!(
-                    attempt = attempt_num,
-                    provider = %provider.id,
-                    model = %model.id,
-                    message = %reject.message,
-                    "stage ④/⑤ rejected candidate; trying fallback"
-                );
-                return AttemptOutcome::Retry(None);
-            }
             let status =
                 StatusCode::from_u16(reject.status_code).unwrap_or(StatusCode::BAD_REQUEST);
             return AttemptOutcome::Respond(openai_error(
@@ -318,9 +534,6 @@ async fn try_single_endpoint(
         }
         Err(err) => {
             warn!(attempt = attempt_num, provider = %provider.id, model = %model.id, error = %err, "stage ④/⑤ script failed");
-            if has_more {
-                return AttemptOutcome::Retry(None);
-            }
             return AttemptOutcome::Respond(openai_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 &format!("Upstream attempt script error: {err}"),
@@ -410,12 +623,23 @@ async fn send_upstream_attempt(
         &outbound_headers,
     );
     if outbound_body.get("stream").and_then(Value::as_bool) != Some(true) {
-        let timeout_secs = attempt_ctx
-            .request
-            .timeout_secs
-            .unwrap_or(state.config.server.upstream_timeout_secs)
-            .max(5);
-        req_builder = req_builder.timeout(Duration::from_secs(timeout_secs));
+        let timeout_ms = attempt_ctx.request.timeout_ms.map_or(
+            state
+                .config
+                .server
+                .upstream_timeout_secs
+                .saturating_mul(1000),
+            |limit| {
+                limit.min(
+                    state
+                        .config
+                        .server
+                        .upstream_timeout_secs
+                        .saturating_mul(1000),
+                )
+            },
+        );
+        req_builder = req_builder.timeout(Duration::from_millis(timeout_ms.max(1)));
     }
     let body_bytes = serde_json::to_vec(&outbound_body).unwrap_or_default();
     state.runtime.counters.outbound_req_bytes.fetch_add(
@@ -442,35 +666,205 @@ async fn send_upstream_attempt(
             let conn_micros = u64::try_from(t_start.elapsed().as_micros()).unwrap_or(u64::MAX);
             state.runtime.record_outbound_conn_error(conn_micros);
             timings.upstream_header_ms = elapsed_ms;
-            record_failed_attempt(
+            let error_decision = match run_upstream_error_hooks(
                 state,
                 catalog,
                 attempt_ctx,
-                plan,
-                provider_name.to_string(),
-                model_name.to_string(),
-                attempt_uid,
-                parent_uid,
-                attempt_num,
-                502,
-                elapsed_ms,
-                format!("upstream request error: {err}"),
-                None,
-                reasoning_effort,
-                saved_headers.as_ref(),
-                saved_body,
-                started_at,
-                timings,
-            );
-            if has_more {
-                warn!(attempt = attempt_num, provider = %provider_id, model = %model_id, error = %err, "upstream connection failed; falling back");
-                return AttemptOutcome::Retry(None);
+                json!({
+                    "category": if err.is_timeout() { "timeout" } else { "connection" },
+                    "message": err.to_string(),
+                    "statusCode": Value::Null,
+                    "code": Value::Null,
+                    "type": Value::Null,
+                }),
+            )
+            .await
+            {
+                Ok(action) => action,
+                Err(script_err) => {
+                    record_failed_attempt(
+                        state,
+                        catalog,
+                        attempt_ctx,
+                        plan,
+                        provider_name.to_string(),
+                        model_name.to_string(),
+                        attempt_uid,
+                        parent_uid,
+                        attempt_num,
+                        500,
+                        None,
+                        "transport_error",
+                        Some(500),
+                        "script_error",
+                        elapsed_ms,
+                        format!("onUpstreamError script error: {script_err}"),
+                        None,
+                        reasoning_effort.clone(),
+                        saved_headers.as_ref(),
+                        saved_body.clone(),
+                        started_at,
+                        timings,
+                    );
+                    return AttemptOutcome::Respond(openai_error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        &format!("Upstream error script failed: {script_err}"),
+                        "script_error",
+                    ));
+                }
+            };
+            match error_decision {
+                Some(UpstreamErrorDecision::NormalizeError { status_code, body }) => {
+                    let status =
+                        StatusCode::from_u16(status_code).unwrap_or(StatusCode::BAD_GATEWAY);
+                    record_failed_attempt(
+                        state,
+                        catalog,
+                        attempt_ctx,
+                        plan,
+                        provider_name.to_string(),
+                        model_name.to_string(),
+                        attempt_uid,
+                        parent_uid,
+                        attempt_num,
+                        i32::from(status.as_u16()),
+                        None,
+                        "transport_error",
+                        Some(i32::from(status.as_u16())),
+                        "normalized_error",
+                        elapsed_ms,
+                        "upstream connection error normalized by script".to_string(),
+                        None,
+                        reasoning_effort.clone(),
+                        saved_headers.as_ref(),
+                        saved_body.clone(),
+                        started_at,
+                        timings,
+                    );
+                    return AttemptOutcome::Respond((status, Json(body)).into_response());
+                }
+                Some(UpstreamErrorDecision::EmptyCompletion) => {
+                    record_failed_attempt(
+                        state,
+                        catalog,
+                        attempt_ctx,
+                        plan,
+                        provider_name.to_string(),
+                        model_name.to_string(),
+                        attempt_uid,
+                        parent_uid,
+                        attempt_num,
+                        502,
+                        None,
+                        "transport_error",
+                        Some(200),
+                        "empty_completion",
+                        elapsed_ms,
+                        "upstream connection error returned empty completion".to_string(),
+                        None,
+                        reasoning_effort.clone(),
+                        saved_headers.as_ref(),
+                        saved_body.clone(),
+                        started_at,
+                        timings,
+                    );
+                    return AttemptOutcome::Respond(empty_completion_response(attempt_ctx));
+                }
+                Some(UpstreamErrorDecision::NextCandidate | UpstreamErrorDecision::Continue)
+                | None
+                    if has_more =>
+                {
+                    record_failed_attempt(
+                        state,
+                        catalog,
+                        attempt_ctx,
+                        plan,
+                        provider_name.to_string(),
+                        model_name.to_string(),
+                        attempt_uid,
+                        parent_uid,
+                        attempt_num,
+                        502,
+                        None,
+                        "transport_error",
+                        None,
+                        "fallback_retry",
+                        elapsed_ms,
+                        format!("upstream request error: {err}"),
+                        None,
+                        reasoning_effort.clone(),
+                        saved_headers.as_ref(),
+                        saved_body.clone(),
+                        started_at,
+                        timings,
+                    );
+                    warn!(attempt = attempt_num, provider = %provider_id, model = %model_id, error = %err, "upstream connection failed; falling back");
+                    return AttemptOutcome::Retry(None);
+                }
+                Some(UpstreamErrorDecision::NextCandidate) => {
+                    record_failed_attempt(
+                        state,
+                        catalog,
+                        attempt_ctx,
+                        plan,
+                        provider_name.to_string(),
+                        model_name.to_string(),
+                        attempt_uid,
+                        parent_uid,
+                        attempt_num,
+                        502,
+                        None,
+                        "transport_error",
+                        Some(502),
+                        "error",
+                        elapsed_ms,
+                        format!("upstream request error: {err}"),
+                        None,
+                        reasoning_effort.clone(),
+                        saved_headers.as_ref(),
+                        saved_body.clone(),
+                        started_at,
+                        timings,
+                    );
+                    return AttemptOutcome::Respond(openai_error(
+                        StatusCode::BAD_GATEWAY,
+                        "No planned fallback candidates remain",
+                        "no_available_upstream",
+                    ));
+                }
+                Some(UpstreamErrorDecision::PassThrough | UpstreamErrorDecision::Continue)
+                | None => {
+                    record_failed_attempt(
+                        state,
+                        catalog,
+                        attempt_ctx,
+                        plan,
+                        provider_name.to_string(),
+                        model_name.to_string(),
+                        attempt_uid,
+                        parent_uid,
+                        attempt_num,
+                        502,
+                        None,
+                        "transport_error",
+                        Some(502),
+                        "error",
+                        elapsed_ms,
+                        format!("upstream request error: {err}"),
+                        None,
+                        reasoning_effort.clone(),
+                        saved_headers.as_ref(),
+                        saved_body.clone(),
+                        started_at,
+                        timings,
+                    );
+                    return AttemptOutcome::Respond(openai_error(
+                        StatusCode::BAD_GATEWAY,
+                        &format!("Upstream request failed: {err}"),
+                        "upstream_connection_error",
+                    ));
+                }
             }
-            return AttemptOutcome::Respond(openai_error(
-                StatusCode::BAD_GATEWAY,
-                &format!("Upstream request failed: {err}"),
-                "upstream_connection_error",
-            ));
         }
     };
 
@@ -489,15 +883,13 @@ async fn send_upstream_attempt(
         .retry_status_codes
         .as_deref()
         .unwrap_or(&state.config.script_engine.fallback_status_codes);
-    if fallback_codes.contains(&status_u16) {
-        return handle_fallback_status(
+    if !status.is_success() {
+        let mut outcome = handle_upstream_http_error(
             state,
             catalog,
             plan,
             attempt_ctx,
-            provider_id,
             provider_name,
-            model_id,
             model_name,
             attempt_uid,
             parent_uid,
@@ -510,10 +902,18 @@ async fn send_upstream_attempt(
             saved_body,
             t_start,
             started_at,
+            fallback_codes.contains(&status_u16),
             has_more,
             timings,
         )
         .await;
+        if let AttemptOutcome::Respond(response) = &mut outcome {
+            response.extensions_mut().insert(UpstreamSummary {
+                status_code: Some(status_u16),
+                outcome: "http_error",
+            });
+        }
+        return outcome;
     }
 
     let is_sse = status.is_success()
@@ -542,24 +942,40 @@ async fn send_upstream_attempt(
     );
 
     if is_sse {
-        AttemptOutcome::Respond(stream_sse_response(state, upstream_res, status, meta))
+        let response =
+            stream_sse_response(state, catalog, attempt_ctx, upstream_res, status, meta).await;
+        AttemptOutcome::Respond(annotate_upstream_response(
+            response,
+            Some(status_u16),
+            "success",
+        ))
     } else {
-        AttemptOutcome::Respond(
-            buffer_json_response(state, upstream_res, status, content_type.as_deref(), meta).await,
+        let response = buffer_json_response(
+            state,
+            catalog,
+            attempt_ctx,
+            upstream_res,
+            status,
+            content_type.as_deref(),
+            meta,
         )
+        .await;
+        AttemptOutcome::Respond(annotate_upstream_response(
+            response,
+            Some(status_u16),
+            "success",
+        ))
     }
 }
 
-/// Logs a retryable HTTP status response and returns `AttemptOutcome::Retry`.
-#[allow(clippy::too_many_arguments)]
-async fn handle_fallback_status(
+/// Handles a terminal HTTP error response and consults `onUpstreamError` before retry.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+async fn handle_upstream_http_error(
     state: &AppState,
     catalog: &Arc<RuntimeCatalog>,
     plan: &RoutingPlan,
-    attempt_ctx: &ScriptContext,
-    provider_id: &str,
+    ctx: &ScriptContext,
     provider_name: &str,
-    model_id: &str,
     model_name: &str,
     attempt_uid: Uuid,
     parent_uid: Uuid,
@@ -572,22 +988,164 @@ async fn handle_fallback_status(
     outbound_body: Option<Map<String, Value>>,
     t_start: Instant,
     started_at: chrono::DateTime<Utc>,
+    retryable: bool,
     has_more: bool,
     timings: AttemptTimings,
 ) -> AttemptOutcome {
     let status_u16 = status.as_u16();
-    let err_bytes = upstream_res.bytes().await.unwrap_or_default();
+    let elapsed_ms = t_start.elapsed().as_secs_f64() * 1000.0;
+    let bytes = match upstream_res.bytes().await {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            record_failed_attempt(
+                state,
+                catalog,
+                ctx,
+                plan,
+                provider_name.to_string(),
+                model_name.to_string(),
+                attempt_uid,
+                parent_uid,
+                attempt_num,
+                502,
+                Some(i32::from(status_u16)),
+                "http_error",
+                Some(502),
+                "error",
+                elapsed_ms,
+                format!("upstream error response read failed: {err}"),
+                None,
+                reasoning_effort,
+                outbound_headers,
+                outbound_body,
+                started_at,
+                timings,
+            );
+            return AttemptOutcome::Respond(openai_error(
+                StatusCode::BAD_GATEWAY,
+                "Failed to read upstream error response",
+                "upstream_read_error",
+            ));
+        }
+    };
     state.runtime.counters.outbound_resp_bytes.fetch_add(
-        u64::try_from(err_bytes.len()).unwrap_or(0),
+        u64::try_from(bytes.len()).unwrap_or(0),
         std::sync::atomic::Ordering::Relaxed,
     );
-    let err_text = String::from_utf8_lossy(&err_bytes).to_string();
-    let elapsed_ms = t_start.elapsed().as_secs_f64() * 1000.0;
-    let resp_json: Option<Value> = serde_json::from_slice(&err_bytes).ok();
+    let body: Value = serde_json::from_slice(&bytes)
+        .unwrap_or_else(|_| json!({ "message": String::from_utf8_lossy(&bytes).to_string() }));
+    let error_message = body
+        .pointer("/error/message")
+        .or_else(|| body.get("message"))
+        .and_then(Value::as_str)
+        .unwrap_or("upstream HTTP error")
+        .to_string();
+    let error_context = json!({
+        "category": "http",
+        "message": error_message,
+        "statusCode": status_u16,
+        "code": body.pointer("/error/code").cloned().unwrap_or(Value::Null),
+        "type": body.pointer("/error/type").cloned().unwrap_or(Value::Null),
+    });
+    let decision = match run_upstream_error_hooks(state, catalog, ctx, error_context).await {
+        Ok(decision) => decision,
+        Err(err) => {
+            record_failed_attempt(
+                state,
+                catalog,
+                ctx,
+                plan,
+                provider_name.to_string(),
+                model_name.to_string(),
+                attempt_uid,
+                parent_uid,
+                attempt_num,
+                i32::from(status_u16),
+                Some(i32::from(status_u16)),
+                "http_error",
+                Some(500),
+                "script_error",
+                elapsed_ms,
+                format!("HTTP {status_u16}: {error_message}"),
+                Some(body.clone()),
+                reasoning_effort,
+                outbound_headers,
+                outbound_body,
+                started_at,
+                timings,
+            );
+            return AttemptOutcome::Respond(openai_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("Upstream error script failed: {err}"),
+                "script_error",
+            ));
+        }
+    };
+    let (downstream_status, downstream_outcome, outcome) = match decision {
+        Some(UpstreamErrorDecision::NormalizeError {
+            status_code,
+            body: normalized_body,
+        }) => {
+            let normalized = StatusCode::from_u16(status_code).unwrap_or(StatusCode::BAD_GATEWAY);
+            (
+                Some(i32::from(normalized.as_u16())),
+                "normalized_error",
+                AttemptOutcome::Respond((normalized, Json(normalized_body)).into_response()),
+            )
+        }
+        Some(UpstreamErrorDecision::EmptyCompletion) => (
+            Some(200),
+            "empty_completion",
+            AttemptOutcome::Respond(empty_completion_response(ctx)),
+        ),
+        Some(UpstreamErrorDecision::NextCandidate) if has_more => {
+            (None, "fallback_retry", AttemptOutcome::Retry(None))
+        }
+        Some(UpstreamErrorDecision::NextCandidate) => (
+            Some(502),
+            "error",
+            AttemptOutcome::Respond(openai_error(
+                StatusCode::BAD_GATEWAY,
+                "No planned fallback candidates remain",
+                "no_available_upstream",
+            )),
+        ),
+        Some(UpstreamErrorDecision::PassThrough) => {
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                CONTENT_TYPE,
+                HeaderValue::from_str(content_type.as_deref().unwrap_or("application/json"))
+                    .unwrap_or_else(|_| HeaderValue::from_static("application/json")),
+            );
+            (
+                Some(i32::from(status_u16)),
+                "error",
+                AttemptOutcome::Respond((status, headers, bytes).into_response()),
+            )
+        }
+        Some(UpstreamErrorDecision::Continue) | None if retryable && has_more => (
+            None,
+            "fallback_retry",
+            AttemptOutcome::Retry(Some((status, bytes.to_vec(), content_type))),
+        ),
+        Some(UpstreamErrorDecision::Continue) | None => {
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                CONTENT_TYPE,
+                HeaderValue::from_str(content_type.as_deref().unwrap_or("application/json"))
+                    .unwrap_or_else(|_| HeaderValue::from_static("application/json")),
+            );
+            (
+                Some(i32::from(status_u16)),
+                "error",
+                AttemptOutcome::Respond((status, headers, bytes).into_response()),
+            )
+        }
+    };
     record_failed_attempt(
         state,
         catalog,
-        attempt_ctx,
+        ctx,
         plan,
         provider_name.to_string(),
         model_name.to_string(),
@@ -595,25 +1153,192 @@ async fn handle_fallback_status(
         parent_uid,
         attempt_num,
         i32::from(status_u16),
+        Some(i32::from(status_u16)),
+        "http_error",
+        downstream_status,
+        downstream_outcome,
         elapsed_ms,
-        format!("HTTP {status_u16}: {err_text}"),
-        resp_json,
+        format!("HTTP {status_u16}: {error_message}"),
+        Some(body),
         reasoning_effort,
         outbound_headers,
         outbound_body,
         started_at,
         timings,
     );
-    if has_more {
-        warn!(
-            attempt = attempt_num,
-            provider = %provider_id,
-            model = %model_id,
-            status = status_u16,
-            "upstream returned fallback status; rolling back to Stage ③ snapshot"
+    outcome
+}
+
+/// Decision returned by `onFinalize` lifecycle hooks.
+#[derive(Debug, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum FinalizeDecision {
+    /// Continue without extra audit fields or with an optional audit map.
+    Continue {
+        /// Optional audit fields.
+        #[serde(default)]
+        audit: Map<String, Value>,
+    },
+    /// Record explicit audit fields in system logs.
+    Audit {
+        /// Audit fields map.
+        fields: Map<String, Value>,
+    },
+}
+
+/// Schedules bounded finalization audit fields for asynchronous persistence.
+fn schedule_finalize_audit(state: &AppState, ctx: &ScriptContext, audit: &[Value]) {
+    if audit.is_empty() {
+        return;
+    }
+    let Some(pool) = state.db_pool.clone() else {
+        warn!(request_id = %ctx.request.uid, "onFinalize audit fields were not persisted: database is unavailable");
+        return;
+    };
+    let details = json!({
+        "requestId": ctx.request.uid,
+        "routeId": ctx.route.rule_id,
+        "audits": audit,
+    });
+    tokio::spawn(async move {
+        crate::db::log_system_event(
+            &pool,
+            "script_finalize_audit",
+            "info",
+            "Script lifecycle audit fields",
+            details,
+        )
+        .await;
+    });
+}
+
+/// Executes terminal route, call-model, and project hooks with a compact final outcome summary.
+#[allow(clippy::too_many_arguments)]
+async fn run_finalize_hooks(
+    state: &AppState,
+    catalog: &RuntimeCatalog,
+    ctx: &ScriptContext,
+    attempt_count: usize,
+    upstream_status: Option<u16>,
+    upstream_outcome: &str,
+    downstream_status: u16,
+    downstream_outcome: &str,
+) -> anyhow::Result<Vec<Value>> {
+    let mut units = finalize_hook_units(catalog, ctx)?;
+    let request = json!({
+        "requestId": ctx.request.uid,
+        "attempt": ctx.request.attempt,
+        "isStream": ctx.request.signals.is_stream,
+        "project": &ctx.project,
+        "callModel": &ctx.call_model,
+    });
+    let final_context = json!({
+        "request": request,
+        "route": { "ruleId": ctx.route.rule_id, "attempts": attempt_count },
+        "upstream": { "statusCode": upstream_status, "outcome": upstream_outcome },
+        "downstream": { "statusCode": downstream_status, "outcome": downstream_outcome },
+        "state": &ctx.state,
+    });
+    let mut audits = Vec::new();
+    let mut audit_field_count = 0usize;
+    for unit in units.drain(..) {
+        let output = state
+            .engine
+            .execute_lifecycle_hook(unit, "onFinalize", &final_context)
+            .await
+            .map_err(|err| {
+                anyhow::anyhow!(
+                    "script '{}' ('{}'), hook onFinalize failed: {err:#}",
+                    unit.name,
+                    unit.id
+                )
+            })?;
+        let Some(output) = output else { continue };
+        let decision: FinalizeDecision = serde_json::from_value(output).map_err(|err| {
+            anyhow::anyhow!(
+                "script '{}' ('{}'), hook onFinalize returned invalid action: {err}",
+                unit.name,
+                unit.id
+            )
+        })?;
+        let fields = match decision {
+            FinalizeDecision::Continue { audit } => audit,
+            FinalizeDecision::Audit { fields } => fields,
+        };
+        audit_field_count = audit_field_count.saturating_add(fields.len());
+        if audit_field_count > 64 {
+            anyhow::bail!("onFinalize chain returned more than 64 audit fields");
+        }
+        if !fields.is_empty() {
+            audits.push(json!({ "scriptId": unit.id, "scriptName": unit.name, "fields": fields }));
+        }
+    }
+    if serde_json::to_vec(&audits)?.len() > 16 * 1024 {
+        anyhow::bail!("onFinalize chain audit output exceeded 16 KiB");
+    }
+    Ok(audits)
+}
+
+/// Resolves the ordered route, call-model, and project finalize hooks.
+fn finalize_hook_units<'a>(
+    catalog: &'a RuntimeCatalog,
+    ctx: &ScriptContext,
+) -> anyhow::Result<Vec<&'a CompiledScriptUnit>> {
+    let project = catalog.find_project(&ctx.project.id).ok_or_else(|| {
+        anyhow::anyhow!(
+            "finalize project '{}' is missing from catalog",
+            ctx.project.id
+        )
+    })?;
+    let call_model = project
+        .call_models
+        .iter()
+        .find(|item| item.id == ctx.call_model.id)
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "finalize call model '{}/{}' is missing from catalog",
+                ctx.project.id,
+                ctx.call_model.id
+            )
+        })?;
+    let route_id = ctx.route.rule_id.as_deref();
+    let route = route_id.and_then(|id| catalog.routes.iter().find(|item| item.id == id));
+    if route_id.is_some() && route.is_none() {
+        anyhow::bail!(
+            "finalize route '{}' is missing from catalog",
+            route_id.unwrap_or_default()
         );
     }
-    AttemptOutcome::Retry(Some((status, err_bytes.to_vec(), content_type)))
+    let mut units = Vec::new();
+    if let Some(route) = route {
+        units.extend(
+            route
+                .compiled
+                .units
+                .iter()
+                .filter(|unit| unit.hooks.iter().any(|hook| hook == "onFinalize")),
+        );
+    }
+    units.extend(
+        call_model
+            .compiled
+            .units
+            .iter()
+            .filter(|unit| unit.hooks.iter().any(|hook| hook == "onFinalize")),
+    );
+    units.extend(
+        project
+            .compiled
+            .units
+            .iter()
+            .filter(|unit| unit.hooks.iter().any(|hook| hook == "onFinalize")),
+    );
+    Ok(units)
 }
 
 /// Builds final outbound headers (with provider bearer fallback) and body (`stream_options`)
@@ -638,69 +1363,947 @@ fn prepare_outbound_payload(
 }
 
 /// Streams SSE bytes through `InspectedByteStream` with zero buffering delay.
-fn stream_sse_response(
+#[allow(clippy::too_many_lines)]
+async fn stream_sse_response(
     state: &AppState,
+    catalog: &Arc<RuntimeCatalog>,
+    ctx: &ScriptContext,
     upstream_res: reqwest::Response,
     status: StatusCode,
     meta: InspectionMetadata,
 ) -> Response {
-    let state_clone = state.clone();
-    let on_complete: CompletionCallback = Arc::new(move |record| {
-        if let Some(error) = &record.error_message {
-            warn!(
-                request_uid = %record.request_uid,
-                provider = %record.provider_id,
-                model = %record.model_id,
-                attempt = record.attempt_index,
-                error = %error,
-                "SSE request interrupted"
-            );
-        } else {
-            info!(
-                request_uid = %record.request_uid,
-                provider = %record.provider_id,
-                model = %record.model_id,
-                attempt = record.attempt_index,
-                ttft_ms = record.ttft_ms,
-                decode_tps = record.decode_tps,
-                tokens = record.total_tokens,
-                "completed SSE request"
-            );
-        }
-        state_clone.emit_log(record);
-    });
-
-    let inspected_stream = InspectedByteStream::new(
-        upstream_res.bytes_stream(),
-        meta,
-        state.metrics.clone(),
-        on_complete,
-    );
-
-    let mut resp_headers = HeaderMap::new();
-    resp_headers.insert(
+    let upstream_context =
+        sanitized_upstream_context(status, Some("text/event-stream"), upstream_res.headers());
+    let mut response_headers = HeaderMap::new();
+    response_headers.insert(
         HeaderName::from_static("content-type"),
         HeaderValue::from_static("text/event-stream; charset=utf-8"),
     );
-    resp_headers.insert(
+    response_headers.insert(
         HeaderName::from_static("cache-control"),
         HeaderValue::from_static("no-cache"),
     );
-    resp_headers.insert(
+    response_headers.insert(
         HeaderName::from_static("x-accel-buffering"),
         HeaderValue::from_static("no"),
     );
-    (status, resp_headers, Body::from_stream(inspected_stream)).into_response()
+    let header_units = match response_hook_units(catalog, ctx, "onResponseHeaders") {
+        Ok(units) => units,
+        Err(err) => {
+            return openai_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("Response header script setup failed: {err}"),
+                "script_error",
+            );
+        }
+    };
+    let (mut response_headers, response_state, buffer_mode) = match apply_response_headers(
+        state,
+        ctx,
+        &upstream_context,
+        header_units,
+        response_headers,
+    )
+    .await
+    {
+        Ok(result) => result,
+        Err(err) => {
+            return openai_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("Response header script failed: {err}"),
+                "script_error",
+            );
+        }
+    };
+    let event_units = match response_hook_units(catalog, ctx, "onStreamEvent") {
+        Ok(units) => units.into_iter().cloned().collect::<Vec<_>>(),
+        Err(err) => {
+            return openai_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("Stream event script setup failed: {err}"),
+                "script_error",
+            );
+        }
+    };
+    response_headers.insert(
+        HeaderName::from_static("content-type"),
+        HeaderValue::from_static("text/event-stream; charset=utf-8"),
+    );
+    let state_clone = state.clone();
+    let on_complete: CompletionCallback = Arc::new(move |record| {
+        if let Some(error) = &record.error_message {
+            warn!(request_uid = %record.request_uid, provider = %record.provider_id, model = %record.model_id, attempt = record.attempt_index, error = %error, "SSE request interrupted");
+        } else {
+            info!(request_uid = %record.request_uid, provider = %record.provider_id, model = %record.model_id, attempt = record.attempt_index, ttft_ms = record.ttft_ms, decode_tps = record.decode_tps, tokens = record.total_tokens, "completed SSE request");
+        }
+        state_clone.emit_log(record);
+    });
+    let upstream_stream: BoxStream<'static, Result<bytes::Bytes, std::io::Error>> = Box::pin(
+        upstream_res
+            .bytes_stream()
+            .map(|item| item.map_err(std::io::Error::other)),
+    );
+    let transformed_stream = transform_sse_events(
+        upstream_stream,
+        state.clone(),
+        ctx.clone(),
+        upstream_context,
+        response_state,
+        event_units,
+    );
+    let transformed_stream = match buffer_mode.as_str() {
+        "none" => transformed_stream,
+        "prefix" => match stage_sse_prefix(transformed_stream, 1024 * 1024).await {
+            Ok((prefix, remainder)) => {
+                let prefix_stream = if prefix.is_empty() {
+                    stream::empty().boxed()
+                } else {
+                    stream::once(async move { Ok(prefix) }).boxed()
+                };
+                prefix_stream.chain(remainder).boxed()
+            }
+            Err(err) => {
+                return openai_error(
+                    StatusCode::BAD_GATEWAY,
+                    &format!("SSE prefix buffering failed: {err}"),
+                    "response_buffer_error",
+                );
+            }
+        },
+        "whole" => match tokio::time::timeout(
+            Duration::from_secs(120),
+            collect_bounded_sse(transformed_stream, 8 * 1024 * 1024),
+        )
+        .await
+        {
+            Ok(Ok(body)) => stream::once(async move { Ok(body) }).boxed(),
+            Ok(Err(err)) => {
+                return openai_error(
+                    StatusCode::BAD_GATEWAY,
+                    &format!("SSE whole-response buffering failed: {err}"),
+                    "response_buffer_error",
+                );
+            }
+            Err(_) => {
+                return openai_error(
+                    StatusCode::GATEWAY_TIMEOUT,
+                    "SSE whole-response buffering exceeded its 120-second limit",
+                    "response_buffer_timeout",
+                );
+            }
+        },
+        other => {
+            return openai_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("Unknown SSE response buffering mode '{other}'"),
+                "script_error",
+            );
+        }
+    };
+    let inspected_stream =
+        InspectedByteStream::new(transformed_stream, meta, state.metrics.clone(), on_complete);
+    (
+        status,
+        response_headers,
+        Body::from_stream(inspected_stream),
+    )
+        .into_response()
 }
 
-/// Handles non-streaming JSON or error response inspection and logging.
+/// Buffers transformed SSE bytes through the first complete event, then resumes streaming the tail.
+async fn stage_sse_prefix(
+    mut source: BoxStream<'static, Result<bytes::Bytes, std::io::Error>>,
+    max_bytes: usize,
+) -> Result<
+    (
+        bytes::Bytes,
+        BoxStream<'static, Result<bytes::Bytes, std::io::Error>>,
+    ),
+    String,
+> {
+    let mut framer = crate::proxy::stream_inspector::SseEventFramer::new(max_bytes);
+    let mut prefix = Vec::new();
+    loop {
+        let Some(item) = source.next().await else {
+            if let Some(tail) = framer.finish() {
+                prefix.extend_from_slice(&tail);
+            }
+            return Ok((bytes::Bytes::from(prefix), stream::empty().boxed()));
+        };
+        let chunk = item.map_err(|error| error.to_string())?;
+        let complete_frames = framer.push(&chunk).map_err(str::to_string)?;
+        if complete_frames.is_empty() {
+            continue;
+        }
+        for frame in complete_frames {
+            prefix.extend_from_slice(&frame);
+        }
+        if prefix.len() > max_bytes {
+            return Err("SSE prefix exceeds configured byte limit".to_string());
+        }
+        let tail = framer.take_buffered();
+        if tail.is_empty() {
+            return Ok((bytes::Bytes::from(prefix), source));
+        }
+        let tail_stream =
+            stream::once(async move { Ok::<_, std::io::Error>(bytes::Bytes::from(tail)) });
+        return Ok((
+            bytes::Bytes::from(prefix),
+            tail_stream.chain(source).boxed(),
+        ));
+    }
+}
+
+/// Collects an SSE body up to a hard byte limit before committing downstream headers.
+async fn collect_bounded_sse(
+    mut source: BoxStream<'static, Result<bytes::Bytes, std::io::Error>>,
+    max_bytes: usize,
+) -> Result<bytes::Bytes, String> {
+    let mut body = Vec::new();
+    while let Some(item) = source.next().await {
+        let chunk = item.map_err(|error| error.to_string())?;
+        if body.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(format!("SSE body exceeds {max_bytes} byte limit"));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(bytes::Bytes::from(body))
+}
+
+/// Structured SSE delta action returned by `onStreamEvent`.
+#[derive(Debug, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum StreamEventDecision {
+    /// Forward the event unchanged, optionally updating response state.
+    Continue {
+        /// Optional per-attempt response state patch.
+        #[serde(default)]
+        state_patch: Option<Map<String, Value>>,
+    },
+    /// Replace the choice content delta text.
+    ReplaceDelta {
+        /// Replacement delta content string.
+        delta: String,
+        /// Optional per-attempt response state patch.
+        #[serde(default)]
+        state_patch: Option<Map<String, Value>>,
+    },
+    /// Drop this delta event from the downstream SSE stream.
+    DropDelta {
+        /// Optional per-attempt response state patch.
+        #[serde(default)]
+        state_patch: Option<Map<String, Value>>,
+    },
+}
+
+/// State held while complete bounded SSE events are passed through lifecycle hooks.
+struct SseTransformState {
+    /// Upstream byte stream.
+    source: BoxStream<'static, Result<bytes::Bytes, std::io::Error>>,
+    /// Queued transformed frames ready to emit.
+    pending: VecDeque<bytes::Bytes>,
+    /// SSE event framer.
+    framer: crate::proxy::stream_inspector::SseEventFramer,
+    /// Shared gateway application state.
+    state: AppState,
+    /// Attempt script context.
+    ctx: ScriptContext,
+    /// Upstream response metadata passed to hooks.
+    upstream: Value,
+    /// Shared per-attempt response state.
+    response_state: Map<String, Value>,
+    /// Ordered `onStreamEvent` script units.
+    units: Vec<CompiledScriptUnit>,
+    /// Whether the upstream stream has ended.
+    ended: bool,
+}
+
+/// Buffers complete bounded SSE events only, preserving original event bytes when unchanged.
+fn transform_sse_events(
+    source: BoxStream<'static, Result<bytes::Bytes, std::io::Error>>,
+    state: AppState,
+    ctx: ScriptContext,
+    upstream: Value,
+    response_state: Map<String, Value>,
+    units: Vec<CompiledScriptUnit>,
+) -> BoxStream<'static, Result<bytes::Bytes, std::io::Error>> {
+    if units.is_empty() {
+        return source;
+    }
+    Box::pin(stream::unfold(
+        SseTransformState {
+            source,
+            pending: VecDeque::new(),
+            framer: crate::proxy::stream_inspector::SseEventFramer::new(1024 * 1024),
+            state,
+            ctx,
+            upstream,
+            response_state,
+            units,
+            ended: false,
+        },
+        |mut state| async move {
+            loop {
+                if let Some(frame) = state.pending.pop_front() {
+                    return Some((Ok(frame), state));
+                }
+                if state.ended {
+                    if let Some(frame) = state.framer.finish() {
+                        let result = transform_sse_frame(
+                            &state.state,
+                            &state.ctx,
+                            &state.upstream,
+                            &mut state.response_state,
+                            &state.units,
+                            bytes::Bytes::from(frame),
+                        )
+                        .await;
+                        return Some((result, state));
+                    }
+                    return None;
+                }
+                match state.source.next().await {
+                    Some(Ok(chunk)) => match state.framer.push(&chunk) {
+                        Ok(frames) => {
+                            for frame in frames {
+                                match transform_sse_frame(
+                                    &state.state,
+                                    &state.ctx,
+                                    &state.upstream,
+                                    &mut state.response_state,
+                                    &state.units,
+                                    bytes::Bytes::from(frame),
+                                )
+                                .await
+                                {
+                                    Ok(bytes) if !bytes.is_empty() => {
+                                        state.pending.push_back(bytes);
+                                    }
+                                    Ok(_) => {}
+                                    Err(error) => return Some((Err(error), state)),
+                                }
+                            }
+                        }
+                        Err(error) => return Some((Err(std::io::Error::other(error)), state)),
+                    },
+                    Some(Err(error)) => {
+                        state.ended = true;
+                        return Some((Err(error), state));
+                    }
+                    None => state.ended = true,
+                }
+            }
+        },
+    ))
+}
+
+/// Applies lifecycle transforms to one complete bounded SSE event.
+#[allow(clippy::too_many_lines)]
+async fn transform_sse_frame(
+    state: &AppState,
+    ctx: &ScriptContext,
+    upstream: &Value,
+    response_state: &mut Map<String, Value>,
+    units: &[CompiledScriptUnit],
+    frame: bytes::Bytes,
+) -> Result<bytes::Bytes, std::io::Error> {
+    let Ok(frame_text) = std::str::from_utf8(&frame) else {
+        return Ok(frame);
+    };
+    let mut event_name = None;
+    let mut data_lines = Vec::new();
+    for line in frame_text.split_inclusive(['\r', '\n']) {
+        if let Some(value) = line.strip_prefix("event:") {
+            event_name = Some(value.trim());
+        }
+        if let Some(value) = line.strip_prefix("data:") {
+            data_lines.push(value.strip_prefix(' ').unwrap_or(value));
+        }
+    }
+    if data_lines.is_empty() {
+        return Ok(frame);
+    }
+    let payload = data_lines.join("\n");
+    let Ok(mut value) = serde_json::from_str::<Value>(&payload) else {
+        return Ok(frame);
+    };
+    if payload.trim() == "[DONE]" || value.get("error").is_some() {
+        return Ok(frame);
+    }
+    let Some(choices) = value.get_mut("choices").and_then(Value::as_array_mut) else {
+        return Ok(frame);
+    };
+    if choices.len() != 1 {
+        return Ok(frame);
+    }
+    let Some(delta) = choices[0].get_mut("delta").and_then(Value::as_object_mut) else {
+        return Ok(frame);
+    };
+    if delta.contains_key("tool_calls")
+        || delta.contains_key("function_call")
+        || !delta.get("content").is_some_and(Value::is_string)
+    {
+        return Ok(frame);
+    }
+    let mut touched = false;
+    for unit in units {
+        let event_data = serde_json::to_string(&value).unwrap_or_default();
+        let input = json!({
+            "request": { "requestId": ctx.request.uid, "attemptId": format!("{}:{}", ctx.request.uid, ctx.request.attempt), "attempt": ctx.request.attempt, "isStream": true, "project": &ctx.project, "callModel": &ctx.call_model },
+            "upstream": upstream,
+            "event": { "event": event_name, "data": event_data },
+            "responseState": &*response_state,
+        });
+        let output = state
+            .engine
+            .execute_lifecycle_hook(unit, "onStreamEvent", &input)
+            .await
+            .map_err(|err| {
+                std::io::Error::other(format!(
+                    "script '{}' ('{}'), hook onStreamEvent failed: {err:#}",
+                    unit.name, unit.id
+                ))
+            })?;
+        let Some(output) = output else { continue };
+        let decision: StreamEventDecision = serde_json::from_value(output).map_err(|err| {
+            std::io::Error::other(format!(
+                "script '{}' ('{}'), hook onStreamEvent returned invalid action: {err}",
+                unit.name, unit.id
+            ))
+        })?;
+        match decision {
+            StreamEventDecision::Continue { state_patch } => {
+                if let Some(patch) = state_patch {
+                    response_state.extend(patch);
+                }
+            }
+            StreamEventDecision::ReplaceDelta {
+                delta: replacement,
+                state_patch,
+            } => {
+                if replacement.len() > 1_048_576 {
+                    return Err(std::io::Error::other(format!(
+                        "script '{}' ('{}'), hook onStreamEvent replacement exceeds 1 MiB",
+                        unit.name, unit.id
+                    )));
+                }
+                value["choices"][0]["delta"]["content"] = Value::String(replacement);
+                if let Some(patch) = state_patch {
+                    response_state.extend(patch);
+                }
+                touched = true;
+            }
+            StreamEventDecision::DropDelta { state_patch } => {
+                if let Some(patch) = state_patch {
+                    response_state.extend(patch);
+                }
+                // This hook is offered only ordinary content deltas. Drop the complete SSE
+                // event so no empty chunk or event metadata leaks as a substitute delta.
+                return Ok(bytes::Bytes::new());
+            }
+        }
+    }
+    if !touched {
+        return Ok(frame);
+    }
+    let serialized = serde_json::to_string(&value).map_err(std::io::Error::other)?;
+    let mut output = String::new();
+    let mut inserted_data = false;
+    for line in frame_text.split_inclusive(['\r', '\n']) {
+        let ending_start = line.find(['\r', '\n']).unwrap_or(line.len());
+        let content = &line[..ending_start];
+        let ending = &line[ending_start..];
+        if content.starts_with("data:") {
+            if !inserted_data {
+                output.push_str("data: ");
+                output.push_str(&serialized);
+                output.push_str(ending);
+                inserted_data = true;
+            }
+        } else {
+            output.push_str(line);
+        }
+    }
+    Ok(bytes::Bytes::from(output))
+}
+
+/// Structured action returned by an upstream failure hook before downstream commitment.
+#[derive(Debug, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum UpstreamErrorDecision {
+    /// Proceed with default gateway error handling / configured retry codes.
+    Continue,
+    /// Pass the upstream error through without retrying fallback candidates.
+    PassThrough,
+    /// Advance to the next planned fallback candidate if one remains.
+    NextCandidate,
+    /// Return a normalized JSON error response to the caller.
+    NormalizeError {
+        /// HTTP status code (`400..=599`).
+        status_code: u16,
+        /// JSON error payload.
+        body: Value,
+    },
+    /// Return a valid empty completion to conclude the caller's turn.
+    EmptyCompletion,
+}
+
+/// Executes scoped upstream-error hooks and validates their structured terminal action.
+async fn run_upstream_error_hooks(
+    state: &AppState,
+    catalog: &RuntimeCatalog,
+    ctx: &ScriptContext,
+    error: Value,
+) -> anyhow::Result<Option<UpstreamErrorDecision>> {
+    let units = response_hook_units(catalog, ctx, "onUpstreamError")?;
+    for unit in units {
+        let input = json!({
+            "request": {
+                "requestId": ctx.request.uid,
+                "attemptId": format!("{}:{}", ctx.request.uid, ctx.request.attempt),
+                "attempt": ctx.request.attempt,
+                "isStream": ctx.request.signals.is_stream,
+                "project": &ctx.project,
+                "callModel": &ctx.call_model,
+            },
+            "error": error,
+            "downstream": { "committed": false, "statusCode": null },
+        });
+        let output = state
+            .engine
+            .execute_lifecycle_hook(unit, "onUpstreamError", &input)
+            .await
+            .map_err(|err| {
+                anyhow::anyhow!(
+                    "script '{}' ('{}'), hook onUpstreamError failed: {err:#}",
+                    unit.name,
+                    unit.id
+                )
+            })?;
+        let Some(output) = output else { continue };
+        let decision: UpstreamErrorDecision = serde_json::from_value(output).map_err(|err| {
+            anyhow::anyhow!(
+                "script '{}' ('{}'), hook onUpstreamError returned invalid action: {err}",
+                unit.name,
+                unit.id
+            )
+        })?;
+        if let UpstreamErrorDecision::NormalizeError { status_code, .. } = &decision
+            && !(400..=599).contains(status_code)
+        {
+            anyhow::bail!(
+                "script '{}' ('{}'), hook onUpstreamError normalizeError statusCode must be 400..=599",
+                unit.name,
+                unit.id
+            );
+        }
+        return Ok(Some(decision));
+    }
+    Ok(None)
+}
+
+/// Formats a valid empty `OpenAI` completion requested by an upstream-error action.
+fn empty_completion_response(ctx: &ScriptContext) -> Response {
+    if ctx.request.signals.is_stream {
+        let body = format!(
+            "data: {{\"id\":\"{}\",\"object\":\"chat.completion.chunk\",\"model\":{},\"choices\":[{{\"index\":0,\"delta\":{{}},\"finish_reason\":\"stop\"}}]}}\n\ndata: [DONE]\n\n",
+            ctx.request.uid,
+            serde_json::to_string(&ctx.call_model.id).unwrap_or_else(|_| "\"unknown\"".to_string())
+        );
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            CONTENT_TYPE,
+            HeaderValue::from_static("text/event-stream; charset=utf-8"),
+        );
+        return (StatusCode::OK, headers, body).into_response();
+    }
+    Json(json!({
+        "id": ctx.request.uid.clone(),
+        "object": "chat.completion",
+        "model": ctx.call_model.id,
+        "choices": [{ "index": 0, "message": { "role": "assistant", "content": "" }, "finish_reason": "stop" }],
+        "usage": { "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0 }
+    })).into_response()
+}
+
+/// Structured response-header action returned before downstream commitment.
+#[derive(Debug, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum ResponseHeadersDecision {
+    /// Continue with default pass-through buffering.
+    Continue {
+        /// Optional per-attempt response state patch.
+        #[serde(default)]
+        state_patch: Option<Map<String, Value>>,
+    },
+    /// Configure permitted response headers and buffering mode.
+    ConfigureResponse {
+        /// Header additions/removals (`null` removes a header).
+        #[serde(default)]
+        headers: BTreeMap<String, Option<String>>,
+        /// Buffering mode (`none`, `prefix`, or `whole`).
+        buffer: String,
+        /// Optional per-attempt response state patch.
+        #[serde(default)]
+        state_patch: Option<Map<String, Value>>,
+    },
+}
+
+/// Validates sync response-header actions and collects permitted header edits and state.
+async fn apply_response_headers(
+    state: &AppState,
+    ctx: &ScriptContext,
+    upstream: &Value,
+    units: Vec<&CompiledScriptUnit>,
+    mut headers: HeaderMap,
+) -> anyhow::Result<(HeaderMap, Map<String, Value>, String)> {
+    let mut response_state = Map::new();
+    let mut buffer_mode = "none".to_string();
+    for unit in units {
+        let input = json!({
+            "request": {
+                "requestId": ctx.request.uid,
+                "attemptId": format!("{}:{}", ctx.request.uid, ctx.request.attempt),
+                "attempt": ctx.request.attempt,
+                "isStream": ctx.request.signals.is_stream,
+                "project": &ctx.project,
+                "callModel": &ctx.call_model,
+            },
+            "upstream": upstream,
+            "state": &response_state,
+        });
+        let output = state
+            .engine
+            .execute_lifecycle_hook(unit, "onResponseHeaders", &input)
+            .await
+            .map_err(|err| {
+                anyhow::anyhow!(
+                    "script '{}' ('{}'), hook onResponseHeaders failed: {err:#}",
+                    unit.name,
+                    unit.id
+                )
+            })?;
+        let Some(output) = output else { continue };
+        let decision: ResponseHeadersDecision = serde_json::from_value(output).map_err(|err| {
+            anyhow::anyhow!(
+                "script '{}' ('{}'), hook onResponseHeaders returned an invalid action: {err}",
+                unit.name,
+                unit.id
+            )
+        })?;
+        match decision {
+            ResponseHeadersDecision::Continue { state_patch } => {
+                if let Some(patch) = state_patch {
+                    response_state.extend(patch);
+                }
+            }
+            ResponseHeadersDecision::ConfigureResponse {
+                headers: patch,
+                buffer,
+                state_patch,
+            } => {
+                if buffer == "whole" || (buffer == "prefix" && buffer_mode == "none") {
+                    buffer_mode.clone_from(&buffer);
+                }
+                if !matches!(buffer.as_str(), "none" | "prefix" | "whole") {
+                    anyhow::bail!(
+                        "script '{}' ('{}'), hook onResponseHeaders returned unknown buffer mode '{buffer}'",
+                        unit.name,
+                        unit.id
+                    );
+                }
+                for (name, value) in patch {
+                    let header_name = HeaderName::try_from(name.as_str())
+                        .map_err(|err| anyhow::anyhow!("script '{}' ('{}'), hook onResponseHeaders supplied invalid header name: {err}", unit.name, unit.id))?;
+                    if is_protected_response_header(&header_name) {
+                        anyhow::bail!(
+                            "script '{}' ('{}'), hook onResponseHeaders cannot modify protected header '{}'",
+                            unit.name,
+                            unit.id,
+                            header_name
+                        );
+                    }
+                    match value {
+                        Some(value) => {
+                            let header_value = HeaderValue::from_str(&value)
+                                .map_err(|err| anyhow::anyhow!("script '{}' ('{}'), hook onResponseHeaders supplied invalid value for '{}': {err}", unit.name, unit.id, header_name))?;
+                            headers.insert(header_name, header_value);
+                        }
+                        None => {
+                            headers.remove(header_name);
+                        }
+                    }
+                }
+                if let Some(patch) = state_patch {
+                    response_state.extend(patch);
+                }
+            }
+        }
+    }
+    Ok((headers, response_state, buffer_mode))
+}
+
+/// Structured JSON response transformation action.
+#[derive(Debug, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum ResponseDecision {
+    /// Keep the JSON response unchanged, optionally updating response state.
+    Continue {
+        /// Optional per-attempt response state patch.
+        #[serde(default)]
+        state_patch: Option<Map<String, Value>>,
+    },
+    /// Replace the non-streaming JSON response payload.
+    ReplaceJson {
+        /// Replacement JSON response body.
+        body: Value,
+        /// Optional per-attempt response state patch.
+        #[serde(default)]
+        state_patch: Option<Map<String, Value>>,
+    },
+}
+
+/// Executes the response body stage after the complete upstream JSON body has been buffered.
+async fn apply_response_hooks(
+    state: &AppState,
+    ctx: &ScriptContext,
+    upstream: &Value,
+    original_json: Value,
+    mut response_state: Map<String, Value>,
+    units: Vec<&CompiledScriptUnit>,
+) -> anyhow::Result<Value> {
+    let mut body = original_json;
+    for unit in units {
+        let input = json!({
+            "request": {
+                "requestId": ctx.request.uid,
+                "attemptId": format!("{}:{}", ctx.request.uid, ctx.request.attempt),
+                "attempt": ctx.request.attempt,
+                "isStream": ctx.request.signals.is_stream,
+                "project": &ctx.project,
+                "callModel": &ctx.call_model,
+            },
+            "upstream": upstream,
+            "originalJson": &body,
+            "responseState": &response_state,
+        });
+        let output = state
+            .engine
+            .execute_lifecycle_hook(unit, "onResponse", &input)
+            .await
+            .map_err(|err| {
+                anyhow::anyhow!(
+                    "script '{}' ('{}'), hook onResponse failed: {err:#}",
+                    unit.name,
+                    unit.id
+                )
+            })?;
+        let Some(output) = output else { continue };
+        let decision: ResponseDecision = serde_json::from_value(output).map_err(|err| {
+            anyhow::anyhow!(
+                "script '{}' ('{}'), hook onResponse returned an invalid action: {err}",
+                unit.name,
+                unit.id
+            )
+        })?;
+        match decision {
+            ResponseDecision::Continue { state_patch } => {
+                if let Some(patch) = state_patch {
+                    response_state.extend(patch);
+                }
+            }
+            ResponseDecision::ReplaceJson {
+                body: replacement,
+                state_patch,
+            } => {
+                body = replacement;
+                if let Some(patch) = state_patch {
+                    response_state.extend(patch);
+                }
+            }
+        }
+    }
+    Ok(body)
+}
+
+/// Resolves hooks in the required provider, supply model, route, call-model, project order.
+fn response_hook_units<'a>(
+    catalog: &'a RuntimeCatalog,
+    ctx: &ScriptContext,
+    hook_name: &str,
+) -> anyhow::Result<Vec<&'a CompiledScriptUnit>> {
+    let mut units = Vec::new();
+    let Some(provider) = ctx.provider.as_ref() else {
+        anyhow::bail!("response hook context is missing provider")
+    };
+    let Some(model) = ctx.model.as_ref() else {
+        anyhow::bail!("response hook context is missing model")
+    };
+    let provider_cfg = catalog.find_provider(&provider.id).ok_or_else(|| {
+        anyhow::anyhow!(
+            "response provider '{}' is missing from catalog",
+            provider.id
+        )
+    })?;
+    let (_, model_cfg) = catalog.find_model(&provider.id, &model.id).ok_or_else(|| {
+        anyhow::anyhow!(
+            "response model '{}/{}' is missing from catalog",
+            provider.id,
+            model.id
+        )
+    })?;
+    let project = catalog.find_project(&ctx.project.id).ok_or_else(|| {
+        anyhow::anyhow!(
+            "response project '{}' is missing from catalog",
+            ctx.project.id
+        )
+    })?;
+    let call_model = project
+        .call_models
+        .iter()
+        .find(|item| item.id == ctx.call_model.id)
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "response call model '{}/{}' is missing from catalog",
+                ctx.project.id,
+                ctx.call_model.id
+            )
+        })?;
+    let route = catalog
+        .routes
+        .iter()
+        .find(|item| item.id == ctx.route.rule_id.as_deref().unwrap_or_default())
+        .ok_or_else(|| anyhow::anyhow!("selected response route is missing from catalog"))?;
+    for chain in [
+        &provider_cfg.compiled,
+        &model_cfg.compiled,
+        &route.compiled,
+        &call_model.compiled,
+        &project.compiled,
+    ] {
+        units.extend(
+            chain
+                .units
+                .iter()
+                .filter(|unit| unit.hooks.iter().any(|hook| hook == hook_name)),
+        );
+    }
+    Ok(units)
+}
+
+/// Reads upstream response metadata while filtering credentials and cookies.
+fn sanitized_upstream_context(
+    status: StatusCode,
+    content_type: Option<&str>,
+    headers: &HeaderMap,
+) -> Value {
+    let safe_headers: BTreeMap<_, _> = headers
+        .iter()
+        .filter_map(|(name, value)| {
+            let key = name.as_str().to_ascii_lowercase();
+            if matches!(
+                key.as_str(),
+                "authorization"
+                    | "cookie"
+                    | "set-cookie"
+                    | "proxy-authorization"
+                    | "www-authenticate"
+                    | "proxy-authenticate"
+                    | "x-api-key"
+            ) {
+                return None;
+            }
+            value.to_str().ok().map(|value| (key, value.to_string()))
+        })
+        .collect();
+    json!({
+        "statusCode": status.as_u16(),
+        "protocol": "http",
+        "headers": safe_headers,
+        "contentType": content_type,
+    })
+}
+
+/// Authenticated response to upstream service failures must remain distinct from script failures.
+/// Buffers and inspects a complete non-streaming upstream response.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 async fn buffer_json_response(
     state: &AppState,
+    catalog: &Arc<RuntimeCatalog>,
+    ctx: &ScriptContext,
     upstream_res: reqwest::Response,
     status: StatusCode,
     content_type: Option<&str>,
     meta: InspectionMetadata,
 ) -> Response {
+    let upstream_context = sanitized_upstream_context(status, content_type, upstream_res.headers());
+    let mut tracker = StreamTelemetryTracker::new(meta);
+    let mut response_headers = HeaderMap::new();
+    let initial_content_type = content_type
+        .and_then(|value| HeaderValue::from_str(value).ok())
+        .unwrap_or_else(|| HeaderValue::from_static("application/json"));
+    response_headers.insert(
+        HeaderName::from_static("content-type"),
+        initial_content_type,
+    );
+    let header_units = match response_hook_units(catalog, ctx, "onResponseHeaders") {
+        Ok(units) => units,
+        Err(err) => {
+            finalize_response_error(
+                state,
+                &mut tracker,
+                format!("response header hook setup failed: {err:#}"),
+            );
+            return openai_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("Response header script setup failed: {err}"),
+                "script_error",
+            );
+        }
+    };
+    let (response_headers, response_state, _buffer_mode) = match apply_response_headers(
+        state,
+        ctx,
+        &upstream_context,
+        header_units,
+        response_headers,
+    )
+    .await
+    {
+        Ok(result) => result,
+        Err(err) => {
+            finalize_response_error(
+                state,
+                &mut tracker,
+                format!("response header script error: {err:#}"),
+            );
+            return openai_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("Response header script failed: {err}"),
+                "script_error",
+            );
+        }
+    };
     let body_bytes = match upstream_res.bytes().await {
         Ok(b) => {
             state.runtime.counters.outbound_resp_bytes.fetch_add(
@@ -710,12 +2313,11 @@ async fn buffer_json_response(
             b
         }
         Err(err) => {
-            let mut tracker = StreamTelemetryTracker::new(meta);
-            if let Some((_, record)) =
-                tracker.finalize(Some(format!("upstream response read failed: {err}")), None)
-            {
-                state.emit_log(record);
-            }
+            finalize_response_error(
+                state,
+                &mut tracker,
+                format!("upstream response read failed: {err}"),
+            );
             return openai_error(
                 StatusCode::BAD_GATEWAY,
                 &format!("Failed to read upstream body: {err}"),
@@ -724,14 +2326,100 @@ async fn buffer_json_response(
         }
     };
 
-    let mut tracker = StreamTelemetryTracker::new(meta);
     let rewritten = tracker.process_json_response(&body_bytes);
+    let mut delivered_bytes = rewritten.to_vec();
+    if status.is_success()
+        && content_type.is_some_and(|value| value.to_ascii_lowercase().contains("application/json"))
+    {
+        let response_units = match response_hook_units(catalog, ctx, "onResponse") {
+            Ok(units) => units,
+            Err(err) => {
+                finalize_response_error(
+                    state,
+                    &mut tracker,
+                    format!("response hook setup failed: {err:#}"),
+                );
+                return openai_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    &format!("Response script setup failed: {err}"),
+                    "script_error",
+                );
+            }
+        };
+        if !response_units.is_empty() {
+            let original: Value = match serde_json::from_slice(&body_bytes) {
+                Ok(value) => value,
+                Err(err) => {
+                    finalize_response_error(
+                        state,
+                        &mut tracker,
+                        format!("onResponse requires valid JSON: {err}"),
+                    );
+                    return openai_error(
+                        StatusCode::BAD_GATEWAY,
+                        "Upstream returned invalid JSON for a configured response hook",
+                        "script_error",
+                    );
+                }
+            };
+            match apply_response_hooks(
+                state,
+                ctx,
+                &upstream_context,
+                original,
+                response_state,
+                response_units,
+            )
+            .await
+            {
+                Ok(value) => {
+                    let mut value = value;
+                    if ctx.route.rewrite_response_model
+                        && let Some(object) = value.as_object_mut()
+                        && object.contains_key("model")
+                    {
+                        object.insert(
+                            "model".to_string(),
+                            Value::String(ctx.call_model.id.clone()),
+                        );
+                    }
+                    match serde_json::to_vec(&value) {
+                        Ok(bytes) => delivered_bytes = bytes,
+                        Err(err) => {
+                            finalize_response_error(
+                                state,
+                                &mut tracker,
+                                format!("onResponse result serialization failed: {err}"),
+                            );
+                            return openai_error(
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                "Script response action could not be serialized",
+                                "script_error",
+                            );
+                        }
+                    }
+                }
+                Err(err) => {
+                    finalize_response_error(
+                        state,
+                        &mut tracker,
+                        format!("response script error: {err:#}"),
+                    );
+                    return openai_error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        &format!("Response script failed: {err}"),
+                        "script_error",
+                    );
+                }
+            }
+        }
+    }
     let resp_json: Option<Value> = if status.is_success() {
         state
             .config
             .database
             .log_full_payload
-            .then(|| serde_json::from_slice(&rewritten).ok())
+            .then(|| serde_json::from_slice(&delivered_bytes).ok())
             .flatten()
     } else {
         serde_json::from_slice(&body_bytes).ok()
@@ -758,12 +2446,58 @@ async fn buffer_json_response(
         state.emit_log(record);
     }
 
-    let mut resp_headers = HeaderMap::new();
-    let ct_val = content_type
-        .and_then(|s| HeaderValue::from_str(s).ok())
-        .unwrap_or_else(|| HeaderValue::from_static("application/json"));
-    resp_headers.insert(HeaderName::from_static("content-type"), ct_val);
-    (status, resp_headers, rewritten).into_response()
+    (status, response_headers, delivered_bytes).into_response()
+}
+
+/// Finalizes inspection and writes failure telemetry before returning a gateway script error.
+fn finalize_response_error(
+    state: &AppState,
+    tracker: &mut StreamTelemetryTracker,
+    error_message: String,
+) {
+    if let Some((metrics, record)) = tracker.finalize(Some(error_message), None) {
+        state.metrics.record(
+            &record.provider_id,
+            &record.model_id,
+            MetricSample {
+                timestamp: record.created_at,
+                decode_tps: metrics.decode_tps,
+                ttft_ms: metrics.ttft_ms,
+                is_error: true,
+            },
+        );
+        state.emit_log(record);
+    }
+}
+
+/// Filters authorization and cookie headers from the inbound lifecycle context.
+fn script_visible_headers(headers: &HeaderMap) -> BTreeMap<String, String> {
+    headers
+        .iter()
+        .filter_map(|(name, value)| {
+            let lower = name.as_str().to_ascii_lowercase();
+            if matches!(
+                lower.as_str(),
+                "authorization" | "cookie" | "set-cookie" | "proxy-authorization" | "x-api-key"
+            ) {
+                return None;
+            }
+            value.to_str().ok().map(|value| (lower, value.to_string()))
+        })
+        .collect()
+}
+
+/// Returns whether a response header is reserved for gateway protocol control.
+fn is_protected_response_header(name: &HeaderName) -> bool {
+    matches!(
+        name.as_str(),
+        "connection"
+            | "transfer-encoding"
+            | "content-length"
+            | "set-cookie"
+            | "www-authenticate"
+            | "proxy-authenticate"
+    )
 }
 
 /// Verifies the request's `Authorization: Bearer <token>` against the path project's `apiKey`.
@@ -934,6 +2668,10 @@ fn record_failed_attempt(
     parent_request_uid: Uuid,
     attempt_num: u16,
     status_code: i32,
+    upstream_status_code: Option<i32>,
+    upstream_outcome: &str,
+    downstream_status_code: Option<i32>,
+    downstream_outcome: &str,
     elapsed_ms: f64,
     error_message: String,
     response_body: Option<Value>,
@@ -986,6 +2724,10 @@ fn record_failed_attempt(
         route_rule_id: ctx.route.rule_id.clone().unwrap_or_default(),
         is_stream: ctx.request.signals.is_stream,
         status_code,
+        upstream_status_code,
+        upstream_outcome: Some(upstream_outcome.to_string()),
+        downstream_status_code,
+        downstream_outcome: Some(downstream_outcome.to_string()),
         input_tokens: 0,
         output_tokens: 0,
         cache_read_tokens: 0,
@@ -1035,9 +2777,50 @@ fn openai_error(status: StatusCode, message: &str, err_type: &str) -> Response {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
+#[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn prefix_buffer_stages_first_complete_event_and_preserves_remainder() {
+        let source = stream::iter([
+            Ok::<_, std::io::Error>(bytes::Bytes::from_static(b"data: first\n\n")),
+            Ok(bytes::Bytes::from_static(b"data: tail")),
+        ])
+        .boxed();
+        let result = stage_sse_prefix(source, 128).await;
+        let (prefix, remainder) = match result {
+            Ok(result) => result,
+            Err(error) => panic!("prefix staging failed: {error}"),
+        };
+        assert_eq!(prefix, bytes::Bytes::from_static(b"data: first\n\n"));
+        let tail = remainder.collect::<Vec<_>>().await;
+        assert_eq!(tail.len(), 1);
+        let tail_bytes = match &tail[0] {
+            Ok(bytes) => bytes.as_ref(),
+            Err(error) => panic!("unexpected tail stream error: {error}"),
+        };
+        assert_eq!(tail_bytes, b"data: tail");
+    }
+
+    #[tokio::test]
+    async fn whole_buffering_enforces_byte_limit_before_returning_a_body() {
+        let source = stream::iter([
+            Ok::<_, std::io::Error>(bytes::Bytes::from_static(b"1234")),
+            Ok(bytes::Bytes::from_static(b"5678")),
+        ])
+        .boxed();
+        assert!(collect_bounded_sse(source, 7).await.is_err());
+
+        let source = stream::iter([Ok::<_, std::io::Error>(bytes::Bytes::from_static(
+            b"data: complete\n\n",
+        ))])
+        .boxed();
+        assert_eq!(
+            collect_bounded_sse(source, 64).await,
+            Ok(bytes::Bytes::from_static(b"data: complete\n\n"))
+        );
+    }
 
     #[tokio::test]
     async fn chat_route_disables_axum_default_body_limit() {

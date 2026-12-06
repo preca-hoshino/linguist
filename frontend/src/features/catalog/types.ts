@@ -99,8 +99,11 @@ export interface CatalogStatus {
   syncError: string | null;
 }
 
+export type ScriptScope = "project" | "callModel" | "route" | "model" | "provider";
+
 export interface ValidateScriptsResult {
   ok: boolean;
+  contractVersion?: number;
   tags?: string[];
   meta?: JsonObject;
   hooks?: string[];

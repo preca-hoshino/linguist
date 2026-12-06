@@ -381,10 +381,10 @@ export function RuntimeView({ data, loading }: RuntimeViewProps) {
           <HorizontalBarChart
             items={[
               {
-                key: "onReq",
-                label: "onRequest 执行数",
-                value: snap?.scriptOnRequestCalls ?? 0,
-                subLabel: `失败 ${snap?.scriptOnRequestErrors ?? 0}`,
+                key: "lifecycle",
+                label: "生命周期钩子执行数",
+                value: snap?.scriptLifecycleCalls ?? 0,
+                subLabel: `失败 ${snap?.scriptLifecycleErrors ?? 0}`,
                 color: "#4B7FFF",
               },
               {

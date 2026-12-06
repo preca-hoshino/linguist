@@ -17,6 +17,7 @@ use crate::models::{
     CallModelConfig, ModelConfig, ProjectConfig, ProviderConfig, RouteRuleConfig, ScriptItem,
 };
 use crate::script_engine::ScriptEngine;
+use crate::script_engine::compiler::ScriptScope;
 
 /// PostgreSQL-backed gateway snapshot loader and read/write catalog store.
 #[derive(Debug, Clone)]
@@ -166,12 +167,12 @@ impl CatalogProvider for PgCatalogProvider {
             let mut providers = Vec::with_capacity(raw.providers.len());
             for p in raw.providers {
                 let compiled = engine
-                    .compile_chain(&p.scripts)
+                    .compile_chain(&p.scripts, ScriptScope::Provider)
                     .with_context(|| format!("invalid scripts on provider '{}'", p.id))?;
                 let mut models = Vec::with_capacity(p.models.len());
                 for m in p.models {
                     let m_comp = engine
-                        .compile_chain(&m.scripts)
+                        .compile_chain(&m.scripts, ScriptScope::Model)
                         .with_context(|| format!("invalid scripts on model '{}/{}'", p.id, m.id))?;
                     models.push(ModelConfig {
                         id: m.id,
@@ -197,13 +198,15 @@ impl CatalogProvider for PgCatalogProvider {
             let mut projects = Vec::with_capacity(raw.projects.len());
             for proj in raw.projects {
                 let compiled = engine
-                    .compile_chain(&proj.scripts)
+                    .compile_chain(&proj.scripts, ScriptScope::Project)
                     .with_context(|| format!("invalid scripts on project '{}'", proj.id))?;
                 let mut call_models = Vec::with_capacity(proj.call_models.len());
                 for cm in proj.call_models {
-                    let cm_comp = engine.compile_chain(&cm.scripts).with_context(|| {
-                        format!("invalid scripts on callModel '{}/{}'", proj.id, cm.id)
-                    })?;
+                    let cm_comp = engine
+                        .compile_chain(&cm.scripts, ScriptScope::CallModel)
+                        .with_context(|| {
+                            format!("invalid scripts on callModel '{}/{}'", proj.id, cm.id)
+                        })?;
                     call_models.push(CallModelConfig {
                         id: cm.id,
                         name: cm.name,
@@ -228,7 +231,7 @@ impl CatalogProvider for PgCatalogProvider {
             let mut routes = Vec::with_capacity(raw.routes.len());
             for r in raw.routes {
                 let compiled = engine
-                    .compile_chain(&r.scripts)
+                    .compile_chain(&r.scripts, ScriptScope::Route)
                     .with_context(|| format!("invalid scripts on route '{}'", r.id))?;
                 routes.push(RouteRuleConfig {
                     id: r.id,
