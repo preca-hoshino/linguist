@@ -47,6 +47,16 @@ export function formatInteger(value: number): string {
   return Math.round(value).toLocaleString("en-US");
 }
 
+export function formatLatencyParts(ms: number | null | undefined): { value: string; unit: string } {
+  if (ms == null || !Number.isFinite(ms) || ms <= 0) {
+    return { value: "—", unit: "" };
+  }
+  if (ms < 1000) {
+    return { value: String(Math.round(ms)), unit: "ms" };
+  }
+  return { value: (ms / 1000).toFixed(2), unit: "s" };
+}
+
 async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
   const res = await fetch(url, { credentials: "same-origin", signal });
   if (!res.ok) {

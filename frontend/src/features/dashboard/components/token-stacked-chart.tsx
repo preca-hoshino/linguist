@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { StackedBarChart } from "@/features/monitoring/components/charts/stacked-bar-chart";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatTokens, modelColor } from "../api";
 import type { DailyMetric, DailyModelDay } from "../types";
@@ -8,8 +9,16 @@ import type { DailyMetric, DailyModelDay } from "../types";
 interface TokenStackedChartProps {
   daysData: DailyModelDay[];
   daysWindow: number;
+  loading?: boolean;
   onDaysWindowChange: (days: number) => void;
 }
+
+const METRIC_DESC: Record<DailyMetric, string> = {
+  totalTokens: "按模型分色堆叠展示每日输入、输出与缓存 Token 汇总分布",
+  inputTokens: "按模型分色堆叠展示每日 Prompt 输入 Token 消耗分布",
+  outputTokens: "按模型分色堆叠展示每日 Completion 输出 Token 生成分布",
+  cacheReadTokens: "按模型分色堆叠展示每日 Prompt Cache 命中 Token 分布",
+};
 
 interface ModelSeriesInfo {
   key: string;
@@ -21,6 +30,7 @@ interface ModelSeriesInfo {
 export function TokenStackedChart({
   daysData,
   daysWindow,
+  loading = false,
   onDaysWindowChange,
 }: TokenStackedChartProps) {
   const [metric, setMetric] = useState<DailyMetric>("totalTokens");
@@ -65,9 +75,7 @@ export function TokenStackedChart({
       <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 px-5 py-0">
         <div>
           <CardTitle className="text-base font-semibold">按天 Token 消耗柱状统计图</CardTitle>
-          <CardDescription className="text-xs">
-            按模型分色堆叠，悬停图例或柱体查看当日模型分布
-          </CardDescription>
+          <CardDescription className="text-xs">{METRIC_DESC[metric]}</CardDescription>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -111,9 +119,11 @@ export function TokenStackedChart({
       </CardHeader>
 
       <CardContent className="px-5 py-0">
-        {daysData.length === 0 || maxDayTotal === 0 ? (
+        {loading ? (
+          <Skeleton className="h-[260px] w-full rounded-lg" />
+        ) : daysData.length === 0 || maxDayTotal === 0 ? (
           <div className="flex h-48 items-center justify-center rounded-lg border border-dashed text-sm text-muted-foreground">
-            当前过滤条件下暂无按天消耗数据
+            暂无按天消耗数据
           </div>
         ) : (
           <StackedBarChart

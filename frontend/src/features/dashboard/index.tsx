@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
-import { Pause, Play, RefreshCw } from "lucide-react";
+import { useState } from "react";
 import { usePreferences } from "@/context/preferences-provider";
 import { useRealtimeSubscription } from "@/hooks/use-realtime-subscription";
 import { getBillingDashboard, billingError, type BillingDashboard } from "@/features/logs/api";
@@ -8,20 +7,11 @@ import { Header } from "@/components/layout/header";
 import { Main } from "@/components/layout/main";
 import { ProfileDropdown } from "@/components/profile-dropdown";
 import { Search } from "@/components/search";
-import { GithubLink } from "@/components/github-link";
-import { LanguageSwitch } from "@/components/language-switch";
 import { ThemeSwitch } from "@/components/theme-switch";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { fetchDailyModels, fetchLeaderboard, fetchOverview } from "./api";
 import { ContributionWall } from "./components/contribution-wall";
+import { DashboardKpiCards } from "./components/kpi-cards";
 import { ModelLeaderboard } from "./components/model-leaderboard";
 import { TokenStackedChart } from "./components/token-stacked-chart";
 import type {
@@ -33,64 +23,48 @@ import type {
 
 export function DashboardPage() {
   const { preferences } = usePreferences();
-  const [selectedProject, setSelectedProject] = useState("");
-  const [selectedProvider, setSelectedProvider] = useState("");
 
   const [leaderboardDays, setLeaderboardDays] = useState(30);
   const [leaderboardSort, setLeaderboardSort] = useState<LeaderboardSort>("avg_decode_tps");
   const [dailyDays, setDailyDays] = useState(30);
 
-  const [autoRefresh, setAutoRefresh] = useState(
-    preferences.transportMode === "ws" || preferences.pollingIntervalMs > 0,
-  );
-
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
-  const [leaderboard, setLeaderboard] = useState<LeaderboardItem[]>([]);
-  const [dailyModels, setDailyModels] = useState<DailyModelDay[]>([]);
-  const [billingResult, setBillingResult] = useState<{
-    key: string;
-    data: BillingDashboard | null;
-    error: string;
-  } | null>(null);
-  const billingKey = JSON.stringify([selectedProject, selectedProvider]);
-  const billing = billingResult?.key === billingKey ? billingResult.data : null;
-  const billingErrorMessage = billingResult?.key === billingKey ? billingResult.error : "";
+  const [leaderboard, setLeaderboard] = useState<LeaderboardItem[] | null>(null);
+  const [dailyModels, setDailyModels] = useState<DailyModelDay[] | null>(null);
+  const [billing, setBilling] = useState<BillingDashboard | null>(null);
+  const [billingErrorMessage, setBillingErrorMessage] = useState("");
 
   const effectivePollMs =
     preferences.pollingIntervalMs > 0 ? preferences.pollingIntervalMs : 5000;
 
-  useEffect(() => {
-    setAutoRefresh(preferences.transportMode === "ws" || preferences.pollingIntervalMs > 0);
-  }, [preferences.pollingIntervalMs, preferences.transportMode]);
-
   const overviewSub = useRealtimeSubscription<OverviewResponse>({
     topic: "stats.overview",
-    params: { projectId: selectedProject, providerId: selectedProvider, days: 365 },
+    params: { projectId: "", providerId: "", days: 365 },
     pollIntervalMs: effectivePollMs,
-    autoRefresh,
+    autoRefresh: true,
     onData: (data) => {
       setOverview(data);
     },
-    httpFetcher: (signal) => fetchOverview(selectedProject, selectedProvider, 365, signal),
+    httpFetcher: (signal) => fetchOverview("", "", 365, signal),
   });
 
   const leaderboardSub = useRealtimeSubscription<LeaderboardItem[]>({
     topic: "stats.leaderboard",
     params: {
-      projectId: selectedProject,
-      providerId: selectedProvider,
+      projectId: "",
+      providerId: "",
       ...(leaderboardDays > 0 ? { days: leaderboardDays } : {}),
       sort: leaderboardSort,
     },
     pollIntervalMs: effectivePollMs,
-    autoRefresh,
+    autoRefresh: true,
     onData: (data) => {
       setLeaderboard(data);
     },
     httpFetcher: (signal) =>
       fetchLeaderboard(
-        selectedProject,
-        selectedProvider,
+        "",
+        "",
         leaderboardDays > 0 ? leaderboardDays : undefined,
         leaderboardSort,
         signal,
@@ -99,58 +73,44 @@ export function DashboardPage() {
 
   const dailySub = useRealtimeSubscription<DailyModelDay[]>({
     topic: "stats.dailyModels",
-    params: { projectId: selectedProject, providerId: selectedProvider, days: dailyDays },
+    params: { projectId: "", providerId: "", days: dailyDays },
     pollIntervalMs: effectivePollMs,
-    autoRefresh,
+    autoRefresh: true,
     onData: (data) => {
       setDailyModels(data);
     },
-    httpFetcher: (signal) =>
-      fetchDailyModels(selectedProject, selectedProvider, dailyDays, signal),
+    httpFetcher: (signal) => fetchDailyModels("", "", dailyDays, signal),
   });
 
   const billingSub = useRealtimeSubscription<BillingDashboard>({
     topic: "billing.dashboard",
     params: {
-      projectId: selectedProject || null,
-      providerId: selectedProvider || null,
+      projectId: null,
+      providerId: null,
       requestUids: [],
     },
     pollIntervalMs: effectivePollMs,
-    autoRefresh,
+    autoRefresh: true,
     onData: (data) => {
-      setBillingResult({ key: billingKey, data, error: "" });
+      setBilling(data);
+      setBillingErrorMessage("");
     },
     onError: (err) => {
-      setBillingResult({ key: billingKey, data: null, error: billingError(err) });
+      setBilling(null);
+      setBillingErrorMessage(billingError(err));
     },
-    httpFetcher: (signal) =>
-      getBillingDashboard(selectedProject, selectedProvider, [], signal),
+    httpFetcher: (signal) => getBillingDashboard("", "", [], signal),
   });
 
-  const isRefreshing =
-    overviewSub.isRefreshing ||
-    leaderboardSub.isRefreshing ||
-    dailySub.isRefreshing ||
-    billingSub.isRefreshing;
   const errorMsg = overviewSub.errorMsg ?? leaderboardSub.errorMsg ?? dailySub.errorMsg;
   const lastUpdated =
     overviewSub.lastUpdated ?? leaderboardSub.lastUpdated ?? dailySub.lastUpdated;
-
-  const refreshAll = useCallback(() => {
-    overviewSub.refreshNow();
-    leaderboardSub.refreshNow();
-    dailySub.refreshNow();
-    billingSub.refreshNow();
-  }, [billingSub, dailySub, leaderboardSub, overviewSub]);
 
   return (
     <>
       <Header fixed>
         <Search className="me-auto" />
         <div className="flex items-center gap-2">
-          <GithubLink />
-          <LanguageSwitch />
           <ThemeSwitch />
           <ConfigDrawer />
           <ProfileDropdown />
@@ -168,82 +128,6 @@ export function DashboardPage() {
               {lastUpdated ? ` · 更新于 ${lastUpdated}` : ""}
             </p>
           </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Select
-              value={selectedProject || "__all__"}
-              onValueChange={(v) => {
-                setSelectedProject(v === "__all__" ? "" : v);
-              }}
-            >
-              <SelectTrigger className="h-8 w-40 text-xs">
-                <SelectValue placeholder="全部项目" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__all__">全部项目</SelectItem>
-                {(overview?.projects ?? []).map((p) => (
-                  <SelectItem key={p.id} value={p.id}>
-                    项目: {p.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-
-            <Select
-              value={selectedProvider || "__all__"}
-              onValueChange={(v) => {
-                setSelectedProvider(v === "__all__" ? "" : v);
-              }}
-            >
-              <SelectTrigger className="h-8 w-40 text-xs">
-                <SelectValue placeholder="全部提供商" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__all__">全部提供商</SelectItem>
-                {(overview?.providers ?? []).map((p) => (
-                  <SelectItem key={p.id} value={p.id}>
-                    提供商: {p.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-
-            <Button
-              type="button"
-              variant={autoRefresh ? "secondary" : "outline"}
-              size="sm"
-              className="gap-1.5"
-              onClick={() => {
-                setAutoRefresh((prev) => !prev);
-              }}
-            >
-              {autoRefresh ? (
-                <>
-                  <Pause className="size-3.5" />
-                  {overviewSub.isLiveWs
-                    ? "实时同步中"
-                    : `轮询 ${Math.round((preferences.pollingIntervalMs || 5000) / 1000)}s`}
-                </>
-              ) : (
-                <>
-                  <Play className="size-3.5" />
-                  已暂停
-                </>
-              )}
-            </Button>
-
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="gap-1.5"
-              disabled={isRefreshing}
-              onClick={refreshAll}
-            >
-              <RefreshCw className={isRefreshing ? "size-3.5 animate-spin" : "size-3.5"} />
-              立即刷新
-            </Button>
-          </div>
         </div>
 
         {errorMsg ? (
@@ -253,36 +137,34 @@ export function DashboardPage() {
           </Alert>
         ) : null}
 
-        <ContributionWall
-          summary={
-            overview?.summary ?? {
-              totalTokens: 0,
-              inputTokens: 0,
-              outputTokens: 0,
-              cacheReadTokens: 0,
-              cacheHitRate: 0,
-              totalRequests: 0,
-              activeStreakDays: 0,
-              topModel: null,
-            }
-          }
-          days={overview?.days ?? []}
+        <DashboardKpiCards
+          summary={overview?.summary ?? null}
+          loading={overviewSub.isRefreshing}
           billing={billing}
           billingError={billingErrorMessage}
-          billingLoading={!billing && !billingErrorMessage}
+          billingLoading={billingSub.isRefreshing && !billing && !billingErrorMessage}
+        />
+
+        <ContributionWall
+          days={overview?.days ?? []}
+          billing={billing}
+          topModel={overview?.summary.topModel ?? null}
+          loading={!overview && overviewSub.isRefreshing}
         />
 
         <ModelLeaderboard
-          items={leaderboard}
+          items={leaderboard ?? []}
           days={leaderboardDays}
           sort={leaderboardSort}
+          loading={!leaderboard && leaderboardSub.isRefreshing}
           onDaysChange={setLeaderboardDays}
           onSortChange={setLeaderboardSort}
         />
 
         <TokenStackedChart
-          daysData={dailyModels}
+          daysData={dailyModels ?? []}
           daysWindow={dailyDays}
+          loading={!dailyModels && dailySub.isRefreshing}
           onDaysWindowChange={setDailyDays}
         />
       </Main>

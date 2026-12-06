@@ -1,9 +1,7 @@
 import { useMemo, useState } from "react";
-import { Activity, Cpu, Database, Flame, Layers, Wallet } from "lucide-react";
 import { useTheme } from "@/context/theme-provider";
 import { money, type BillingDashboard } from "@/features/logs/api";
 import { LobeIcon } from "@/components/lobe-icon";
-import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Select,
@@ -12,16 +10,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatInteger, formatTokens } from "../api";
-import type { ContributionDayCell, OverviewSummary, WallMetric } from "../types";
+import type { ContributionDayCell, TopModelSummary, WallMetric } from "../types";
 
 interface ContributionWallProps {
-  summary: OverviewSummary;
   days: ContributionDayCell[];
   billing: BillingDashboard | null;
-  billingError: string;
-  billingLoading: boolean;
+  topModel?: TopModelSummary | null;
+  loading?: boolean;
 }
 
 interface GridCell {
@@ -64,11 +62,10 @@ function quantileColor(value: number, maxVal: number, palette: readonly string[]
 }
 
 export function ContributionWall({
-  summary,
   days,
   billing,
-  billingError,
-  billingLoading,
+  topModel,
+  loading = false,
 }: ContributionWallProps) {
   const { resolvedTheme } = useTheme();
   const wallColors = resolvedTheme === "dark" ? DARK_WALL_COLORS : LIGHT_WALL_COLORS;
@@ -159,128 +156,7 @@ export function ContributionWall({
   const tickColor = resolvedTheme === "dark" ? "#94A3B8" : "#64748B";
 
   return (
-    <div className="space-y-4">
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        <Card className="gap-2 py-4">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 px-4 py-0">
-            <CardTitle className="text-xs font-medium text-muted-foreground">周期总消耗 Token</CardTitle>
-            <Flame className="size-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent className="px-4 py-0">
-            <div className="mono text-2xl font-bold">{formatTokens(summary.totalTokens)}</div>
-            <p className="mono mt-1 text-xs text-muted-foreground">
-              {formatInteger(summary.totalTokens)} tokens
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card className="gap-2 py-4">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 px-4 py-0">
-            <CardTitle className="text-xs font-medium text-muted-foreground">总输入 / 总输出</CardTitle>
-            <Layers className="size-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent className="px-4 py-0">
-            <div className="mono text-xl font-bold">
-              {formatTokens(summary.inputTokens)}
-              <span className="mx-1 text-sm font-normal text-muted-foreground">/</span>
-              {formatTokens(summary.outputTokens)}
-            </div>
-            <p className="mt-1 text-xs text-muted-foreground">Prompt vs Completion</p>
-          </CardContent>
-        </Card>
-
-        <Card className="gap-2 py-4">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 px-4 py-0">
-            <CardTitle className="text-xs font-medium text-muted-foreground">缓存命中</CardTitle>
-            <Database className="size-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent className="px-4 py-0">
-            <div className="mono text-2xl font-bold">{formatTokens(summary.cacheReadTokens)}</div>
-            <p className="mono mt-1 text-xs text-muted-foreground">
-              命中率 {summary.cacheHitRate.toFixed(1)}%
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card className="gap-2 py-4">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 px-4 py-0">
-            <CardTitle className="text-xs font-medium text-muted-foreground">
-              请求总数 / 连续活跃
-            </CardTitle>
-            <Activity className="size-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent className="px-4 py-0">
-            <div className="flex items-baseline gap-2">
-              <span className="mono text-2xl font-bold">{formatInteger(summary.totalRequests)}</span>
-              <Badge variant="secondary" className="mono text-[10px]">
-                {summary.activeStreakDays}d streak
-              </Badge>
-            </div>
-            <p className="mt-1 text-xs text-muted-foreground">含全部已入库请求</p>
-          </CardContent>
-        </Card>
-
-        <Card className="gap-2 py-4">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 px-4 py-0">
-            <CardTitle className="text-xs font-medium text-muted-foreground">最常用模型</CardTitle>
-            <Cpu className="size-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent className="px-4 py-0">
-            <div className="flex items-center gap-2">
-              {summary.topModel ? (
-                <>
-                  <LobeIcon
-                    slug={summary.topModel.modelIcon}
-                    label={summary.topModel.modelName}
-                    size={18}
-                  />
-                  <span className="truncate text-sm font-bold" title={summary.topModel.modelName}>
-                    {summary.topModel.modelName}
-                  </span>
-                </>
-              ) : (
-                <span className="text-sm text-muted-foreground">暂无数据</span>
-              )}
-            </div>
-            <p className="mono mt-1.5 text-xs text-muted-foreground">
-              {summary.topModel ? `${formatTokens(summary.topModel.totalTokens)} tokens` : "—"}
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card className="gap-2 py-4">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 px-4 py-0">
-            <CardTitle className="text-xs font-medium text-muted-foreground">周期消费</CardTitle>
-            <Wallet className="size-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent className="px-4 py-0">
-            {billing ? (
-              <>
-                <div className="mono truncate text-lg font-bold">
-                  {billing.convertedTotal !== null && billing.displayCurrency
-                    ? `${billing.totals.some((total) => total.currency !== billing.displayCurrency) ? "≈ " : ""}${money(billing.convertedTotal, billing.displayCurrency)}`
-                    : billing.totals.length
-                      ? billing.totals
-                          .map((total) => money(total.amount, total.currency))
-                          .join(" · ")
-                      : "—"}
-                </div>
-                <p className="mono mt-1 truncate text-xs text-muted-foreground">
-                  未计价 {formatInteger(billing.unpriced)}
-                </p>
-              </>
-            ) : (
-              <>
-                <div className="mono text-lg font-bold">—</div>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {billingLoading ? "加载中…" : billingError || "暂无账单数据"}
-                </p>
-              </>
-            )}
-          </CardContent>
-        </Card>
-      </div>
-
+    <div>
       <Card className="gap-4 py-5">
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 px-5 py-0">
           <div>
@@ -343,98 +219,122 @@ export function ContributionWall({
         </CardHeader>
 
         <CardContent className="px-5 py-0">
-          <div className="overflow-x-auto pb-1">
-            <svg
-              viewBox={`0 0 ${svgWidth} ${svgHeight}`}
-              width="100%"
-              style={{ minWidth: 740, display: "block" }}
-              role="img"
-              aria-label={
-                metric === "cost"
-                  ? `53 周费用热力图 ${currency}`
-                  : "53-week token contribution heatmap"
-              }
-            >
-              {monthTicks.map((tick) => (
-                <text
-                  key={`${tick.weekIndex}-${tick.label}`}
-                  x={leftPad + tick.weekIndex * step}
-                  y={12}
-                  fontSize={10}
-                  fill={tickColor}
+          {loading ? (
+            <Skeleton className="h-[154px] w-full rounded-lg" />
+          ) : (
+            <>
+              <div className="overflow-x-auto pb-1">
+                <svg
+                  viewBox={`0 0 ${svgWidth} ${svgHeight}`}
+                  width="100%"
+                  style={{ minWidth: 740, display: "block" }}
+                  role="img"
+                  aria-label={
+                    metric === "cost"
+                      ? `53 周费用热力图 ${currency}`
+                      : "53-week token contribution heatmap"
+                  }
                 >
-                  {tick.label}
-                </text>
-              ))}
+                  {monthTicks.map((tick) => (
+                    <text
+                      key={`${tick.weekIndex}-${tick.label}`}
+                      x={leftPad + tick.weekIndex * step}
+                      y={12}
+                      fontSize={10}
+                      fill={tickColor}
+                    >
+                      {tick.label}
+                    </text>
+                  ))}
 
-              {WEEKDAY_LABELS.map((label, idx) =>
-                label ? (
-                  <text
-                    key={label}
-                    x={0}
-                    y={topPad + idx * step + 10}
-                    fontSize={10}
-                    fill={tickColor}
-                  >
-                    {label}
-                  </text>
-                ) : null,
-              )}
+                  {WEEKDAY_LABELS.map((label, idx) =>
+                    label ? (
+                      <text
+                        key={label}
+                        x={0}
+                        y={topPad + idx * step + 10}
+                        fontSize={10}
+                        fill={tickColor}
+                      >
+                        {label}
+                      </text>
+                    ) : null,
+                  )}
 
-              {cells.map((cell) => {
-                const costDay = billingDays.get(cell.dateStr);
-                const cost = costCurrency
-                  ? costDay?.totals.find((total) => total.currency === costCurrency)?.amount
-                  : costDay?.wallAmount;
-                const val =
-                  metric === "cost" ? Number(cost ?? 0) : metricValue(cell.data, metric);
-                const fill = quantileColor(val, maxMetric, wallColors);
-                return (
-                  <rect
-                    key={cell.dateStr}
-                    x={leftPad + cell.weekIndex * step}
-                    y={topPad + cell.dayOfWeek * step}
-                    width={cellSize}
-                    height={cellSize}
-                    rx={2.5}
-                    fill={fill}
-                    className="cursor-pointer transition-opacity hover:opacity-80"
-                    onMouseEnter={(e) => {
-                      setTooltip({
-                        x: e.clientX,
-                        y: e.clientY,
-                        dateStr: cell.dateStr,
-                        data: cell.data,
-                      });
-                    }}
-                    onMouseMove={(e) => {
-                      setTooltip({
-                        x: e.clientX,
-                        y: e.clientY,
-                        dateStr: cell.dateStr,
-                        data: cell.data,
-                      });
-                    }}
-                    onMouseLeave={() => {
-                      setTooltip(null);
-                    }}
-                  />
-                );
-              })}
-            </svg>
-          </div>
+                  {cells.map((cell) => {
+                    const costDay = billingDays.get(cell.dateStr);
+                    const cost = costCurrency
+                      ? costDay?.totals.find((total) => total.currency === costCurrency)?.amount
+                      : costDay?.wallAmount;
+                    const val =
+                      metric === "cost" ? Number(cost ?? 0) : metricValue(cell.data, metric);
+                    const fill = quantileColor(val, maxMetric, wallColors);
+                    return (
+                      <rect
+                        key={cell.dateStr}
+                        x={leftPad + cell.weekIndex * step}
+                        y={topPad + cell.dayOfWeek * step}
+                        width={cellSize}
+                        height={cellSize}
+                        rx={2.5}
+                        fill={fill}
+                        className="cursor-pointer transition-opacity hover:opacity-80"
+                        onMouseEnter={(e) => {
+                          setTooltip({
+                            x: e.clientX,
+                            y: e.clientY,
+                            dateStr: cell.dateStr,
+                            data: cell.data,
+                          });
+                        }}
+                        onMouseMove={(e) => {
+                          setTooltip({
+                            x: e.clientX,
+                            y: e.clientY,
+                            dateStr: cell.dateStr,
+                            data: cell.data,
+                          });
+                        }}
+                        onMouseLeave={() => {
+                          setTooltip(null);
+                        }}
+                      />
+                    );
+                  })}
+                </svg>
+              </div>
 
-          <div className="mt-2 flex items-center justify-end gap-1.5 text-[11px] text-muted-foreground">
-            <span>Less</span>
-            {wallColors.map((color) => (
-              <span
-                key={color}
-                className="size-2.5 rounded-[2px]"
-                style={{ backgroundColor: color }}
-              />
-            ))}
-            <span>More</span>
-          </div>
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                <div className="flex min-w-0 items-center gap-2">
+                  {topModel ? (
+                    <>
+                      <span>主力模型</span>
+                      <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                        <LobeIcon
+                          slug={topModel.modelIcon}
+                          label={topModel.modelName}
+                          size={14}
+                        />
+                        <span className="truncate">{topModel.modelName}</span>
+                      </span>
+                      <span className="mono">({formatTokens(topModel.totalTokens)} tok)</span>
+                    </>
+                  ) : null}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span>Less</span>
+                  {wallColors.map((color) => (
+                    <span
+                      key={color}
+                      className="size-2.5 rounded-[2px]"
+                      style={{ backgroundColor: color }}
+                    />
+                  ))}
+                  <span>More</span>
+                </div>
+              </div>
+            </>
+          )}
         </CardContent>
       </Card>
 
