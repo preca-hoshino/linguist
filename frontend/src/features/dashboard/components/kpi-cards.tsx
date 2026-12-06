@@ -1,7 +1,6 @@
 import { Activity, Coins, ShieldCheck, Wallet } from "lucide-react";
 import { money, type BillingDashboard } from "@/features/logs/api";
 import { LobeIcon } from "@/components/lobe-icon";
-import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -87,11 +86,8 @@ export function DashboardKpiCards({
               {formatInteger(totalRequests)}
             </div>
             <div className="mt-4 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              <Badge variant="secondary" className="mono text-[11px]">
-                {summary?.activeStreakDays ?? 0}d 连续活跃
-              </Badge>
               {hasRealtimeRates ? (
-                <span className="mono flex items-center gap-1.5">
+                <span className="mono flex items-center gap-2">
                   <span>
                     RPM{" "}
                     <span className="font-semibold text-foreground">
