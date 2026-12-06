@@ -101,6 +101,9 @@ pub(crate) struct DashboardQuery {
     /// Optional provider identity.
     #[serde(default, alias = "provider_id")]
     pub provider_id: Option<String>,
+    /// Optional client-selected display currency override.
+    #[serde(default, alias = "display_currency")]
+    pub display_currency: Option<String>,
     /// Identifiers of the visible recent attempts.
     #[serde(default, alias = "request_uids")]
     pub request_uids: Vec<Uuid>,
@@ -111,7 +114,14 @@ pub(crate) async fn query_billing_dashboard_value(
     state: &AppState,
     query: &DashboardQuery,
 ) -> Result<Value, ApiError> {
-    if query.request_uids.len() > 50
+    let invalid_currency = query
+        .display_currency
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .is_some_and(|c| c.len() != 3 || !c.bytes().all(|b| b.is_ascii_uppercase()));
+    if invalid_currency
+        || query.request_uids.len() > 50
         || [&query.project_id, &query.provider_id]
             .into_iter()
             .flatten()
@@ -222,10 +232,22 @@ async fn build_dashboard(
                 .ok_or_else(|| anyhow::anyhow!("billing total overflow"))?;
         }
     }
-    let display = state.config.billing.display_currency.as_deref();
+    let display = query
+        .display_currency
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or(state.config.billing.display_currency.as_deref());
     let converted = display
         .filter(|_| !totals.is_empty())
         .and_then(|currency| convert_totals(&totals, currency, snapshot.as_ref()));
+    if converted.is_none()
+        && !totals.is_empty()
+        && let Some(target) = display
+        && totals.keys().any(|base| base != target)
+    {
+        crate::billing::fx::refresh_for_display_currency(state, target);
+    }
     let wall_currency = if converted.is_some() {
         display
     } else if totals.len() == 1 {

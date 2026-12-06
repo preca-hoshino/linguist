@@ -46,36 +46,41 @@ pub struct RateSnapshot {
 }
 
 impl RateSnapshot {
-    /// Finds a usable, non-stale rate for a currency.
-    #[must_use]
-    pub fn rate_for(&self, base: &str, target: &str) -> Option<Decimal> {
-        if base == target {
-            return Some(Decimal::ONE);
-        }
-        if self.target != target
-            || Utc::now()
-                .signed_duration_since(self.fetched_at)
-                .num_hours()
-                > 72
-        {
+    /// Finds a usable, non-stale direct rate where `rate.base == base && rate.quote == quote`.
+    fn direct_rate(&self, base: &str, quote: &str) -> Option<Decimal> {
+        let now = Utc::now();
+        if now.signed_duration_since(self.fetched_at).num_hours() > 72 {
             return None;
         }
         self.rates
             .iter()
             .find(|rate| {
                 rate.base == base
-                    && rate.quote == target
-                    && Utc::now()
-                        .signed_duration_since(rate.fetched_at)
-                        .num_hours()
-                        <= 72
-                    && Utc::now()
-                        .date_naive()
-                        .signed_duration_since(rate.date)
-                        .num_days()
-                        <= 7
+                    && rate.quote == quote
+                    && now.signed_duration_since(rate.fetched_at).num_hours() <= 72
+                    && now.date_naive().signed_duration_since(rate.date).num_days() <= 7
             })
             .and_then(|rate| Decimal::from_str(&rate.rate).ok())
+            .filter(|rate| *rate > Decimal::ZERO)
+    }
+
+    /// Finds a usable, non-stale rate for a currency, triangulating via `self.target` when needed.
+    #[must_use]
+    pub fn rate_for(&self, base: &str, target: &str) -> Option<Decimal> {
+        if base == target {
+            return Some(Decimal::ONE);
+        }
+        if self.target == target {
+            return self.direct_rate(base, target);
+        }
+        let base_to_pivot = if base == self.target {
+            Some(Decimal::ONE)
+        } else {
+            self.direct_rate(base, &self.target)
+        }?;
+        let target_to_pivot = self.direct_rate(target, &self.target)?;
+        base_to_pivot
+            .checked_div(target_to_pivot)
             .filter(|rate| *rate > Decimal::ZERO)
     }
 }
@@ -131,6 +136,46 @@ pub fn refresh_after_catalog_change(state: &AppState) {
     });
 }
 
+/// Triggers an asynchronous reference-rate refresh for an explicit display currency when needed,
+/// throttled to at most once every 5 minutes per target currency.
+pub fn refresh_for_display_currency(state: &AppState, target: &str) {
+    static LAST_TRIGGER: std::sync::OnceLock<std::sync::Mutex<BTreeMap<String, DateTime<Utc>>>> =
+        std::sync::OnceLock::new();
+
+    if target.len() != 3 || !target.bytes().all(|byte| byte.is_ascii_uppercase()) {
+        return;
+    }
+    let now = Utc::now();
+    {
+        let mut guard = LAST_TRIGGER
+            .get_or_init(|| std::sync::Mutex::new(BTreeMap::new()))
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard
+            .get(target)
+            .is_some_and(|prev| now.signed_duration_since(*prev).num_seconds() < 300)
+        {
+            return;
+        }
+        guard.insert(target.to_owned(), now);
+    }
+    let Some(pool) = state.db_pool.clone() else {
+        return;
+    };
+    let client = state.http_client.clone();
+    let catalog = Arc::clone(&state.catalog);
+    let realtime = Arc::clone(&state.realtime);
+    let target = target.to_owned();
+    tokio::spawn(async move {
+        match refresh(&pool, &client, &catalog, &target).await {
+            Ok(()) => realtime.emit(crate::realtime::RealtimeSignal::BillingFxUpdated),
+            Err(error) => {
+                warn!(%error, %target, "failed to refresh billing reference rates for display currency");
+            }
+        }
+    });
+}
+
 /// Refreshes all currencies declared in catalog `meta` or recorded in `request_logs`.
 async fn refresh(
     pool: &PgPool,
@@ -139,6 +184,9 @@ async fn refresh(
     target: &str,
 ) -> Result<()> {
     let mut bases: BTreeSet<String> = catalog.load().declared_currencies();
+    for common in ["USD", "CNY", "EUR", "GBP", "JPY", "HKD", "SGD", "KRW"] {
+        bases.insert(common.to_owned());
+    }
     let used: Vec<String> = sqlx::query_scalar(
         "SELECT DISTINCT billing_currency FROM request_logs WHERE billing_currency IS NOT NULL",
     )
@@ -276,4 +324,53 @@ pub fn convert_totals(
             }?;
             sum.checked_add(amount.checked_mul(rate)?)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rate_for_supports_direct_and_triangulated_conversion() -> Result<()> {
+        let now = Utc::now();
+        let today = now.date_naive();
+        let snapshot = RateSnapshot {
+            target: "CNY".to_owned(),
+            fetched_at: now,
+            rates: vec![
+                Rate {
+                    base: "USD".to_owned(),
+                    quote: "CNY".to_owned(),
+                    date: today,
+                    rate: "7.20".to_owned(),
+                    fetched_at: now,
+                },
+                Rate {
+                    base: "EUR".to_owned(),
+                    quote: "CNY".to_owned(),
+                    date: today,
+                    rate: "7.92".to_owned(),
+                    fetched_at: now,
+                },
+            ],
+        };
+
+        assert_eq!(snapshot.rate_for("CNY", "CNY"), Some(Decimal::ONE));
+        assert_eq!(
+            snapshot.rate_for("USD", "CNY"),
+            Some(Decimal::from_str("7.20")?)
+        );
+        assert_eq!(
+            snapshot.rate_for("EUR", "USD"),
+            Some(Decimal::from_str("1.1")?)
+        );
+        let cny_to_usd = snapshot
+            .rate_for("CNY", "USD")
+            .context("missing triangulated CNY->USD rate")?;
+        assert!(
+            (cny_to_usd * Decimal::from_str("7.20")? - Decimal::ONE).abs()
+                < Decimal::from_str("0.0001")?
+        );
+        Ok(())
+    }
 }
