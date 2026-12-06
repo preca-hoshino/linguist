@@ -51,6 +51,7 @@ export function DashboardKpiCards({
   const showOverviewSkeleton = loading && !summary;
 
   const totalRequests = summary?.totalRequests ?? 0;
+  const todayRequests = summary?.todayRequests ?? 0;
   const errorRequests = summary?.errorRequests;
   const hasHealthMetrics = typeof errorRequests === "number";
   const successRate =
@@ -69,21 +70,21 @@ export function DashboardKpiCards({
 
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-      {/* 1. 请求总览卡 (吸收老项目 RequestCard) */}
+      {/* 1. 今日请求卡 (吸收老项目 RequestCard) */}
       {showOverviewSkeleton ? (
         <KpiCardSkeleton
-          title="请求总数"
+          title="今日请求"
           icon={<Activity className="size-4 text-muted-foreground" />}
         />
       ) : (
         <Card className="gap-4 py-5">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-0">
-            <CardTitle className="text-sm font-medium text-muted-foreground">请求总数</CardTitle>
+            <CardTitle className="text-sm font-medium text-muted-foreground">今日请求</CardTitle>
             <Activity className="size-4 text-muted-foreground" />
           </CardHeader>
           <CardContent className="pt-0">
             <div className="mono text-3xl font-bold tracking-tight">
-              {formatInteger(totalRequests)}
+              {formatInteger(todayRequests)}
             </div>
             <div className="mt-4 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
               {hasRealtimeRates ? (
@@ -103,7 +104,7 @@ export function DashboardKpiCards({
                   </span>
                 </span>
               ) : (
-                <span>近 53 周累计请求</span>
+                <span>近 53 周累计 {formatInteger(totalRequests)}</span>
               )}
             </div>
           </CardContent>
@@ -149,10 +150,13 @@ export function DashboardKpiCards({
                 </span>
               </div>
               <div className="h-6 w-px shrink-0 bg-border" />
-              <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
+              <div
+                className="flex min-w-0 flex-col gap-0.5 leading-tight"
+                title={`${formatTokens(summary?.cacheReadTokens ?? 0)} tokens`}
+              >
                 <span className="text-[10px] text-muted-foreground">缓存命中</span>
                 <span className="mono text-sm font-bold">
-                  {formatTokens(summary?.cacheReadTokens ?? 0)}
+                  {(summary?.cacheHitRate ?? 0).toFixed(1)}%
                 </span>
               </div>
             </div>

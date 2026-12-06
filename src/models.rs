@@ -563,6 +563,9 @@ pub struct OverviewSummary {
     pub cache_hit_rate: f64,
     /// Total request count.
     pub total_requests: i64,
+    /// Today's request count in the configured timezone.
+    #[serde(default)]
+    pub today_requests: i64,
     /// Non-2xx / failed request count across the active range.
     #[serde(default)]
     pub error_requests: i64,

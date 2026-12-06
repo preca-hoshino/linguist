@@ -238,6 +238,7 @@ pub(crate) async fn query_overview_value(
                 cache_read_tokens: 0,
                 cache_hit_rate: 0.0,
                 total_requests: 0,
+                today_requests: 0,
                 error_requests: 0,
                 avg_ttft_ms: None,
                 avg_decode_tps: None,

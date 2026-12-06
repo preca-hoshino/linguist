@@ -1309,6 +1309,11 @@ pub async fn query_overview(
         0.0
     };
     let error_requests = (agg.sum_requests - agg.sum_success).max(0);
+    let today_requests = agg
+        .days
+        .iter()
+        .find(|c| c.date == today)
+        .map_or(0, |c| c.request_count);
     #[allow(clippy::cast_precision_loss)]
     let avg_ttft_ms = if agg.sum_requests > 0 && agg.sum_ttft_ms > 0.0 {
         Some(agg.sum_ttft_ms / (agg.sum_requests as f64))
@@ -1360,6 +1365,7 @@ pub async fn query_overview(
             cache_read_tokens: agg.sum_cache,
             cache_hit_rate,
             total_requests: agg.sum_requests,
+            today_requests,
             error_requests,
             avg_ttft_ms,
             avg_decode_tps,

@@ -21,6 +21,7 @@ export interface OverviewSummary {
   cacheReadTokens: number;
   cacheHitRate: number;
   totalRequests: number;
+  todayRequests?: number;
   errorRequests?: number;
   avgTtftMs?: number | null;
   avgDecodeTps?: number | null;
