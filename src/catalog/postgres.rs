@@ -63,7 +63,7 @@ impl PgCatalogProvider {
                 .context("failed to query catalog_state.schema_version")?;
         ensure!(
             ver == Some(3),
-            "Database catalog schema is not on v0.3 (found schema_version={ver:?}); run `linguist migrate-v3` before serving traffic."
+            "Database catalog schema is not on v0.3 (found schema_version={ver:?}); ensure SQLx migrations have been applied."
         );
         Ok(())
     }

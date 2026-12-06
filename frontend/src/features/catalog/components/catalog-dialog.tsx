@@ -741,7 +741,7 @@ export function CatalogDialog<K extends CatalogResource>({
                 <div className="space-y-1">
                   <p className="text-sm font-medium">暂无脚本单元</p>
                   <p className="text-xs text-muted-foreground">
-                    点击右上角「添加脚本」编写 v2 生命周期脚本
+                    点击右上角「添加脚本」编写生命周期脚本
                   </p>
                 </div>
                 <Button type="button" variant="outline" size="sm" onClick={addScript} className="gap-1.5">

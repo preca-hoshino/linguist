@@ -62,6 +62,12 @@ export function ThemeProvider({
     const root = window.document.documentElement;
     root.classList.remove("light", "dark");
     root.classList.add(resolvedTheme);
+
+    const themeColor = resolvedTheme === "dark" ? "#020817" : "#ffffff";
+    const metaThemeColor = document.querySelector("meta[name='theme-color']");
+    if (metaThemeColor) {
+      metaThemeColor.setAttribute("content", themeColor);
+    }
   }, [resolvedTheme]);
 
   const contextValue = useMemo<ThemeProviderState>(

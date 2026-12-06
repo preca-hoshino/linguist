@@ -71,12 +71,6 @@ enum Commands {
         #[arg(long, default_value_t = 180)]
         days: u32,
     },
-    /// Upgrade an existing v0.2 PostgreSQL database in-place to the v0.3 short-hash & soft-delete schema.
-    MigrateV3 {
-        /// Validate, simulate, and roll back without committing changes.
-        #[arg(long, default_value_t = false)]
-        dry_run: bool,
-    },
 }
 
 #[tokio::main]
@@ -118,28 +112,6 @@ async fn main() -> Result<()> {
             let tz_offset = db::timezone_offset_secs(&cfg.ui.timezone);
             let inserted = db::seed_demo(&pool, &catalog, &engine, tz_offset, days).await?;
             println!("Seeded {inserted} demo requests across {days} days into PostgreSQL");
-        }
-        Commands::MigrateV3 { dry_run } => {
-            let secrets = CatalogSecrets::from_env()?;
-            let pool = db::connect_pool_raw(&cfg.database).await?;
-            let engine = ScriptEngine::new(cfg.script_engine.clone());
-            let tz_offset = db::timezone_offset_secs(&cfg.ui.timezone);
-            let report =
-                linguist::catalog::migrate_v3::run(&pool, &secrets, &engine, tz_offset, dry_run)
-                    .await?;
-            println!(
-                "migrate-v3 {} OK: providers={}, models={}, projects={}, call_models={}, routes={}, scripts={}, archived_orphans={}, request_logs={}, daily_model_stats={}",
-                if report.dry_run { "dry-run" } else { "commit" },
-                report.providers,
-                report.provider_models,
-                report.projects,
-                report.call_models,
-                report.routes,
-                report.scripts,
-                report.archived_orphans,
-                report.request_logs,
-                report.daily_model_stats
-            );
         }
         Commands::Serve => {
             run_serve(cfg).await?;

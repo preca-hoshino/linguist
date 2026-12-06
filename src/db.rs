@@ -168,26 +168,6 @@ impl LogWriterHandle {
     }
 }
 
-/// Connects to PostgreSQL without running `SQLx` migrations (used by explicit `migrate-v3`).
-///
-/// # Errors
-/// Returns an error if the URL is invalid or connection fails.
-pub async fn connect_pool_raw(config: &DatabaseConfig) -> Result<PgPool> {
-    let connect_opts = PgConnectOptions::from_str(&config.url)
-        .with_context(|| format!("invalid PostgreSQL connection URL '{}'", config.url))?;
-    let pg_ssl_root_cert = std::env::var_os("PGSSLROOTCERT")
-        .and_then(|v| v.into_string().ok())
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-    let connect_opts =
-        apply_system_ca_roots(connect_opts, &config.url, pg_ssl_root_cert.as_deref());
-    PgPoolOptions::new()
-        .max_connections(config.max_connections.max(1))
-        .connect_with(connect_opts)
-        .await
-        .context("failed to connect to PostgreSQL")
-}
-
 /// Initializes the PostgreSQL connection pool, automatically creating the target
 /// database if it does not yet exist, and executes embedded `SQLx` migrations.
 ///

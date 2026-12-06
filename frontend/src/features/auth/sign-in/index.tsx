@@ -1,6 +1,10 @@
 import { AlertCircle, LogIn } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { useLocation, useSearchParams } from "react-router";
 import { LinguistLogo } from "@/assets/logo";
+import { GithubLink } from "@/components/github-link";
+import { LanguageSwitch } from "@/components/language-switch";
+import { ThemeSwitch } from "@/components/theme-switch";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -12,28 +16,35 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 
-const AUTH_ERROR_MESSAGES: Record<string, string> = {
-  forbidden: "当前账号无权访问此控制台",
-  oidc_unavailable: "统一身份认证服务暂不可用，请稍后重试",
-  oidc_error: "统一身份认证失败，请重试",
-  oidc_denied: "已取消统一身份认证",
-  invalid_state: "登录状态已失效，请重新登录",
-  invalid_request: "登录请求无效，请重试",
-  auth_unavailable: "认证服务暂不可用，请稍后重试",
-};
-
 interface SignInPageProps {
   authUnavailable?: boolean;
 }
 
 export function SignInPage({ authUnavailable = false }: SignInPageProps) {
+  const { t } = useTranslation();
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const authError = searchParams.get("auth_error");
   const errorMessage = authError
-    ? (AUTH_ERROR_MESSAGES[authError] ?? "登录失败，请重试")
+    ? t(
+        authError === "forbidden"
+          ? "auth.errors.forbidden"
+          : authError === "oidc_unavailable"
+            ? "auth.errors.oidc_unavailable"
+            : authError === "oidc_error"
+              ? "auth.errors.oidc_error"
+              : authError === "oidc_denied"
+                ? "auth.errors.oidc_denied"
+                : authError === "invalid_state"
+                  ? "auth.errors.invalid_state"
+                  : authError === "invalid_request"
+                    ? "auth.errors.invalid_request"
+                    : authError === "auth_unavailable"
+                      ? "auth.errors.auth_unavailable"
+                      : "auth.errors.unknown",
+      )
     : authUnavailable
-      ? AUTH_ERROR_MESSAGES.auth_unavailable
+      ? t("auth.errors.auth_unavailable")
       : null;
 
   function startLogin() {
@@ -45,7 +56,12 @@ export function SignInPage({ authUnavailable = false }: SignInPageProps) {
   }
 
   return (
-    <main className="container grid h-svh max-w-none items-center justify-center bg-muted/30">
+    <main className="relative container grid h-svh max-w-none items-center justify-center bg-muted/30">
+      <div className="fixed top-4 right-4 z-50 flex items-center gap-1">
+        <GithubLink />
+        <LanguageSwitch />
+        <ThemeSwitch />
+      </div>
       <div className="mx-auto flex w-full flex-col justify-center space-y-4 sm:w-[420px]">
         <div className="flex items-center justify-center gap-2.5">
           <div className="flex size-9 items-center justify-center rounded-lg bg-primary text-primary-foreground">
