@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { useLayout } from "@/context/layout-provider";
 import {
   Sidebar,
@@ -7,12 +8,14 @@ import {
   SidebarRail,
 } from "@/components/ui/sidebar";
 import { AppTitle } from "./app-title";
-import { sidebarData } from "./data/sidebar-data";
+import { getSidebarData } from "./data/sidebar-data";
 import { NavGroup } from "./nav-group";
 import { NavUser } from "./nav-user";
 
 export function AppSidebar() {
+  const { t } = useTranslation();
   const { collapsible, variant } = useLayout();
+  const sidebarData = getSidebarData(t);
   return (
     <Sidebar collapsible={collapsible} variant={variant}>
       <SidebarHeader>

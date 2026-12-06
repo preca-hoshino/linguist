@@ -45,9 +45,9 @@ pub struct CompiledScriptUnit {
     pub name: String,
     /// Transpiled JavaScript source ready for lifecycle hook execution.
     pub js_code: String,
-    /// Names of v2 lifecycle hooks exported by this unit.
+    /// Names of lifecycle hooks exported by this unit.
     pub hooks: Vec<String>,
-    /// Whether the v2 onBilling hook is exported.
+    /// Whether the `onBilling` hook is exported.
     pub has_on_billing: bool,
 }
 
@@ -58,7 +58,7 @@ pub struct CompiledScriptChain {
     pub tags: Vec<String>,
     /// Shallow-merged `export const meta` across enabled scripts (later overwrites earlier).
     pub meta: Map<String, Value>,
-    /// Distinct registered v2 hook names exported in lifecycle order.
+    /// Distinct registered hook names exported in lifecycle order.
     pub hooks: Vec<String>,
     /// Ordered compiled units for enabled scripts that export at least one runtime hook.
     pub units: Vec<CompiledScriptUnit>,

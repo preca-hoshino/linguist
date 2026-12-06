@@ -19,7 +19,7 @@ use crate::script_engine::runtime::{BillingExecutionOutput, BillingInput, Script
 pub struct ScriptEngine {
     /// Runtime sandbox configuration.
     config: Arc<ScriptEngineConfig>,
-    /// Dedicated `LocalSet` worker pool for async v2 request and billing hooks.
+    /// Dedicated `LocalSet` worker pool for async request and billing hooks.
     pool: ScriptRuntimePool,
 }
 
@@ -49,7 +49,7 @@ impl ScriptEngine {
         )
     }
 
-    /// Executes one v2 lifecycle hook using a JSON-only input.
+    /// Executes one lifecycle hook using a JSON-only input.
     ///
     /// # Errors
     /// Returns an error if the hook is not exported, throws, or violates the registered contract.
@@ -76,7 +76,7 @@ impl ScriptEngine {
         self.pool.execute_billing_chain(units, input).await
     }
 
-    /// Returns a snapshot of v2 lifecycle execution and `linguist.http` cache metrics.
+    /// Returns a snapshot of lifecycle execution and `linguist.http` cache metrics.
     #[must_use]
     pub fn runtime_stats(&self) -> crate::script_engine::runtime::ScriptRuntimeStats {
         self.pool.stats()

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import { useAuth } from "@/context/auth-provider";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 
@@ -8,6 +9,7 @@ interface SignOutDialogProps {
 }
 
 export function SignOutDialog({ open, onOpenChange }: SignOutDialogProps) {
+  const { t } = useTranslation();
   const { logout } = useAuth();
   const [loading, setLoading] = useState(false);
 
@@ -23,9 +25,9 @@ export function SignOutDialog({ open, onOpenChange }: SignOutDialogProps) {
     <ConfirmDialog
       open={open}
       onOpenChange={onOpenChange}
-      title="退出登录"
-      desc="确认退出当前管理员会话吗？退出后需要重新通过统一身份认证登录控制台。"
-      confirmText="确认退出"
+      title={t("auth.signOutTitle")}
+      desc={t("auth.signOutDesc")}
+      confirmText={t("auth.signOutConfirm")}
       destructive
       isLoading={loading}
       handleConfirm={handleSignOut}

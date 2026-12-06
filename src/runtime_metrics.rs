@@ -455,9 +455,9 @@ pub struct RuntimeSnapshot {
     pub metrics_cache_samples: usize,
     /// Active `RuntimeCatalog` revision.
     pub catalog_revision: i64,
-    /// Total v2 lifecycle hook executions.
+    /// Total lifecycle hook executions.
     pub script_lifecycle_calls: u64,
-    /// Total v2 lifecycle hook errors.
+    /// Total lifecycle hook errors.
     pub script_lifecycle_errors: u64,
     /// Total `onBilling` executions.
     pub script_on_billing_calls: u64,

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { AuthContext } from "@/context/auth-provider";
 import { PreferencesProvider } from "@/context/preferences-provider";
@@ -25,6 +26,7 @@ const resources = Object.keys(catalogTitles) as CatalogResource[];
 type AuthState = "loading" | "authenticated" | "unauthenticated" | "unavailable";
 
 export function App() {
+  const { t } = useTranslation();
   const [authState, setAuthState] = useState<AuthState>("loading");
   const [session, setSession] = useState<AuthSession | null>(null);
 
@@ -94,7 +96,7 @@ export function App() {
               {authState === "loading" ? (
                 <main className="grid h-svh place-items-center bg-background">
                   <p className="text-sm text-muted-foreground" role="status">
-                    正在验证登录状态…
+                    {t("auth.checkingSession")}
                   </p>
                 </main>
               ) : authState !== "authenticated" ? (

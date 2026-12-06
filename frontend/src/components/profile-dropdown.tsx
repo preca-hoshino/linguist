@@ -1,4 +1,5 @@
 import { Link } from "react-router";
+import { useTranslation } from "react-i18next";
 import { LogOut, Palette, Settings, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import useDialogState from "@/hooks/use-dialog-state";
 import { useAuth } from "@/context/auth-provider";
@@ -22,9 +23,10 @@ function userInitials(name: string): string {
 }
 
 export function ProfileDropdown() {
+  const { t } = useTranslation();
   const [open, setOpen] = useDialogState<boolean>(false);
   const { user } = useAuth();
-  const displayName = user?.displayName || user?.subject || "管理员";
+  const displayName = user?.displayName || user?.subject || t("common.admin");
   const subtitle = user?.email || user?.subject || "OIDC Admin";
 
   return (
@@ -51,25 +53,25 @@ export function ProfileDropdown() {
             <DropdownMenuItem asChild>
               <Link to="/settings">
                 <Palette />
-                外观与主题
+                {t("nav.items.appearance")}
               </Link>
             </DropdownMenuItem>
             <DropdownMenuItem asChild>
               <Link to="/settings/preferences">
                 <SlidersHorizontal />
-                控制台偏好
+                {t("nav.items.preferences")}
               </Link>
             </DropdownMenuItem>
             <DropdownMenuItem asChild>
               <Link to="/settings/account">
                 <ShieldCheck />
-                账户与会话
+                {t("nav.items.account")}
               </Link>
             </DropdownMenuItem>
             <DropdownMenuItem asChild>
               <Link to="/settings/system">
                 <Settings />
-                系统状态
+                {t("nav.items.systemStatus")}
               </Link>
             </DropdownMenuItem>
           </DropdownMenuGroup>
@@ -81,7 +83,7 @@ export function ProfileDropdown() {
             }}
           >
             <LogOut />
-            退出登录
+            {t("auth.signOutButton")}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

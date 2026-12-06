@@ -118,7 +118,7 @@ impl CatalogSecrets {
     }
 }
 
-/// Compares legacy and console tokens without short-circuiting on a differing byte.
+/// Compares incoming and console tokens without short-circuiting on a differing byte.
 pub(crate) fn tokens_equal(a: &[u8], b: &[u8]) -> bool {
     let mut diff = a.len() ^ b.len();
     for i in 0..a.len().max(b.len()) {

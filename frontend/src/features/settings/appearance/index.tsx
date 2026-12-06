@@ -1,4 +1,6 @@
+import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
+import { runWithThemeTransition } from "@/lib/view-transition";
 import { useLayout, type Variant } from "@/context/layout-provider";
 import { usePreferences, type TableDensity } from "@/context/preferences-provider";
 import { useTheme, type Theme } from "@/context/theme-provider";
@@ -8,25 +10,28 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { ContentSection } from "../components/content-section";
 
 export function AppearanceSettings() {
+  const { t } = useTranslation();
   const { theme, setTheme, resetTheme } = useTheme();
   const { variant, setVariant, resetLayout } = useLayout();
   const { preferences, updatePreferences } = usePreferences();
 
   return (
-    <ContentSection title="外观与主题" desc="定制控制台的浅色/深色主题、侧边栏形态与表格密度。">
+    <ContentSection title={t("appearance.title")} desc={t("appearance.description")}>
       <div className="space-y-8">
         <div className="space-y-3">
           <div>
-            <Label className="text-sm font-medium">颜色主题</Label>
+            <Label className="text-sm font-medium">{t("appearance.colorTheme")}</Label>
             <p className="text-xs text-muted-foreground">
-              同步应用于控制台卡片、Recharts 图表配色与 Monaco 脚本编辑器。
+              {t("appearance.colorThemeDesc")}
             </p>
           </div>
           <RadioGroup
             value={theme}
             onValueChange={(val) => {
-              setTheme(val as Theme);
-              toast.success("已切换主题模式");
+              void runWithThemeTransition(() => {
+                setTheme(val as Theme);
+              });
+              toast.success(t("appearance.themeSwitched"));
             }}
             className="grid max-w-xl grid-cols-1 gap-4 sm:grid-cols-3"
           >

@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import {
   Activity,
   Bot,
@@ -16,89 +17,91 @@ import {
 } from "lucide-react";
 import type { NavGroupData } from "../types";
 
-export const sidebarData: { navGroups: NavGroupData[] } = {
-  navGroups: [
-    {
-      title: "观测分析",
-      items: [
-        {
-          title: "统计总览",
-          url: "/",
-          icon: LayoutDashboard,
-        },
-        {
-          title: "多维监控",
-          icon: Activity,
-          items: [
-            { title: "用量", url: "/data?tab=usage" },
-            { title: "性能", url: "/data?tab=performance" },
-            { title: "路由", url: "/data?tab=routing" },
-            { title: "异常", url: "/data?tab=errors" },
-            { title: "成本", url: "/data?tab=cost" },
-            { title: "运行时", url: "/data?tab=runtime" },
-          ],
-        },
-        {
-          title: "请求日志",
-          url: "/logs",
-          icon: ScrollText,
-        },
-      ],
-    },
-    {
-      title: "供给侧",
-      items: [
-        {
-          title: "提供商",
-          url: "/providers",
-          icon: Server,
-        },
-        {
-          title: "提供商模型",
-          url: "/provider-models",
-          icon: Bot,
-        },
-      ],
-    },
-    {
-      title: "调用侧",
-      items: [
-        {
-          title: "项目",
-          url: "/projects",
-          icon: FolderKanban,
-        },
-        {
-          title: "项目调用模型",
-          url: "/project-models",
-          icon: Boxes,
-        },
-      ],
-    },
-    {
-      title: "编排与系统",
-      items: [
-        {
-          title: "路由规则",
-          url: "/routes",
-          icon: GitBranch,
-        },
-        {
-          title: "脚本列表",
-          url: "/scripts",
-          icon: Code2,
-        },
-        {
-          title: "系统设置",
-          icon: Settings,
-          items: [
-            { title: "外观与主题", url: "/settings", icon: Palette },
-            { title: "控制台偏好", url: "/settings/preferences", icon: SlidersHorizontal },
-            { title: "账户与会话", url: "/settings/account", icon: ShieldCheck },
-            { title: "系统状态", url: "/settings/system", icon: ServerCog },
-          ],
-        },
-      ],
-    },
-  ],
-};
+export function getSidebarData(t: TFunction): { navGroups: NavGroupData[] } {
+  return {
+    navGroups: [
+      {
+        title: t("nav.groups.observability"),
+        items: [
+          {
+            title: t("nav.items.overview"),
+            url: "/",
+            icon: LayoutDashboard,
+          },
+          {
+            title: t("nav.items.monitoring"),
+            icon: Activity,
+            items: [
+              { title: t("nav.items.usage"), url: "/data?tab=usage" },
+              { title: t("nav.items.performance"), url: "/data?tab=performance" },
+              { title: t("nav.items.routing"), url: "/data?tab=routing" },
+              { title: t("nav.items.errors"), url: "/data?tab=errors" },
+              { title: t("nav.items.cost"), url: "/data?tab=cost" },
+              { title: t("nav.items.runtime"), url: "/data?tab=runtime" },
+            ],
+          },
+          {
+            title: t("nav.items.logs"),
+            url: "/logs",
+            icon: ScrollText,
+          },
+        ],
+      },
+      {
+        title: t("nav.groups.supply"),
+        items: [
+          {
+            title: t("nav.items.providers"),
+            url: "/providers",
+            icon: Server,
+          },
+          {
+            title: t("nav.items.providerModels"),
+            url: "/provider-models",
+            icon: Bot,
+          },
+        ],
+      },
+      {
+        title: t("nav.groups.consumers"),
+        items: [
+          {
+            title: t("nav.items.projects"),
+            url: "/projects",
+            icon: FolderKanban,
+          },
+          {
+            title: t("nav.items.projectModels"),
+            url: "/project-models",
+            icon: Boxes,
+          },
+        ],
+      },
+      {
+        title: t("nav.groups.orchestration"),
+        items: [
+          {
+            title: t("nav.items.routes"),
+            url: "/routes",
+            icon: GitBranch,
+          },
+          {
+            title: t("nav.items.scripts"),
+            url: "/scripts",
+            icon: Code2,
+          },
+          {
+            title: t("nav.items.settings"),
+            icon: Settings,
+            items: [
+              { title: t("nav.items.appearance"), url: "/settings", icon: Palette },
+              { title: t("nav.items.preferences"), url: "/settings/preferences", icon: SlidersHorizontal },
+              { title: t("nav.items.account"), url: "/settings/account", icon: ShieldCheck },
+              { title: t("nav.items.systemStatus"), url: "/settings/system", icon: ServerCog },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+}

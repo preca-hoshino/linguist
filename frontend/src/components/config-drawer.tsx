@@ -1,5 +1,7 @@
 import { RotateCcw, Settings2 } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
+import { runWithThemeTransition } from "@/lib/view-transition";
 import { useLayout, type Collapsible, type Variant } from "@/context/layout-provider";
 import { useTheme, type Theme } from "@/context/theme-provider";
 import { Button } from "@/components/ui/button";
@@ -17,6 +19,7 @@ import {
 import { useSidebar } from "@/components/ui/sidebar";
 
 export function ConfigDrawer() {
+  const { t } = useTranslation();
   const { setOpen } = useSidebar();
   const { resetTheme, theme, setTheme } = useTheme();
   const { resetLayout, variant, setVariant, collapsible, setCollapsible } = useLayout();
@@ -33,7 +36,7 @@ export function ConfigDrawer() {
         <Button
           size="icon"
           variant="ghost"
-          aria-label="打开主题与布局设置"
+          aria-label={t("configDrawer.openAria")}
           className="rounded-full"
         >
           <Settings2 aria-hidden="true" className="size-4" />
@@ -41,24 +44,26 @@ export function ConfigDrawer() {
       </SheetTrigger>
       <SheetContent className="flex flex-col">
         <SheetHeader className="border-b pb-3 text-start">
-          <SheetTitle>界面配置</SheetTitle>
-          <SheetDescription>快速调整全局主题色板、侧边栏样式与折叠方式。</SheetDescription>
+          <SheetTitle>{t("configDrawer.title")}</SheetTitle>
+          <SheetDescription>{t("configDrawer.description")}</SheetDescription>
         </SheetHeader>
         <div className="flex-1 space-y-6 overflow-y-auto px-4 py-4">
           <div className="space-y-2.5">
-            <Label className="text-xs font-semibold text-muted-foreground">主题模式</Label>
+            <Label className="text-xs font-semibold text-muted-foreground">{t("configDrawer.themeMode")}</Label>
             <RadioGroup
               value={theme}
               onValueChange={(v) => {
-                setTheme(v as Theme);
+                void runWithThemeTransition(() => {
+                  setTheme(v as Theme);
+                });
               }}
               className="grid grid-cols-3 gap-2"
             >
               {(
                 [
-                  ["system", "跟随系统"],
-                  ["light", "浅色"],
-                  ["dark", "深色"],
+                  ["system", t("theme.system")],
+                  ["light", t("theme.light")],
+                  ["dark", t("theme.dark")],
                 ] as const
               ).map(([value, label]) => (
                 <label

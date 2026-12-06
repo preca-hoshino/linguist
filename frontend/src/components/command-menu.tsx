@@ -1,9 +1,11 @@
 import { useCallback } from "react";
+import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { ArrowRight, Laptop, Moon, Play, Sun } from "lucide-react";
+import { runWithThemeTransition } from "@/lib/view-transition";
 import { useSearch } from "@/context/search-provider";
 import { useTheme } from "@/context/theme-provider";
-import { sidebarData } from "@/components/layout/data/sidebar-data";
+import { getSidebarData } from "@/components/layout/data/sidebar-data";
 import {
   CommandDialog,
   CommandEmpty,
@@ -15,9 +17,11 @@ import {
 } from "@/components/ui/command";
 
 export function CommandMenu() {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const { setTheme } = useTheme();
   const { open, setOpen, setDryRunOpen } = useSearch();
+  const sidebarData = getSidebarData(t);
 
   const runCommand = useCallback(
     (command: () => void) => {
@@ -28,11 +32,11 @@ export function CommandMenu() {
   );
 
   return (
-    <CommandDialog modal open={open} onOpenChange={setOpen} title="全局导航" description="快速跳转页面、演练路由或切换主题">
-      <CommandInput placeholder="输入页面名称、命令或关键字…" />
+    <CommandDialog modal open={open} onOpenChange={setOpen} title={t("search.title")} description={t("search.description")}>
+      <CommandInput placeholder={t("search.inputPlaceholder")} />
       <CommandList className="max-h-80">
-        <CommandEmpty>未找到匹配项</CommandEmpty>
-        <CommandGroup heading="快捷工具">
+        <CommandEmpty>{t("search.empty")}</CommandEmpty>
+        <CommandGroup heading={t("search.quickTools")}>
           <CommandItem
             onSelect={() => {
               runCommand(() => {
@@ -41,7 +45,7 @@ export function CommandMenu() {
             }}
           >
             <Play className="size-4 text-muted-foreground" />
-            <span>Dry-Run 路由与脚本演练</span>
+            <span>{t("search.dryRun")}</span>
           </CommandItem>
         </CommandGroup>
         <CommandSeparator />
@@ -84,36 +88,42 @@ export function CommandMenu() {
           </CommandGroup>
         ))}
         <CommandSeparator />
-        <CommandGroup heading="主题切换">
+        <CommandGroup heading={t("search.themeSwitch")}>
           <CommandItem
             onSelect={() => {
               runCommand(() => {
-                setTheme("light");
+                void runWithThemeTransition(() => {
+                  setTheme("light");
+                });
               });
             }}
           >
             <Sun className="size-4" />
-            <span>浅色模式</span>
+            <span>{t("search.lightMode")}</span>
           </CommandItem>
           <CommandItem
             onSelect={() => {
               runCommand(() => {
-                setTheme("dark");
+                void runWithThemeTransition(() => {
+                  setTheme("dark");
+                });
               });
             }}
           >
             <Moon className="size-4" />
-            <span>深色模式</span>
+            <span>{t("search.darkMode")}</span>
           </CommandItem>
           <CommandItem
             onSelect={() => {
               runCommand(() => {
-                setTheme("system");
+                void runWithThemeTransition(() => {
+                  setTheme("system");
+                });
               });
             }}
           >
             <Laptop className="size-4" />
-            <span>跟随系统</span>
+            <span>{t("search.systemMode")}</span>
           </CommandItem>
         </CommandGroup>
       </CommandList>
