@@ -129,4 +129,4 @@ export interface ValidateScriptsResult {
 }
 
 export { catalogPath, catalogTitles } from "./navigation";
-export { useCatalogRequest } from "./use-catalog-request";
+export { useCatalogQuery, useCatalogRequest } from "./use-catalog-request";

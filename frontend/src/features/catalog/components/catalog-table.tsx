@@ -1,177 +1,133 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import {
-  flexRender,
-  getCoreRowModel,
-  getSortedRowModel,
-  useReactTable,
   type ColumnDef,
+  type PaginationState,
   type SortingState,
-  type VisibilityState,
+  type Table as ReactTable,
 } from "@tanstack/react-table";
-import { ArrowDown, ArrowUp, Copy, MoreHorizontal, Pencil } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Ban,
+  Boxes,
+  CheckCircle2,
+  Copy,
+  GripVertical,
+  MoreVertical,
+  Pencil,
+  Trash2,
+} from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { LobeIcon } from "@/components/lobe-icon";
-import { DataTableColumnHeader, DataTableViewOptions } from "@/components/data-table";
-import { Badge } from "@/components/ui/badge";
+import type { TFunction } from "i18next";
+import { cn } from "@/lib/utils";
+import {
+  DataTable,
+  DataTableBulkActions,
+  DataTableColumnHeader,
+  type DataTableFilterConfig,
+} from "@/components/data-table";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import {
   catalogPath,
+  type CatalogBatchAction,
   type CatalogResource,
   type ListItems,
-  type NamedItem,
 } from "../types";
+import { CatalogCard } from "./catalog-card";
+import {
+  CatalogEntityCell,
+  CatalogStatusBadge,
+  ParentEntityLinkCell,
+  ScriptChainSummary,
+  ShortHashBadge,
+  TagsCell,
+} from "./catalog-cells";
 
-function ShortHashBadge({ id }: { id: string }) {
-  return (
-    <button
-      type="button"
-      className="mono inline-flex items-center gap-1 rounded border bg-muted/50 px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
-      title={`点击复制短 Hash: ${id}`}
-      onClick={(e) => {
-        e.stopPropagation();
-        void navigator.clipboard.writeText(id);
-        toast.success(`已复制短 Hash: ${id}`);
-      }}
-    >
-      <span>{id}</span>
-      <Copy className="size-2.5 opacity-60" />
-    </button>
-  );
+interface BuildColumnsOptions<K extends CatalogResource> {
+  resource: K;
+  t: TFunction;
+  editPath: (item: ListItems[K]) => string;
+  canReorder: boolean;
+  isBusy: boolean;
+  onMove?: (item: ListItems[K], delta: -1 | 1) => void;
+  onToggleEnabled: (item: ListItems[K]) => void;
+  onRequestDelete: (item: ListItems[K]) => void;
 }
 
-function EntityCell({
-  id,
-  slug,
-  name,
-  icon,
-}: NamedItem & { icon?: string }) {
-  return (
-    <div className="flex items-center gap-2.5">
-      {icon ? <LobeIcon key={icon} slug={icon} label={name || slug || id} size={22} /> : null}
-      <div className="min-w-0">
-        <div className="truncate font-medium">{name || slug || id}</div>
-        <div className="mono truncate text-xs text-muted-foreground">{slug || id}</div>
-      </div>
-    </div>
-  );
-}
-
-function StatusBadge({ enabled }: { enabled: boolean }) {
-  return (
-    <Badge variant={enabled ? "secondary" : "outline"} className="gap-1.5 font-normal">
-      <span
-        className={
-          enabled ? "size-1.5 rounded-full bg-emerald-500" : "size-1.5 rounded-full bg-muted-foreground"
-        }
-      />
-      {enabled ? "已启用" : "已停用"}
-    </Badge>
-  );
-}
-
-function ScriptChainSummary({
-  scriptCount,
-  scriptsSummary,
-  derivedHooks,
-}: {
-  scriptCount: number;
-  scriptsSummary: { id: string; slug: string; name: string; enabled: boolean }[];
-  derivedHooks: string[];
-}) {
-  if (scriptCount === 0) return <span className="text-muted-foreground">—</span>;
-  return (
-    <div className="space-y-1">
-      <div className="flex flex-wrap items-center gap-1">
-        <span className="text-xs font-medium">{scriptCount} 个</span>
-        {scriptsSummary.slice(0, 3).map((s) => (
-          <Badge
-            key={s.id}
-            variant="outline"
-            className="mono px-1 py-0 text-[10px] font-normal text-muted-foreground"
-            title={`${s.name || s.slug} (${s.slug}) · ${s.id}`}
-          >
-            {s.id}
-          </Badge>
-        ))}
-        {scriptsSummary.length > 3 ? (
-          <Badge variant="secondary" className="px-1 py-0 text-[10px]">
-            +{scriptsSummary.length - 3}
-          </Badge>
-        ) : null}
-      </div>
-      {derivedHooks.length > 0 ? (
-        <div className="mono truncate text-[11px] text-muted-foreground">
-          {derivedHooks.join(", ")}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function TagsCell({ tags }: { tags: string[] }) {
-  if (tags.length === 0) return <span className="text-muted-foreground">—</span>;
-  return (
-    <div className="flex flex-wrap gap-1">
-      {tags.slice(0, 3).map((tag) => (
-        <Badge key={tag} variant="outline" className="mono px-1.5 py-0 text-[11px] font-normal">
-          {tag}
-        </Badge>
-      ))}
-      {tags.length > 3 ? (
-        <Badge variant="secondary" className="px-1.5 py-0 text-[11px]">
-          +{tags.length - 3}
-        </Badge>
-      ) : null}
-    </div>
-  );
-}
-
-const COLUMN_LABELS: Record<string, string> = {
-  shortHash: "短 Hash",
-  entity: "名称 / 代号",
-  parent: "所属上级",
-  position: "顺序",
-  enabled: "状态",
-  models: "关联模型",
-  scripts: "脚本链",
-  tags: "派生标签",
-};
-
-function buildColumns<K extends CatalogResource>(
-  resource: K,
-  editPath: (item: ListItems[K]) => string,
-  canReorder: boolean,
-  onMove?: (item: ListItems[K], delta: -1 | 1) => void,
-): ColumnDef<ListItems[K]>[] {
+function buildColumns<K extends CatalogResource>({
+  resource,
+  t,
+  editPath,
+  canReorder,
+  isBusy,
+  onMove,
+  onToggleEnabled,
+  onRequestDelete,
+}: BuildColumnsOptions<K>): ColumnDef<ListItems[K]>[] {
   const cols: ColumnDef<ListItems[K]>[] = [
+    {
+      id: "select",
+      enableSorting: false,
+      enableHiding: false,
+      header: ({ table }) => (
+        <Checkbox
+          checked={
+            table.getIsAllPageRowsSelected() ||
+            (table.getIsSomePageRowsSelected() && "indeterminate")
+          }
+          onCheckedChange={(value) => {
+            table.toggleAllPageRowsSelected(!!value);
+          }}
+          aria-label={t("table.selectAll")}
+          className="translate-y-[2px]"
+        />
+      ),
+      cell: ({ row }) => (
+        <Checkbox
+          checked={row.getIsSelected()}
+          onCheckedChange={(value) => {
+            row.toggleSelected(!!value);
+          }}
+          aria-label={t("table.selectRow")}
+          className="translate-y-[2px]"
+        />
+      ),
+    },
     {
       id: "shortHash",
       accessorKey: "id",
-      header: ({ column }) => <DataTableColumnHeader column={column} title="短 Hash" />,
+      meta: { label: t("catalog.columns.id") },
+      header: ({ column }) => (
+        <DataTableColumnHeader column={column} title={t("catalog.columns.id")} />
+      ),
       cell: ({ row }) => <ShortHashBadge id={row.original.id} />,
     },
     {
       id: "entity",
       accessorFn: (row) => `${row.name} ${row.slug} ${row.id}`,
-      header: ({ column }) => <DataTableColumnHeader column={column} title="对象" />,
-      cell: ({ row }) => <EntityCell {...row.original} />,
+      meta: { label: t("catalog.columns.entity") },
+      header: ({ column }) => (
+        <DataTableColumnHeader column={column} title={t("catalog.columns.entity")} />
+      ),
+      cell: ({ row }) => (
+        <CatalogEntityCell
+          id={row.original.id}
+          slug={row.original.slug}
+          name={row.original.name}
+          icon={row.original.icon}
+          editTo={editPath(row.original)}
+        />
+      ),
     },
   ];
 
@@ -180,19 +136,20 @@ function buildColumns<K extends CatalogResource>(
       id: "parent",
       accessorFn: (row) =>
         "providerName" in row ? `${row.providerName} ${row.providerSlug} ${row.providerId}` : "",
-      header: ({ column }) => <DataTableColumnHeader column={column} title="所属提供商" />,
+      meta: { label: t("catalog.columns.parentProvider") },
+      header: ({ column }) => (
+        <DataTableColumnHeader column={column} title={t("catalog.columns.parentProvider")} />
+      ),
       cell: ({ row }) => {
         const item = row.original as ListItems["provider-models"];
         return (
-          <div className="space-y-0.5">
-            <Link
-              className="block text-sm text-primary hover:underline"
-              to={catalogPath("providers", { edit: item.providerId })}
-            >
-              {item.providerName || item.providerSlug}
-            </Link>
-            <div className="mono text-[11px] text-muted-foreground">{item.providerId}</div>
-          </div>
+          <ParentEntityLinkCell
+            id={item.providerId}
+            slug={item.providerSlug}
+            name={item.providerName}
+            icon={item.providerIcon}
+            to={catalogPath("providers", { edit: item.providerId })}
+          />
         );
       },
     });
@@ -203,19 +160,20 @@ function buildColumns<K extends CatalogResource>(
       id: "parent",
       accessorFn: (row) =>
         "projectName" in row ? `${row.projectName} ${row.projectSlug} ${row.projectId}` : "",
-      header: ({ column }) => <DataTableColumnHeader column={column} title="所属项目" />,
+      meta: { label: t("catalog.columns.parentProject") },
+      header: ({ column }) => (
+        <DataTableColumnHeader column={column} title={t("catalog.columns.parentProject")} />
+      ),
       cell: ({ row }) => {
         const item = row.original as ListItems["project-models"];
         return (
-          <div className="space-y-0.5">
-            <Link
-              className="block text-sm text-primary hover:underline"
-              to={catalogPath("projects", { edit: item.projectId })}
-            >
-              {item.projectName || item.projectSlug}
-            </Link>
-            <div className="mono text-[11px] text-muted-foreground">{item.projectId}</div>
-          </div>
+          <ParentEntityLinkCell
+            id={item.projectId}
+            slug={item.projectSlug}
+            name={item.projectName}
+            icon={item.projectIcon}
+            to={catalogPath("projects", { edit: item.projectId })}
+          />
         );
       },
     });
@@ -225,9 +183,22 @@ function buildColumns<K extends CatalogResource>(
     cols.push({
       id: "position",
       accessorKey: "position",
-      header: ({ column }) => <DataTableColumnHeader column={column} title="顺序" />,
+      meta: { label: t("catalog.columns.position") },
+      header: ({ column }) => (
+        <DataTableColumnHeader column={column} title={t("catalog.columns.position")} />
+      ),
       cell: ({ row }) => (
-        <span className="mono text-xs">{row.original.position ?? "—"}</span>
+        <div className="flex items-center gap-1.5">
+          {canReorder ? (
+            <span
+              className="cursor-grab text-muted-foreground active:cursor-grabbing"
+              title={t("catalog.dragToReorder")}
+            >
+              <GripVertical className="size-3.5" />
+            </span>
+          ) : null}
+          <span className="mono text-xs">{row.original.position ?? "—"}</span>
+        </div>
       ),
     });
   }
@@ -235,18 +206,31 @@ function buildColumns<K extends CatalogResource>(
   cols.push({
     id: "enabled",
     accessorKey: "enabled",
-    header: ({ column }) => <DataTableColumnHeader column={column} title="状态" />,
-    cell: ({ row }) => <StatusBadge enabled={row.original.enabled} />,
+    meta: { label: t("catalog.columns.status") },
+    header: ({ column }) => (
+      <DataTableColumnHeader column={column} title={t("catalog.columns.status")} />
+    ),
+    cell: ({ row }) => <CatalogStatusBadge enabled={row.original.enabled} />,
   });
 
   if (resource === "providers" || resource === "projects") {
     cols.push({
       id: "models",
       accessorFn: (row) => ("modelCount" in row ? row.modelCount : 0),
+      meta: {
+        label:
+          resource === "providers"
+            ? t("catalog.columns.models")
+            : t("catalog.columns.callModels"),
+      },
       header: ({ column }) => (
         <DataTableColumnHeader
           column={column}
-          title={resource === "providers" ? "模型数" : "调用模型数"}
+          title={
+            resource === "providers"
+              ? t("catalog.columns.models")
+              : t("catalog.columns.callModels")
+          }
         />
       ),
       cell: ({ row }) => {
@@ -256,9 +240,17 @@ function buildColumns<K extends CatalogResource>(
             ? catalogPath("provider-models", { provider_id: item.id })
             : catalogPath("project-models", { project_id: item.id });
         return (
-          <Link className="text-sm font-medium text-primary hover:underline" to={target}>
-            {item.modelCount} 个模型
-          </Link>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="-ms-2 h-7 gap-1.5 px-2 text-xs font-medium text-primary hover:bg-muted/80"
+            asChild
+          >
+            <Link to={target}>
+              <Boxes className="size-3.5" />
+              <span>{t("catalog.modelCount", { count: item.modelCount })}</span>
+            </Link>
+          </Button>
         );
       },
     });
@@ -268,7 +260,10 @@ function buildColumns<K extends CatalogResource>(
     {
       id: "scripts",
       accessorKey: "scriptCount",
-      header: "脚本链",
+      meta: { label: t("catalog.columns.scripts") },
+      header: ({ column }) => (
+        <DataTableColumnHeader column={column} title={t("catalog.columns.scripts")} />
+      ),
       cell: ({ row }) => (
         <ScriptChainSummary
           scriptCount={row.original.scriptCount}
@@ -280,17 +275,25 @@ function buildColumns<K extends CatalogResource>(
     {
       id: "tags",
       accessorFn: (row) => row.derivedTags.join(","),
-      header: "派生标签",
+      meta: { label: t("catalog.columns.tags") },
+      header: () => t("catalog.columns.tags"),
       cell: ({ row }) => <TagsCell tags={row.original.derivedTags} />,
     },
     {
       id: "actions",
       enableHiding: false,
-      header: () => <div className="text-end">操作</div>,
+      header: () => <div className="text-end">{t("common.actions")}</div>,
       cell: ({ row, table }) => {
         const item = row.original;
         const rows = table.getRowModel().rows;
         const rowIndex = row.index;
+        const childModelsTo =
+          resource === "providers"
+            ? catalogPath("provider-models", { provider_id: item.id })
+            : resource === "projects"
+              ? catalogPath("project-models", { project_id: item.id })
+              : null;
+
         return (
           <div className="flex items-center justify-end gap-1">
             {canReorder && onMove ? (
@@ -300,8 +303,8 @@ function buildColumns<K extends CatalogResource>(
                   variant="ghost"
                   size="icon"
                   className="size-7"
-                  disabled={rowIndex === 0}
-                  aria-label={`上移 ${item.name || item.id}`}
+                  disabled={isBusy || rowIndex === 0}
+                  aria-label={t("catalog.moveUp", { name: item.name || item.id })}
                   onClick={() => {
                     onMove(item, -1);
                   }}
@@ -313,8 +316,8 @@ function buildColumns<K extends CatalogResource>(
                   variant="ghost"
                   size="icon"
                   className="size-7"
-                  disabled={rowIndex === rows.length - 1}
-                  aria-label={`下移 ${item.name || item.id}`}
+                  disabled={isBusy || rowIndex === rows.length - 1}
+                  aria-label={t("catalog.moveDown", { name: item.name || item.id })}
                   onClick={() => {
                     onMove(item, 1);
                   }}
@@ -326,47 +329,83 @@ function buildColumns<K extends CatalogResource>(
 
             <Button variant="ghost" size="sm" className="h-7 gap-1 px-2" asChild>
               <Link
-                aria-label={`编辑 ${item.name || item.id}`}
+                aria-label={`${t("common.edit")} ${item.name || item.id}`}
                 state="catalog-row"
                 to={editPath(item)}
               >
                 <Pencil className="size-3" />
-                编辑
+                <span className="hidden xl:inline">{t("common.edit")}</span>
               </Link>
             </Button>
 
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" className="size-7" aria-label="更多操作">
-                  <MoreHorizontal className="size-4" />
+                <Button variant="ghost" size="icon" className="size-7" aria-label={t("common.actions")}>
+                  <MoreVertical className="size-4" />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuLabel>快捷操作</DropdownMenuLabel>
-                <DropdownMenuSeparator />
+              <DropdownMenuContent align="end" className="w-44">
                 <DropdownMenuItem asChild>
                   <Link state="catalog-row" to={editPath(item)}>
-                    <Pencil className="size-3.5" />
-                    打开配置详情
+                    <Pencil className="size-4" />
+                    <span>{t("catalog.actions.edit")}</span>
                   </Link>
                 </DropdownMenuItem>
+                {childModelsTo ? (
+                  <DropdownMenuItem asChild>
+                    <Link to={childModelsTo}>
+                      <Boxes className="size-4" />
+                      <span>{t("catalog.actions.viewModels")}</span>
+                    </Link>
+                  </DropdownMenuItem>
+                ) : null}
+                <DropdownMenuItem
+                  disabled={isBusy}
+                  onClick={() => {
+                    onToggleEnabled(item);
+                  }}
+                >
+                  {item.enabled ? (
+                    <>
+                      <Ban className="size-4 text-amber-600 dark:text-amber-400" />
+                      <span>{t("catalog.actions.disable")}</span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400" />
+                      <span>{t("catalog.actions.enable")}</span>
+                    </>
+                  )}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
                 <DropdownMenuItem
                   onClick={() => {
                     void navigator.clipboard.writeText(item.id);
-                    toast.success(`已复制短 Hash: ${item.id}`);
+                    toast.success(t("catalog.copiedId", { id: item.id }));
                   }}
                 >
-                  <Copy className="size-3.5" />
-                  复制短 Hash
+                  <Copy className="size-4" />
+                  <span>{t("catalog.copyId")}</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   onClick={() => {
                     void navigator.clipboard.writeText(item.slug);
-                    toast.success(`已复制代号: ${item.slug}`);
+                    toast.success(t("catalog.copiedSlug", { slug: item.slug }));
                   }}
                 >
-                  <Copy className="size-3.5" />
-                  复制代号 ({item.slug})
+                  <Copy className="size-4" />
+                  <span>{t("catalog.copySlug")}</span>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  variant="destructive"
+                  disabled={isBusy}
+                  onClick={() => {
+                    onRequestDelete(item);
+                  }}
+                >
+                  <Trash2 className="size-4" />
+                  <span>{t("catalog.actions.delete")}</span>
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -379,90 +418,225 @@ function buildColumns<K extends CatalogResource>(
   return cols;
 }
 
+function catalogEntityName(resource: CatalogResource, t: TFunction): string {
+  switch (resource) {
+    case "providers":
+      return t("catalog.entityNames.providers");
+    case "provider-models":
+      return t("catalog.entityNames.provider-models");
+    case "projects":
+      return t("catalog.entityNames.projects");
+    case "project-models":
+      return t("catalog.entityNames.project-models");
+    case "routes":
+      return t("catalog.entityNames.routes");
+  }
+}
+
 interface CatalogTableProps<K extends CatalogResource> {
   resource: K;
   items: ListItems[K][];
+  isLoading: boolean;
+  isFetching: boolean;
+  isBusy: boolean;
+  searchValue: string;
+  onSearchChange: (value: string) => void;
+  filters: ReadonlyArray<DataTableFilterConfig>;
+  isFiltered: boolean;
+  onResetFilters: () => void;
+  pageIndex: number;
+  pageSize: number;
+  totalRows: number;
+  onPaginationChange: (next: PaginationState) => void;
   editPath: (item: ListItems[K]) => string;
   itemKey: (item: ListItems[K]) => string;
+  canReorder: boolean;
   onMove?: (item: ListItems[K], delta: -1 | 1) => void;
-  canReorder?: boolean;
-  toolbarLeft?: React.ReactNode;
+  onReorderDrag?: (fromIndex: number, toIndex: number) => void;
+  onToggleEnabled: (item: ListItems[K]) => void;
+  onRequestDelete: (item: ListItems[K]) => void;
+  onRequestBatch: (
+    ids: string[],
+    action: CatalogBatchAction,
+    resetSelection: () => void,
+  ) => void;
 }
 
 export function CatalogTable<K extends CatalogResource>({
   resource,
   items,
+  isLoading,
+  isFetching,
+  isBusy,
+  searchValue,
+  onSearchChange,
+  filters,
+  isFiltered,
+  onResetFilters,
+  pageIndex,
+  pageSize,
+  totalRows,
+  onPaginationChange,
   editPath,
   itemKey,
+  canReorder,
   onMove,
-  canReorder = false,
-  toolbarLeft,
+  onReorderDrag,
+  onToggleEnabled,
+  onRequestDelete,
+  onRequestBatch,
 }: CatalogTableProps<K>) {
+  const { t } = useTranslation();
   const [sorting, setSorting] = useState<SortingState>([]);
-  const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({});
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [dropIndex, setDropIndex] = useState<number | null>(null);
+
+  const canReorderActive = canReorder && sorting.length === 0;
+  const canDragRows = resource === "routes" && canReorderActive && Boolean(onReorderDrag);
 
   const columns = useMemo(
-    () => buildColumns(resource, editPath, canReorder, onMove),
-    [resource, editPath, canReorder, onMove],
+    () =>
+      buildColumns({
+        resource,
+        t,
+        editPath,
+        canReorder: canReorderActive,
+        isBusy,
+        onMove,
+        onToggleEnabled,
+        onRequestDelete,
+      }),
+    [resource, t, editPath, canReorderActive, isBusy, onMove, onToggleEnabled, onRequestDelete],
   );
 
-  const table = useReactTable({
-    data: items,
-    columns,
-    getRowId: itemKey,
-    state: {
-      sorting,
-      columnVisibility,
-    },
-    onSortingChange: setSorting,
-    onColumnVisibilityChange: setColumnVisibility,
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-  });
+  const pageCount = Math.max(1, Math.ceil(totalRows / Math.max(1, pageSize)));
+
+  const renderBulkActions = (table: ReactTable<ListItems[K]>) => {
+    const selectedIds = table.getFilteredSelectedRowModel().rows.map((r) => r.original.id);
+    const resetSelection = () => {
+      table.resetRowSelection();
+    };
+    return (
+      <DataTableBulkActions table={table} entityName={catalogEntityName(resource, t)}>
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-8 gap-1"
+          disabled={isBusy}
+          onClick={() => {
+            onRequestBatch(selectedIds, "enable", resetSelection);
+          }}
+        >
+          <CheckCircle2 className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+          <span>{t("catalog.bulkEnable")}</span>
+        </Button>
+
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-8 gap-1"
+          disabled={isBusy}
+          onClick={() => {
+            onRequestBatch(selectedIds, "disable", resetSelection);
+          }}
+        >
+          <Ban className="size-3.5 text-amber-600 dark:text-amber-400" />
+          <span>{t("catalog.bulkDisable")}</span>
+        </Button>
+
+        <Button
+          size="sm"
+          variant="destructive"
+          className="h-8 gap-1"
+          disabled={isBusy}
+          onClick={() => {
+            onRequestBatch(selectedIds, "delete", resetSelection);
+          }}
+        >
+          <Trash2 className="size-3.5" />
+          <span>{t("catalog.bulkDelete")}</span>
+        </Button>
+      </DataTableBulkActions>
+    );
+  };
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-1 flex-wrap items-center gap-2">{toolbarLeft}</div>
-        <DataTableViewOptions table={table} columnLabels={COLUMN_LABELS} />
-      </div>
-
-      <div className="overflow-hidden rounded-md border">
-        <Table>
-          <TableHeader>
-            {table.getHeaderGroups().map((headerGroup) => (
-              <TableRow key={headerGroup.id}>
-                {headerGroup.headers.map((header) => (
-                  <TableHead key={header.id}>
-                    {header.isPlaceholder
-                      ? null
-                      : flexRender(header.column.columnDef.header, header.getContext())}
-                  </TableHead>
-                ))}
-              </TableRow>
-            ))}
-          </TableHeader>
-          <TableBody>
-            {table.getRowModel().rows.length > 0 ? (
-              table.getRowModel().rows.map((row) => (
-                <TableRow key={row.id}>
-                  {row.getVisibleCells().map((cell) => (
-                    <TableCell key={cell.id}>
-                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                    </TableCell>
-                  ))}
-                </TableRow>
-              ))
-            ) : (
-              <TableRow>
-                <TableCell colSpan={columns.length} className="h-24 text-center text-muted-foreground">
-                  暂无配置记录
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
-      </div>
-    </div>
+    <DataTable
+      columns={columns}
+      data={items}
+      isLoading={isLoading}
+      isFetching={isFetching}
+      searchValue={searchValue}
+      onSearchChange={onSearchChange}
+      searchPlaceholder={t("catalog.searchPlaceholder")}
+      filters={filters}
+      isFiltered={isFiltered}
+      onResetFilters={onResetFilters}
+      emptyMessage={t("catalog.empty")}
+      manualPagination
+      pageIndex={pageIndex}
+      pageSize={pageSize}
+      pageCount={pageCount}
+      totalRows={totalRows}
+      onPaginationChange={onPaginationChange}
+      pageSizeOptions={[12, 25, 50, 100]}
+      sorting={sorting}
+      onSortingChange={setSorting}
+      enableRowSelection
+      getRowId={(row) => itemKey(row)}
+      renderBulkActions={renderBulkActions}
+      defaultViewMode="table"
+      viewModeStorageKey={`linguist-view-mode-${resource}`}
+      getRowProps={
+        canDragRows
+          ? (_row, idx) => ({
+              draggable: !isBusy,
+              onDragStart: () => {
+                setDragIndex(idx);
+              },
+              onDragOver: (e) => {
+                e.preventDefault();
+                setDropIndex(idx);
+              },
+              onDrop: () => {
+                if (dragIndex !== null && dragIndex !== idx) {
+                  onReorderDrag?.(dragIndex, idx);
+                }
+                setDragIndex(null);
+                setDropIndex(null);
+              },
+              onDragEnd: () => {
+                setDragIndex(null);
+                setDropIndex(null);
+              },
+              className: cn(
+                dragIndex === idx && "opacity-50",
+                dropIndex === idx && dragIndex !== idx && "border-t-2 border-t-primary bg-primary/5",
+              ),
+            })
+          : undefined
+      }
+      renderCard={(row) => {
+        const item = row.original;
+        return (
+          <CatalogCard
+            resource={resource}
+            item={item}
+            editTo={editPath(item)}
+            selected={row.getIsSelected()}
+            onSelectedChange={(checked) => {
+              row.toggleSelected(checked);
+            }}
+            onToggleEnabled={() => {
+              onToggleEnabled(item);
+            }}
+            onDelete={() => {
+              onRequestDelete(item);
+            }}
+            isBusy={isBusy}
+          />
+        );
+      }}
+    />
   );
 }
