@@ -1,0 +1,749 @@
+import { useMemo, useRef, useState, type RefObject } from "react";
+import { Link } from "react-router";
+import {
+  ArrowRight,
+  Boxes,
+  Check,
+  Code2,
+  Copy,
+  Pencil,
+  RefreshCw,
+  Route as RouteIcon,
+  Search,
+  X,
+} from "lucide-react";
+import { toast } from "sonner";
+import { cn } from "@/lib/utils";
+import { LobeIcon } from "@/components/lobe-icon";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
+import { inferPreviewIcon } from "../icon-utils";
+import { catalogPath, type CatalogResource, type NamedItem, type ParentItem } from "../types";
+import { IconPickerPopover } from "./icon-picker-popover";
+
+export interface CatalogFormState {
+  id: string;
+  slug: string;
+  name: string;
+  icon: string;
+  enabled: boolean;
+  parentId: string;
+  apiKey: string;
+  clearApiKey: boolean;
+  hasApiKey: boolean;
+  previousApiKeyExpiresAt?: string | null;
+  expectedRevision?: number;
+}
+
+export interface PropertyFieldErrors {
+  name?: string;
+  slug?: string;
+  parentId?: string;
+  apiKey?: string;
+}
+
+interface CatalogPropertiesPaneProps {
+  resource: CatalogResource;
+  mode: "create" | "edit";
+  form: CatalogFormState;
+  errors: PropertyFieldErrors;
+  parentChoices: ParentItem[];
+  parentSummary?: {
+    slug: string;
+    name: string;
+    icon: string;
+  } | null;
+  childItems: NamedItem[];
+  position: number | null;
+  scriptCount: number;
+  derivedHooks: string[];
+  derivedTags: string[];
+  nameInputRef: RefObject<HTMLInputElement | null>;
+  slugInputRef: RefObject<HTMLInputElement | null>;
+  apiKeyInputRef: RefObject<HTMLInputElement | null>;
+  onChange: (patch: Partial<CatalogFormState>) => void;
+  onGenerateProjectKey: () => void;
+  onOpenScripts: () => void;
+}
+
+function slugPlaceholder(resource: CatalogResource): string {
+  switch (resource) {
+    case "projects":
+      return "例如 coding";
+    case "provider-models":
+    case "project-models":
+      return "例如 deepseek-chat";
+    case "providers":
+      return "例如 deepseek";
+    case "routes":
+      return "例如 default-route";
+  }
+}
+
+function namePlaceholder(resource: CatalogResource): string {
+  switch (resource) {
+    case "providers":
+      return "例如 深度求索";
+    case "provider-models":
+      return "例如 DeepSeek Chat";
+    case "projects":
+      return "例如 Coding Workspace";
+    case "project-models":
+      return "例如 默认对话模型";
+    case "routes":
+      return "例如 高速主路由";
+  }
+}
+
+function ParentSearchCombobox({
+  label,
+  placeholder,
+  value,
+  options,
+  error,
+  onSelect,
+}: {
+  label: string;
+  placeholder: string;
+  value: string;
+  options: ParentItem[];
+  error?: string;
+  onSelect: (id: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [highlightIndex, setHighlightIndex] = useState(0);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const selected = useMemo(
+    () => options.find((item) => item.id === value) ?? null,
+    [options, value],
+  );
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return options;
+    return options.filter(
+      (item) =>
+        item.name.toLowerCase().includes(q) ||
+        item.slug.toLowerCase().includes(q),
+    );
+  }, [options, query]);
+
+  const inputDisplayValue = open ? query : selected ? selected.name || selected.slug : "";
+
+  function commitSelection(item: ParentItem) {
+    onSelect(item.id);
+    setQuery("");
+    setOpen(false);
+    inputRef.current?.blur();
+  }
+
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(nextOpen) => {
+        setOpen(nextOpen);
+        if (!nextOpen) {
+          setQuery("");
+        }
+      }}
+    >
+      <div ref={containerRef} className="relative">
+        <PopoverAnchor asChild>
+          <div
+            className={cn(
+              "flex h-9 w-full items-center gap-2 rounded-lg border bg-background/85 px-3 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20",
+              error ? "border-destructive" : "border-input",
+            )}
+          >
+            {selected && !open ? (
+              <LobeIcon slug={selected.icon} label={selected.name || selected.slug} size={18} />
+            ) : (
+              <Search className="size-3.5 shrink-0 text-muted-foreground" />
+            )}
+
+            <input
+              ref={inputRef}
+              id="catalog-prop-parent"
+              type="text"
+              role="combobox"
+              aria-label={label}
+              aria-expanded={open}
+              aria-autocomplete="list"
+              value={inputDisplayValue}
+              placeholder={placeholder}
+              onFocus={() => {
+                setOpen(true);
+                setQuery("");
+                setHighlightIndex(0);
+              }}
+              onChange={(e) => {
+                setOpen(true);
+                setQuery(e.target.value);
+                setHighlightIndex(0);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.stopPropagation();
+                  setOpen(false);
+                  setQuery("");
+                  inputRef.current?.blur();
+                } else if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setOpen(true);
+                  setHighlightIndex((i) => Math.min(Math.max(0, filtered.length - 1), i + 1));
+                } else if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setHighlightIndex((i) => Math.max(0, i - 1));
+                } else if (e.key === "Enter" && open) {
+                  e.preventDefault();
+                  const target = filtered[highlightIndex];
+                  if (target) {
+                    commitSelection(target);
+                  }
+                }
+              }}
+              className="min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground/70 focus:outline-none"
+            />
+
+            {selected && !open ? (
+              <span className="mono hidden shrink-0 text-xs text-muted-foreground sm:inline">
+                {selected.slug}
+              </span>
+            ) : null}
+
+            {value || query ? (
+              <button
+                type="button"
+                aria-label="清除选择"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                }}
+                onClick={() => {
+                  onSelect("");
+                  setQuery("");
+                  setOpen(true);
+                  inputRef.current?.focus();
+                }}
+                className="rounded p-0.5 text-muted-foreground hover:text-foreground"
+              >
+                <X className="size-3.5" />
+              </button>
+            ) : null}
+          </div>
+        </PopoverAnchor>
+
+        <PopoverContent
+          align="start"
+          sideOffset={6}
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+          }}
+          onInteractOutside={(e) => {
+            if (containerRef.current?.contains(e.target as Node | null)) {
+              e.preventDefault();
+            }
+          }}
+          className="max-h-56 w-(--radix-popover-trigger-width) overflow-y-auto rounded-xl border border-border/80 bg-popover p-1 shadow-xl"
+        >
+          <div role="listbox">
+            {filtered.length === 0 ? (
+              <div className="px-3 py-4 text-center text-xs text-muted-foreground">无匹配项</div>
+            ) : (
+              filtered.map((item, idx) => {
+                const isSelected = item.id === value;
+                const isHighlighted = idx === highlightIndex;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="option"
+                    aria-selected={isSelected}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                    }}
+                    onMouseEnter={() => {
+                      setHighlightIndex(idx);
+                    }}
+                    onClick={() => {
+                      commitSelection(item);
+                    }}
+                    className={cn(
+                      "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-start text-sm transition-colors",
+                      isHighlighted
+                        ? "bg-accent text-accent-foreground"
+                        : "text-foreground hover:bg-accent/60",
+                    )}
+                  >
+                    <LobeIcon slug={item.icon} label={item.name || item.slug} size={18} />
+                    <span className="truncate font-medium">{item.name || item.slug}</span>
+                    <span className="mono truncate text-xs text-muted-foreground">{item.slug}</span>
+                    {isSelected ? (
+                      <Check className="ms-auto size-3.5 shrink-0 text-primary" />
+                    ) : null}
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </PopoverContent>
+
+        {error ? <p className="mt-1.5 text-xs text-destructive">{error}</p> : null}
+      </div>
+    </Popover>
+  );
+}
+
+function formatExpiryTime(iso?: string | null): string | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime()) || date.getTime() <= Date.now()) {
+    return null;
+  }
+  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+export function CatalogPropertiesPane({
+  resource,
+  mode,
+  form,
+  errors,
+  parentChoices,
+  parentSummary,
+  childItems,
+  position,
+  scriptCount,
+  derivedHooks,
+  derivedTags,
+  nameInputRef,
+  slugInputRef,
+  apiKeyInputRef,
+  onChange,
+  onGenerateProjectKey,
+  onOpenScripts,
+}: CatalogPropertiesPaneProps) {
+  const [copiedKey, setCopiedKey] = useState(false);
+  const [copiedGateway, setCopiedGateway] = useState(false);
+
+  const selectedParent =
+    parentChoices.find((item) => item.id === form.parentId) ?? null;
+  const parentIcon = parentSummary?.icon || selectedParent?.icon || "";
+  const previewIcon = inferPreviewIcon(resource, form.slug, form.name, parentIcon);
+  const effectiveIcon = form.icon.trim() || previewIcon;
+
+  const gatewayEndpoint = `/model/${form.slug.trim() || "{slug}"}/v1/chat/completions`;
+  const graceExpiryLabel = formatExpiryTime(form.previousApiKeyExpiresAt);
+
+  return (
+    <div className="mx-auto w-full max-w-3xl space-y-4">
+      {/* Top Identity Capsule: Icon + Name + Slug */}
+      <section
+        aria-label="基础标识信息"
+        className="rounded-xl border border-border/80 bg-card/60 p-3.5 shadow-xs"
+      >
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-[auto_1fr_1fr] sm:items-stretch">
+          {/* Box 1: Icon Trigger */}
+          <div className="flex items-center gap-3 sm:block">
+            <IconPickerPopover
+              value={form.icon}
+              previewSlug={previewIcon}
+              onSelect={(slug) => {
+                onChange({ icon: slug });
+              }}
+            >
+              <button
+                type="button"
+                title={
+                  form.icon.trim()
+                    ? `图标: ${form.icon.trim()}（点击更换）`
+                    : previewIcon
+                      ? `图标: ${previewIcon}（点击更换）`
+                      : "点击选择图标"
+                }
+                className="group relative flex size-[54px] shrink-0 items-center justify-center rounded-xl border border-border/80 bg-background/90 transition-colors hover:border-primary/60 hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                <LobeIcon
+                  slug={effectiveIcon}
+                  label={form.name || form.slug || "M"}
+                  size={28}
+                />
+                <span className="absolute end-1 bottom-1 flex size-4 items-center justify-center rounded-md bg-background/90 text-muted-foreground opacity-0 ring-1 ring-border/70 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+                  <Pencil className="size-2.5" />
+                </span>
+              </button>
+            </IconPickerPopover>
+            <div className="text-xs text-muted-foreground sm:hidden">
+              <div className="font-medium text-foreground">图标</div>
+              <div className="mono text-[11px]">{effectiveIcon || "点击选择"}</div>
+            </div>
+          </div>
+
+          {/* Box 2: Display Name */}
+          <div
+            className={cn(
+              "flex flex-col justify-center rounded-xl border bg-background/85 px-3 py-1.5 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20",
+              errors.name ? "border-destructive/80" : "border-border/80",
+            )}
+          >
+            <Label
+              htmlFor="catalog-prop-name"
+              className="text-[11px] font-medium text-muted-foreground"
+            >
+              名称
+            </Label>
+            <input
+              ref={nameInputRef}
+              id="catalog-prop-name"
+              type="text"
+              value={form.name}
+              placeholder={namePlaceholder(resource)}
+              onChange={(e) => {
+                onChange({ name: e.target.value });
+              }}
+              className="mt-0.5 w-full bg-transparent text-sm font-medium text-foreground placeholder:text-muted-foreground/60 focus:outline-none"
+            />
+            {errors.name ? (
+              <p className="mt-0.5 text-[11px] text-destructive">{errors.name}</p>
+            ) : null}
+          </div>
+
+          {/* Box 3: Slug */}
+          <div
+            className={cn(
+              "flex flex-col justify-center rounded-xl border bg-background/85 px-3 py-1.5 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20",
+              errors.slug ? "border-destructive/80" : "border-border/80",
+            )}
+          >
+            <Label
+              htmlFor="catalog-prop-slug"
+              className="text-[11px] font-medium text-muted-foreground"
+            >
+              代号
+            </Label>
+            <input
+              ref={slugInputRef}
+              id="catalog-prop-slug"
+              type="text"
+              value={form.slug}
+              placeholder={slugPlaceholder(resource)}
+              onChange={(e) => {
+                onChange({ slug: e.target.value });
+              }}
+              className="mono mt-0.5 w-full bg-transparent text-sm text-foreground placeholder:text-muted-foreground/60 focus:outline-none"
+            />
+            {errors.slug ? (
+              <p className="mt-0.5 text-[11px] text-destructive">{errors.slug}</p>
+            ) : null}
+          </div>
+        </div>
+      </section>
+
+      {/* Parent Selection Card (provider-models / project-models) */}
+      {(resource === "provider-models" || resource === "project-models") && (
+        <section className="space-y-2 rounded-xl border border-border/80 bg-card/40 p-4">
+          <Label htmlFor="catalog-prop-parent" className="text-xs font-medium text-muted-foreground">
+            {resource === "provider-models" ? "所属提供商" : "所属项目"}
+          </Label>
+
+          {mode === "create" ? (
+            <ParentSearchCombobox
+              label={resource === "provider-models" ? "所属提供商" : "所属项目"}
+              placeholder={
+                resource === "provider-models"
+                  ? "输入名称或代号搜索提供商…"
+                  : "输入名称或代号搜索项目…"
+              }
+              value={form.parentId}
+              options={parentChoices}
+              error={errors.parentId}
+              onSelect={(id) => {
+                onChange({ parentId: id });
+              }}
+            />
+          ) : (
+            <div className="flex items-center gap-3 rounded-lg border border-border/70 bg-background/70 px-3 py-2">
+              <LobeIcon
+                slug={parentSummary?.icon || selectedParent?.icon || ""}
+                label={parentSummary?.name || selectedParent?.name || form.parentId}
+                size={20}
+              />
+              <div className="flex min-w-0 flex-1 items-baseline gap-2">
+                <span className="truncate text-sm font-medium">
+                  {parentSummary?.name || selectedParent?.name || "未知"}
+                </span>
+                <span className="mono truncate text-xs text-muted-foreground">
+                  {parentSummary?.slug || selectedParent?.slug || "—"}
+                </span>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Provider Credentials Card (Plaintext editable, unified style) */}
+      {resource === "providers" && (
+        <section className="space-y-2 rounded-xl border border-border/80 bg-card/40 p-4">
+          <Label htmlFor="catalog-provider-key" className="text-xs font-medium text-muted-foreground">
+            API Key
+          </Label>
+          <div className="flex items-center gap-2">
+            <Input
+              id="catalog-provider-key"
+              type="text"
+              className="mono h-9 flex-1 rounded-lg bg-background/85 text-xs"
+              placeholder="输入 API Key（可选）"
+              value={form.apiKey}
+              onChange={(e) => {
+                onChange({ apiKey: e.target.value, clearApiKey: false });
+              }}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-9 shrink-0 gap-1.5 rounded-lg px-3"
+              disabled={!form.apiKey.trim()}
+              onClick={() => {
+                void navigator.clipboard.writeText(form.apiKey);
+                setCopiedKey(true);
+                toast.success("已复制 API Key");
+                setTimeout(() => {
+                  setCopiedKey(false);
+                }, 1500);
+              }}
+            >
+              {copiedKey ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+              <span>{copiedKey ? "已复制" : "复制"}</span>
+            </Button>
+          </div>
+        </section>
+      )}
+
+      {/* Project Gateway Path & API Key Card (Unified row styling) */}
+      {resource === "projects" && (
+        <section className="space-y-3.5 rounded-xl border border-border/80 bg-card/40 p-4">
+          <div className="space-y-1.5">
+            <Label className="text-xs font-medium text-muted-foreground">网关路径</Label>
+            <div className="flex items-center gap-2">
+              <div className="flex h-9 min-w-0 flex-1 items-center rounded-lg border border-input bg-background/70 px-3">
+                <code className="mono truncate text-xs text-foreground">{gatewayEndpoint}</code>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-9 shrink-0 gap-1.5 rounded-lg px-3"
+                onClick={() => {
+                  void navigator.clipboard.writeText(gatewayEndpoint);
+                  setCopiedGateway(true);
+                  toast.success("已复制网关路径");
+                  setTimeout(() => {
+                    setCopiedGateway(false);
+                  }, 1500);
+                }}
+              >
+                {copiedGateway ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                <span>{copiedGateway ? "已复制" : "复制"}</span>
+              </Button>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <Label htmlFor="catalog-project-key" className="text-xs font-medium text-muted-foreground">
+                API Key
+              </Label>
+              {errors.apiKey ? (
+                <span className="text-xs text-destructive">{errors.apiKey}</span>
+              ) : null}
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <Input
+                ref={apiKeyInputRef}
+                id="catalog-project-key"
+                className={cn(
+                  "mono h-9 flex-1 rounded-lg bg-background/85 text-xs",
+                  errors.apiKey && "border-destructive",
+                )}
+                value={form.apiKey}
+                onChange={(e) => {
+                  onChange({ apiKey: e.target.value });
+                }}
+              />
+              <div className="flex shrink-0 items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-9 gap-1.5 rounded-lg px-3"
+                  onClick={onGenerateProjectKey}
+                >
+                  <RefreshCw className="size-3.5" />
+                  <span>{mode === "create" ? "随机" : "轮换"}</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-9 gap-1.5 rounded-lg px-3"
+                  disabled={!form.apiKey.trim()}
+                  onClick={() => {
+                    void navigator.clipboard.writeText(form.apiKey);
+                    setCopiedKey(true);
+                    toast.success("已复制 API Key");
+                    setTimeout(() => {
+                      setCopiedKey(false);
+                    }, 1500);
+                  }}
+                >
+                  {copiedKey ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                  <span>{copiedKey ? "已复制" : "复制"}</span>
+                </Button>
+              </div>
+            </div>
+            {mode === "edit" ? (
+              <p className="text-[11px] text-muted-foreground">
+                轮换保存后，原 API Key 在 10 分钟内仍有效
+                {graceExpiryLabel ? `（原密钥有效至 ${graceExpiryLabel}）` : ""}
+              </p>
+            ) : null}
+          </div>
+        </section>
+      )}
+
+      {/* Route Order Info Card */}
+      {resource === "routes" && mode === "edit" && position !== null && (
+        <section className="flex items-center justify-between gap-3 rounded-xl border border-border/80 bg-card/40 px-4 py-3">
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <RouteIcon className="size-4" />
+            <span>路由优先级顺序可在列表页拖拽调整</span>
+          </div>
+          <Badge variant="outline" className="mono">
+            #{position + 1}
+          </Badge>
+        </section>
+      )}
+
+      {/* Child Models Overview (edit mode for providers / projects) */}
+      {mode === "edit" && (resource === "providers" || resource === "projects") && (
+        <section className="rounded-xl border border-border/80 bg-card/40 p-4">
+          <div className="mb-2.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Boxes className="size-4 text-muted-foreground" />
+              <span className="text-xs font-medium text-muted-foreground">
+                {resource === "providers" ? "关联模型" : "调用模型"}
+              </span>
+            </div>
+            <Badge variant="secondary" className="mono text-[11px]">
+              {childItems.length}
+            </Badge>
+          </div>
+          {childItems.length === 0 ? (
+            <p className="text-xs text-muted-foreground">暂无关联模型</p>
+          ) : (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {childItems.slice(0, 18).map((child) => {
+                const displayName = child.name || child.slug || child.id;
+                const childIcon =
+                  child.icon?.trim() ||
+                  inferPreviewIcon(
+                    resource === "providers" ? "provider-models" : "project-models",
+                    child.slug,
+                    child.name,
+                    effectiveIcon,
+                  );
+                const targetTo = catalogPath(
+                  resource === "providers" ? "provider-models" : "project-models",
+                  { edit: child.id },
+                );
+                return (
+                  <Link
+                    key={child.id || child.slug}
+                    to={targetTo}
+                    state="catalog-row"
+                    title={`${displayName} (${child.slug || child.id})`}
+                    className="flex min-w-0 items-center gap-2.5 rounded-lg border border-border/70 bg-background/70 px-3 py-2 text-start transition-colors hover:border-primary/40 hover:bg-muted/60"
+                  >
+                    <LobeIcon
+                      key={`${child.id}:${childIcon}`}
+                      slug={childIcon}
+                      label={displayName}
+                      size={24}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-sm font-medium text-foreground">
+                        {displayName}
+                      </div>
+                      <div className="mono truncate text-xs text-muted-foreground">
+                        {child.slug || child.id}
+                      </div>
+                    </div>
+                  </Link>
+                );
+              })}
+              {childItems.length > 18 ? (
+                <Link
+                  to={catalogPath(
+                    resource === "providers" ? "provider-models" : "project-models",
+                    resource === "providers"
+                      ? { provider_id: form.id }
+                      : { project_id: form.id },
+                  )}
+                  className="flex items-center justify-center rounded-lg border border-dashed border-border/70 px-3 py-2 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+                >
+                  查看全部 {childItems.length} 个模型 →
+                </Link>
+              ) : null}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Derived Script Summary Card (edit mode only) */}
+      {mode === "edit" ? (
+        <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-card/40 p-4">
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <div className="flex items-center gap-2">
+              <Code2 className="size-4 text-muted-foreground" />
+              <span className="text-xs font-medium text-muted-foreground">脚本链</span>
+              <Badge variant="secondary" className="mono text-[11px]">
+                {scriptCount}
+              </Badge>
+            </div>
+            {derivedHooks.length > 0 || derivedTags.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                {derivedHooks.map((hook) => (
+                  <Badge key={hook} variant="outline" className="mono text-[10px] font-normal">
+                    {hook}
+                  </Badge>
+                ))}
+                {derivedTags.map((tag) => (
+                  <Badge key={tag} variant="secondary" className="mono text-[10px] font-normal">
+                    {tag}
+                  </Badge>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">暂无脚本</p>
+            )}
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="gap-1.5"
+            onClick={onOpenScripts}
+          >
+            <span>编辑脚本</span>
+            <ArrowRight className="size-3.5" />
+          </Button>
+        </section>
+      ) : null}
+    </div>
+  );
+}

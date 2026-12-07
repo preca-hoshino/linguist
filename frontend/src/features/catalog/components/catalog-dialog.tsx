@@ -1,30 +1,20 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowDown,
-  ArrowLeft,
-  ArrowUp,
-  Check,
-  Code2,
-  Copy,
-  Eye,
-  EyeOff,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Play,
-  Plus,
-  RefreshCw,
-  Trash2,
+  Boxes,
+  Cpu,
+  FolderKanban,
+  GitBranch,
+  Server,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/auth-provider";
 import { useRealtime } from "@/context/realtime-provider";
 import { cn } from "@/lib/utils";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { LobeIcon } from "@/components/lobe-icon";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -33,19 +23,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Textarea } from "@/components/ui/textarea";
 import {
   CatalogError,
   catalogErrorMessage,
@@ -57,41 +36,33 @@ import {
   validateScripts,
 } from "../api";
 import {
+  createClientKey,
+  createScriptTemplate,
+  parseUploadedScriptFiles,
+  toScriptDrafts,
+  uniqueScriptSlug,
+  type ParsedUploadedScript,
+  type ScriptHookTemplateId,
+} from "../script-io";
+import {
   catalogTitles,
   useCatalogRequest,
+  type CatalogDialogTab,
   type CatalogResource,
   type DetailItems,
   type NamedItem,
+  type ParentItem,
+  type ScriptDraftItem,
   type ScriptItem,
   type ScriptScope,
   type ValidateScriptsResult,
 } from "../types";
-
-function PlainCode({
-  label,
-  value,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  readOnly?: boolean;
-  onChange?: (value: string) => void;
-}) {
-  return (
-    <Textarea
-      className="mono h-full min-h-[260px] w-full resize-none font-mono text-xs"
-      aria-label={label}
-      value={value}
-      onChange={(e) => {
-        onChange?.(e.target.value);
-      }}
-    />
-  );
-}
-
-const CodeEditor = lazy(() =>
-  import("./code-editor").catch(() => ({ default: PlainCode })),
-);
+import {
+  CatalogPropertiesPane,
+  type CatalogFormState,
+  type PropertyFieldErrors,
+} from "./catalog-properties-pane";
+import { CatalogScriptsPane } from "./catalog-scripts-pane";
 
 const scriptScopeByResource: Record<CatalogResource, ScriptScope> = {
   providers: "provider",
@@ -100,26 +71,36 @@ const scriptScopeByResource: Record<CatalogResource, ScriptScope> = {
   "project-models": "callModel",
   routes: "route",
 };
-const scriptHookByResource: Record<CatalogResource, string> = {
-  providers: "onPrepareAttempt",
-  "provider-models": "onPrepareAttempt",
-  projects: "onIngress",
-  "project-models": "onIngress",
-  routes: "onRoute",
+
+const resourceSubtitleMap: Record<CatalogResource, string> = {
+  providers: "上游供应商凭据与脚本",
+  "provider-models": "上游模型配置与脚本",
+  projects: "项目网关路径、密钥与脚本",
+  "project-models": "项目调用模型与脚本",
+  routes: "路由匹配与调度脚本",
 };
 
-interface FormState {
-  id: string;
-  slug: string;
-  name: string;
-  icon: string;
-  enabled: boolean;
-  parentId: string;
-  apiKey: string;
-  clearApiKey: boolean;
-  hasApiKey: boolean;
-  scripts: ScriptItem[];
-  expectedRevision?: number;
+function ResourceHeaderIcon({ resource }: { resource: CatalogResource }) {
+  const Icon =
+    resource === "providers"
+      ? Server
+      : resource === "provider-models"
+        ? Cpu
+        : resource === "projects"
+          ? FolderKanban
+          : resource === "project-models"
+            ? Boxes
+            : GitBranch;
+  return <Icon className="size-5 shrink-0 text-primary" />;
+}
+
+interface FullFormState extends CatalogFormState {
+  scripts: ScriptDraftItem[];
+  childItems: NamedItem[];
+  parentSummary: { slug: string; name: string; icon: string } | null;
+  position: number | null;
+  derivedHooks: string[];
+  derivedTags: string[];
 }
 
 function generateProjectKey(): string {
@@ -133,7 +114,7 @@ function defaultForm(
   resource: CatalogResource,
   defaultParentId?: string,
   rev?: number,
-): FormState {
+): FullFormState {
   return {
     id: "",
     slug: "",
@@ -145,6 +126,11 @@ function defaultForm(
     clearApiKey: false,
     hasApiKey: false,
     scripts: [],
+    childItems: [],
+    parentSummary: null,
+    position: null,
+    derivedHooks: [],
+    derivedTags: [],
     expectedRevision: rev,
   };
 }
@@ -153,15 +139,35 @@ function detailToForm<K extends CatalogResource>(
   resource: K,
   item: DetailItems[K],
   revision: number,
-): FormState {
+): FullFormState {
   const parentId =
     resource === "provider-models" && "providerId" in item
       ? item.providerId
       : resource === "project-models" && "projectId" in item
         ? item.projectId
         : "";
-  const apiKey = resource === "projects" && "apiKey" in item ? item.apiKey : "";
+  const parentSummary =
+    resource === "provider-models" && "providerSlug" in item
+      ? { slug: item.providerSlug, name: item.providerName, icon: item.providerIcon }
+      : resource === "project-models" && "projectSlug" in item
+        ? { slug: item.projectSlug, name: item.projectName, icon: item.projectIcon }
+        : null;
+  const childItems =
+    resource === "providers" && "models" in item
+      ? item.models
+      : resource === "projects" && "callModels" in item
+        ? item.callModels
+        : [];
+  const apiKey =
+    (resource === "projects" || resource === "providers") && "apiKey" in item
+      ? (item.apiKey ?? "")
+      : "";
   const hasApiKey = resource === "providers" && "hasApiKey" in item ? item.hasApiKey : false;
+  const previousApiKeyExpiresAt =
+    resource === "projects" && "previousApiKeyExpiresAt" in item
+      ? (item.previousApiKeyExpiresAt ?? null)
+      : null;
+
   return {
     id: item.id,
     slug: item.slug,
@@ -172,9 +178,45 @@ function detailToForm<K extends CatalogResource>(
     apiKey,
     clearApiKey: false,
     hasApiKey,
-    scripts: item.scripts.map((s) => ({ ...s })),
+    previousApiKeyExpiresAt,
+    scripts: toScriptDrafts(item.scripts),
+    childItems,
+    parentSummary,
+    position: item.position,
+    derivedHooks: item.derivedHooks,
+    derivedTags: item.derivedTags,
     expectedRevision: revision,
   };
+}
+
+function toEditableSnapshot(form: FullFormState) {
+  return JSON.stringify({
+    id: form.id,
+    slug: form.slug,
+    name: form.name,
+    icon: form.icon,
+    enabled: form.enabled,
+    parentId: form.parentId,
+    apiKey: form.apiKey,
+    clearApiKey: form.clearApiKey,
+    scripts: form.scripts.map((s) => ({
+      id: s.id,
+      slug: s.slug,
+      name: s.name,
+      enabled: s.enabled,
+      code: s.code,
+    })),
+  });
+}
+
+function toPayloadScripts(scripts: readonly ScriptDraftItem[]): ScriptItem[] {
+  return scripts.map((s) => ({
+    id: s.id,
+    slug: s.slug,
+    name: s.name,
+    enabled: s.enabled,
+    code: s.code,
+  }));
 }
 
 interface CatalogDialogProps<K extends CatalogResource> {
@@ -182,6 +224,7 @@ interface CatalogDialogProps<K extends CatalogResource> {
   mode: "create" | "edit";
   query: string;
   defaultParentId?: string;
+  initialTab?: CatalogDialogTab;
   currentRevision: number;
   onSaved: () => void;
   onClose: () => void;
@@ -192,33 +235,40 @@ export function CatalogDialog<K extends CatalogResource>({
   mode,
   query,
   defaultParentId,
+  initialTab = "properties",
   currentRevision,
   onSaved,
   onClose,
 }: CatalogDialogProps<K>) {
   const { csrfToken, handleUnauthorized } = useAuth();
   const { onEvent } = useRealtime();
+
   const [attempt, setAttempt] = useState(0);
-  const [remoteConflictRev, setRemoteConflictRev] = useState<number | null>(null);
-  const [initialForm, setInitialForm] = useState<FormState>(() =>
+  const [remoteConflict, setRemoteConflict] = useState(false);
+  const [initialForm, setInitialForm] = useState<FullFormState>(() =>
     defaultForm(resource, defaultParentId, currentRevision),
   );
-  const [form, setForm] = useState<FormState>(() =>
+  const [form, setForm] = useState<FullFormState>(() =>
     defaultForm(resource, defaultParentId, currentRevision),
   );
-  const [rightView, setRightView] = useState<"list" | "editor">("list");
+  const [activeTab, setActiveTab] = useState<CatalogDialogTab>(
+    mode === "create" ? "properties" : initialTab,
+  );
   const [activeScriptIdx, setActiveScriptIdx] = useState(0);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [mobileTab, setMobileTab] = useState<"params" | "scripts">("params");
-  const [showKey, setShowKey] = useState(false);
   const [validation, setValidation] = useState<ValidateScriptsResult | null>(null);
   const [validating, setValidating] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
-  const [copied, setCopied] = useState(false);
+  const [propertyErrors, setPropertyErrors] = useState<PropertyFieldErrors>({});
+  const [scriptErrors, setScriptErrors] = useState<Record<number, { slug?: string }>>({});
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
-  const [parentOptions, setParentOptions] = useState<NamedItem[]>([]);
+  const [parentChoices, setParentChoices] = useState<ParentItem[]>([]);
+  const [pendingConflicts, setPendingConflicts] = useState<ParsedUploadedScript[]>([]);
+
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const slugInputRef = useRef<HTMLInputElement>(null);
+  const apiKeyInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (resource !== "provider-models" && resource !== "project-models") return;
@@ -227,9 +277,7 @@ export function CatalogDialog<K extends CatalogResource>({
     void listCatalog(parentRes, "page_size=100", controller.signal)
       .then((res) => {
         if (!controller.signal.aborted) {
-          setParentOptions(
-            res.items.map((item) => ({ id: item.id, slug: item.slug, name: item.name })),
-          );
+          setParentChoices(res.items);
         }
       })
       .catch(() => {});
@@ -260,14 +308,16 @@ export function CatalogDialog<K extends CatalogResource>({
       const next = detailToForm(resource, result.data.item, result.data.revision);
       setInitialForm(next);
       setForm(next);
-      setRightView("list");
       setActiveScriptIdx(0);
       setValidation(null);
+      setPropertyErrors({});
+      setScriptErrors({});
+      setErrorMsg("");
     }
   }, [mode, resource, result?.data]);
 
   const isDirty = useMemo(
-    () => JSON.stringify(form) !== JSON.stringify(initialForm),
+    () => toEditableSnapshot(form) !== toEditableSnapshot(initialForm),
     [form, initialForm],
   );
 
@@ -282,15 +332,14 @@ export function CatalogDialog<K extends CatalogResource>({
         return;
       }
       if (isDirty) {
-        setRemoteConflictRev(typeof rev === "number" ? rev : (result?.data?.revision ?? 0) + 1);
+        setRemoteConflict(true);
       } else {
-        setRemoteConflictRev(null);
+        setRemoteConflict(false);
         setAttempt((a) => a + 1);
       }
     });
   }, [isDirty, mode, onEvent, result?.data]);
 
-  const activeScript = form.scripts[activeScriptIdx] ?? null;
   const loadingEdit = mode === "edit" && !result;
 
   function requestClose() {
@@ -301,53 +350,186 @@ export function CatalogDialog<K extends CatalogResource>({
     }
   }
 
-  function addScript() {
+  function patchForm(patch: Partial<CatalogFormState>) {
+    setForm((prev) => ({ ...prev, ...patch }));
+    if (patch.name !== undefined || patch.slug !== undefined || patch.parentId !== undefined || patch.apiKey !== undefined) {
+      setPropertyErrors((prev) => ({
+        ...prev,
+        ...(patch.name !== undefined ? { name: undefined } : {}),
+        ...(patch.slug !== undefined ? { slug: undefined } : {}),
+        ...(patch.parentId !== undefined ? { parentId: undefined } : {}),
+        ...(patch.apiKey !== undefined ? { apiKey: undefined } : {}),
+      }));
+    }
+  }
+
+  function addScript(template: ScriptHookTemplateId = "default") {
+    const existingSlugs = new Set(form.scripts.map((s) => s.slug.trim().toLowerCase()));
     const idx = form.scripts.length + 1;
-    const unit: ScriptItem = {
+    const baseSlug = template !== "default" && template !== "blank" ? template.toLowerCase() : `script-${idx}`;
+    const slug = uniqueScriptSlug(baseSlug, existingSlugs);
+    const unit: ScriptDraftItem = {
       id: "",
-      slug: `script-${idx}`,
+      clientKey: createClientKey(),
+      slug,
       name: `Script ${idx}`,
       enabled: true,
-      code: `export async function ${scriptHookByResource[resource]}(ctx) {\n  return undefined;\n}\n`,
+      code: createScriptTemplate(resource, template),
     };
     const nextIdx = form.scripts.length;
     setForm((prev) => ({ ...prev, scripts: [...prev.scripts, unit] }));
     setActiveScriptIdx(nextIdx);
-    setRightView("editor");
+    setActiveTab("scripts");
+    setValidation(null);
   }
 
-  function updateScript(idx: number, patch: Partial<ScriptItem>) {
+  function updateScript(idx: number, patch: Partial<ScriptDraftItem>) {
     setForm((prev) => ({
       ...prev,
       scripts: prev.scripts.map((item, i) => (i === idx ? { ...item, ...patch } : item)),
     }));
+    if (patch.slug !== undefined) {
+      setScriptErrors((prev) => {
+        if (!prev[idx]) return prev;
+        return Object.fromEntries(
+          Object.entries(prev).filter(([k]) => Number(k) !== idx),
+        );
+      });
+    }
   }
 
   function removeScript(idx: number) {
+    const removed = form.scripts[idx];
+    if (!removed) return;
     setForm((prev) => ({
       ...prev,
       scripts: prev.scripts.filter((_, i) => i !== idx),
     }));
     setActiveScriptIdx((prevIdx) => {
       const nextLen = form.scripts.length - 1;
-      if (nextLen <= 0) {
-        setRightView("list");
-        return 0;
-      }
-      return Math.max(0, Math.min(prevIdx, nextLen - 1));
+      if (nextLen <= 0) return 0;
+      if (idx < prevIdx) return prevIdx - 1;
+      return Math.min(prevIdx, nextLen - 1);
+    });
+    setScriptErrors({});
+    toast(`已删除脚本「${removed.name || removed.slug}」`, {
+      duration: 5000,
+      action: {
+        label: "撤销",
+        onClick: () => {
+          setForm((prev) => {
+            const next = [...prev.scripts];
+            const insertAt = Math.min(idx, next.length);
+            next.splice(insertAt, 0, removed);
+            return { ...prev, scripts: next };
+          });
+          setActiveScriptIdx(idx);
+        },
+      },
     });
   }
 
-  function moveScript(idx: number, delta: -1 | 1) {
-    const target = idx + delta;
-    if (target < 0 || target >= form.scripts.length) return;
+  function reorderScripts(fromIdx: number, toIdx: number) {
+    if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0) return;
     setForm((prev) => {
+      if (fromIdx >= prev.scripts.length || toIdx >= prev.scripts.length) return prev;
       const next = [...prev.scripts];
-      const [moved] = next.splice(idx, 1);
-      if (moved) next.splice(target, 0, moved);
+      const [moved] = next.splice(fromIdx, 1);
+      if (!moved) return prev;
+      next.splice(toIdx, 0, moved);
       return { ...prev, scripts: next };
     });
-    setActiveScriptIdx(target);
+    setActiveScriptIdx((cur) => {
+      if (cur === fromIdx) return toIdx;
+      if (fromIdx < cur && toIdx >= cur) return cur - 1;
+      if (fromIdx > cur && toIdx <= cur) return cur + 1;
+      return cur;
+    });
+  }
+
+  async function handleUploadFiles(files: FileList | File[]) {
+    const fileArray = Array.from(files);
+    if (fileArray.length === 0) return;
+    const { imported, errors } = await parseUploadedScriptFiles(fileArray);
+    for (const err of errors) {
+      toast.error(err);
+    }
+    if (imported.length === 0) return;
+
+    const existingSlugs = new Set(form.scripts.map((s) => s.slug.trim().toLowerCase()));
+    const directAdds: ScriptDraftItem[] = [];
+    const conflicts: ParsedUploadedScript[] = [];
+
+    for (const item of imported) {
+      if (existingSlugs.has(item.slug.toLowerCase())) {
+        conflicts.push(item);
+      } else {
+        existingSlugs.add(item.slug.toLowerCase());
+        directAdds.push({
+          id: "",
+          clientKey: createClientKey(),
+          slug: item.slug,
+          name: item.name,
+          enabled: item.enabled,
+          code: item.code,
+        });
+      }
+    }
+
+    if (directAdds.length > 0) {
+      const firstNewIdx = form.scripts.length;
+      setForm((prev) => ({ ...prev, scripts: [...prev.scripts, ...directAdds] }));
+      setActiveScriptIdx(firstNewIdx);
+      toast.success(`已导入 ${directAdds.length} 个脚本`);
+    }
+
+    if (conflicts.length > 0) {
+      setPendingConflicts(conflicts);
+    }
+  }
+
+  function resolveConflicts(strategy: "overwrite" | "rename") {
+    if (pendingConflicts.length === 0) return;
+    setForm((prev) => {
+      const next = [...prev.scripts];
+      const existingSlugs = new Set(next.map((s) => s.slug.trim().toLowerCase()));
+
+      for (const item of pendingConflicts) {
+        if (strategy === "overwrite") {
+          const idx = next.findIndex(
+            (s) => s.slug.trim().toLowerCase() === item.slug.toLowerCase(),
+          );
+          if (idx >= 0) {
+            const target = next[idx];
+            if (target) {
+              next[idx] = {
+                ...target,
+                code: item.code,
+                name: target.name || item.name,
+              };
+            }
+            continue;
+          }
+        }
+        const unique = uniqueScriptSlug(item.slug, existingSlugs);
+        existingSlugs.add(unique);
+        next.push({
+          id: "",
+          clientKey: createClientKey(),
+          slug: unique,
+          name: item.name,
+          enabled: item.enabled,
+          code: item.code,
+        });
+      }
+      return { ...prev, scripts: next };
+    });
+    toast.success(
+      strategy === "overwrite"
+        ? `已覆盖 ${pendingConflicts.length} 个同名脚本代码`
+        : `已另存 ${pendingConflicts.length} 个新脚本`,
+    );
+    setPendingConflicts([]);
   }
 
   async function handleValidate() {
@@ -356,7 +538,7 @@ export function CatalogDialog<K extends CatalogResource>({
     setValidating(true);
     try {
       const scriptScope = scriptScopeByResource[resource];
-      const res = await validateScripts(form.scripts, scriptScope, csrfToken);
+      const res = await validateScripts(toPayloadScripts(form.scripts), scriptScope, csrfToken);
       setValidation(res);
       if (res.ok) {
         toast.success("脚本链编译校验通过");
@@ -368,32 +550,90 @@ export function CatalogDialog<K extends CatalogResource>({
         handleUnauthorized();
         return;
       }
-      setErrorMsg(catalogErrorMessage(err));
+      const msg = catalogErrorMessage(err);
+      setValidation({ ok: false, message: msg });
+      toast.error(msg);
     } finally {
       setValidating(false);
     }
   }
 
-  async function handleSave() {
-    if (!form.slug.trim()) {
-      setErrorMsg("代号 (slug) 不能为空");
-      return;
+  const handleSave = useCallback(async () => {
+    const nextPropErrors: PropertyFieldErrors = {};
+    const trimmedSlug = form.slug.trim();
+    const trimmedName = form.name.trim();
+
+    if (!trimmedName) {
+      nextPropErrors.name = "显示名称不能为空";
     }
+    if (!trimmedSlug) {
+      nextPropErrors.slug = "代号 (Slug) 不能为空";
+    } else if (resource === "projects" && !/^[A-Za-z0-9_-]+$/.test(trimmedSlug)) {
+      nextPropErrors.slug = "仅支持字母、数字、下划线或连字符";
+    } else if (resource === "project-models" && trimmedSlug === "*") {
+      nextPropErrors.slug = "项目调用模型代号不能为 *";
+    }
+
     if (
       (resource === "provider-models" || resource === "project-models") &&
       !form.parentId.trim()
     ) {
-      setErrorMsg(resource === "provider-models" ? "请选择所属提供商" : "请选择所属项目");
+      nextPropErrors.parentId =
+        resource === "provider-models" ? "请选择所属提供商" : "请选择所属项目";
+    }
+    if (resource === "projects" && !form.apiKey.trim()) {
+      nextPropErrors.apiKey = "Project Key 不能为空";
+    }
+
+    if (Object.keys(nextPropErrors).length > 0) {
+      setPropertyErrors(nextPropErrors);
+      setActiveTab("properties");
+      setErrorMsg("请先完善属性表单中的必填或格式错误项");
+      window.setTimeout(() => {
+        if (nextPropErrors.name) nameInputRef.current?.focus();
+        else if (nextPropErrors.slug) slugInputRef.current?.focus();
+        else if (nextPropErrors.apiKey) apiKeyInputRef.current?.focus();
+      }, 20);
       return;
     }
+
+    // Validate scripts metadata (slug non-empty & unique)
+    const nextScriptErrors: Record<number, { slug?: string }> = {};
+    const seenSlugs = new Map<string, number>();
+    let firstBadScriptIdx = -1;
+    form.scripts.forEach((unit, idx) => {
+      const s = unit.slug.trim();
+      if (!s) {
+        nextScriptErrors[idx] = { slug: "脚本名不能为空" };
+        if (firstBadScriptIdx < 0) firstBadScriptIdx = idx;
+      } else {
+        const lower = s.toLowerCase();
+        const prevIdx = seenSlugs.get(lower);
+        if (prevIdx !== undefined) {
+          nextScriptErrors[idx] = { slug: "脚本名重复" };
+          if (firstBadScriptIdx < 0) firstBadScriptIdx = idx;
+        } else {
+          seenSlugs.set(lower, idx);
+        }
+      }
+    });
+
+    if (firstBadScriptIdx >= 0) {
+      setScriptErrors(nextScriptErrors);
+      setActiveTab("scripts");
+      setActiveScriptIdx(firstBadScriptIdx);
+      setErrorMsg("脚本链存在空脚本名或重复脚本名，请修正后再保存");
+      return;
+    }
+
     setSaving(true);
     setErrorMsg("");
     const payload: Record<string, unknown> = {
-      slug: form.slug.trim(),
-      name: form.name.trim() || form.slug.trim(),
+      slug: trimmedSlug,
+      name: trimmedName,
       icon: form.icon.trim(),
       enabled: form.enabled,
-      scripts: form.scripts,
+      scripts: toPayloadScripts(form.scripts),
       expectedRevision: form.expectedRevision,
     };
     if (mode === "edit") {
@@ -404,16 +644,16 @@ export function CatalogDialog<K extends CatalogResource>({
     } else if (resource === "project-models") {
       payload.projectId = form.parentId.trim();
     } else if (resource === "providers") {
-      if (form.apiKey.trim()) payload.apiKey = form.apiKey;
-      if (form.clearApiKey) payload.clearApiKey = true;
+      payload.apiKey = form.apiKey.trim();
+      if (!form.apiKey.trim()) payload.clearApiKey = true;
     } else if (resource === "projects") {
       payload.apiKey = form.apiKey;
     }
 
     try {
       if (mode === "create") {
-        const res = await createCatalogItem(resource, payload, csrfToken);
-        toast.success(`已新建${catalogTitles[resource]}：${String(payload.name)} (${res.id})`);
+        await createCatalogItem(resource, payload, csrfToken);
+        toast.success(`已新建${catalogTitles[resource]}：${String(payload.name)}`);
       } else {
         await updateCatalogItem(resource, payload, csrfToken);
         toast.success(`已保存${catalogTitles[resource]}：${String(payload.name)}`);
@@ -425,11 +665,16 @@ export function CatalogDialog<K extends CatalogResource>({
         handleUnauthorized();
         return;
       }
-      setErrorMsg(catalogErrorMessage(err));
+      const msg = catalogErrorMessage(err);
+      setErrorMsg(msg);
+      if (err instanceof CatalogError && (err.code === "script_compile_failed" || msg.includes("script"))) {
+        setActiveTab("scripts");
+        setValidation({ ok: false, message: msg });
+      }
     } finally {
       setSaving(false);
     }
-  }
+  }, [csrfToken, form, handleUnauthorized, mode, onClose, onSaved, resource]);
 
   async function handleDelete() {
     setSaving(true);
@@ -440,7 +685,7 @@ export function CatalogDialog<K extends CatalogResource>({
     }
     try {
       await deleteCatalogItem(resource, params.toString(), csrfToken);
-      toast.success(`已删除 ${form.name || form.id}`);
+      toast.success(`已删除 ${form.name || form.slug}`);
       setDeleteConfirmOpen(false);
       onSaved();
       onClose();
@@ -456,548 +701,8 @@ export function CatalogDialog<K extends CatalogResource>({
     }
   }
 
-  const parameterFields = (
-    <div className="space-y-4">
-      <div className="space-y-1.5">
-        <Label>短 Hash (主键)</Label>
-        {mode === "edit" ? (
-          <div className="flex items-center gap-2">
-            <Input className="mono bg-muted/40" value={form.id} readOnly />
-            <Button
-              type="button"
-              variant="outline"
-              size="icon"
-              className="shrink-0"
-              aria-label="复制短 Hash"
-              onClick={() => {
-                void navigator.clipboard.writeText(form.id);
-                toast.success(`已复制短 Hash: ${form.id}`);
-              }}
-            >
-              <Copy className="size-3.5" />
-            </Button>
-          </div>
-        ) : (
-          <div className="rounded-md border border-dashed bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-            保存后由服务端自动分配不可变短 Hash
-          </div>
-        )}
-      </div>
-
-      <div className="space-y-1.5">
-        <Label htmlFor="cat-slug">代号 (Slug)</Label>
-        <Input
-          id="cat-slug"
-          className="mono"
-          value={form.slug}
-          placeholder={
-            resource === "projects"
-              ? "例如 coding（用于 /model/{slug}/v1）"
-              : resource === "provider-models" || resource === "project-models"
-                ? "例如 gpt-4o 或 deepseek-chat"
-                : "例如 openai 或 default-route"
-          }
-          onChange={(e) => {
-            setForm((p) => ({ ...p, slug: e.target.value }));
-          }}
-        />
-        {resource === "projects" ? (
-          <p className="mono text-[11px] text-muted-foreground">
-            网关路径: /model/{form.slug.trim() || "{slug}"}/v1/chat/completions
-          </p>
-        ) : null}
-      </div>
-
-      <div className="space-y-1.5">
-        <Label htmlFor="cat-name">显示名称</Label>
-        <Input
-          id="cat-name"
-          value={form.name}
-          placeholder="友好展示名称"
-          onChange={(e) => {
-            setForm((p) => ({ ...p, name: e.target.value }));
-          }}
-        />
-      </div>
-
-      <div className="space-y-1.5">
-        <Label htmlFor="cat-icon">图标 Slug</Label>
-        <div className="flex items-center gap-2">
-          {form.icon ? (
-            <LobeIcon slug={form.icon} label={form.name || form.id} size={22} />
-          ) : null}
-          <Input
-            id="cat-icon"
-            className="mono"
-            placeholder="自动推断或填写 slug"
-            value={form.icon}
-            onChange={(e) => {
-              setForm((p) => ({ ...p, icon: e.target.value }));
-            }}
-          />
-        </div>
-      </div>
-
-      {(resource === "provider-models" || resource === "project-models") && (
-        <div className="space-y-1.5">
-          <Label htmlFor="cat-parent">
-            {resource === "provider-models" ? "所属提供商" : "所属项目"}
-          </Label>
-          {mode === "create" && parentOptions.length > 0 ? (
-            <Select
-              value={form.parentId}
-              onValueChange={(value) => {
-                setForm((p) => ({ ...p, parentId: value }));
-              }}
-            >
-              <SelectTrigger id="cat-parent" className="text-xs">
-                <SelectValue placeholder="请选择…" />
-              </SelectTrigger>
-              <SelectContent>
-                {parentOptions.map((opt) => (
-                  <SelectItem key={opt.id} value={opt.id}>
-                    {opt.name} ({opt.slug} · {opt.id})
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          ) : (
-            <Input
-              id="cat-parent"
-              className="mono"
-              value={form.parentId}
-              readOnly={mode === "edit"}
-              placeholder="输入上级短 Hash (如 prv_... 或 prj_...)"
-              onChange={(e) => {
-                setForm((p) => ({ ...p, parentId: e.target.value }));
-              }}
-            />
-          )}
-        </div>
-      )}
-
-      <div className="flex items-center justify-between rounded-lg border bg-background p-3">
-        <div className="space-y-0.5">
-          <Label htmlFor="cat-enabled" className="text-sm">
-            启用状态
-          </Label>
-          <p className="text-xs text-muted-foreground">
-            {form.enabled ? "当前处于激活参与调度状态" : "已停用，不参与路由调度"}
-          </p>
-        </div>
-        <Switch
-          id="cat-enabled"
-          checked={form.enabled}
-          onCheckedChange={(checked) => {
-            setForm((p) => ({ ...p, enabled: checked }));
-          }}
-        />
-      </div>
-
-      {resource === "providers" && (
-        <div className="space-y-2 rounded-lg border bg-background p-3">
-          <div className="flex items-center justify-between">
-            <Label htmlFor="cat-provider-key">上游 API Key</Label>
-            <Badge variant={form.hasApiKey ? "secondary" : "outline"} className="text-[10px]">
-              {form.hasApiKey ? "已加密保存" : "未配置"}
-            </Badge>
-          </div>
-          <div className="relative">
-            <Input
-              id="cat-provider-key"
-              className="mono pe-9"
-              type={showKey ? "text" : "password"}
-              placeholder={form.hasApiKey ? "输入新密钥以覆盖（留空不变）" : "输入上游 API Key…"}
-              value={form.apiKey}
-              onChange={(e) => {
-                setForm((p) => ({ ...p, apiKey: e.target.value, clearApiKey: false }));
-              }}
-            />
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="absolute end-0.5 top-0.5 size-8"
-              onClick={() => {
-                setShowKey((v) => !v);
-              }}
-              aria-label={showKey ? "隐藏密钥" : "显示密钥"}
-            >
-              {showKey ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-            </Button>
-          </div>
-          {mode === "edit" && form.hasApiKey ? (
-            <label className="flex cursor-pointer items-center gap-2 pt-1 text-xs text-muted-foreground">
-              <Checkbox
-                checked={form.clearApiKey}
-                onCheckedChange={(checked) => {
-                  const val = Boolean(checked);
-                  setForm((p) => ({
-                    ...p,
-                    clearApiKey: val,
-                    apiKey: val ? "" : p.apiKey,
-                  }));
-                }}
-              />
-              <span>清空已保存密钥</span>
-            </label>
-          ) : null}
-        </div>
-      )}
-
-      {resource === "projects" && (
-        <div className="space-y-2 rounded-lg border bg-background p-3">
-          <Label htmlFor="cat-project-key">Bearer API Key（明文）</Label>
-          <Input
-            id="cat-project-key"
-            className="mono text-xs"
-            value={form.apiKey}
-            onChange={(e) => {
-              setForm((p) => ({ ...p, apiKey: e.target.value }));
-            }}
-          />
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="flex-1 gap-1.5"
-              onClick={() => {
-                setForm((p) => ({ ...p, apiKey: generateProjectKey() }));
-                toast.success("已生成新 Project Key");
-              }}
-            >
-              <RefreshCw className="size-3" />
-              随机生成
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="flex-1 gap-1.5"
-              onClick={() => {
-                void navigator.clipboard.writeText(form.apiKey);
-                setCopied(true);
-                toast.success("已复制 Project Key");
-                setTimeout(() => {
-                  setCopied(false);
-                }, 1500);
-              }}
-            >
-              {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
-              {copied ? "已复制" : "复制"}
-            </Button>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-
-  const scriptWorkspace = (
-    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
-      {rightView === "list" ? (
-        <div className="flex h-full flex-col overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-3">
-            <div className="flex items-center gap-2">
-              <h3 className="text-sm font-semibold">有序脚本链</h3>
-              <Badge variant="secondary" className="mono">
-                {form.scripts.length} 个脚本
-              </Badge>
-            </div>
-            <div className="flex items-center gap-2">
-              <Button type="button" variant="outline" size="sm" onClick={addScript} className="gap-1.5">
-                <Plus className="size-3.5" />
-                添加脚本
-              </Button>
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                disabled={validating}
-                onClick={() => {
-                  void handleValidate();
-                }}
-                className="gap-1.5"
-              >
-                <Play className="size-3.5" />
-                {validating ? "校验中…" : "编译校验"}
-              </Button>
-            </div>
-          </div>
-
-          <div className="flex-1 space-y-3 overflow-y-auto p-5">
-            {form.scripts.length === 0 ? (
-              <div className="flex h-56 flex-col items-center justify-center gap-3 rounded-lg border border-dashed text-center">
-                <Code2 className="size-8 text-muted-foreground/60" />
-                <div className="space-y-1">
-                  <p className="text-sm font-medium">暂无脚本单元</p>
-                  <p className="text-xs text-muted-foreground">
-                    点击右上角「添加脚本」编写生命周期脚本
-                  </p>
-                </div>
-                <Button type="button" variant="outline" size="sm" onClick={addScript} className="gap-1.5">
-                  <Plus className="size-3.5" />
-                  添加第一个脚本
-                </Button>
-              </div>
-            ) : (
-              form.scripts.map((unit, idx) => (
-                <div
-                  key={`${unit.id}-${idx}`}
-                  className={cn(
-                    "group flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card p-3.5 transition-colors hover:border-primary/40",
-                    !unit.enabled && "opacity-65",
-                  )}
-                >
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-3"
-                    onClick={() => {
-                      setActiveScriptIdx(idx);
-                      setRightView("editor");
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        setActiveScriptIdx(idx);
-                        setRightView("editor");
-                      }
-                    }}
-                  >
-                    <Badge variant="outline" className="mono size-7 shrink-0 justify-center">
-                      {idx + 1}
-                    </Badge>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="truncate text-sm font-medium">
-                          {unit.name || unit.slug}
-                        </span>
-                        <span className="mono truncate text-xs text-muted-foreground">
-                          {unit.slug}
-                        </span>
-                        <Badge variant="outline" className="mono px-1.5 py-0 text-[10px] font-normal">
-                          {unit.id || "待生成"}
-                        </Badge>
-                      </div>
-                      <p className="mono mt-0.5 truncate text-xs text-muted-foreground">
-                        {unit.code.split("\n").find((l) => l.trim()) || "// empty script"}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-1.5">
-                    <Switch
-                      checked={unit.enabled}
-                      aria-label={`启停脚本 ${unit.name || unit.id}`}
-                      onCheckedChange={(checked) => {
-                        updateScript(idx, { enabled: checked });
-                      }}
-                    />
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="size-8"
-                      disabled={idx === 0}
-                      aria-label="上移"
-                      onClick={() => {
-                        moveScript(idx, -1);
-                      }}
-                    >
-                      <ArrowUp className="size-3.5" />
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="size-8"
-                      disabled={idx === form.scripts.length - 1}
-                      aria-label="下移"
-                      onClick={() => {
-                        moveScript(idx, 1);
-                      }}
-                    >
-                      <ArrowDown className="size-3.5" />
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="gap-1.5"
-                      onClick={() => {
-                        setActiveScriptIdx(idx);
-                        setRightView("editor");
-                      }}
-                    >
-                      <Code2 className="size-3.5" />
-                      编辑代码
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="size-8 text-destructive hover:text-destructive"
-                      aria-label="删除脚本"
-                      onClick={() => {
-                        removeScript(idx);
-                      }}
-                    >
-                      <Trash2 className="size-3.5" />
-                    </Button>
-                  </div>
-                </div>
-              ))
-            )}
-
-            {validation ? (
-              <Alert variant={validation.ok ? "default" : "destructive"}>
-                <AlertTitle>{validation.ok ? "编译校验通过" : "编译校验失败"}</AlertTitle>
-                <AlertDescription className="mono text-xs">
-                  {validation.ok ? (
-                    <div className="space-y-0.5">
-                      <div>hooks: {validation.hooks?.join(", ") || "—"}</div>
-                      <div>tags: {validation.tags?.join(", ") || "—"}</div>
-                      <div>meta: {JSON.stringify(validation.meta ?? {})}</div>
-                    </div>
-                  ) : (
-                    validation.message
-                  )}
-                </AlertDescription>
-              </Alert>
-            ) : null}
-          </div>
-        </div>
-      ) : (
-        <div className="flex h-full flex-col overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/20 px-4 py-2.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="gap-1.5"
-                onClick={() => {
-                  setRightView("list");
-                }}
-              >
-                <ArrowLeft className="size-3.5" />
-                脚本列表
-              </Button>
-
-              {form.scripts.length > 1 ? (
-                <Select
-                  value={String(activeScriptIdx)}
-                  onValueChange={(v) => {
-                    setActiveScriptIdx(Number(v));
-                  }}
-                >
-                  <SelectTrigger className="h-8 w-44 text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {form.scripts.map((unit, idx) => (
-                      <SelectItem key={`${unit.id}-${idx}`} value={String(idx)}>
-                        {idx + 1}. {unit.name || unit.id}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              ) : null}
-            </div>
-
-            {activeScript ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge variant="outline" className="mono h-8 px-2 text-xs">
-                  {activeScript.id || "待生成短 Hash"}
-                </Badge>
-                <Input
-                  className="mono h-8 w-36 text-xs"
-                  aria-label="脚本代号"
-                  placeholder="script slug"
-                  value={activeScript.slug}
-                  onChange={(e) => {
-                    updateScript(activeScriptIdx, { slug: e.target.value });
-                  }}
-                />
-                <Input
-                  className="h-8 w-36 text-xs"
-                  aria-label="脚本名称"
-                  placeholder="脚本名称"
-                  value={activeScript.name}
-                  onChange={(e) => {
-                    updateScript(activeScriptIdx, { name: e.target.value });
-                  }}
-                />
-                <label className="flex cursor-pointer items-center gap-1.5 text-xs">
-                  <Switch
-                    size="sm"
-                    checked={activeScript.enabled}
-                    onCheckedChange={(checked) => {
-                      updateScript(activeScriptIdx, { enabled: checked });
-                    }}
-                  />
-                  <span>启用</span>
-                </label>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  className="h-8 gap-1.5"
-                  disabled={validating}
-                  onClick={() => {
-                    void handleValidate();
-                  }}
-                >
-                  <Play className="size-3" />
-                  校验
-                </Button>
-              </div>
-            ) : null}
-          </div>
-
-          <div className="flex flex-1 flex-col gap-2 overflow-hidden p-3">
-            {activeScript ? (
-              <Suspense
-                fallback={
-                  <PlainCode
-                    label={activeScript.name}
-                    value={activeScript.code}
-                    onChange={(code) => {
-                      updateScript(activeScriptIdx, { code });
-                    }}
-                  />
-                }
-              >
-                <CodeEditor
-                  key={`script-editor-${activeScriptIdx}`}
-                  label={activeScript.name || activeScript.id}
-                  language="typescript"
-                  value={activeScript.code}
-                  onChange={(code) => {
-                    updateScript(activeScriptIdx, { code });
-                  }}
-                />
-              </Suspense>
-            ) : null}
-
-            {validation ? (
-              <Alert
-                variant={validation.ok ? "default" : "destructive"}
-                className="shrink-0 py-2"
-              >
-                <AlertDescription className="mono text-xs">
-                  {validation.ok
-                    ? `编译通过 · hooks: ${validation.hooks?.join(", ") || "—"} · tags: ${validation.tags?.join(", ") || "—"}`
-                    : `编译失败: ${validation.message ?? "未知错误"}`}
-                </AlertDescription>
-              </Alert>
-            ) : null}
-          </div>
-        </div>
-      )}
-    </div>
-  );
+  const hasScriptIssue =
+    Object.keys(scriptErrors).length > 0 || (validation !== null && !validation.ok);
 
   return (
     <>
@@ -1010,63 +715,161 @@ export function CatalogDialog<K extends CatalogResource>({
         }}
       >
         <DialogContent
-          className="flex h-[88vh] max-h-[860px] w-[94vw] max-w-[94vw] flex-col gap-0 overflow-hidden p-0 sm:max-w-[92vw] lg:max-w-6xl"
+          showCloseButton={false}
+          className={cn(
+            "flex w-[94vw] max-w-[94vw] flex-col gap-0 overflow-hidden rounded-2xl border-border/80 bg-background/98 p-0 shadow-2xl",
+            mode === "create"
+              ? "max-h-[86vh] sm:max-w-3xl"
+              : "h-[86vh] max-h-[820px] sm:max-w-[92vw] lg:max-w-5xl",
+          )}
           onEscapeKeyDown={(event) => {
             const active = document.activeElement;
             if (active?.closest(".monaco-editor")) {
               event.preventDefault();
             }
           }}
+          onPointerDownOutside={(event) => {
+            if ((event.target as HTMLElement | null)?.closest(".monaco-editor")) {
+              event.preventDefault();
+            }
+          }}
+          onInteractOutside={(event) => {
+            if ((event.target as HTMLElement | null)?.closest(".monaco-editor")) {
+              event.preventDefault();
+            }
+          }}
+          onKeyDown={(event) => {
+            if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+              event.preventDefault();
+              if (!saving && !loadingEdit) {
+                void handleSave();
+              }
+            }
+          }}
         >
-          <DialogHeader className="flex-row items-center justify-between gap-4 border-b px-5 py-3.5 pe-12 text-start">
-            <div className="flex min-w-0 items-center gap-3">
-              <DialogTitle className="truncate text-base font-semibold">
-                {mode === "create" ? "新建" : "编辑"}
-                {catalogTitles[resource]}
-                {form.name ? ` · ${form.name}` : ""}
-              </DialogTitle>
-              <Badge variant="outline" className="mono shrink-0 text-xs">
-                r{form.expectedRevision ?? currentRevision}
-              </Badge>
-              {isDirty ? (
-                <Badge variant="secondary" className="shrink-0 text-[10px]">
-                  未保存修改
-                </Badge>
-              ) : null}
+          {/* Custom Header matching reference style */}
+          <DialogHeader className="flex-row flex-wrap items-center justify-between gap-3 border-b border-border/75 px-5 py-4 text-start">
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+              <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-border/80 bg-muted/30">
+                <ResourceHeaderIcon resource={resource} />
+              </div>
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <DialogTitle className="truncate text-base font-semibold tracking-tight">
+                  {mode === "create" ? "新建" : "编辑"}
+                  {catalogTitles[resource]}
+                </DialogTitle>
+                <p className="truncate text-xs text-muted-foreground">
+                  {resourceSubtitleMap[resource]}
+                </p>
+              </div>
+              <DialogDescription className="sr-only">
+                编辑{catalogTitles[resource]}属性配置与生命周期脚本
+              </DialogDescription>
             </div>
 
-            <div className="flex items-center gap-2">
-              <Button
+            {/* Right Controls: Unsaved Badge + (Edit-only Mode Switcher & Entity Enable Switch) + Square Close Button */}
+            <div className="flex shrink-0 items-center gap-2.5">
+              {mode === "edit" && isDirty ? (
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-600 dark:text-amber-400">
+                  <span className="size-1.5 rounded-full bg-amber-500" />
+                  未保存修改
+                </span>
+              ) : null}
+
+              {mode === "edit" ? (
+                <>
+                  {/* Segmented Tab: Properties | Scripts */}
+                  <div
+                    role="tablist"
+                    aria-label="编辑模式切换"
+                    className="inline-flex h-9 items-center rounded-lg border border-border/80 bg-muted/40 p-0.5"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={activeTab === "properties"}
+                      onClick={() => {
+                        setActiveTab("properties");
+                      }}
+                      className={cn(
+                        "inline-flex h-7.5 items-center rounded-md px-3 text-xs font-medium transition-all",
+                        activeTab === "properties"
+                          ? "bg-background text-foreground shadow-xs"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      属性
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={activeTab === "scripts"}
+                      onClick={() => {
+                        setActiveTab("scripts");
+                      }}
+                      className={cn(
+                        "inline-flex h-7.5 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-all",
+                        activeTab === "scripts"
+                          ? "bg-background text-foreground shadow-xs"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      <span>脚本</span>
+                      <Badge
+                        variant={activeTab === "scripts" ? "secondary" : "outline"}
+                        className="mono h-4 px-1.5 text-[10px] font-normal"
+                      >
+                        {form.scripts.length}
+                      </Badge>
+                      {hasScriptIssue ? (
+                        <span className="size-1.5 rounded-full bg-destructive" />
+                      ) : null}
+                    </button>
+                  </div>
+
+                  {/* Entity Global Enable Switch */}
+                  <label
+                    className="flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-border/80 bg-muted/25 px-3 text-xs select-none"
+                    title="控制当前配置项是否启用"
+                  >
+                    <span
+                      className={cn(
+                        "size-1.5 rounded-full",
+                        form.enabled ? "bg-emerald-500" : "bg-muted-foreground/50",
+                      )}
+                    />
+                    <span className="hidden font-medium text-foreground/90 sm:inline">
+                      {form.enabled ? "已启用" : "已停用"}
+                    </span>
+                    <Switch
+                      size="sm"
+                      checked={form.enabled}
+                      aria-label="启用或停用当前配置"
+                      onCheckedChange={(checked) => {
+                        patchForm({ enabled: checked });
+                      }}
+                    />
+                  </label>
+                </>
+              ) : null}
+
+              {/* Bordered Square Close Button */}
+              <button
                 type="button"
-                variant="outline"
-                size="sm"
-                className="hidden gap-1.5 lg:inline-flex"
-                onClick={() => {
-                  setSidebarCollapsed((v) => !v);
-                }}
+                aria-label="关闭弹窗"
+                onClick={requestClose}
+                className="flex size-9 items-center justify-center rounded-lg border border-border/80 bg-muted/20 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               >
-                {sidebarCollapsed ? (
-                  <>
-                    <PanelLeftOpen className="size-3.5" />
-                    展开参数
-                  </>
-                ) : (
-                  <>
-                    <PanelLeftClose className="size-3.5" />
-                    收起参数
-                  </>
-                )}
-              </Button>
+                <X className="size-4" />
+              </button>
             </div>
-            <DialogDescription className="sr-only">
-              编辑{catalogTitles[resource]}基础属性与有序 TypeScript 脚本链
-            </DialogDescription>
           </DialogHeader>
 
+          {/* Main Content Body */}
           {loadingEdit ? (
             <div className="flex-1 space-y-4 p-6">
-              <Skeleton className="h-8 w-48" />
-              <Skeleton className="h-64 w-full" />
+              <Skeleton className="mx-auto h-20 max-w-3xl rounded-xl" />
+              <Skeleton className="mx-auto h-44 max-w-3xl rounded-xl" />
             </div>
           ) : mode === "edit" && result && !result.data ? (
             <div className="p-6">
@@ -1087,63 +890,78 @@ export function CatalogDialog<K extends CatalogResource>({
                 </AlertDescription>
               </Alert>
             </div>
-          ) : (
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
-              {/* Mobile Tab Switcher */}
-              <div className="border-b px-4 py-2 lg:hidden">
-                <Tabs
-                  value={mobileTab}
-                  onValueChange={(v) => {
-                    setMobileTab(v as "params" | "scripts");
-                  }}
-                >
-                  <TabsList className="w-full">
-                    <TabsTrigger value="params" className="flex-1">
-                      基础参数
-                    </TabsTrigger>
-                    <TabsTrigger value="scripts" className="flex-1">
-                      脚本链 ({form.scripts.length})
-                    </TabsTrigger>
-                  </TabsList>
-                </Tabs>
-              </div>
-
-              {/* Left Parameters Sidebar */}
-              {!sidebarCollapsed ? (
-                <aside
-                  className={cn(
-                    "w-full shrink-0 overflow-y-auto border-b bg-muted/20 p-5 lg:w-[330px] lg:border-e lg:border-b-0",
-                    mobileTab !== "params" && "hidden lg:block",
-                  )}
-                >
-                  {parameterFields}
-                </aside>
-              ) : null}
-
-              {/* Right Script List <-> Immersive Editor */}
-              <div
-                className={cn(
-                  "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
-                  mobileTab !== "scripts" && "hidden lg:flex",
-                )}
-              >
-                {scriptWorkspace}
-              </div>
+          ) : mode === "create" || activeTab === "properties" ? (
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
+              <CatalogPropertiesPane
+                resource={resource}
+                mode={mode}
+                form={form}
+                errors={propertyErrors}
+                parentChoices={parentChoices}
+                parentSummary={form.parentSummary}
+                childItems={form.childItems}
+                position={form.position}
+                scriptCount={form.scripts.length}
+                derivedHooks={form.derivedHooks}
+                derivedTags={form.derivedTags}
+                nameInputRef={nameInputRef}
+                slugInputRef={slugInputRef}
+                apiKeyInputRef={apiKeyInputRef}
+                onChange={patchForm}
+                onGenerateProjectKey={() => {
+                  patchForm({ apiKey: generateProjectKey() });
+                  toast.success(
+                    mode === "create"
+                      ? "已生成随机 API Key"
+                      : "已生成轮换密钥，保存后原密钥 10 分钟内仍有效",
+                  );
+                }}
+                onOpenScripts={() => {
+                  setActiveTab("scripts");
+                }}
+              />
             </div>
+          ) : (
+            <CatalogScriptsPane
+              resource={resource}
+              scripts={form.scripts}
+              activeIdx={activeScriptIdx}
+              validation={validation}
+              validating={validating}
+              scriptErrors={scriptErrors}
+              onSelectScript={setActiveScriptIdx}
+              onAddScript={addScript}
+              onUpdateScript={updateScript}
+              onRemoveScript={removeScript}
+              onReorderScripts={reorderScripts}
+              onUploadFiles={(files) => {
+                void handleUploadFiles(files);
+              }}
+              onValidate={() => {
+                void handleValidate();
+              }}
+              onSaveShortcut={() => {
+                if (!saving) {
+                  void handleSave();
+                }
+              }}
+              onDismissValidation={() => {
+                setValidation(null);
+              }}
+            />
           )}
 
-          {remoteConflictRev !== null ? (
-            <div className="flex items-center justify-between gap-2 border-t bg-amber-500/10 px-5 py-2 text-xs text-amber-700 dark:text-amber-300">
-              <span>
-                配置已被其他会话更新至 r{remoteConflictRev}，当前表单包含未保存修改。
-              </span>
+          {/* Remote Conflict Banner (no internal revision numbers shown) */}
+          {remoteConflict ? (
+            <div className="flex items-center justify-between gap-2 border-t border-border/75 bg-amber-500/10 px-5 py-2 text-xs text-amber-700 dark:text-amber-300">
+              <span>配置已被其他会话更新，当前表单包含未保存修改。</span>
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
                 className="h-7 text-xs"
                 onClick={() => {
-                  setRemoteConflictRev(null);
+                  setRemoteConflict(false);
                   setAttempt((a) => a + 1);
                 }}
               >
@@ -1153,18 +971,20 @@ export function CatalogDialog<K extends CatalogResource>({
           ) : null}
 
           {errorMsg ? (
-            <div className="border-t bg-destructive/5 px-5 py-2.5 text-xs text-destructive">
+            <div className="border-t border-border/75 bg-destructive/5 px-5 py-2 text-xs text-destructive">
               {errorMsg}
             </div>
           ) : null}
 
-          <DialogFooter className="flex-row items-center justify-between border-t px-5 py-3 sm:justify-between">
+          {/* Clean Footer */}
+          <DialogFooter className="flex-row items-center justify-between border-t border-border/75 px-5 py-3 sm:justify-between">
             <div>
               {mode === "edit" ? (
                 <Button
                   type="button"
-                  variant="destructive"
+                  variant="ghost"
                   size="sm"
+                  className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                   disabled={saving || loadingEdit}
                   onClick={() => {
                     setDeleteConfirmOpen(true);
@@ -1175,19 +995,68 @@ export function CatalogDialog<K extends CatalogResource>({
               ) : null}
             </div>
             <div className="flex items-center gap-2">
-              <Button type="button" variant="outline" onClick={requestClose}>
+              <Button type="button" variant="outline" size="sm" onClick={requestClose}>
                 取消
               </Button>
               <Button
                 type="button"
+                size="sm"
                 disabled={saving || loadingEdit}
                 onClick={() => {
                   void handleSave();
                 }}
               >
-                {saving ? "保存中…" : "保存配置"}
+                {saving
+                  ? mode === "create"
+                    ? "创建中…"
+                    : "保存中…"
+                  : mode === "create"
+                    ? "创建"
+                    : "保存配置"}
               </Button>
             </div>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Upload Conflict Dialog */}
+      <Dialog
+        open={pendingConflicts.length > 0}
+        onOpenChange={(open) => {
+          if (!open) setPendingConflicts([]);
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>发现同名脚本</DialogTitle>
+            <DialogDescription>
+              导入的脚本中以下脚本名已存在于当前脚本链：{" "}
+              <span className="mono font-medium text-foreground">
+                {pendingConflicts.map((c) => c.slug).join(", ")}
+              </span>
+              。请选择处理方式：
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 sm:justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                resolveConflicts("rename");
+              }}
+            >
+              保留两者（自动重命名）
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                resolveConflicts("overwrite");
+              }}
+            >
+              覆盖现有代码
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -1196,7 +1065,7 @@ export function CatalogDialog<K extends CatalogResource>({
         open={deleteConfirmOpen}
         onOpenChange={setDeleteConfirmOpen}
         title={`删除${catalogTitles[resource]}`}
-        desc={`确认永久删除「${form.name || form.id}」吗？此操作无法撤销。`}
+        desc={`确认永久删除「${form.name || form.slug}」吗？此操作无法撤销。`}
         confirmText="确认删除"
         destructive
         isLoading={saving}

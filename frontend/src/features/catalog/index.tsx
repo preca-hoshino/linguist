@@ -131,6 +131,8 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
 
   const editId = parameters.get("edit");
   const isNew = parameters.get("new") === "1";
+  const dialogTabParam = parameters.get("tab");
+  const initialDialogTab = dialogTabParam === "scripts" ? "scripts" : "properties";
 
   const [searchInput, setSearchInput] = useState(urlQ);
 
@@ -213,9 +215,14 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
   }, [onEvent, refresh, status]);
 
   const editPath = useCallback(
-    (item: ListItems[K]) => {
+    (item: ListItems[K], tab?: "properties" | "scripts") => {
       const next = new URLSearchParams(listParameters);
       next.set("edit", item.id);
+      if (tab === "scripts") {
+        next.set("tab", "scripts");
+      } else {
+        next.delete("tab");
+      }
       return withSearch(path, next);
     },
     [listParameters, path],
@@ -595,11 +602,12 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
 
       {(editId || isNew) && pageData ? (
         <CatalogDialog
-          key={isNew ? `new:${resource}` : detailQuery}
+          key={isNew ? `new:${resource}` : `${detailQuery}:${initialDialogTab}`}
           resource={resource}
           mode={isNew ? "create" : "edit"}
           query={detailQuery}
           defaultParentId={scopedParentId}
+          initialTab={initialDialogTab}
           currentRevision={pageData.revision}
           onSaved={refresh}
           onClose={() => {
