@@ -199,6 +199,10 @@ pub struct StreamTelemetryTracker {
     line_buffer: Vec<u8>,
     /// Timestamp when the first non-empty token delta was observed.
     t_first_token: Option<Instant>,
+    /// Timestamp when the last non-empty token delta was observed.
+    t_last_token: Option<Instant>,
+    /// Whether any streaming delta carried explicit reasoning text.
+    saw_reasoning_delta: bool,
     /// Accumulated output character count (used for fallback estimation).
     output_chars: usize,
     /// Extracted finish reason.
@@ -238,6 +242,8 @@ impl StreamTelemetryTracker {
             meta,
             line_buffer: Vec::new(),
             t_first_token: None,
+            t_last_token: None,
+            saw_reasoning_delta: false,
             output_chars: 0,
             finish_reason: None,
             usage: None,
@@ -354,7 +360,6 @@ impl StreamTelemetryTracker {
     /// rewrites `"model"` if configured.
     pub fn process_json_response(&mut self, raw_bytes: &[u8]) -> Bytes {
         let now = Instant::now();
-        self.t_first_token = Some(now);
 
         let Ok(mut val) = serde_json::from_slice::<Value>(raw_bytes) else {
             return Bytes::copy_from_slice(raw_bytes);
@@ -400,12 +405,19 @@ impl StreamTelemetryTracker {
         let (input, output, cache_read, cache_creation, reasoning, total, token_source) =
             self.compute_token_accounting();
 
-        #[allow(clippy::cast_precision_loss)]
-        let decode_tps = if generation_duration_ms > 0.1 && output > 0 {
-            (output as f64) / (generation_duration_ms / 1000.0)
+        let decode_output = if reasoning > 0 && !self.saw_reasoning_delta {
+            output.saturating_sub(reasoning)
         } else {
-            0.0
+            output
         };
+
+        #[allow(clippy::cast_precision_loss)]
+        let decode_tps =
+            if self.meta.is_stream && generation_duration_ms >= 50.0 && decode_output >= 2 {
+                (decode_output as f64) / (generation_duration_ms / 1000.0)
+            } else {
+                0.0
+            };
         #[allow(clippy::cast_precision_loss)]
         let e2e_tps = if total_duration_ms > 0.1 && output > 0 {
             (output as f64) / (total_duration_ms / 1000.0)
@@ -495,17 +507,21 @@ impl StreamTelemetryTracker {
     }
 
     /// Computes `(ttft_ms, generation_duration_ms)` from recorded instants.
-    fn compute_timings(&self, t_end: Instant, total_duration_ms: f64) -> (f64, f64) {
+    fn compute_timings(&self, _t_end: Instant, total_duration_ms: f64) -> (f64, f64) {
+        if !self.meta.is_stream {
+            return (0.0, 0.0);
+        }
         if let Some(t_first) = self.t_first_token {
             let ttft = t_first
                 .saturating_duration_since(self.meta.t_start)
                 .as_secs_f64()
                 * 1000.0;
-            let gen_ms = if self.meta.is_stream {
-                t_end.saturating_duration_since(t_first).as_secs_f64() * 1000.0
-            } else {
-                total_duration_ms
-            };
+            let gen_ms = self
+                .t_last_token
+                .filter(|&t_last| t_last > t_first)
+                .map_or(0.0, |t_last| {
+                    t_last.saturating_duration_since(t_first).as_secs_f64() * 1000.0
+                });
             (ttft, gen_ms)
         } else {
             (total_duration_ms, 0.0)
@@ -615,11 +631,17 @@ impl StreamTelemetryTracker {
                 }
 
                 if let Some(delta) = &choice.delta {
+                    if delta.reasoning_content.is_some_and(|s| !s.is_empty())
+                        || delta.reasoning.is_some_and(|s| !s.is_empty())
+                    {
+                        self.saw_reasoning_delta = true;
+                    }
                     let chars = count_probe_chars(delta);
                     if chars > 0 {
                         if self.t_first_token.is_none() {
                             self.t_first_token = Some(now);
                         }
+                        self.t_last_token = Some(now);
                         self.output_chars = self.output_chars.saturating_add(chars);
                     }
                 }
@@ -722,11 +744,23 @@ impl StreamTelemetryTracker {
 
                 if is_sse {
                     if let Some(delta) = choice.get("delta") {
+                        if delta
+                            .get("reasoning_content")
+                            .and_then(Value::as_str)
+                            .is_some_and(|s| !s.is_empty())
+                            || delta
+                                .get("reasoning")
+                                .and_then(Value::as_str)
+                                .is_some_and(|s| !s.is_empty())
+                        {
+                            self.saw_reasoning_delta = true;
+                        }
                         let chars = count_delta_chars(delta);
                         if chars > 0 {
                             if self.t_first_token.is_none() {
                                 self.t_first_token = Some(now);
                             }
+                            self.t_last_token = Some(now);
                             self.output_chars = self.output_chars.saturating_add(chars);
                         }
                     }
@@ -1158,7 +1192,7 @@ mod tests {
     #[test]
     fn sse_inspector_tracks_ttft_decode_tps_usage_and_model_rewrite() {
         let mut tracker = StreamTelemetryTracker::new(test_meta(true, true));
-        thread::sleep(Duration::from_millis(25));
+        thread::sleep(Duration::from_millis(60));
 
         let c1 = tracker.process_sse_chunk(
             b"data: {\"id\":\"1\",\"model\":\"qwen3.8-max\",\"choices\":[{\"delta\":{\"content\":\"Hello \"}}]}\n\n",
@@ -1166,7 +1200,7 @@ mod tests {
         let c1_str = String::from_utf8_lossy(&c1);
         assert!(c1_str.contains("\"model\":\"smart-coder\""));
 
-        thread::sleep(Duration::from_millis(40));
+        thread::sleep(Duration::from_millis(60));
         let _c2 = tracker.process_sse_chunk(
             b"data: {\"id\":\"1\",\"model\":\"qwen3.8-max\",\"choices\":[{\"delta\":{\"content\":\"world!\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":20,\"total_tokens\":120,\"prompt_tokens_details\":{\"cached_tokens\":40},\"completion_tokens_details\":{\"reasoning_tokens\":8}}}\n\ndata: [DONE]\n\n",
         );
@@ -1180,11 +1214,73 @@ mod tests {
             assert_eq!(metrics.reasoning_tokens, 8);
             assert_eq!(metrics.token_source, "upstream_usage");
             assert_eq!(metrics.finish_reason.as_deref(), Some("stop"));
-            // TTFT >= 20ms, generation >= 30ms, decode_tps > e2e_tps
-            assert!(metrics.ttft_ms >= 15.0);
-            assert!(metrics.generation_duration_ms >= 25.0);
-            assert!(metrics.decode_tps > metrics.e2e_tps);
+            // TTFT >= 50ms, generation >= 50ms, hidden reasoning excluded from decode_tps
+            assert!(metrics.ttft_ms >= 45.0);
+            assert!(metrics.generation_duration_ms >= 50.0);
+            assert!(metrics.decode_tps > 0.0);
+            assert!(metrics.e2e_tps > 0.0);
             assert_eq!(rec.model_id, "mdl_11111111");
+        }
+    }
+
+    #[test]
+    fn sse_inspector_handles_hidden_vs_streamed_reasoning_and_short_bursts() {
+        // Hidden reasoning: reasoning_tokens excluded from decode_tps, included in e2e_tps
+        let mut hidden = StreamTelemetryTracker::new(test_meta(true, false));
+        thread::sleep(Duration::from_millis(20));
+        let _ =
+            hidden.process_sse_chunk(b"data: {\"choices\":[{\"delta\":{\"content\":\"A\"}}]}\n\n");
+        thread::sleep(Duration::from_millis(60));
+        let _ = hidden.process_sse_chunk(
+            b"data: {\"choices\":[{\"delta\":{\"content\":\"B\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":100,\"completion_tokens_details\":{\"reasoning_tokens\":80}}}\n\n",
+        );
+        let hidden_res = hidden.finalize(None, None);
+        assert!(hidden_res.is_some());
+        if let Some((hidden_m, _)) = hidden_res {
+            let hidden_expected = 20.0 / (hidden_m.generation_duration_ms / 1000.0);
+            assert!((hidden_m.decode_tps - hidden_expected).abs() < 1e-6);
+        }
+
+        // Streamed reasoning: all completion_tokens included in decode_tps
+        let mut streamed = StreamTelemetryTracker::new(test_meta(true, false));
+        thread::sleep(Duration::from_millis(20));
+        let _ = streamed.process_sse_chunk(
+            b"data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"think\"}}]}\n\n",
+        );
+        thread::sleep(Duration::from_millis(60));
+        let _ = streamed.process_sse_chunk(
+            b"data: {\"choices\":[{\"delta\":{\"content\":\"ans\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":100,\"completion_tokens_details\":{\"reasoning_tokens\":80}}}\n\n",
+        );
+        let streamed_res = streamed.finalize(None, None);
+        assert!(streamed_res.is_some());
+        if let Some((streamed_m, _)) = streamed_res {
+            let streamed_expected = 100.0 / (streamed_m.generation_duration_ms / 1000.0);
+            assert!((streamed_m.decode_tps - streamed_expected).abs() < 1e-6);
+        }
+
+        // Single-chunk burst (< 50ms generation): decode_tps suppressed to 0.0
+        let mut burst = StreamTelemetryTracker::new(test_meta(true, false));
+        let _ = burst.process_sse_chunk(
+            b"data: {\"choices\":[{\"delta\":{\"content\":\"instant\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":50}}\n\n",
+        );
+        let burst_res = burst.finalize(None, None);
+        assert!(burst_res.is_some());
+        if let Some((burst_m, _)) = burst_res {
+            assert!(burst_m.decode_tps.abs() < f64::EPSILON);
+        }
+
+        // Non-streaming: ttft_ms and decode_tps stay 0.0, e2e_tps > 0.0
+        let mut non_stream = StreamTelemetryTracker::new(test_meta(false, false));
+        thread::sleep(Duration::from_millis(15));
+        let _ = non_stream.process_json_response(
+            br#"{"choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":10,"completion_tokens":20}}"#,
+        );
+        let ns_res = non_stream.finalize(None, None);
+        assert!(ns_res.is_some());
+        if let Some((ns_m, _)) = ns_res {
+            assert!(ns_m.ttft_ms.abs() < f64::EPSILON);
+            assert!(ns_m.decode_tps.abs() < f64::EPSILON);
+            assert!(ns_m.e2e_tps > 0.0);
         }
     }
 

@@ -27,7 +27,7 @@ export function DashboardPage() {
   const { preferences } = usePreferences();
 
   const [leaderboardDays, setLeaderboardDays] = useState(30);
-  const [leaderboardSort, setLeaderboardSort] = useState<LeaderboardSort>("avg_decode_tps");
+  const [leaderboardSort, setLeaderboardSort] = useState<LeaderboardSort>("p50_decode_tps");
   const [dailyDays, setDailyDays] = useState(30);
 
   const [overview, setOverview] = useState<OverviewResponse | null>(null);

@@ -379,7 +379,7 @@ impl Default for UiConfig {
             title: "Linguist Gateway & Telemetry".to_string(),
             timezone: "Asia/Shanghai".to_string(),
             default_days_range: 30,
-            leaderboard_min_requests: 1,
+            leaderboard_min_requests: 5,
         }
     }
 }

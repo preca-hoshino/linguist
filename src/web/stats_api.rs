@@ -294,7 +294,7 @@ pub(crate) async fn query_leaderboard_value(
     };
     let catalog = state.catalog.load();
     let days = query.days.filter(|&d| d > 0);
-    let sort = query.sort.as_deref().unwrap_or("avg_decode_tps");
+    let sort = query.sort.as_deref().unwrap_or("p50_decode_tps");
     let project_id = clean_opt(query.project_id.as_deref());
     let provider_id = clean_opt(query.provider_id.as_deref());
     let cache_key = format!(

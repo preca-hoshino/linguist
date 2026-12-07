@@ -535,8 +535,8 @@ pub async fn query_performance_monitoring(
             COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ttft_ms), 0)::DOUBLE PRECISION AS ttft_p50,
             COALESCE(PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY ttft_ms), 0)::DOUBLE PRECISION AS ttft_p90,
             COALESCE(PERCENTILE_CONT(0.99) WITHIN GROUP (ORDER BY ttft_ms), 0)::DOUBLE PRECISION AS ttft_p99,
-            COALESCE(AVG(decode_tps) FILTER (WHERE decode_tps > 0), 0)::DOUBLE PRECISION AS decode_tps_avg,
-            COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY decode_tps) FILTER (WHERE decode_tps > 0), 0)::DOUBLE PRECISION AS decode_tps_p50,
+            COALESCE(AVG(decode_tps) FILTER (WHERE is_stream AND decode_tps > 0 AND decode_tps <= 1500 AND generation_duration_ms >= 300), 0)::DOUBLE PRECISION AS decode_tps_avg,
+            COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY decode_tps) FILTER (WHERE is_stream AND decode_tps > 0 AND decode_tps <= 1500 AND generation_duration_ms >= 300), 0)::DOUBLE PRECISION AS decode_tps_p50,
             COALESCE(PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY decode_tps) FILTER (WHERE decode_tps > 0), 0)::DOUBLE PRECISION AS decode_tps_p90,
             COALESCE(AVG(ttft_ms), 0)::DOUBLE PRECISION AS avg_ttft_ms,
             COALESCE(AVG(generation_duration_ms), 0)::DOUBLE PRECISION AS avg_generation_ms,
@@ -657,8 +657,8 @@ pub async fn query_performance_monitoring(
             COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ttft_ms), 0)::DOUBLE PRECISION AS ttft_p50,
             COALESCE(PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY ttft_ms), 0)::DOUBLE PRECISION AS ttft_p90,
             COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY generation_duration_ms / output_tokens) FILTER (WHERE is_stream AND output_tokens > 0 AND generation_duration_ms > 0), 0)::DOUBLE PRECISION AS tpot_p50,
-            COALESCE(AVG(decode_tps) FILTER (WHERE decode_tps > 0), 0)::DOUBLE PRECISION AS decode_tps_avg,
-            COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY decode_tps) FILTER (WHERE decode_tps > 0), 0)::DOUBLE PRECISION AS decode_tps_p50,
+            COALESCE(AVG(decode_tps) FILTER (WHERE is_stream AND decode_tps > 0 AND decode_tps <= 1500 AND generation_duration_ms >= 300), 0)::DOUBLE PRECISION AS decode_tps_avg,
+            COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY decode_tps) FILTER (WHERE is_stream AND decode_tps > 0 AND decode_tps <= 1500 AND generation_duration_ms >= 300), 0)::DOUBLE PRECISION AS decode_tps_p50,
             COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY total_duration_ms), 0)::DOUBLE PRECISION AS duration_p50,
             COALESCE(PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY total_duration_ms), 0)::DOUBLE PRECISION AS duration_p90
         FROM request_logs
@@ -695,7 +695,7 @@ pub async fn query_performance_monitoring(
             provider_id,
             model_id,
             COALESCE(AVG(ttft_ms), 0)::DOUBLE PRECISION AS avg_ttft_ms,
-            COALESCE(AVG(decode_tps) FILTER (WHERE decode_tps > 0), 0)::DOUBLE PRECISION AS avg_decode_tps,
+            COALESCE(AVG(decode_tps) FILTER (WHERE is_stream AND decode_tps > 0 AND decode_tps <= 1500 AND generation_duration_ms >= 300), 0)::DOUBLE PRECISION AS avg_decode_tps,
             COUNT(*)::BIGINT AS request_count,
             COALESCE(SUM(total_tokens), 0)::BIGINT AS total_tokens
         FROM request_logs
@@ -794,8 +794,8 @@ pub async fn query_performance_monitoring(
         SELECT
             provider_id,
             COALESCE(AVG(ttft_ms), 0)::DOUBLE PRECISION AS avg_ttft_ms,
-            COALESCE(AVG(decode_tps) FILTER (WHERE decode_tps > 0), 0)::DOUBLE PRECISION AS avg_decode_tps,
-            COALESCE(AVG(generation_duration_ms / output_tokens) FILTER (WHERE is_stream AND output_tokens > 0 AND generation_duration_ms > 0), 0)::DOUBLE PRECISION AS avg_tpot_ms,
+            COALESCE(AVG(decode_tps) FILTER (WHERE is_stream AND decode_tps > 0 AND decode_tps <= 1500 AND generation_duration_ms >= 300), 0)::DOUBLE PRECISION AS avg_decode_tps,
+            COALESCE(AVG(generation_duration_ms / output_tokens) FILTER (WHERE is_stream AND output_tokens > 0 AND generation_duration_ms >= 300 AND decode_tps <= 1500), 0)::DOUBLE PRECISION AS avg_tpot_ms,
             COUNT(*)::BIGINT AS request_count
         FROM request_logs
         WHERE created_at >= $1

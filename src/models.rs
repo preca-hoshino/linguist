@@ -670,16 +670,34 @@ pub struct LeaderboardItem {
     pub provider_icon: String,
     /// Average decode tokens/s.
     pub avg_decode_tps: f64,
+    /// Token-weighted average decode tokens/s (`SUM(output) / SUM(gen_s)`).
+    #[serde(default)]
+    pub weighted_decode_tps: f64,
     /// Median (P50) decode tokens/s.
     pub p50_decode_tps: f64,
     /// 90th-percentile decode tokens/s.
     pub p90_decode_tps: f64,
-    /// Average end-to-end tokens/s.
+    /// End-to-end tokens/s (`SUM(output) / SUM(total_s)`).
     pub avg_e2e_tps: f64,
     /// Average TTFT in milliseconds.
     pub avg_ttft_ms: f64,
-    /// Sample count.
+    /// Median (P50) TTFT in milliseconds.
+    #[serde(default)]
+    pub p50_ttft_ms: f64,
+    /// 90th-percentile TTFT in milliseconds.
+    #[serde(default)]
+    pub p90_ttft_ms: f64,
+    /// Delivered success rate percentage (`0..=100`, excluding `stream_error`).
+    #[serde(default)]
+    pub success_rate: f64,
+    /// HTTP 2xx success rate percentage (`0..=100`).
+    #[serde(default)]
+    pub http_success_rate: f64,
+    /// Valid speed sample count.
     pub request_count: i64,
+    /// Total requests in window (including failures).
+    #[serde(default)]
+    pub total_requests: i64,
     /// Total tokens processed.
     pub total_tokens: i64,
 }

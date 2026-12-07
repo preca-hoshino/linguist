@@ -61,11 +61,17 @@ export interface LeaderboardItem {
   providerName: string;
   providerIcon: string;
   avgDecodeTps: number;
+  weightedDecodeTps?: number;
   p50DecodeTps: number;
   p90DecodeTps: number;
   avgE2eTps: number;
   avgTtftMs: number;
+  p50TtftMs?: number;
+  p90TtftMs?: number;
+  successRate?: number;
+  httpSuccessRate?: number;
   requestCount: number;
+  totalRequests?: number;
   totalTokens: number;
 }
 
@@ -137,5 +143,15 @@ export interface RecentRequestsResponse {
 }
 
 export type WallMetric = "totalTokens" | "requestCount" | "cost";
-export type LeaderboardSort = "avg_decode_tps" | "p50_decode_tps" | "p90_decode_tps" | "avg_ttft_ms";
+export type LeaderboardSort =
+  | "p50_decode_tps"
+  | "weighted_decode_tps"
+  | "p90_decode_tps"
+  | "avg_e2e_tps"
+  | "avg_decode_tps"
+  | "p50_ttft_ms"
+  | "p90_ttft_ms"
+  | "avg_ttft_ms"
+  | "success_rate"
+  | "http_success_rate";
 export type DailyMetric = "totalTokens" | "inputTokens" | "outputTokens" | "cacheReadTokens";

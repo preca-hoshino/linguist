@@ -1398,6 +1398,22 @@ fn compute_streak_days(active_dates: &HashSet<NaiveDate>, today: NaiveDate) -> i
     streak
 }
 
+/// Maps leaderboard sort keys to SQL `ORDER BY` expressions.
+fn leaderboard_order_clause(sort_by: &str) -> &'static str {
+    match sort_by {
+        "avg_decode_tps" => "avg_decode_tps DESC",
+        "weighted_decode_tps" => "weighted_decode_tps DESC",
+        "p90_decode_tps" => "p90_decode_tps DESC",
+        "avg_e2e_tps" => "avg_e2e_tps DESC",
+        "p50_ttft_ms" => "p50_ttft_ms ASC",
+        "p90_ttft_ms" => "p90_ttft_ms ASC",
+        "avg_ttft_ms" => "avg_ttft_ms ASC",
+        "success_rate" => "success_rate DESC, total_requests DESC",
+        "http_success_rate" => "http_success_rate DESC, total_requests DESC",
+        _ => "p50_decode_tps DESC",
+    }
+}
+
 /// Queries per-model speed rankings for `GET /api/v1/stats/leaderboard`.
 ///
 /// # Errors
@@ -1413,36 +1429,52 @@ pub async fn query_leaderboard(
 ) -> Result<Vec<LeaderboardItem>> {
     let cutoff: Option<DateTime<Utc>> =
         days.map(|d| Utc::now() - Duration::days(i64::from(d.max(1))));
-
-    let order_clause = match sort_by {
-        "p50_decode_tps" => "p50_decode_tps DESC",
-        "p90_decode_tps" => "p90_decode_tps DESC",
-        "avg_ttft_ms" => "avg_ttft_ms ASC",
-        _ => "avg_decode_tps DESC",
-    };
+    let order_clause = leaderboard_order_clause(sort_by);
 
     let min_req_i64 = i64::try_from(min_requests.max(1)).unwrap_or(1);
+
+    let speed_ok = "is_stream = TRUE AND status_code >= 200 AND status_code < 300 AND COALESCE(upstream_outcome, '') <> 'stream_error' AND generation_duration_ms >= 300 AND output_tokens >= 20 AND decode_tps > 0 AND decode_tps <= 1500 AND (generation_duration_ms / NULLIF(total_duration_ms, 0)) >= 0.03";
 
     let sql = format!(
         r"
         SELECT
             provider_id,
             model_id,
-            COALESCE(AVG(decode_tps), 0)::DOUBLE PRECISION AS avg_decode_tps,
-            COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY decode_tps), 0)::DOUBLE PRECISION AS p50_decode_tps,
-            COALESCE(PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY decode_tps), 0)::DOUBLE PRECISION AS p90_decode_tps,
-            COALESCE(AVG(e2e_tps), 0)::DOUBLE PRECISION AS avg_e2e_tps,
-            COALESCE(AVG(ttft_ms), 0)::DOUBLE PRECISION AS avg_ttft_ms,
-            COUNT(*)::BIGINT AS request_count,
+            COALESCE(AVG(decode_tps) FILTER (WHERE {speed_ok}), 0)::DOUBLE PRECISION AS avg_decode_tps,
+            COALESCE(
+                (SUM(output_tokens) FILTER (WHERE {speed_ok}))::DOUBLE PRECISION
+                / NULLIF((SUM(generation_duration_ms) FILTER (WHERE {speed_ok})) / 1000.0, 0),
+                0
+            )::DOUBLE PRECISION AS weighted_decode_tps,
+            COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY decode_tps) FILTER (WHERE {speed_ok}), 0)::DOUBLE PRECISION AS p50_decode_tps,
+            COALESCE(PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY decode_tps) FILTER (WHERE {speed_ok}), 0)::DOUBLE PRECISION AS p90_decode_tps,
+            COALESCE(
+                (SUM(output_tokens) FILTER (WHERE {speed_ok}))::DOUBLE PRECISION
+                / NULLIF((SUM(total_duration_ms) FILTER (WHERE {speed_ok})) / 1000.0, 0),
+                0
+            )::DOUBLE PRECISION AS avg_e2e_tps,
+            COALESCE(AVG(ttft_ms) FILTER (WHERE {speed_ok}), 0)::DOUBLE PRECISION AS avg_ttft_ms,
+            COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ttft_ms) FILTER (WHERE {speed_ok}), 0)::DOUBLE PRECISION AS p50_ttft_ms,
+            COALESCE(PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY ttft_ms) FILTER (WHERE {speed_ok}), 0)::DOUBLE PRECISION AS p90_ttft_ms,
+            COALESCE(
+                (COUNT(*) FILTER (WHERE status_code >= 200 AND status_code < 300 AND COALESCE(upstream_outcome, '') <> 'stream_error'))::DOUBLE PRECISION
+                * 100.0 / NULLIF(COUNT(*), 0),
+                0
+            )::DOUBLE PRECISION AS success_rate,
+            COALESCE(
+                (COUNT(*) FILTER (WHERE status_code >= 200 AND status_code < 300))::DOUBLE PRECISION
+                * 100.0 / NULLIF(COUNT(*), 0),
+                0
+            )::DOUBLE PRECISION AS http_success_rate,
+            COUNT(*) FILTER (WHERE {speed_ok})::BIGINT AS request_count,
+            COUNT(*)::BIGINT AS total_requests,
             COALESCE(SUM(total_tokens), 0)::BIGINT AS total_tokens
         FROM request_logs
-        WHERE status_code >= 200 AND status_code < 300
-          AND decode_tps > 0
-          AND ($1::TIMESTAMPTZ IS NULL OR created_at >= $1)
+        WHERE ($1::TIMESTAMPTZ IS NULL OR created_at >= $1)
           AND ($2::TEXT IS NULL OR project_id = $2)
           AND ($3::TEXT IS NULL OR provider_id = $3)
         GROUP BY provider_id, model_id
-        HAVING COUNT(*) >= $4
+        HAVING COUNT(*) FILTER (WHERE {speed_ok}) >= $4
         ORDER BY {order_clause}, request_count DESC
         LIMIT 50
         "
@@ -1474,11 +1506,17 @@ pub async fn query_leaderboard(
             provider_name,
             provider_icon,
             avg_decode_tps: row.try_get("avg_decode_tps")?,
+            weighted_decode_tps: row.try_get("weighted_decode_tps")?,
             p50_decode_tps: row.try_get("p50_decode_tps")?,
             p90_decode_tps: row.try_get("p90_decode_tps")?,
             avg_e2e_tps: row.try_get("avg_e2e_tps")?,
             avg_ttft_ms: row.try_get("avg_ttft_ms")?,
+            p50_ttft_ms: row.try_get("p50_ttft_ms")?,
+            p90_ttft_ms: row.try_get("p90_ttft_ms")?,
+            success_rate: row.try_get("success_rate")?,
+            http_success_rate: row.try_get("http_success_rate")?,
             request_count: row.try_get("request_count")?,
+            total_requests: row.try_get("total_requests")?,
             total_tokens: row.try_get("total_tokens")?,
         });
     }
