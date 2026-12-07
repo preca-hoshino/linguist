@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useState, type SubmitEvent } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
-import { AlertTriangle, ChevronLeft, ChevronRight, Play, Plus, RefreshCw, Search as SearchIcon, X } from "lucide-react";
+import { AlertTriangle, ChevronLeft, ChevronRight, Plus, RefreshCw, Search as SearchIcon, X } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/auth-provider";
 import { useRealtime } from "@/context/realtime-provider";
-import { useSearch } from "@/context/search-provider";
 import { Header } from "@/components/layout/header";
 import { Main } from "@/components/layout/main";
 import { ProfileDropdown } from "@/components/profile-dropdown";
@@ -16,9 +15,7 @@ import { ThemeSwitch } from "@/components/theme-switch";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Switch } from "@/components/ui/switch";
 import {
   CatalogError,
   catalogErrorMessage,
@@ -80,7 +77,6 @@ interface CatalogPageProps<K extends CatalogResource> {
 export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPageProps<K>) {
   const { csrfToken, handleUnauthorized } = useAuth();
   const { onEvent } = useRealtime();
-  const { setDryRunOpen } = useSearch();
   const [parameters, setParameters] = useSearchParams();
   const navigate = useNavigate();
   const location = useLocation();
@@ -89,12 +85,11 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
 
   const path = catalogPath(resource);
   const filterFields = filtersByResource[resource];
-  const filterKeys = ["q", "include_deleted", ...filterFields.map(([key]) => key)];
+  const filterKeys = ["q", ...filterFields.map(([key]) => key)];
   const filterParameters = copyParameters(parameters, filterKeys);
   const listParameters = copyParameters(parameters, [...filterKeys, "page"]);
   const filterQuery = filterParameters.toString();
   const listQuery = listParameters.toString();
-  const includeDeleted = parameters.get("include_deleted") === "true";
   const editId = parameters.get("edit");
   const isNew = parameters.get("new") === "1";
 
@@ -175,7 +170,6 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
 
   const canReorder =
     Boolean(result?.data) &&
-    !includeDeleted &&
     !filterParameters.get("q") &&
     result?.data?.page === 1 &&
     !result.data.hasNext &&
@@ -259,22 +253,6 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
           defaultValue={filterParameters.get(key) ?? ""}
         />
       ))}
-      <label className="flex cursor-pointer items-center gap-1.5 px-1 text-xs text-muted-foreground">
-        <Switch
-          size="sm"
-          checked={includeDeleted}
-          onCheckedChange={(checked) => {
-            const next = new URLSearchParams(filterParameters);
-            if (checked) {
-              next.set("include_deleted", "true");
-            } else {
-              next.delete("include_deleted");
-            }
-            setParameters(next);
-          }}
-        />
-        <Label className="cursor-pointer text-xs font-normal">显示已删除</Label>
-      </label>
       <Button variant="secondary" size="sm" type="submit" className="h-8">
         搜索
       </Button>
@@ -309,18 +287,6 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
             <p className="text-sm text-muted-foreground">{catalogDescriptions[resource]}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="gap-1.5"
-              onClick={() => {
-                setDryRunOpen(true);
-              }}
-            >
-              <Play className="size-3.5" />
-              Dry-Run 演练
-            </Button>
             <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={refresh}>
               <RefreshCw className="size-3.5" />
               刷新

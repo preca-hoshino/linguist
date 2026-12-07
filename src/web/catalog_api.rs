@@ -1,6 +1,4 @@
-//! Authenticated read-write catalog administration, script validation, and dry-run endpoints.
-
-use std::collections::BTreeMap;
+//! Authenticated read-write catalog administration and script validation endpoints.
 
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Extension, Path, Query, State};
@@ -9,9 +7,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use sqlx::PgPool;
-use uuid::Uuid;
 
 use crate::auth::session::AdminSession;
 use crate::catalog::postgres::PgCatalogProvider;
@@ -21,7 +18,6 @@ use crate::catalog::secrets::CatalogSecrets;
 use crate::catalog::sync;
 use crate::models::ScriptItem;
 use crate::script_engine::compiler::ScriptScope;
-use crate::script_engine::pipeline::{StageOutcome, prepare_attempt_context, run_routing_stages};
 use crate::state::AppState;
 use crate::web::api_error::ApiError;
 use crate::web::auth_api;
@@ -31,7 +27,6 @@ pub(super) fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/catalog/status", get(status))
         .route("/api/v1/catalog/scripts/validate", post(validate_scripts))
-        .route("/api/v1/catalog/dry-run", post(dry_run))
         .route(
             "/api/v1/catalog/{resource}",
             get(list).post(create).put(update).delete(remove),
@@ -61,18 +56,6 @@ pub(crate) struct Parameters {
     /// Project short-hash scope for project models or routing.
     #[serde(default, alias = "projectId")]
     pub project_id: Option<String>,
-    /// Owner type filter (`provider`, `provider_model`, `project`, `project_model`, `route`) for scripts.
-    #[serde(default, alias = "ownerType")]
-    pub owner_type: Option<String>,
-    /// Owner short-hash ID filter for scripts.
-    #[serde(default, alias = "ownerId")]
-    pub owner_id: Option<String>,
-    /// Exported hook filter for scripts.
-    #[serde(default)]
-    pub hook: Option<String>,
-    /// Whether to include soft-deleted entries in list queries.
-    #[serde(default, alias = "includeDeleted")]
-    pub include_deleted: Option<bool>,
     /// Optional expected revision for optimistic concurrency on delete.
     #[serde(default, alias = "expectedRevision")]
     pub expected_revision: Option<i64>,
@@ -81,15 +64,7 @@ pub(crate) struct Parameters {
 impl Parameters {
     /// Rejects malformed ranges, missing detail scope, and NUL strings before touching PostgreSQL.
     fn validate(&self, _resource: Resource, is_detail: bool) -> bool {
-        let text = [
-            &self.id,
-            &self.q,
-            &self.provider_id,
-            &self.project_id,
-            &self.owner_type,
-            &self.owner_id,
-            &self.hook,
-        ];
+        let text = [&self.id, &self.q, &self.provider_id, &self.project_id];
         text.into_iter()
             .flatten()
             .all(|value| !value.contains('\0'))
@@ -110,10 +85,6 @@ impl Parameters {
             },
             provider: self.provider_id.as_deref().filter(|s| !s.is_empty()),
             project: self.project_id.as_deref().filter(|s| !s.is_empty()),
-            owner_type: self.owner_type.as_deref().filter(|s| !s.is_empty()),
-            owner_id: self.owner_id.as_deref().filter(|s| !s.is_empty()),
-            hook: self.hook.as_deref().filter(|s| !s.is_empty()),
-            include_deleted: self.include_deleted.unwrap_or(false),
             limit: if is_detail { 1 } else { size + 1 },
             offset: if is_detail { 0 } else { (page - 1) * size },
         }
@@ -142,22 +113,6 @@ pub(crate) struct ValidateScriptsInput {
     pub scope: ScriptScope,
 }
 
-/// Request payload for `POST /api/v1/catalog/dry-run`.
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct DryRunInput {
-    /// Project ID to simulate.
-    pub project_id: String,
-    /// Requested model ID.
-    pub model: String,
-    /// Optional stream flag.
-    #[serde(default)]
-    pub stream: bool,
-    /// Optional custom JSON body fields.
-    #[serde(default)]
-    pub body: Option<Map<String, Value>>,
-}
-
 /// Parses `{resource}` path segment into `Resource`.
 fn parse_resource(resource: &str) -> Option<Resource> {
     match resource {
@@ -166,7 +121,6 @@ fn parse_resource(resource: &str) -> Option<Resource> {
         "projects" => Some(Resource::Projects),
         "project-models" => Some(Resource::ProjectModels),
         "routes" => Some(Resource::Routes),
-        "scripts" => Some(Resource::Scripts),
         _ => None,
     }
 }
@@ -247,13 +201,6 @@ pub(crate) async fn create_catalog_value(
         Resource::Projects => store.create_project(parse_json(payload)?).await,
         Resource::ProjectModels => store.create_project_model(parse_json(payload)?).await,
         Resource::Routes => store.create_route(parse_json(payload)?).await,
-        Resource::Scripts => {
-            return Err(ApiError::with_message(
-                StatusCode::BAD_REQUEST,
-                "invalid_operation",
-                "scripts must be created through their owning entity",
-            ));
-        }
     };
 
     let (rev, created_id) = res.map_err(|err| write_api_error(&err))?;
@@ -277,13 +224,6 @@ pub(crate) async fn update_catalog_value(
         Resource::Projects => store.update_project(parse_json(payload)?).await,
         Resource::ProjectModels => store.update_project_model(parse_json(payload)?).await,
         Resource::Routes => store.update_route(parse_json(payload)?).await,
-        Resource::Scripts => {
-            return Err(ApiError::with_message(
-                StatusCode::BAD_REQUEST,
-                "invalid_operation",
-                "scripts must be updated through their owning entity",
-            ));
-        }
     };
 
     let rev = res.map_err(|err| write_api_error(&err))?;
@@ -353,95 +293,6 @@ pub(crate) fn validate_scripts_value(
             "script_compile_failed",
             err.to_string(),
         )),
-    }
-}
-
-/// Simulates Stages ①..⑤ for HTTP and WebSocket channels without sending upstream HTTP traffic.
-pub(crate) async fn dry_run_value(
-    state: &AppState,
-    input: &DryRunInput,
-) -> Result<Value, ApiError> {
-    let catalog = state.catalog.load_full();
-    let mut body = input.body.clone().unwrap_or_default();
-    body.entry("model".to_string())
-        .or_insert_with(|| Value::String(input.model.clone()));
-    body.entry("stream".to_string())
-        .or_insert_with(|| Value::Bool(input.stream));
-    body.entry("messages".to_string())
-        .or_insert_with(|| json!([{ "role": "user", "content": "dry-run" }]));
-
-    let outcome = run_routing_stages(
-        &catalog,
-        &state.metrics,
-        &state.engine,
-        Uuid::new_v4(),
-        &input.project_id,
-        &input.model,
-        body,
-        BTreeMap::new(),
-    )
-    .await
-    .map_err(|err| {
-        ApiError::with_message(StatusCode::BAD_REQUEST, "dry_run_failed", err.to_string())
-    })?;
-
-    match outcome {
-        StageOutcome::Rejected(rej) => Ok(json!({
-            "status": "rejected",
-            "statusCode": rej.status_code,
-            "message": rej.message,
-        })),
-        StageOutcome::Ready(plan) => {
-            let mut candidates = Vec::new();
-            for (idx, ep) in plan.endpoints.iter().enumerate() {
-                let Some((prov, pm)) = catalog.find_model(&ep.provider_id, &ep.model_id) else {
-                    candidates.push(json!({
-                        "providerId": ep.provider_id,
-                        "modelId": ep.model_id,
-                        "status": "missing_in_catalog",
-                    }));
-                    continue;
-                };
-                let attempt = u16::try_from(idx + 1).unwrap_or(u16::MAX);
-                match prepare_attempt_context(
-                    &catalog,
-                    &plan.snapshot_ctx,
-                    attempt,
-                    prov,
-                    pm,
-                    &state.engine,
-                )
-                .await
-                {
-                    Ok(StageOutcome::Ready(ctx)) => candidates.push(json!({
-                        "providerId": ep.provider_id,
-                        "modelId": ep.model_id,
-                        "status": "ready",
-                        "url": ctx.request.url,
-                        "body": ctx.request.body,
-                        "state": ctx.state,
-                    })),
-                    Ok(StageOutcome::Rejected(rej)) => candidates.push(json!({
-                        "providerId": ep.provider_id,
-                        "modelId": ep.model_id,
-                        "status": "rejected",
-                        "statusCode": rej.status_code,
-                        "message": rej.message,
-                    })),
-                    Err(err) => candidates.push(json!({
-                        "providerId": ep.provider_id,
-                        "modelId": ep.model_id,
-                        "status": "error",
-                        "error": err.to_string(),
-                    })),
-                }
-            }
-            Ok(json!({
-                "status": "ready",
-                "routeRuleId": plan.snapshot_ctx.route.rule_id,
-                "candidates": candidates,
-            }))
-        }
     }
 }
 
@@ -552,19 +403,6 @@ async fn validate_scripts(
         return ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch").into_response();
     }
     value_or_error_response(validate_scripts_value(&state, &input))
-}
-
-/// Simulates Stages ①..⑤ for a project/model request without sending upstream HTTP traffic.
-async fn dry_run(
-    State(state): State<AppState>,
-    Extension(session): Extension<AdminSession>,
-    headers: HeaderMap,
-    Json(input): Json<DryRunInput>,
-) -> Response {
-    if !auth_api::verify_csrf(&session, &headers) {
-        return ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch").into_response();
-    }
-    value_or_error_response(dry_run_value(&state, &input).await)
 }
 
 /// Reloads the runtime catalog and FX rates after a successful DB write.

@@ -4,15 +4,12 @@ import { CommandMenu } from "@/components/command-menu";
 interface SearchContextType {
   open: boolean;
   setOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  dryRunOpen: boolean;
-  setDryRunOpen: React.Dispatch<React.SetStateAction<boolean>>;
 }
 
 const SearchContext = createContext<SearchContextType | null>(null);
 
 export function SearchProvider({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
-  const [dryRunOpen, setDryRunOpen] = useState(false);
 
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
@@ -28,7 +25,7 @@ export function SearchProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <SearchContext value={{ open, setOpen, dryRunOpen, setDryRunOpen }}>
+    <SearchContext value={{ open, setOpen }}>
       {children}
       <CommandMenu />
     </SearchContext>

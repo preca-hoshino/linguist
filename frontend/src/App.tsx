@@ -10,7 +10,6 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { fetchAuthMe, postLogout, type AuthSession } from "@/features/auth/api";
 import { SignInPage } from "@/features/auth/sign-in";
 import { CatalogPage } from "@/features/catalog";
-import { ScriptsPage } from "@/features/catalog/scripts-page";
 import { catalogPath, catalogTitles, type CatalogResource } from "@/features/catalog/types";
 import { DashboardPage } from "@/features/dashboard";
 import { RequestLogsPage } from "@/features/logs";
@@ -115,7 +114,6 @@ export function App() {
                         element={<CatalogPage key={resource} resource={resource} />}
                       />
                     ))}
-                    <Route path="/scripts" element={<ScriptsPage />} />
                     <Route path="/settings" element={<SettingsPage />}>
                       <Route index element={<AppearanceSettings />} />
                       <Route path="preferences" element={<PreferencesSettings />} />

@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
-import { ArrowRight, Laptop, Moon, Play, Sun } from "lucide-react";
+import { ArrowRight, Laptop, Moon, Sun } from "lucide-react";
 import { runWithThemeTransition } from "@/lib/view-transition";
 import { useSearch } from "@/context/search-provider";
 import { useTheme } from "@/context/theme-provider";
@@ -20,7 +20,7 @@ export function CommandMenu() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { setTheme } = useTheme();
-  const { open, setOpen, setDryRunOpen } = useSearch();
+  const { open, setOpen } = useSearch();
   const sidebarData = getSidebarData(t);
 
   const runCommand = useCallback(
@@ -36,19 +36,6 @@ export function CommandMenu() {
       <CommandInput placeholder={t("search.inputPlaceholder")} />
       <CommandList className="max-h-80">
         <CommandEmpty>{t("search.empty")}</CommandEmpty>
-        <CommandGroup heading={t("search.quickTools")}>
-          <CommandItem
-            onSelect={() => {
-              runCommand(() => {
-                setDryRunOpen(true);
-              });
-            }}
-          >
-            <Play className="size-4 text-muted-foreground" />
-            <span>{t("search.dryRun")}</span>
-          </CommandItem>
-        </CommandGroup>
-        <CommandSeparator />
         {sidebarData.navGroups.map((group) => (
           <CommandGroup key={group.title} heading={group.title}>
             {group.items.map((navItem) => {

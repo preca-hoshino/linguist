@@ -114,8 +114,6 @@ interface FormState {
   name: string;
   icon: string;
   enabled: boolean;
-  isDeleted: boolean;
-  deletedAt: string | null;
   parentId: string;
   apiKey: string;
   clearApiKey: boolean;
@@ -142,8 +140,6 @@ function defaultForm(
     name: "",
     icon: "",
     enabled: true,
-    isDeleted: false,
-    deletedAt: null,
     parentId: defaultParentId ?? "",
     apiKey: resource === "projects" ? generateProjectKey() : "",
     clearApiKey: false,
@@ -172,8 +168,6 @@ function detailToForm<K extends CatalogResource>(
     name: item.name,
     icon: item.icon,
     enabled: item.enabled,
-    isDeleted: item.isDeleted,
-    deletedAt: item.deletedAt,
     parentId,
     apiKey,
     clearApiKey: false,
@@ -381,7 +375,6 @@ export function CatalogDialog<K extends CatalogResource>({
   }
 
   async function handleSave() {
-    if (form.isDeleted) return;
     if (!form.slug.trim()) {
       setErrorMsg("代号 (slug) 不能为空");
       return;
@@ -497,7 +490,6 @@ export function CatalogDialog<K extends CatalogResource>({
           id="cat-slug"
           className="mono"
           value={form.slug}
-          readOnly={form.isDeleted}
           placeholder={
             resource === "projects"
               ? "例如 coding（用于 /model/{slug}/v1）"
@@ -521,7 +513,6 @@ export function CatalogDialog<K extends CatalogResource>({
         <Input
           id="cat-name"
           value={form.name}
-          readOnly={form.isDeleted}
           placeholder="友好展示名称"
           onChange={(e) => {
             setForm((p) => ({ ...p, name: e.target.value }));
@@ -575,7 +566,7 @@ export function CatalogDialog<K extends CatalogResource>({
               id="cat-parent"
               className="mono"
               value={form.parentId}
-              readOnly={mode === "edit" || form.isDeleted}
+              readOnly={mode === "edit"}
               placeholder="输入上级短 Hash (如 prv_... 或 prj_...)"
               onChange={(e) => {
                 setForm((p) => ({ ...p, parentId: e.target.value }));
@@ -924,7 +915,6 @@ export function CatalogDialog<K extends CatalogResource>({
                   className="mono h-8 w-36 text-xs"
                   aria-label="脚本代号"
                   placeholder="script slug"
-                  readOnly={form.isDeleted}
                   value={activeScript.slug}
                   onChange={(e) => {
                     updateScript(activeScriptIdx, { slug: e.target.value });
@@ -934,7 +924,6 @@ export function CatalogDialog<K extends CatalogResource>({
                   className="h-8 w-36 text-xs"
                   aria-label="脚本名称"
                   placeholder="脚本名称"
-                  readOnly={form.isDeleted}
                   value={activeScript.name}
                   onChange={(e) => {
                     updateScript(activeScriptIdx, { name: e.target.value });
@@ -1171,7 +1160,7 @@ export function CatalogDialog<K extends CatalogResource>({
 
           <DialogFooter className="flex-row items-center justify-between border-t px-5 py-3 sm:justify-between">
             <div>
-              {mode === "edit" && !form.isDeleted ? (
+              {mode === "edit" ? (
                 <Button
                   type="button"
                   variant="destructive"
@@ -1181,25 +1170,23 @@ export function CatalogDialog<K extends CatalogResource>({
                     setDeleteConfirmOpen(true);
                   }}
                 >
-                  软删除对象
+                  删除
                 </Button>
               ) : null}
             </div>
             <div className="flex items-center gap-2">
               <Button type="button" variant="outline" onClick={requestClose}>
-                {form.isDeleted ? "关闭" : "取消"}
+                取消
               </Button>
-              {!form.isDeleted ? (
-                <Button
-                  type="button"
-                  disabled={saving || loadingEdit}
-                  onClick={() => {
-                    void handleSave();
-                  }}
-                >
-                  {saving ? "保存中…" : "保存配置"}
-                </Button>
-              ) : null}
+              <Button
+                type="button"
+                disabled={saving || loadingEdit}
+                onClick={() => {
+                  void handleSave();
+                }}
+              >
+                {saving ? "保存中…" : "保存配置"}
+              </Button>
             </div>
           </DialogFooter>
         </DialogContent>

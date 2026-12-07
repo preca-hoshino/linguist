@@ -1003,9 +1003,6 @@ impl PgCatalogProvider {
                 }
                 rows
             }
-            Resource::Scripts => {
-                bail!("invalid_operation: scripts must be modified through their owning entity");
-            }
         };
 
         if affected == 0 {
@@ -1036,7 +1033,6 @@ impl PgCatalogProvider {
             Resource::Projects => ("catalog_projects", None),
             Resource::ProjectModels => ("catalog_project_models", Some("project_id")),
             Resource::Routes => ("catalog_route_rules", None),
-            Resource::Scripts => bail!("invalid_operation: scripts cannot be globally reordered"),
         };
 
         let existing: Vec<String> = if let Some(col) = parent_col {

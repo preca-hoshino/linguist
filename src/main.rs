@@ -1,17 +1,15 @@
-//! Linguist CLI entrypoint (`serve`, `check-config`, `dry-run`, `seed-demo`).
+//! Linguist CLI entrypoint (`serve`, `check-config`, `seed-demo`).
 
-use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use serde_json::{Map, Value, json};
+use serde_json::json;
 use tokio::net::TcpListener;
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
-use uuid::Uuid;
 
 use linguist::auth::oidc::OidcClient;
 use linguist::catalog::postgres::PgCatalogProvider;
@@ -23,9 +21,6 @@ use linguist::metrics_cache::MetricsCache;
 use linguist::realtime::RealtimeHub;
 use linguist::redis_store::RedisStore;
 use linguist::script_engine::ScriptEngine;
-use linguist::script_engine::pipeline::{
-    StageOutcome, prepare_attempt_context, run_routing_stages,
-};
 use linguist::state::AppState;
 use linguist::web;
 
@@ -53,18 +48,6 @@ enum Commands {
     Serve,
     /// Validate the PostgreSQL catalog and compile all five script chains.
     CheckConfig,
-    /// Dry-run the 5-stage routing & request script pipeline without sending upstream HTTP requests.
-    DryRun {
-        /// Project ID to simulate.
-        #[arg(long)]
-        project_id: String,
-        /// Requested model ID.
-        #[arg(long)]
-        model: String,
-        /// Simulate `stream: true`.
-        #[arg(long, default_value_t = false)]
-        stream: bool,
-    },
     /// Initialize PostgreSQL schema and populate realistic multi-day demo telemetry.
     SeedDemo {
         /// Number of historical days to generate.
@@ -94,13 +77,6 @@ async fn main() -> Result<()> {
                 catalog.routes.len(),
                 script_count
             );
-        }
-        Commands::DryRun {
-            project_id,
-            model,
-            stream,
-        } => {
-            run_dry_run(&cfg, &project_id, &model, stream).await?;
         }
         Commands::SeedDemo { days } => {
             let secrets = CatalogSecrets::from_env()?;
@@ -140,100 +116,6 @@ fn count_catalog_scripts(catalog: &RuntimeCatalog) -> usize {
         count += r.scripts.len();
     }
     count
-}
-
-/// Executes a dry-run of Stages ①..⑤ against the PostgreSQL catalog.
-async fn run_dry_run(cfg: &AppConfig, project_id: &str, model: &str, stream: bool) -> Result<()> {
-    let engine = ScriptEngine::new(cfg.script_engine.clone());
-    let catalog = std::sync::Arc::new(load_for_cli(cfg, None).await?);
-    let metrics = MetricsCache::new(&cfg.metrics);
-    let mut body = Map::new();
-    body.insert("model".to_string(), Value::String(model.to_string()));
-    body.insert("stream".to_string(), Value::Bool(stream));
-    body.insert(
-        "messages".to_string(),
-        json!([{ "role": "user", "content": "dry-run" }]),
-    );
-
-    let outcome = run_routing_stages(
-        &catalog,
-        &metrics,
-        &engine,
-        Uuid::new_v4(),
-        project_id,
-        model,
-        body,
-        BTreeMap::new(),
-    )
-    .await?;
-
-    match outcome {
-        StageOutcome::Rejected(rej) => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&json!({
-                    "status": "rejected",
-                    "statusCode": rej.status_code,
-                    "message": rej.message,
-                }))?
-            );
-        }
-        StageOutcome::Ready(plan) => {
-            let mut candidates = Vec::new();
-            for (idx, ep) in plan.endpoints.iter().enumerate() {
-                let Some((prov, pm)) = catalog.find_model(&ep.provider_id, &ep.model_id) else {
-                    candidates.push(json!({
-                        "providerId": ep.provider_id,
-                        "modelId": ep.model_id,
-                        "status": "missing_in_catalog"
-                    }));
-                    continue;
-                };
-                let attempt = u16::try_from(idx + 1).unwrap_or(u16::MAX);
-                match prepare_attempt_context(
-                    &catalog,
-                    &plan.snapshot_ctx,
-                    attempt,
-                    prov,
-                    pm,
-                    &engine,
-                )
-                .await
-                {
-                    Ok(StageOutcome::Ready(ctx)) => candidates.push(json!({
-                        "providerId": ep.provider_id,
-                        "modelId": ep.model_id,
-                        "status": "ready",
-                        "url": ctx.request.url,
-                        "body": ctx.request.body,
-                        "state": ctx.state,
-                    })),
-                    Ok(StageOutcome::Rejected(rej)) => candidates.push(json!({
-                        "providerId": ep.provider_id,
-                        "modelId": ep.model_id,
-                        "status": "rejected",
-                        "statusCode": rej.status_code,
-                        "message": rej.message,
-                    })),
-                    Err(err) => candidates.push(json!({
-                        "providerId": ep.provider_id,
-                        "modelId": ep.model_id,
-                        "status": "error",
-                        "error": err.to_string(),
-                    })),
-                }
-            }
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&json!({
-                    "status": "ready",
-                    "routeRuleId": plan.snapshot_ctx.route.rule_id,
-                    "candidates": candidates,
-                }))?
-            );
-        }
-    }
-    Ok(())
 }
 
 /// Loads the committed PostgreSQL catalog for CLI commands.

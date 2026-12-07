@@ -3,7 +3,6 @@ export interface FilterEntityItem {
   slug?: string;
   name: string;
   icon: string;
-  isDeleted?: boolean;
 }
 
 export interface TopModelSummary {

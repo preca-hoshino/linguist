@@ -35,8 +35,6 @@ interface CatalogBaseItem extends NamedItem {
   icon: string;
   enabled: boolean;
   position: number | null;
-  isDeleted: boolean;
-  deletedAt: string | null;
   scriptCount: number;
   scriptsSummary: ScriptSummaryItem[];
   derivedTags: string[];
@@ -61,33 +59,6 @@ export interface ProjectModel extends CatalogBaseItem {
 }
 
 export type CatalogRoute = CatalogBaseItem;
-
-export type ScriptOwnerType =
-  | "provider"
-  | "provider_model"
-  | "project"
-  | "project_model"
-  | "route";
-
-export interface GlobalScriptItem {
-  id: string;
-  slug: string;
-  name: string;
-  enabled: boolean;
-  position: number | null;
-  ownerType: ScriptOwnerType;
-  ownerId: string;
-  ownerSlug: string;
-  ownerName: string;
-  parentOwnerId: string | null;
-  derivedTags: string[];
-  derivedHooks: string[];
-  isDeleted: boolean;
-  deletedAt: string | null;
-  updatedAt: string;
-  code?: string;
-  derivedMeta?: JsonObject;
-}
 
 export interface ListItems {
   providers: ParentItem;
@@ -132,14 +103,6 @@ export interface CatalogPageData<T extends CatalogResource> {
   revision: number;
 }
 
-export interface GlobalScriptsPageData {
-  items: GlobalScriptItem[];
-  page: number;
-  pageSize: number;
-  hasNext: boolean;
-  revision: number;
-}
-
 export interface CatalogStatus {
   revision: number;
   loadedRevision: number;
@@ -158,26 +121,6 @@ export interface ValidateScriptsResult {
   hooks?: string[];
   error?: string;
   message?: string;
-}
-
-export interface DryRunCandidate {
-  providerId: string;
-  modelId: string;
-  status: string;
-  url?: string;
-  body?: JsonObject;
-  state?: JsonObject;
-  statusCode?: number;
-  message?: string;
-  error?: string;
-}
-
-export interface DryRunResult {
-  status: "ready" | "rejected";
-  routeRuleId?: string | null;
-  statusCode?: number;
-  message?: string;
-  candidates?: DryRunCandidate[];
 }
 
 export { catalogPath, catalogTitles } from "./navigation";

@@ -18,8 +18,6 @@ pub enum Resource {
     ProjectModels,
     /// Ordered routing rules.
     Routes,
-    /// Normalized scripts across all 5 entity types.
-    Scripts,
 }
 
 /// Validated filters shared by list and detail queries.
@@ -33,14 +31,6 @@ pub(crate) struct Filters<'a> {
     pub(crate) provider: Option<&'a str>,
     /// Owning project short-hash filter.
     pub(crate) project: Option<&'a str>,
-    /// Owner type filter for `Resource::Scripts`.
-    pub(crate) owner_type: Option<&'a str>,
-    /// Owner ID filter for `Resource::Scripts`.
-    pub(crate) owner_id: Option<&'a str>,
-    /// Exported hook filter for `Resource::Scripts`.
-    pub(crate) hook: Option<&'a str>,
-    /// Whether to include soft-deleted rows in list queries (detail always returns soft-deleted rows too).
-    pub(crate) include_deleted: bool,
     /// Maximum number of rows, including the next-page probe.
     pub(crate) limit: i64,
     /// Number of preceding list rows.
@@ -66,7 +56,6 @@ pub(crate) async fn fetch(
             fetch_models(&mut tx, resource, filters).await?
         }
         Resource::Routes => fetch_routes(&mut tx, filters).await?,
-        Resource::Scripts => fetch_scripts(&mut tx, filters).await?,
     };
     tx.commit().await?;
     Ok((revision, items))
@@ -106,8 +95,6 @@ async fn fetch_parents(
             'icon', p.icon,
             'enabled', p.enabled,
             'position', p.position,
-            'isDeleted', p.is_deleted,
-            'deletedAt', p.deleted_at,
             'modelCount', children.count,
             'scriptCount', scr.count,
             'scriptsSummary', scr.summary,
@@ -118,10 +105,10 @@ async fn fetch_parents(
                   ELSE jsonb_build_object({detail_extras}, 'scripts', scr.full_list) END
          FROM (
             SELECT * FROM {parents}
-            WHERE ($1::text IS NULL OR id = $1)
-              AND ($1::text IS NOT NULL OR $5::boolean OR NOT is_deleted)
+            WHERE NOT is_deleted
+              AND ($1::text IS NULL OR id = $1)
               AND ($2::text IS NULL OR strpos(lower(id), lower($2)) > 0 OR strpos(lower(slug), lower($2)) > 0 OR strpos(lower(name), lower($2)) > 0)
-            ORDER BY is_deleted ASC, position ASC NULLS LAST, deleted_at DESC NULLS LAST, id ASC
+            ORDER BY position ASC NULLS LAST, id ASC
             LIMIT $3 OFFSET $4
          ) p
          CROSS JOIN LATERAL (
@@ -137,9 +124,9 @@ async fn fetch_parents(
                        FILTER (WHERE $1::text IS NOT NULL), '[]'::jsonb) AS full_list
             FROM catalog_scripts s
             WHERE s.{script_fk} = p.id
-              AND ((NOT p.is_deleted AND NOT s.is_deleted) OR p.is_deleted)
+              AND NOT s.is_deleted
          ) scr
-         ORDER BY p.is_deleted ASC, p.position ASC NULLS LAST, p.deleted_at DESC NULLS LAST, p.id ASC"
+         ORDER BY p.position ASC NULLS LAST, p.id ASC"
     );
 
     sqlx::query_scalar(&sql)
@@ -147,7 +134,6 @@ async fn fetch_parents(
         .bind(f.search)
         .bind(f.limit)
         .bind(f.offset)
-        .bind(f.include_deleted)
         .fetch_all(&mut **tx)
         .await
 }
@@ -187,8 +173,6 @@ async fn fetch_models(
             'icon', m.icon,
             'enabled', m.enabled,
             'position', m.position,
-            'isDeleted', m.is_deleted,
-            'deletedAt', m.deleted_at,
             {parent_cols},
             'scriptCount', scr.count,
             'scriptsSummary', scr.summary,
@@ -198,7 +182,7 @@ async fn fetch_models(
         ) || CASE WHEN $1::text IS NULL THEN '{{}}'::jsonb
                   ELSE jsonb_build_object('scripts', scr.full_list) END
          FROM {models} m
-         JOIN {parents} p ON p.id = m.{parent_id}
+         JOIN {parents} p ON p.id = m.{parent_id} AND NOT p.is_deleted
          CROSS JOIN LATERAL (
             SELECT count(*) AS count,
                    coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'slug', s.slug, 'name', s.name, 'enabled', s.enabled) ORDER BY s.position ASC NULLS LAST, s.id ASC), '[]'::jsonb) AS summary,
@@ -206,13 +190,13 @@ async fn fetch_models(
                        FILTER (WHERE $1::text IS NOT NULL), '[]'::jsonb) AS full_list
             FROM catalog_scripts s
             WHERE s.{script_fk} = m.id
-              AND ((NOT m.is_deleted AND NOT s.is_deleted) OR m.is_deleted)
+              AND NOT s.is_deleted
          ) scr
-         WHERE ($1::text IS NULL OR m.id = $1)
-           AND ($1::text IS NOT NULL OR $6::boolean OR NOT m.is_deleted)
+         WHERE NOT m.is_deleted
+           AND ($1::text IS NULL OR m.id = $1)
            AND ($2::text IS NULL OR p.id = $2)
            AND ($3::text IS NULL OR strpos(lower(m.id), lower($3)) > 0 OR strpos(lower(m.slug), lower($3)) > 0 OR strpos(lower(m.name), lower($3)) > 0)
-         ORDER BY m.is_deleted ASC, p.is_deleted ASC, p.position ASC NULLS LAST, m.position ASC NULLS LAST, m.deleted_at DESC NULLS LAST, m.id ASC
+         ORDER BY p.position ASC NULLS LAST, m.position ASC NULLS LAST, m.id ASC
          LIMIT $4 OFFSET $5"
     );
 
@@ -222,7 +206,6 @@ async fn fetch_models(
         .bind(f.search)
         .bind(f.limit)
         .bind(f.offset)
-        .bind(f.include_deleted)
         .fetch_all(&mut **tx)
         .await
 }
@@ -241,8 +224,6 @@ async fn fetch_routes(
             'icon', r.icon,
             'enabled', r.enabled,
             'position', r.position,
-            'isDeleted', r.is_deleted,
-            'deletedAt', r.deleted_at,
             'scriptCount', scr.count,
             'scriptsSummary', scr.summary,
             'derivedTags', to_jsonb(r.derived_tags),
@@ -258,12 +239,12 @@ async fn fetch_routes(
                        FILTER (WHERE $1::text IS NOT NULL), '[]'::jsonb) AS full_list
             FROM catalog_scripts s
             WHERE s.route_rule_id = r.id
-              AND ((NOT r.is_deleted AND NOT s.is_deleted) OR r.is_deleted)
+              AND NOT s.is_deleted
         ) scr
-        WHERE ($1::text IS NULL OR r.id = $1)
-          AND ($1::text IS NOT NULL OR $5::boolean OR NOT r.is_deleted)
+        WHERE NOT r.is_deleted
+          AND ($1::text IS NULL OR r.id = $1)
           AND ($2::text IS NULL OR strpos(lower(r.id), lower($2)) > 0 OR strpos(lower(r.slug), lower($2)) > 0 OR strpos(lower(r.name), lower($2)) > 0)
-        ORDER BY r.is_deleted ASC, r.position ASC NULLS LAST, r.deleted_at DESC NULLS LAST, r.id ASC
+        ORDER BY r.position ASC NULLS LAST, r.id ASC
         LIMIT $3 OFFSET $4
         ",
     )
@@ -271,67 +252,6 @@ async fn fetch_routes(
     .bind(f.search)
     .bind(f.limit)
     .bind(f.offset)
-    .bind(f.include_deleted)
-    .fetch_all(&mut **tx)
-    .await
-}
-
-/// Reads normalized scripts across all 5 owning entity types.
-async fn fetch_scripts(
-    tx: &mut Transaction<'_, Postgres>,
-    f: &Filters<'_>,
-) -> Result<Vec<Value>, sqlx::Error> {
-    sqlx::query_scalar(
-        r"
-        SELECT jsonb_build_object(
-            'id', s.id,
-            'slug', s.slug,
-            'name', s.name,
-            'enabled', s.enabled,
-            'position', s.position,
-            'ownerType', s.owner_type,
-            'ownerId', COALESCE(s.provider_id, s.provider_model_id, s.project_id, s.project_model_id, s.route_rule_id),
-            'ownerSlug', COALESCE(p.slug, pm.slug, prj.slug, cm.slug, rr.slug),
-            'ownerName', COALESCE(p.name, pm.name, prj.name, cm.name, rr.name),
-            'parentOwnerId', COALESCE(pm.provider_id, cm.project_id),
-            'derivedTags', to_jsonb(s.derived_tags),
-            'derivedHooks', to_jsonb(s.derived_hooks),
-            'isDeleted', s.is_deleted,
-            'deletedAt', s.deleted_at,
-            'updatedAt', s.updated_at
-        ) || CASE WHEN $1::text IS NULL THEN '{}'::jsonb
-                  ELSE jsonb_build_object('code', s.code, 'derivedMeta', s.derived_meta) END
-        FROM catalog_scripts s
-        LEFT JOIN catalog_providers p ON p.id = s.provider_id
-        LEFT JOIN catalog_provider_models pm ON pm.id = s.provider_model_id
-        LEFT JOIN catalog_projects prj ON prj.id = s.project_id
-        LEFT JOIN catalog_project_models cm ON cm.id = s.project_model_id
-        LEFT JOIN catalog_route_rules rr ON rr.id = s.route_rule_id
-        WHERE ($1::text IS NULL OR s.id = $1)
-          AND ($1::text IS NOT NULL OR $5::boolean OR NOT s.is_deleted)
-          AND ($6::text IS NULL OR s.owner_type = $6)
-          AND ($7::text IS NULL OR COALESCE(s.provider_id, s.provider_model_id, s.project_id, s.project_model_id, s.route_rule_id) = $7)
-          AND ($8::text IS NULL OR $8 = ANY(s.derived_hooks))
-          AND (
-              $2::text IS NULL
-              OR strpos(lower(s.id), lower($2)) > 0
-              OR strpos(lower(s.slug), lower($2)) > 0
-              OR strpos(lower(s.name), lower($2)) > 0
-              OR strpos(lower(COALESCE(p.slug, pm.slug, prj.slug, cm.slug, rr.slug, '')), lower($2)) > 0
-              OR strpos(lower(COALESCE(p.name, pm.name, prj.name, cm.name, rr.name, '')), lower($2)) > 0
-          )
-        ORDER BY s.is_deleted ASC, s.updated_at DESC, s.id ASC
-        LIMIT $3 OFFSET $4
-        ",
-    )
-    .bind(f.id)
-    .bind(f.search)
-    .bind(f.limit)
-    .bind(f.offset)
-    .bind(f.include_deleted)
-    .bind(f.owner_type)
-    .bind(f.owner_id)
-    .bind(f.hook)
     .fetch_all(&mut **tx)
     .await
 }

@@ -13,10 +13,10 @@ use crate::web::billing_api::{
     query_billing_dashboard_value, query_billing_report_value, query_fx_value,
 };
 use crate::web::catalog_api::{
-    DryRunInput, Parameters as CatalogParameters, ReorderInput, ValidateScriptsInput,
-    create_catalog_value, delete_catalog_value, dry_run_value, query_catalog_detail_value,
-    query_catalog_list_value, query_catalog_status_value, reorder_catalog_value,
-    update_catalog_value, validate_scripts_value,
+    Parameters as CatalogParameters, ReorderInput, ValidateScriptsInput, create_catalog_value,
+    delete_catalog_value, query_catalog_detail_value, query_catalog_list_value,
+    query_catalog_status_value, reorder_catalog_value, update_catalog_value,
+    validate_scripts_value,
 };
 use crate::web::stats_api::{
     DailyModelsQuery, LeaderboardQuery, MonitoringQuery, OverviewQuery, RecentRequestsQuery,
@@ -31,7 +31,7 @@ use crate::web::ws_api::protocol::{PushMode, WsErrorPayload};
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CatalogResourceParams {
-    /// Catalog resource name (`providers`, `provider-models`, `projects`, `project-models`, `routes`, `scripts`).
+    /// Catalog resource name (`providers`, `provider-models`, `projects`, `project-models`, `routes`).
     resource: String,
     /// Query parameters for list/detail/delete.
     #[serde(flatten)]
@@ -190,7 +190,7 @@ async fn dispatch_read_rpc(
     }
 }
 
-/// Dispatches CSRF-protected write and simulation RPC methods.
+/// Dispatches CSRF-protected write RPC methods.
 async fn dispatch_write_rpc(
     state: &AppState,
     session: &AdminSession,
@@ -223,11 +223,6 @@ async fn dispatch_write_rpc(
             verify_ws_csrf(session, csrf_token)?;
             let input: ValidateScriptsInput = parse_params(params)?;
             validate_scripts_value(state, &input)
-        }
-        "catalog.dryRun" => {
-            verify_ws_csrf(session, csrf_token)?;
-            let input: DryRunInput = parse_params(params)?;
-            dry_run_value(state, &input).await
         }
         _ => Err(ApiError::with_message(
             StatusCode::NOT_FOUND,

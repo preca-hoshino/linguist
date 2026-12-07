@@ -3,7 +3,6 @@ import {
   Activity,
   Bot,
   Boxes,
-  Code2,
   FolderKanban,
   GitBranch,
   LayoutDashboard,
@@ -84,11 +83,6 @@ export function getSidebarData(t: TFunction): { navGroups: NavGroupData[] } {
             title: t("nav.items.routes"),
             url: "/routes",
             icon: GitBranch,
-          },
-          {
-            title: t("nav.items.scripts"),
-            url: "/scripts",
-            icon: Code2,
           },
           {
             title: t("nav.items.settings"),

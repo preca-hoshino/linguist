@@ -5,9 +5,6 @@ import type {
   CatalogPageData,
   CatalogResource,
   CatalogStatus,
-  DryRunResult,
-  GlobalScriptItem,
-  GlobalScriptsPageData,
   ScriptItem,
   ScriptScope,
   ValidateScriptsResult,
@@ -50,8 +47,6 @@ function searchToParams(search: string): Record<string, unknown> {
     if (key === "page" || key === "page_size" || key === "expected_revision") {
       const n = Number(val);
       if (!Number.isNaN(n)) result[key] = n;
-    } else if (key === "include_deleted") {
-      result[key] = val === "true";
     } else {
       result[key] = val;
     }
@@ -96,28 +91,6 @@ export function getCatalogDetails<T extends CatalogResource>(
     signal,
     httpFallback: (sig) =>
       requestJson<CatalogDetails<T>>(`${resource}/detail?${search}`, { signal: sig }),
-  });
-}
-
-export function listGlobalScripts(search: string, signal: AbortSignal) {
-  return catalogTransport<GlobalScriptsPageData>({
-    method: "catalog.list",
-    params: { resource: "scripts", ...searchToParams(search) },
-    signal,
-    httpFallback: (sig) => requestJson<GlobalScriptsPageData>(`scripts?${search}`, { signal: sig }),
-  });
-}
-
-export function getGlobalScriptDetail(id: string, signal: AbortSignal) {
-  return catalogTransport<{ revision: number; item: GlobalScriptItem }>({
-    method: "catalog.detail",
-    params: { resource: "scripts", id },
-    signal,
-    httpFallback: (sig) =>
-      requestJson<{ revision: number; item: GlobalScriptItem }>(
-        `scripts/detail?id=${encodeURIComponent(id)}`,
-        { signal: sig },
-      ),
   });
 }
 
@@ -233,27 +206,6 @@ export function validateScripts(
           "X-CSRF-Token": csrfToken,
         },
         body: JSON.stringify({ scripts, scope }),
-      }),
-  });
-}
-
-export function dryRunCatalog(
-  payload: { projectId: string; model: string; stream: boolean },
-  csrfToken: string,
-) {
-  return catalogTransport<DryRunResult>({
-    method: "catalog.dryRun",
-    params: payload,
-    csrfToken,
-    isMutation: true,
-    httpFallback: () =>
-      requestJson<DryRunResult>("dry-run", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-CSRF-Token": csrfToken,
-        },
-        body: JSON.stringify(payload),
       }),
   });
 }

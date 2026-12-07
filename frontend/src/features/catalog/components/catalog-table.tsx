@@ -61,35 +61,19 @@ function EntityCell({
   slug,
   name,
   icon,
-  isDeleted,
-}: NamedItem & { icon?: string; isDeleted?: boolean }) {
+}: NamedItem & { icon?: string }) {
   return (
-    <div className={isDeleted ? "flex items-center gap-2.5 opacity-65" : "flex items-center gap-2.5"}>
+    <div className="flex items-center gap-2.5">
       {icon ? <LobeIcon key={icon} slug={icon} label={name || slug || id} size={22} /> : null}
       <div className="min-w-0">
-        <div className="flex items-center gap-1.5">
-          <span className="truncate font-medium">{name || slug || id}</span>
-          {isDeleted ? (
-            <Badge variant="outline" className="px-1 py-0 text-[10px] text-muted-foreground">
-              已删除
-            </Badge>
-          ) : null}
-        </div>
+        <div className="truncate font-medium">{name || slug || id}</div>
         <div className="mono truncate text-xs text-muted-foreground">{slug || id}</div>
       </div>
     </div>
   );
 }
 
-function StatusBadge({ enabled, isDeleted }: { enabled: boolean; isDeleted?: boolean }) {
-  if (isDeleted) {
-    return (
-      <Badge variant="outline" className="gap-1.5 font-normal text-muted-foreground">
-        <span className="size-1.5 rounded-full bg-destructive/70" />
-        已删除
-      </Badge>
-    );
-  }
+function StatusBadge({ enabled }: { enabled: boolean }) {
   return (
     <Badge variant={enabled ? "secondary" : "outline"} className="gap-1.5 font-normal">
       <span
@@ -252,9 +236,7 @@ function buildColumns<K extends CatalogResource>(
     id: "enabled",
     accessorKey: "enabled",
     header: ({ column }) => <DataTableColumnHeader column={column} title="状态" />,
-    cell: ({ row }) => (
-      <StatusBadge enabled={row.original.enabled} isDeleted={row.original.isDeleted} />
-    ),
+    cell: ({ row }) => <StatusBadge enabled={row.original.enabled} />,
   });
 
   if (resource === "providers" || resource === "projects") {
@@ -311,7 +293,7 @@ function buildColumns<K extends CatalogResource>(
         const rowIndex = row.index;
         return (
           <div className="flex items-center justify-end gap-1">
-            {canReorder && onMove && !item.isDeleted ? (
+            {canReorder && onMove ? (
               <>
                 <Button
                   type="button"

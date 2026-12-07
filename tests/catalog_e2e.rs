@@ -148,7 +148,6 @@ async fn catalog_endpoints_require_auth_and_db() {
     for (method, path) in [
         (Method::GET, "/api/v1/catalog/providers"),
         (Method::POST, "/api/v1/catalog/scripts/validate"),
-        (Method::POST, "/api/v1/catalog/dry-run"),
     ] {
         let resp = app
             .clone()
