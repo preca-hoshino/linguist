@@ -1,17 +1,17 @@
 //! Embedded static React frontend (`rust-embed`), `LobeHub` SVG serving, SPA fallback,
 //! and combined Axum HTTP router construction.
 
-mod api_error;
-mod auth_api;
-mod billing_api;
-mod catalog_api;
+pub(crate) mod api_error;
+pub(crate) mod auth_api;
+pub(crate) mod billing_api;
+pub(crate) mod catalog_api;
 pub mod stats_api;
 mod ws_api;
 
 use axum::Json;
 use axum::Router;
 use axum::extract::Path;
-use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, Uri};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Request, StatusCode, Uri};
 use axum::middleware::from_fn_with_state;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -57,6 +57,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(billing_api::stats_router())
         .merge(catalog_api::router())
         .merge(billing_api::router())
+        .merge(crate::mcp::admin_router())
         .merge(auth_api::protected_router())
         .merge(ws_api::router())
         .route_layer(from_fn_with_state(
@@ -64,15 +65,31 @@ pub fn build_router(state: AppState) -> Router {
             auth_api::require_admin_session,
         ));
 
-    public
+    let mut router = public
         .merge(auth_api::public_router())
-        .merge(admin_protected)
+        .merge(admin_protected);
+
+    if state.mcp.is_some() {
+        router = router.merge(crate::mcp::mcp_router(state.clone(), &state.config.mcp));
+    }
+
+    let trace_layer = TraceLayer::new_for_http().make_span_with(|request: &Request<_>| {
+        // Log only `uri.path()` so temporary `?token=` query parameters never enter HTTP logs.
+        tracing::info_span!(
+            "http_request",
+            method = %request.method(),
+            path = %request.uri().path(),
+            version = ?request.version(),
+        )
+    });
+
+    router
         .fallback(spa_fallback_handler)
         .layer(from_fn_with_state(
             state.clone(),
             crate::runtime_metrics::inbound_http_middleware,
         ))
-        .layer(TraceLayer::new_for_http())
+        .layer(trace_layer)
         .with_state(state)
 }
 
@@ -119,6 +136,8 @@ async fn spa_fallback_handler(uri: Uri) -> Response {
         || raw_path.starts_with("auth/")
         || raw_path.starts_with("model/")
         || raw_path.starts_with("icons/")
+        || raw_path == "mcp"
+        || raw_path.starts_with("mcp/")
     {
         return (StatusCode::NOT_FOUND, "Not Found").into_response();
     }

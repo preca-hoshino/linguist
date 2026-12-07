@@ -286,7 +286,7 @@ async fn logout_handler(State(state): State<AppState>, request: Request) -> Resp
 }
 
 /// Verifies `X-CSRF-Token` against the active [`AdminSession`] on state-changing admin routes.
-pub(super) fn verify_csrf(session: &AdminSession, headers: &axum::http::HeaderMap) -> bool {
+pub(crate) fn verify_csrf(session: &AdminSession, headers: &axum::http::HeaderMap) -> bool {
     let provided = headers
         .get("x-csrf-token")
         .and_then(|v| v.to_str().ok())

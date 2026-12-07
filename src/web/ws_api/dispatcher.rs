@@ -198,6 +198,7 @@ async fn dispatch_read_rpc(
                 Err(err) => Err(err),
             },
         ),
+        "mcp.info" => Some(Ok(crate::mcp::query_mcp_info_value(state))),
         _ => None,
     }
 }
@@ -240,6 +241,10 @@ async fn dispatch_write_rpc(
             verify_ws_csrf(session, csrf_token)?;
             let input: ValidateScriptsInput = parse_params(params)?;
             validate_scripts_value(state, &input)
+        }
+        "mcp.token.rotate" => {
+            verify_ws_csrf(session, csrf_token)?;
+            crate::mcp::rotate_mcp_token_value(state).await
         }
         _ => Err(ApiError::with_message(
             StatusCode::NOT_FOUND,

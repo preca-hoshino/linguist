@@ -172,13 +172,13 @@ use crate::models::{CompiledScriptChain, CompiledScriptUnit, ScriptItem};
 
 /// Sandboxed host hooks blocking dynamic `eval`/`Function` compilation and capping buffer sizes.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct LinguistHostHooks {
+pub(crate) struct LinguistHostHooks {
     /// Maximum allowed `ArrayBuffer` size in bytes.
     pub max_buffer_bytes: u64,
 }
 
 /// Returns a static `LinguistHostHooks` reference for the configured memory limit without leaking per call.
-pub(super) fn host_hooks_for_mb(memory_limit_mb: u64) -> &'static LinguistHostHooks {
+pub(crate) fn host_hooks_for_mb(memory_limit_mb: u64) -> &'static LinguistHostHooks {
     static CACHE: OnceLock<Mutex<HashMap<u64, &'static LinguistHostHooks>>> = OnceLock::new();
     static FALLBACK: LinguistHostHooks = LinguistHostHooks {
         max_buffer_bytes: 32 * 1024 * 1024,

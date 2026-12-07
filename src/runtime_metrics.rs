@@ -50,17 +50,21 @@ pub enum RouteGroup {
     Static = 6,
     /// `GET /api/v1/ws` WebSocket real-time sync channel
     WebSocket = 7,
+    /// `POST /mcp` Streamable HTTP API MCP endpoint
+    Mcp = 8,
 }
 
 impl RouteGroup {
     /// Total number of route groups.
-    const COUNT: usize = 8;
+    const COUNT: usize = 9;
 
     /// Classifies an incoming request URI path into a `RouteGroup`.
     #[must_use]
     pub fn classify(path: &str) -> Self {
         if path == "/api/v1/ws" {
             Self::WebSocket
+        } else if path == "/mcp" || path.starts_with("/mcp/") {
+            Self::Mcp
         } else if path.starts_with("/model/") {
             if path.ends_with("/chat/completions") {
                 Self::ProxyChat
@@ -92,6 +96,7 @@ impl RouteGroup {
             Self::Healthz => ("healthz", "健康检查 (/healthz)"),
             Self::Static => ("static", "前端静态资源与图标"),
             Self::WebSocket => ("ws_realtime", "实时同步 WebSocket (/api/v1/ws)"),
+            Self::Mcp => ("mcp_api", "API MCP (/mcp)"),
         }
     }
 
@@ -103,6 +108,7 @@ impl RouteGroup {
             Self::StatsApi,
             Self::AdminApi,
             Self::WebSocket,
+            Self::Mcp,
             Self::Auth,
             Self::Healthz,
             Self::Static,

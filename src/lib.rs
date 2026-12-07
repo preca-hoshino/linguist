@@ -6,6 +6,7 @@ pub mod catalog;
 pub mod config;
 pub mod db;
 pub mod icons;
+pub mod mcp;
 pub mod metrics_cache;
 pub mod models;
 pub mod monitoring_db;

@@ -11,6 +11,7 @@ use crate::auth::oidc::OidcClient;
 use crate::catalog::RuntimeCatalog;
 use crate::config::AppConfig;
 use crate::db::LogWriterHandle;
+use crate::mcp::McpRuntime;
 use crate::metrics_cache::MetricsCache;
 use crate::models::RequestLogRecord;
 use crate::realtime::RealtimeHub;
@@ -43,6 +44,8 @@ pub struct AppState {
     pub runtime: Arc<RuntimeMetrics>,
     /// Real-time event hub for WebSocket subscriptions and graceful connection shutdown.
     pub realtime: Arc<RealtimeHub>,
+    /// Optional API MCP runtime (Streamable HTTP + isolated Boa sandbox).
+    pub mcp: Option<Arc<McpRuntime>>,
 }
 
 impl AppState {
@@ -78,6 +81,7 @@ impl AppState {
             redis: None,
             runtime: Arc::new(RuntimeMetrics::new()),
             realtime: RealtimeHub::new(),
+            mcp: None,
         })
     }
 
@@ -99,6 +103,13 @@ impl AppState {
     #[must_use]
     pub fn with_realtime(mut self, realtime: Arc<RealtimeHub>) -> Self {
         self.realtime = realtime;
+        self
+    }
+
+    /// Configures the optional [`McpRuntime`] instance.
+    #[must_use]
+    pub fn with_mcp(mut self, mcp: Option<Arc<McpRuntime>>) -> Self {
+        self.mcp = mcp;
         self
     }
 

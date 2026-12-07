@@ -17,6 +17,7 @@ use linguist::catalog::secrets::CatalogSecrets;
 use linguist::catalog::{CatalogProvider, RuntimeCatalog, sync};
 use linguist::config::AppConfig;
 use linguist::db::{self, LogWriterHandle};
+use linguist::mcp::McpRuntime;
 use linguist::metrics_cache::MetricsCache;
 use linguist::realtime::RealtimeHub;
 use linguist::redis_store::RedisStore;
@@ -143,7 +144,7 @@ async fn run_serve(cfg: AppConfig) -> Result<()> {
     realtime.attach_redis(redis_store.clone()).await;
     let engine = ScriptEngine::new(cfg.script_engine.clone());
     let catalog_swap = sync::start_with_realtime(
-        PgCatalogProvider::new(pool.clone(), secrets, engine.clone()),
+        PgCatalogProvider::new(pool.clone(), secrets.clone(), engine.clone()),
         redis_store.clone(),
         Some(std::sync::Arc::clone(&realtime)),
     )
@@ -174,17 +175,38 @@ async fn run_serve(cfg: AppConfig) -> Result<()> {
     )
     .await;
 
-    let state = AppState::new(
+    let mut state = AppState::new(
         cfg.clone(),
         catalog_swap,
         metrics,
         engine,
-        Some(pool),
+        Some(pool.clone()),
         Some(log_writer),
     )?
     .with_oidc(oidc_client)
-    .with_redis(redis_store)
+    .with_redis(redis_store.clone())
     .with_realtime(realtime);
+
+    if cfg.mcp.enabled {
+        let mcp_runtime = McpRuntime::init(
+            cfg.mcp.clone(),
+            state.clone(),
+            Some(pool),
+            Some(secrets),
+            redis_store,
+            tokio::runtime::Handle::current(),
+        )
+        .await?;
+        let auth_source = mcp_runtime.auth().snapshot().source;
+        info!(
+            path = %cfg.mcp.normalized_path(),
+            read_only = cfg.mcp.read_only,
+            redact_secrets = cfg.mcp.redact_secrets,
+            ?auth_source,
+            "API MCP server enabled (temporary token auth)"
+        );
+        state = state.with_mcp(Some(std::sync::Arc::new(mcp_runtime)));
+    }
 
     linguist::billing::fx::start(&state);
     linguist::runtime_metrics::start_sampler(&state);

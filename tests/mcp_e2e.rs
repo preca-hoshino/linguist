@@ -1,0 +1,416 @@
+//! API MCP (Streamable HTTP, temporary token auth, Code Mode `search`/`execute`,
+//! Boa sandbox limits, and admin info/rotation) E2E tests.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::sync::Arc;
+
+use arc_swap::ArcSwap;
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode, header};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+use linguist::auth::oidc::OidcClient;
+use linguist::catalog::RuntimeCatalog;
+use linguist::config::{
+    AppConfig, McpConfig, MetricsConfig, ScriptEngineConfig, ValidatedOidcConfig,
+};
+use linguist::mcp::McpRuntime;
+use linguist::metrics_cache::MetricsCache;
+use linguist::script_engine::ScriptEngine;
+use linguist::state::AppState;
+use linguist::web;
+
+const TEST_TOKEN: &str = "lmcp_test_token_0123456789abcdef0123456789";
+
+fn dummy_oidc() -> OidcClient {
+    OidcClient::new(ValidatedOidcConfig {
+        issuer: "https://idp.example.test/oidc".into(),
+        client_id: "linguist-test".into(),
+        client_secret: "secret".into(),
+        redirect_uri: "http://127.0.0.1:9527/auth/callback".into(),
+        admin_sub: "admin-sub".into(),
+        secure_cookies: false,
+    })
+    .unwrap()
+}
+
+fn build_mcp_router(mcp_cfg: McpConfig) -> Router {
+    let cfg = AppConfig {
+        mcp: mcp_cfg.clone(),
+        ..AppConfig::default()
+    };
+    let base_state = AppState::new(
+        cfg,
+        Arc::new(ArcSwap::from_pointee(RuntimeCatalog::new(
+            vec![],
+            vec![],
+            vec![],
+        ))),
+        MetricsCache::new(&MetricsConfig::default()),
+        ScriptEngine::new(ScriptEngineConfig::default()),
+        None,
+        None,
+    )
+    .unwrap()
+    .with_oidc(dummy_oidc());
+
+    let runtime = McpRuntime::new_for_test(
+        mcp_cfg,
+        TEST_TOKEN.to_string(),
+        &base_state,
+        &tokio::runtime::Handle::current(),
+    );
+    let state = base_state.with_mcp(Some(Arc::new(runtime)));
+    web::build_router(state)
+}
+
+async fn post_mcp(
+    app: &Router,
+    uri: &str,
+    bearer: Option<&str>,
+    body: Value,
+) -> (StatusCode, Value) {
+    let mut builder = Request::builder()
+        .method(Method::POST)
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/json");
+    if let Some(tok) = bearer {
+        builder = builder.header(header::AUTHORIZATION, format!("Bearer {tok}"));
+    }
+    let resp = app
+        .clone()
+        .oneshot(builder.body(Body::from(body.to_string())).unwrap())
+        .await
+        .unwrap();
+    let status = resp.status();
+    let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    let val = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+    };
+    (status, val)
+}
+
+#[tokio::test]
+async fn mcp_temp_token_auth_and_cors_preflight() {
+    let app = build_mcp_router(McpConfig::default());
+
+    let (status, body) = post_mcp(
+        &app,
+        "/mcp",
+        None,
+        json!({"jsonrpc":"2.0","id":1,"method":"ping"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body["error"], "unauthorized");
+
+    let (status, _) = post_mcp(
+        &app,
+        "/mcp?token=wrong_token",
+        None,
+        json!({"jsonrpc":"2.0","id":1,"method":"ping"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let (status, body) = post_mcp(
+        &app,
+        &format!("/mcp?token={TEST_TOKEN}"),
+        None,
+        json!({"jsonrpc":"2.0","id":1,"method":"ping"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["result"], json!({}));
+
+    let (status, body) = post_mcp(
+        &app,
+        "/mcp",
+        Some(TEST_TOKEN),
+        json!({"jsonrpc":"2.0","id":2,"method":"ping"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["id"], 2);
+
+    let preflight = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::OPTIONS)
+                .uri("/mcp")
+                .header(header::ORIGIN, "http://localhost:5173")
+                .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(preflight.status(), StatusCode::OK);
+
+    let admin_unauth = app
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/v1/mcp/info")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(admin_unauth.status(), StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn mcp_protocol_initialize_tools_and_resources() {
+    let app = build_mcp_router(McpConfig::default());
+
+    let (status, init) = post_mcp(
+        &app,
+        "/mcp",
+        Some(TEST_TOKEN),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "protocolVersion": "2025-03-26" }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
+    assert_eq!(init["result"]["serverInfo"]["name"], "linguist-api-mcp");
+
+    let (status, _) = post_mcp(
+        &app,
+        "/mcp",
+        Some(TEST_TOKEN),
+        json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+
+    let (status, tools) = post_mcp(
+        &app,
+        "/mcp",
+        Some(TEST_TOKEN),
+        json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let tool_names: Vec<&str> = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(tool_names, vec!["search", "execute"]);
+
+    let (status, res_read) = post_mcp(
+        &app,
+        "/mcp",
+        Some(TEST_TOKEN),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "resources/read",
+            "params": { "uri": "linguist://contract/linguist.d.ts" }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let dts_text = res_read["result"]["contents"][0]["text"].as_str().unwrap();
+    assert!(dts_text.contains("interface IngressContext"));
+
+    let get_resp = app
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/mcp")
+                .header(header::AUTHORIZATION, format!("Bearer {TEST_TOKEN}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(get_resp.status(), StatusCode::METHOD_NOT_ALLOWED);
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn mcp_search_and_execute_codemode_and_guardrails() {
+    let app = build_mcp_router(McpConfig {
+        max_api_calls: 2,
+        loop_iteration_limit: 5_000,
+        ..McpConfig::default()
+    });
+
+    // 1. search() with TypeScript annotation stripping
+    let (status, search_resp) = post_mcp(
+        &app,
+        "/mcp",
+        Some(TEST_TOKEN),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {
+                "name": "search",
+                "arguments": {
+                    "code": "async (): Promise<string[]> => Object.keys(spec.paths).filter((p: string) => p.includes('/catalog/providers'))"
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(search_resp["result"]["isError"], false);
+    let search_text = search_resp["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(search_text.contains("/api/v1/catalog/providers"));
+
+    // 2. execute() chaining /healthz + /api/v1/catalog/scripts/validate + console.log
+    let (status, exec_resp) = post_mcp(
+        &app,
+        "/mcp",
+        Some(TEST_TOKEN),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": {
+                "name": "execute",
+                "arguments": {
+                    "code": r#"
+                        async () => {
+                            const h = await linguist.request({ method: "GET", path: "/healthz" });
+                            const v = await linguist.request({
+                                method: "POST",
+                                path: "/api/v1/catalog/scripts/validate",
+                                body: {
+                                    scope: "project",
+                                    scripts: [{
+                                        id: "scr_00000001",
+                                        slug: "demo",
+                                        name: "Demo",
+                                        enabled: true,
+                                        code: "export const tags = ['mcp']; export async function onIngress() { return { kind: 'continue' }; }"
+                                    }]
+                                }
+                            });
+                            console.log("validated", v.ok);
+                            return { health: h.status, valid: v.ok, tags: v.tags };
+                        }
+                    "#
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(exec_resp["result"]["isError"], false);
+    let exec_text = exec_resp["result"]["content"][0]["text"].as_str().unwrap();
+    let parsed: Value = serde_json::from_str(exec_text).unwrap();
+    assert_eq!(parsed["result"]["health"], "ok");
+    assert_eq!(parsed["result"]["valid"], true);
+    assert_eq!(parsed["logs"][0], "validated true");
+
+    // 3. Exceeding max_api_calls (limit = 2)
+    let (_, limit_resp) = post_mcp(
+        &app,
+        "/mcp",
+        Some(TEST_TOKEN),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "tools/call",
+            "params": {
+                "name": "execute",
+                "arguments": {
+                    "code": r#"
+                        async () => {
+                            await linguist.request({ method: "GET", path: "/healthz" });
+                            await linguist.request({ method: "GET", path: "/healthz" });
+                            await linguist.request({ method: "GET", path: "/healthz" });
+                        }
+                    "#
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(limit_resp["result"]["isError"], true);
+    assert!(
+        limit_resp["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("api_call_limit_exceeded")
+    );
+
+    // 4. Infinite loop trapped by loop_iteration_limit
+    let (_, loop_resp) = post_mcp(
+        &app,
+        "/mcp",
+        Some(TEST_TOKEN),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 13,
+            "method": "tools/call",
+            "params": {
+                "name": "execute",
+                "arguments": { "code": "() => { while (true) {} }" }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(loop_resp["result"]["isError"], true);
+}
+
+#[tokio::test]
+async fn mcp_read_only_blocks_catalog_mutations() {
+    let app = build_mcp_router(McpConfig {
+        read_only: true,
+        ..McpConfig::default()
+    });
+
+    let (_, resp) = post_mcp(
+        &app,
+        "/mcp",
+        Some(TEST_TOKEN),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 20,
+            "method": "tools/call",
+            "params": {
+                "name": "execute",
+                "arguments": {
+                    "code": r#"
+                        async () => {
+                            return await linguist.request({
+                                method: "POST",
+                                path: "/api/v1/catalog/providers",
+                                body: { slug: "test", name: "Test" },
+                                throwOnError: false
+                            });
+                        }
+                    "#
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(resp["result"]["isError"], false);
+    let parsed: Value =
+        serde_json::from_str(resp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(parsed["ok"], false);
+    assert_eq!(parsed["status"], 403);
+    assert_eq!(parsed["error"]["error"], "mcp_read_only");
+}
