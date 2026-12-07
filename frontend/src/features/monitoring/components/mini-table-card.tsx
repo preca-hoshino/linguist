@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import {
   Table,
@@ -31,12 +32,14 @@ export function MiniTableCard<T>({
   rowKey,
   onRowClick,
   maxHeight = 320,
-  emptyText = "当前暂无明细记录",
+  emptyText,
 }: MiniTableCardProps<T>) {
+  const { t } = useTranslation();
+
   if (rows.length === 0) {
     return (
-      <div className="flex h-44 items-center justify-center rounded-lg border border-dashed text-sm text-muted-foreground">
-        {emptyText}
+      <div className="flex h-44 items-center justify-center rounded-md border text-sm text-muted-foreground">
+        {emptyText ?? t("common.noData")}
       </div>
     );
   }
@@ -49,10 +52,7 @@ export function MiniTableCard<T>({
             {columns.map((col) => (
               <TableHead
                 key={col.key}
-                className={cn(
-                  "text-xs",
-                  col.align === "right" ? "text-end" : undefined,
-                )}
+                className={cn("text-xs", col.align === "right" ? "text-end" : undefined)}
               >
                 {col.label}
               </TableHead>

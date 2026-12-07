@@ -63,7 +63,7 @@ function AttemptCard({ item }: { item: BillingAttempt }) {
           <CardTitle className="text-sm font-semibold">
             尝试 #{item.attemptIndex} · {item.providerName} / {item.modelName}
           </CardTitle>
-          <Badge variant={statusOk ? "secondary" : "destructive"} className="mono text-[11px]">
+          <Badge variant={statusOk ? "success" : "destructive"} className="mono text-[11px]">
             HTTP {item.statusCode}
           </Badge>
         </div>
