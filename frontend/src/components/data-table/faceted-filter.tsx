@@ -1,5 +1,7 @@
+import type * as React from "react";
+import { type Column } from "@tanstack/react-table";
 import { Check, PlusCircle } from "lucide-react";
-import type { Column } from "@tanstack/react-table";
+import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -15,33 +17,52 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Separator } from "@/components/ui/separator";
 
-interface FacetedOption {
+export interface FacetedFilterOption {
   label: string;
   value: string;
+  sublabel?: string;
   icon?: React.ComponentType<{ className?: string }>;
+  renderIcon?: () => React.ReactNode;
 }
 
 interface DataTableFacetedFilterProps<TData, TValue> {
   column?: Column<TData, TValue>;
-  title?: string;
-  options: FacetedOption[];
+  title: string;
+  options: ReadonlyArray<FacetedFilterOption>;
+  value?: string[];
+  onChange?: (values: string[]) => void;
+  singleSelect?: boolean;
 }
 
 export function DataTableFacetedFilter<TData, TValue>({
   column,
   title,
   options,
+  value,
+  onChange,
+  singleSelect = false,
 }: DataTableFacetedFilterProps<TData, TValue>) {
-  const facets = column?.getFacetedUniqueValues();
-  const rawFilter = column?.getFilterValue();
-  const selectedValues = new Set(Array.isArray(rawFilter) ? (rawFilter as string[]) : []);
+  const { t } = useTranslation();
+  const isControlled = onChange !== undefined;
+  const facets = isControlled ? undefined : column?.getFacetedUniqueValues();
+  const rawFilter = isControlled ? value : column?.getFilterValue();
+  const selectedValues = new Set<string>(Array.isArray(rawFilter) ? (rawFilter as string[]) : []);
+
+  const commitValues = (nextSet: Set<string>) => {
+    const next = Array.from(nextSet);
+    if (isControlled) {
+      onChange(next);
+    } else {
+      column?.setFilterValue(next.length > 0 ? next : undefined);
+    }
+  };
 
   return (
     <Popover>
       <PopoverTrigger asChild>
         <Button variant="outline" size="sm" className="h-8 border-dashed">
           <PlusCircle className="size-3.5" />
-          {title}
+          <span>{title}</span>
           {selectedValues.size > 0 ? (
             <>
               <Separator orientation="vertical" className="mx-2 h-4" />
@@ -51,17 +72,13 @@ export function DataTableFacetedFilter<TData, TValue>({
               <div className="hidden space-x-1 lg:flex">
                 {selectedValues.size > 2 ? (
                   <Badge variant="secondary" className="rounded-sm px-1 font-normal">
-                    已选 {selectedValues.size}
+                    {t("table.selectedCount", { count: selectedValues.size })}
                   </Badge>
                 ) : (
                   options
                     .filter((opt) => selectedValues.has(opt.value))
                     .map((opt) => (
-                      <Badge
-                        variant="secondary"
-                        key={opt.value}
-                        className="rounded-sm px-1 font-normal"
-                      >
+                      <Badge variant="secondary" key={opt.value} className="rounded-sm px-1 font-normal">
                         {opt.label}
                       </Badge>
                     ))
@@ -71,42 +88,59 @@ export function DataTableFacetedFilter<TData, TValue>({
           ) : null}
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-52 p-0" align="start">
+      <PopoverContent className="w-[230px] p-0" align="start">
         <Command>
           <CommandInput placeholder={title} />
           <CommandList>
-            <CommandEmpty>无匹配选项</CommandEmpty>
+            <CommandEmpty>{t("table.noResults")}</CommandEmpty>
             <CommandGroup>
-              {options.map((option) => {
-                const isSelected = selectedValues.has(option.value);
+              {options.map((opt) => {
+                const isSelected = selectedValues.has(opt.value);
+                const Icon = opt.icon;
+                const facetCount = facets?.get(opt.value);
                 return (
                   <CommandItem
-                    key={option.value}
+                    key={opt.value}
+                    value={`${opt.label} ${opt.sublabel ?? ""} ${opt.value}`}
                     onSelect={() => {
-                      if (isSelected) {
-                        selectedValues.delete(option.value);
+                      const next = new Set(selectedValues);
+                      if (singleSelect) {
+                        if (isSelected) {
+                          next.clear();
+                        } else {
+                          next.clear();
+                          next.add(opt.value);
+                        }
+                      } else if (isSelected) {
+                        next.delete(opt.value);
                       } else {
-                        selectedValues.add(option.value);
+                        next.add(opt.value);
                       }
-                      const filterValues = Array.from(selectedValues);
-                      column?.setFilterValue(filterValues.length ? filterValues : undefined);
+                      commitValues(next);
                     }}
                   >
                     <div
                       className={cn(
-                        "flex size-4 items-center justify-center rounded-sm border border-primary",
+                        "flex size-4 shrink-0 items-center justify-center rounded-sm border border-primary",
                         isSelected
                           ? "bg-primary text-primary-foreground"
                           : "opacity-50 [&_svg]:invisible",
                       )}
                     >
-                      <Check className="size-3.5 text-current" />
+                      <Check className="size-3 text-current" />
                     </div>
-                    {option.icon ? <option.icon className="size-4 text-muted-foreground" /> : null}
-                    <span>{option.label}</span>
-                    {facets?.get(option.value) ? (
+                    {opt.renderIcon ? opt.renderIcon() : Icon ? <Icon className="size-4 shrink-0 text-muted-foreground" /> : null}
+                    <div className="flex min-w-0 flex-1 flex-col">
+                      <span className="truncate">{opt.label}</span>
+                      {opt.sublabel ? (
+                        <span className="mono truncate text-[10px] text-muted-foreground">
+                          {opt.sublabel}
+                        </span>
+                      ) : null}
+                    </div>
+                    {facetCount !== undefined ? (
                       <span className="mono ms-auto flex size-4 items-center justify-center text-xs">
-                        {facets.get(option.value)}
+                        {facetCount}
                       </span>
                     ) : null}
                   </CommandItem>
@@ -119,11 +153,11 @@ export function DataTableFacetedFilter<TData, TValue>({
                 <CommandGroup>
                   <CommandItem
                     onSelect={() => {
-                      column?.setFilterValue(undefined);
+                      commitValues(new Set());
                     }}
                     className="justify-center text-center"
                   >
-                    清除筛选
+                    {t("table.clearFilters")}
                   </CommandItem>
                 </CommandGroup>
               </>

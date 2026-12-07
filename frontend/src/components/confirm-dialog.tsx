@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import {
   AlertDialog,
@@ -30,8 +31,8 @@ export function ConfirmDialog({
   desc,
   children,
   className,
-  confirmText = "确认",
-  cancelBtnText = "取消",
+  confirmText,
+  cancelBtnText,
   destructive = false,
   disabled = false,
   isLoading = false,
@@ -39,6 +40,7 @@ export function ConfirmDialog({
   open,
   onOpenChange,
 }: ConfirmDialogProps) {
+  const { t } = useTranslation();
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent className={cn(className)}>
@@ -50,13 +52,15 @@ export function ConfirmDialog({
         </AlertDialogHeader>
         {children}
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={isLoading}>{cancelBtnText}</AlertDialogCancel>
+          <AlertDialogCancel disabled={isLoading}>
+            {cancelBtnText ?? t("common.cancel")}
+          </AlertDialogCancel>
           <Button
             variant={destructive ? "destructive" : "default"}
             onClick={handleConfirm}
             disabled={disabled || isLoading}
           >
-            {isLoading ? "处理中…" : confirmText}
+            {isLoading ? t("common.processing") : (confirmText ?? t("common.confirm"))}
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>

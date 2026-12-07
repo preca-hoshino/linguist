@@ -1,5 +1,7 @@
+import type * as React from "react";
+import { type Column } from "@tanstack/react-table";
 import { ArrowDown, ArrowUp, ChevronsUpDown, EyeOff } from "lucide-react";
-import type { Column } from "@tanstack/react-table";
+import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
@@ -20,19 +22,23 @@ export function DataTableColumnHeader<TData, TValue>({
   title,
   className,
 }: DataTableColumnHeaderProps<TData, TValue>) {
+  const { t } = useTranslation();
+
   if (!column.getCanSort()) {
     return <div className={cn(className)}>{title}</div>;
   }
 
+  const sorted = column.getIsSorted();
+
   return (
     <div className={cn("flex items-center space-x-2", className)}>
-      <DropdownMenu>
+      <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="sm" className="-ms-2 h-8 data-[state=open]:bg-accent">
+          <Button variant="ghost" size="sm" className="-ms-3 h-8 data-[state=open]:bg-accent">
             <span>{title}</span>
-            {column.getIsSorted() === "desc" ? (
+            {sorted === "desc" ? (
               <ArrowDown className="ms-1.5 size-3.5" />
-            ) : column.getIsSorted() === "asc" ? (
+            ) : sorted === "asc" ? (
               <ArrowUp className="ms-1.5 size-3.5" />
             ) : (
               <ChevronsUpDown className="ms-1.5 size-3.5 opacity-60" />
@@ -46,7 +52,7 @@ export function DataTableColumnHeader<TData, TValue>({
             }}
           >
             <ArrowUp className="size-3.5 text-muted-foreground/70" />
-            升序
+            <span>{t("table.sortAsc")}</span>
           </DropdownMenuItem>
           <DropdownMenuItem
             onClick={() => {
@@ -54,7 +60,7 @@ export function DataTableColumnHeader<TData, TValue>({
             }}
           >
             <ArrowDown className="size-3.5 text-muted-foreground/70" />
-            降序
+            <span>{t("table.sortDesc")}</span>
           </DropdownMenuItem>
           {column.getCanHide() ? (
             <>
@@ -65,7 +71,7 @@ export function DataTableColumnHeader<TData, TValue>({
                 }}
               >
                 <EyeOff className="size-3.5 text-muted-foreground/70" />
-                隐藏列
+                <span>{t("table.hideColumn")}</span>
               </DropdownMenuItem>
             </>
           ) : null}

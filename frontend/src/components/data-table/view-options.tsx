@@ -1,5 +1,6 @@
+import { type Table } from "@tanstack/react-table";
 import { SlidersHorizontal } from "lucide-react";
-import type { Table } from "@tanstack/react-table";
+import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -19,21 +20,28 @@ export function DataTableViewOptions<TData>({
   table,
   columnLabels,
 }: DataTableViewOptionsProps<TData>) {
+  const { t } = useTranslation();
+
+  const toggleableColumns = table
+    .getAllColumns()
+    .filter((column) => typeof column.accessorFn !== "undefined" && column.getCanHide());
+
+  if (toggleableColumns.length === 0) return null;
+
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="sm" className="ms-auto hidden h-8 lg:flex">
+        <Button variant="outline" size="sm" className="hidden h-8 sm:flex">
           <SlidersHorizontal className="size-3.5" />
-          列显隐
+          <span className="hidden md:inline">{t("table.view")}</span>
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-44">
-        <DropdownMenuLabel>显示/隐藏列</DropdownMenuLabel>
+      <DropdownMenuContent align="end" className="w-[180px]">
+        <DropdownMenuLabel>{t("table.toggleColumns")}</DropdownMenuLabel>
         <DropdownMenuSeparator />
-        {table
-          .getAllColumns()
-          .filter((column) => typeof column.accessorFn !== "undefined" && column.getCanHide())
-          .map((column) => (
+        {toggleableColumns.map((column) => {
+          const metaLabel = column.columnDef.meta?.label;
+          return (
             <DropdownMenuCheckboxItem
               key={column.id}
               checked={column.getIsVisible()}
@@ -41,9 +49,10 @@ export function DataTableViewOptions<TData>({
                 column.toggleVisibility(value);
               }}
             >
-              {columnLabels?.[column.id] ?? column.id}
+              {metaLabel ?? columnLabels?.[column.id] ?? column.id}
             </DropdownMenuCheckboxItem>
-          ))}
+          );
+        })}
       </DropdownMenuContent>
     </DropdownMenu>
   );
