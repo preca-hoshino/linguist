@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react";
 import { useTheme } from "@/context/theme-provider";
 import { money, type BillingDashboard } from "@/features/logs/api";
-import { LobeIcon } from "@/components/lobe-icon";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Select,
@@ -13,14 +12,19 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatInteger, formatTokens } from "../api";
-import type { ContributionDayCell, TopModelSummary, WallMetric } from "../types";
+import type { ContributionDayCell, WallMetric } from "../types";
 
 interface ContributionWallProps {
   days: ContributionDayCell[];
   billing: BillingDashboard | null;
-  topModel?: TopModelSummary | null;
   loading?: boolean;
 }
+
+const WALL_DESC: Record<WallMetric, string> = {
+  totalTokens: "近 53 周按日总 Token 消耗热力分布",
+  requestCount: "近 53 周按日请求量与成功率热力分布",
+  cost: "近 53 周按日消费金额热力分布",
+};
 
 interface GridCell {
   dateStr: string;
@@ -64,7 +68,6 @@ function quantileColor(value: number, maxVal: number, palette: readonly string[]
 export function ContributionWall({
   days,
   billing,
-  topModel,
   loading = false,
 }: ContributionWallProps) {
   const { resolvedTheme } = useTheme();
@@ -161,9 +164,7 @@ export function ContributionWall({
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 px-5 py-0">
           <div>
             <CardTitle className="text-base font-semibold">统计墙</CardTitle>
-            <CardDescription className="text-xs">
-              近 53 周按日消耗与请求活跃度热力矩阵
-            </CardDescription>
+            <CardDescription className="text-xs">{WALL_DESC[metric]}</CardDescription>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {metric === "cost" && billing ? (
@@ -202,16 +203,13 @@ export function ContributionWall({
             >
               <TabsList className="h-8">
                 <TabsTrigger value="totalTokens" className="text-xs">
-                  总 Token
-                </TabsTrigger>
-                <TabsTrigger value="outputTokens" className="text-xs">
-                  输出 Token
+                  Token
                 </TabsTrigger>
                 <TabsTrigger value="requestCount" className="text-xs">
-                  请求次数
+                  请求数
                 </TabsTrigger>
                 <TabsTrigger value="cost" className="text-xs">
-                  费用
+                  消费金额
                 </TabsTrigger>
               </TabsList>
             </Tabs>
@@ -305,22 +303,7 @@ export function ContributionWall({
               </div>
 
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                <div className="flex min-w-0 items-center gap-2">
-                  {topModel ? (
-                    <>
-                      <span>主力模型</span>
-                      <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-                        <LobeIcon
-                          slug={topModel.modelIcon}
-                          label={topModel.modelName}
-                          size={14}
-                        />
-                        <span className="truncate">{topModel.modelName}</span>
-                      </span>
-                      <span className="mono">({formatTokens(topModel.totalTokens)} tok)</span>
-                    </>
-                  ) : null}
-                </div>
+                <span className="mono">{rangeStart} ~ 近 53 周</span>
                 <div className="flex items-center gap-1.5">
                   <span>Less</span>
                   {wallColors.map((color) => (
@@ -349,38 +332,53 @@ export function ContributionWall({
           <div className="mono mb-1 font-semibold">{tooltip.dateStr}</div>
           {tooltip.dateStr < rangeStart ? (
             <div className="text-muted-foreground">不在统计范围</div>
-          ) : tooltip.data ? (
-            <div className="mono space-y-0.5 text-[11px]">
-              <div>总消耗: {formatInteger(tooltip.data.totalTokens)} tok</div>
-              <div>输入: {formatInteger(tooltip.data.inputTokens)}</div>
-              <div>输出: {formatInteger(tooltip.data.outputTokens)}</div>
-              <div>缓存命中: {formatInteger(tooltip.data.cacheReadTokens)}</div>
-              <div>请求次数: {formatInteger(tooltip.data.requestCount)}</div>
-            </div>
-          ) : !billingDays.has(tooltip.dateStr) ? (
-            <div className="text-[11px] text-muted-foreground">当日无请求记录</div>
-          ) : null}
-
-          {billingDays.get(tooltip.dateStr) ? (
-            <div className="mono mt-1 border-t pt-1 text-[11px]">
-              <div>
-                费用:{" "}
-                {billingDays
-                  .get(tooltip.dateStr)
-                  ?.totals.map((total) => money(total.amount, total.currency))
-                  .join(" · ") || "—"}
-              </div>
-              {useConverted &&
-              !costCurrency &&
-              billingDays.get(tooltip.dateStr)?.wallAmount ? (
+          ) : metric === "totalTokens" ? (
+            tooltip.data && tooltip.data.totalTokens > 0 ? (
+              <div className="mono space-y-0.5 text-[11px]">
+                <div>总数: {formatTokens(tooltip.data.totalTokens)}</div>
+                <div>输入: {formatTokens(tooltip.data.inputTokens)}</div>
+                <div>输出: {formatTokens(tooltip.data.outputTokens)}</div>
                 <div>
-                  参考折算: ≈{" "}
-                  {money(billingDays.get(tooltip.dateStr)?.wallAmount ?? null, currency)}
+                  缓存率:{" "}
+                  {tooltip.data.inputTokens > 0
+                    ? `${Math.min(100, (tooltip.data.cacheReadTokens / tooltip.data.inputTokens) * 100).toFixed(1)}%`
+                    : "0.0%"}
                 </div>
-              ) : null}
-              <div>未计价: {billingDays.get(tooltip.dateStr)?.unpriced}</div>
-            </div>
-          ) : null}
+              </div>
+            ) : (
+              <div className="text-[11px] text-muted-foreground">当日无 Token 消耗</div>
+            )
+          ) : metric === "requestCount" ? (
+            tooltip.data && tooltip.data.requestCount > 0 ? (
+              <div className="mono space-y-0.5 text-[11px]">
+                <div>请求数: {formatInteger(tooltip.data.requestCount)}</div>
+                <div>
+                  成功率:{" "}
+                  {typeof tooltip.data.successCount === "number"
+                    ? `${Math.min(100, (tooltip.data.successCount / tooltip.data.requestCount) * 100).toFixed(1)}%`
+                    : "—"}
+                </div>
+              </div>
+            ) : (
+              <div className="text-[11px] text-muted-foreground">当日无请求记录</div>
+            )
+          ) : (
+            (() => {
+              const costDay = billingDays.get(tooltip.dateStr);
+              if (!costDay || (costDay.totals.length === 0 && !costDay.wallAmount)) {
+                return <div className="text-[11px] text-muted-foreground">当日无消费记录</div>;
+              }
+              const matched = costCurrency
+                ? costDay.totals.find((t) => t.currency === costCurrency)
+                : null;
+              const costText = matched
+                ? money(matched.amount, matched.currency)
+                : !costCurrency && costDay.wallAmount && currency
+                  ? money(costDay.wallAmount, currency)
+                  : costDay.totals.map((t) => money(t.amount, t.currency)).join(" · ");
+              return <div className="mono text-[11px]">消费金额: {costText || "—"}</div>;
+            })()
+          )}
         </div>
       ) : null}
     </div>

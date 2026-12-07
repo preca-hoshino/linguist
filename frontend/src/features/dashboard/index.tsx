@@ -150,7 +150,6 @@ export function DashboardPage() {
         <ContributionWall
           days={overview?.days ?? []}
           billing={billing}
-          topModel={overview?.summary.topModel ?? null}
           loading={!overview && overviewSub.isRefreshing}
         />
 

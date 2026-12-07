@@ -48,6 +48,10 @@ export function currencyFlag(currency: string): string {
   return "";
 }
 
+function trimDecimalZeros(formatted: string): string {
+  return formatted.replace(/\.00$/, "").replace(/(\.\d)0$/, "$1");
+}
+
 export function formatCompactCurrencyAmount(rawAmount: string | number | null | undefined): string {
   if (rawAmount === null || rawAmount === undefined || rawAmount === "") {
     return "—";
@@ -57,14 +61,17 @@ export function formatCompactCurrencyAmount(rawAmount: string | number | null | 
     return "—";
   }
   const abs = Math.abs(num);
-  if (abs >= 999_500_000) {
-    return `${Math.round(num / 1_000_000_000)}B`;
+  if (abs >= 1_000_000_000) {
+    return `${trimDecimalZeros((num / 1_000_000_000).toFixed(2))}B`;
   }
-  if (abs >= 999_500) {
-    return `${Math.round(num / 1_000_000)}M`;
+  if (abs >= 1_000_000) {
+    return `${trimDecimalZeros((num / 1_000_000).toFixed(2))}M`;
   }
   if (abs >= 1_000) {
-    return `${Math.round(num / 1_000)}K`;
+    return `${trimDecimalZeros((num / 1_000).toFixed(2))}K`;
   }
-  return Math.round(num).toLocaleString("en-US");
+  if (abs >= 100 || abs === 0) {
+    return Math.round(num).toLocaleString("en-US");
+  }
+  return trimDecimalZeros(num.toFixed(2));
 }

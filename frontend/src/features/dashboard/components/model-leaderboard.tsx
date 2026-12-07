@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { ChevronRight, LayoutGrid, List } from "lucide-react";
+import { LobeIcon } from "@/components/lobe-icon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { formatInteger, modelColor } from "../api";
+import { formatInteger } from "../api";
 import type { LeaderboardItem, LeaderboardSort } from "../types";
 import { RankedModelInfo } from "./ranked-model-info";
 
@@ -49,6 +50,13 @@ function primaryMetric(
     case "avg_ttft_ms":
       return { label: "TTFT", value: String(Math.round(item.avgTtftMs)), unit: "ms" };
   }
+}
+
+function secondaryHint(item: LeaderboardItem, sort: LeaderboardSort): string {
+  if (sort === "avg_ttft_ms") {
+    return `Avg ${item.avgDecodeTps.toFixed(1)} tok/s`;
+  }
+  return `TTFT ${Math.round(item.avgTtftMs)}ms`;
 }
 
 export function ModelLeaderboard({
@@ -176,7 +184,7 @@ export function ModelLeaderboard({
           viewMode === "cards" ? (
             <div className="flex gap-4 overflow-hidden pb-2">
               {Array.from({ length: 4 }).map((_, i) => (
-                <Skeleton key={i} className="h-[146px] min-w-[252px] shrink-0 rounded-xl" />
+                <Skeleton key={i} className="h-[154px] min-w-[264px] shrink-0 rounded-xl" />
               ))}
             </div>
           ) : (
@@ -191,68 +199,70 @@ export function ModelLeaderboard({
             所选时间窗口内暂无测速样本
           </div>
         ) : viewMode === "cards" ? (
-          <div
-            ref={scrollRef}
-            className="flex snap-x gap-4 overflow-x-auto pb-2"
-          >
+          <div ref={scrollRef} className="flex snap-x gap-4 overflow-x-auto pb-2">
             {items.map((item, idx) => {
-              const score = metricScore(item, sort);
               const primary = primaryMetric(item, sort);
-              const widthPct =
-                maxScore > 0 ? Math.max(6, Math.min(100, (score / maxScore) * 100)) : 0;
-              const barColor = modelColor(`${item.providerId}/${item.modelId}`);
 
               return (
                 <div
                   key={`${item.providerId}/${item.modelId}`}
-                  className="flex min-w-[258px] max-w-[280px] shrink-0 snap-start flex-col justify-between gap-3 rounded-xl border bg-muted/20 p-4 transition-colors hover:bg-muted/40"
+                  className="flex min-w-[264px] max-w-[290px] shrink-0 snap-start flex-col justify-between gap-3 rounded-xl border bg-muted/20 p-4 transition-colors hover:bg-muted/40"
                 >
                   <RankedModelInfo
                     modelIcon={item.modelIcon}
                     modelName={item.modelName}
+                    modelSlug={item.modelSlug}
+                    modelId={item.modelId}
                     providerIcon={item.providerIcon}
-                    providerName={item.providerName}
                   />
 
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                    <div
-                      className="h-full rounded-full transition-all duration-300"
-                      style={{ width: `${widthPct.toFixed(1)}%`, backgroundColor: barColor }}
-                    />
+                  <div className="flex items-center justify-between gap-2 border-y border-border/50 py-2">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <LobeIcon slug={item.providerIcon} label={item.providerName} size={14} />
+                      <span
+                        className="truncate text-xs font-medium text-muted-foreground"
+                        title={item.providerName}
+                      >
+                        {item.providerName}
+                      </span>
+                    </div>
+                    <span className="mono shrink-0 text-[11px] text-muted-foreground">
+                      {formatInteger(item.requestCount)} 样本
+                    </span>
                   </div>
 
                   <div className="flex items-end justify-between gap-2">
-                    <div className="flex items-baseline gap-2">
-                      <span className="mono text-lg font-bold text-muted-foreground/60">
-                        #{idx + 1}
-                      </span>
-                      <div className="flex items-baseline gap-1">
-                        <span className="mono text-2xl font-bold tracking-tight text-foreground">
-                          {primary.value}
+                    <div>
+                      <div className="flex items-baseline gap-2">
+                        <span className="mono text-lg font-bold text-muted-foreground/60">
+                          #{idx + 1}
                         </span>
-                        <span className="text-xs font-medium text-muted-foreground">
-                          {primary.unit}
-                        </span>
+                        <div className="flex items-baseline gap-1">
+                          <span className="mono text-2xl font-bold tracking-tight text-foreground">
+                            {primary.value}
+                          </span>
+                          <span className="text-xs font-medium text-muted-foreground">
+                            {primary.unit}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="mono mt-0.5 text-[11px] text-muted-foreground">
+                        {secondaryHint(item, sort)}
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2">
-                      <span className="mono text-[11px] text-muted-foreground">
-                        {formatInteger(item.requestCount)} 样本
-                      </span>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Link
-                            to="/data?tab=performance"
-                            aria-label={`查看 ${item.modelName} 性能详情`}
-                            className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted/50 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                          >
-                            <ChevronRight className="size-4" />
-                          </Link>
-                        </TooltipTrigger>
-                        <TooltipContent>前往性能监控</TooltipContent>
-                      </Tooltip>
-                    </div>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Link
+                          to="/data?tab=performance"
+                          aria-label={`查看 ${item.modelName} 性能详情`}
+                          className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted/50 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                        >
+                          <ChevronRight className="size-4" />
+                        </Link>
+                      </TooltipTrigger>
+                      <TooltipContent>前往性能监控</TooltipContent>
+                    </Tooltip>
                   </div>
                 </div>
               );
@@ -265,12 +275,11 @@ export function ModelLeaderboard({
               const primary = primaryMetric(item, sort);
               const widthPct =
                 maxScore > 0 ? Math.max(6, Math.min(100, (score / maxScore) * 100)) : 0;
-              const barColor = modelColor(`${item.providerId}/${item.modelId}`);
 
               return (
                 <div
                   key={`${item.providerId}/${item.modelId}`}
-                  className="grid grid-cols-[32px_minmax(0,1.6fr)_auto_auto_28px] items-center gap-3 rounded-lg border bg-muted/20 px-3 py-2.5 transition-colors hover:bg-muted/35 md:grid-cols-[32px_minmax(220px,1.5fr)_minmax(120px,1.2fr)_118px_72px_28px]"
+                  className="grid grid-cols-[32px_minmax(0,1.6fr)_auto_auto_28px] items-center gap-3 rounded-lg border bg-muted/20 px-3 py-2.5 transition-colors hover:bg-muted/35 sm:grid-cols-[32px_minmax(0,1.5fr)_minmax(100px,0.9fr)_auto_auto_28px] lg:grid-cols-[32px_minmax(210px,1.5fr)_minmax(120px,0.9fr)_minmax(120px,1.1fr)_116px_72px_28px]"
                 >
                   <Badge
                     variant={idx === 0 ? "default" : "outline"}
@@ -282,15 +291,26 @@ export function ModelLeaderboard({
                   <RankedModelInfo
                     modelIcon={item.modelIcon}
                     modelName={item.modelName}
+                    modelSlug={item.modelSlug}
+                    modelId={item.modelId}
                     providerIcon={item.providerIcon}
-                    providerName={item.providerName}
                   />
 
-                  <div className="hidden md:block">
+                  <div className="hidden min-w-0 items-center gap-2 sm:flex">
+                    <LobeIcon slug={item.providerIcon} label={item.providerName} size={16} />
+                    <span
+                      className="truncate text-xs font-medium text-muted-foreground"
+                      title={item.providerName}
+                    >
+                      {item.providerName}
+                    </span>
+                  </div>
+
+                  <div className="hidden lg:block">
                     <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
                       <div
-                        className="h-full rounded-full transition-all duration-300"
-                        style={{ width: `${widthPct.toFixed(1)}%`, backgroundColor: barColor }}
+                        className="h-full rounded-full bg-primary/80 transition-all duration-300"
+                        style={{ width: `${widthPct.toFixed(1)}%` }}
                       />
                     </div>
                   </div>
@@ -299,6 +319,9 @@ export function ModelLeaderboard({
                     <div className="mono text-xs font-semibold">
                       {primary.label} {primary.value}{" "}
                       <span className="font-normal text-muted-foreground">{primary.unit}</span>
+                    </div>
+                    <div className="mono text-[10px] text-muted-foreground">
+                      {secondaryHint(item, sort)}
                     </div>
                   </div>
 

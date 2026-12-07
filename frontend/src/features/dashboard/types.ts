@@ -39,6 +39,7 @@ export interface ContributionDayCell {
   outputTokens: number;
   cacheReadTokens: number;
   requestCount: number;
+  successCount?: number;
 }
 
 export interface OverviewResponse {
@@ -52,9 +53,11 @@ export interface OverviewResponse {
 
 export interface LeaderboardItem {
   modelId: string;
+  modelSlug?: string;
   modelName: string;
   modelIcon: string;
   providerId: string;
+  providerSlug?: string;
   providerName: string;
   providerIcon: string;
   avgDecodeTps: number;
@@ -133,6 +136,6 @@ export interface RecentRequestsResponse {
   models: FilterEntityItem[];
 }
 
-export type WallMetric = "totalTokens" | "outputTokens" | "requestCount" | "cost";
+export type WallMetric = "totalTokens" | "requestCount" | "cost";
 export type LeaderboardSort = "avg_decode_tps" | "p50_decode_tps" | "p90_decode_tps" | "avg_ttft_ms";
 export type DailyMetric = "totalTokens" | "inputTokens" | "outputTokens" | "cacheReadTokens";
