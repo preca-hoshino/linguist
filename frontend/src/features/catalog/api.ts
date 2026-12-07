@@ -6,6 +6,7 @@ import type {
   CatalogPageData,
   CatalogResource,
   CatalogStatus,
+  IconCatalogResponse,
   ScriptItem,
   ScriptScope,
   ValidateScriptsResult,
@@ -104,6 +105,30 @@ export function getCatalogStatus(signal: AbortSignal) {
     signal,
     httpFallback: (sig) => requestJson<CatalogStatus>("status", { signal: sig }),
   });
+}
+
+let cachedIconCatalog: IconCatalogResponse | null = null;
+let inflightIconCatalog: Promise<IconCatalogResponse> | null = null;
+
+export async function listCatalogIcons(signal?: AbortSignal): Promise<IconCatalogResponse> {
+  if (cachedIconCatalog) {
+    return cachedIconCatalog;
+  }
+  if (!inflightIconCatalog) {
+    inflightIconCatalog = catalogTransport<IconCatalogResponse>({
+      method: "catalog.icons",
+      signal,
+      httpFallback: (sig) => requestJson<IconCatalogResponse>("icons", { signal: sig }),
+    })
+      .then((res) => {
+        cachedIconCatalog = res;
+        return res;
+      })
+      .finally(() => {
+        inflightIconCatalog = null;
+      });
+  }
+  return inflightIconCatalog;
 }
 
 export function createCatalogItem(

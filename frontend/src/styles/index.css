@@ -109,3 +109,80 @@ html[data-density="compact"] [data-slot="table-cell"] {
     height: 0;
   }
 }
+
+/* Monaco Editor overflow widgets root (mounted on body to escape dialog transform/overflow clipping) */
+.monaco-editor-overflow-root {
+  position: fixed !important;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  z-index: 60;
+  pointer-events: none;
+}
+
+.monaco-editor-overflow-root > * {
+  pointer-events: auto;
+}
+
+/* Monaco 0.57 renders context menus inside Shadow DOM (hosted on body or editor container);
+   defining --vscode-* custom properties on :root / .dark ensures they inherit into all Shadow Roots */
+:root {
+  --vscode-menu-background: var(--popover);
+  --vscode-menu-foreground: var(--popover-foreground);
+  --vscode-menu-border: var(--border);
+  --vscode-editorWidget-border: var(--border);
+  --vscode-menu-separatorBackground: var(--border);
+  --vscode-menu-selectionBorder: transparent;
+  --vscode-menu-selectionBackground: var(--accent);
+  --vscode-menu-selectionForeground: var(--accent-foreground);
+  --vscode-list-hoverBackground: var(--accent);
+  --vscode-list-hoverForeground: var(--accent-foreground);
+  --vscode-disabledForeground: var(--muted-foreground);
+  --vscode-widget-shadow: rgb(0 0 0 / 0.18);
+  --vscode-cornerRadius-large: 8px;
+  --vscode-cornerRadius-medium: 5px;
+  --vscode-strokeThickness: 1px;
+  --vscode-shadow-lg: 0 10px 30px -5px rgb(0 0 0 / 0.22);
+}
+
+.dark {
+  --vscode-widget-shadow: rgb(0 0 0 / 0.5);
+  --vscode-shadow-lg: 0 12px 32px -4px rgb(0 0 0 / 0.55);
+}
+
+/* Fallback for non-shadow Monaco menus if any */
+.monaco-menu-container {
+  background-color: var(--popover) !important;
+  color: var(--popover-foreground) !important;
+  border: 1px solid var(--border) !important;
+  border-radius: 0.5rem !important;
+  box-shadow: 0 10px 30px -5px rgb(0 0 0 / 0.25) !important;
+}
+
+.monaco-menu .monaco-action-bar.vertical .action-item {
+  border-radius: 0.375rem;
+}
+
+.monaco-menu .monaco-action-bar.vertical .action-menu-item {
+  color: var(--popover-foreground) !important;
+}
+
+.monaco-menu .monaco-action-bar.vertical .action-menu-item:hover,
+.monaco-menu .monaco-action-bar.vertical .action-item.focused .action-menu-item {
+  background-color: var(--accent) !important;
+  color: var(--accent-foreground) !important;
+}
+
+.monaco-menu .monaco-action-bar.vertical .action-item.disabled .action-menu-item {
+  color: var(--muted-foreground) !important;
+  opacity: 0.55;
+}
+
+.monaco-menu .monaco-action-bar.vertical .keybinding {
+  color: var(--muted-foreground) !important;
+}
+
+.monaco-menu .monaco-action-bar.vertical .action-label.separator {
+  border-bottom-color: var(--border) !important;
+}

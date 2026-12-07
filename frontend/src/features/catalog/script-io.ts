@@ -1,0 +1,209 @@
+import type { CatalogResource, ScriptDraftItem, ScriptItem } from "./types";
+
+export const MAX_SCRIPT_FILE_BYTES = 512 * 1024;
+
+export type ScriptHookTemplateId =
+  | "default"
+  | "onIngress"
+  | "onRoute"
+  | "onPrepareAttempt"
+  | "onResponse"
+  | "onStreamEvent"
+  | "onBilling"
+  | "blank";
+
+const DEFAULT_HOOK_BY_RESOURCE: Record<CatalogResource, string> = {
+  providers: "onPrepareAttempt",
+  "provider-models": "onPrepareAttempt",
+  projects: "onIngress",
+  "project-models": "onIngress",
+  routes: "onRoute",
+};
+
+export function createScriptTemplate(
+  resource: CatalogResource,
+  template: ScriptHookTemplateId = "default",
+): string {
+  const hook = template === "default" ? DEFAULT_HOOK_BY_RESOURCE[resource] : template;
+  switch (hook) {
+    case "onIngress":
+      return `export const tags = [];\n\nexport async function onIngress(ctx) {\n  return { action: "continue" };\n}\n`;
+    case "onRoute":
+      return `export const tags = [];\n\nexport async function onRoute(ctx) {\n  return { action: "continue" };\n}\n`;
+    case "onPrepareAttempt":
+      return `export const tags = [];\n\nexport async function onPrepareAttempt(ctx) {\n  return { action: "continue" };\n}\n`;
+    case "onResponse":
+      return `export function onResponse(ctx) {\n  return { action: "continue" };\n}\n`;
+    case "onStreamEvent":
+      return `export function onStreamEvent(ctx) {\n  return { action: "continue" };\n}\n`;
+    case "onBilling":
+      return `export async function onBilling(ctx) {\n  return {\n    status: "unpriced",\n  };\n}\n`;
+    case "blank":
+      return `export const tags = [];\nexport const meta = {};\n`;
+    default:
+      return `export async function ${hook}(ctx) {\n  return { action: "continue" };\n}\n`;
+  }
+}
+
+export function detectPrimaryScriptHook(code: string): string | null {
+  const hooks = [
+    "onBilling",
+    "onRoute",
+    "onIngress",
+    "onPrepareAttempt",
+    "onStreamEvent",
+    "onResponse",
+    "onResponseHeaders",
+    "onUpstreamError",
+    "onFinalize",
+  ];
+  for (const hook of hooks) {
+    const pattern = new RegExp(`export\\s+(?:async\\s+)?function\\s+${hook}\\b`);
+    if (pattern.test(code)) return hook;
+  }
+  return null;
+}
+
+export function createClientKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `scr_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+}
+
+export function toScriptDrafts(scripts: readonly ScriptItem[]): ScriptDraftItem[] {
+  return scripts.map((item) => ({
+    ...item,
+    clientKey: item.id || createClientKey(),
+  }));
+}
+
+export type ScriptFileExt = ".ts" | ".js";
+
+export function splitScriptSlug(rawSlug: string): {
+  base: string;
+  ext: ScriptFileExt;
+  hasExplicitExt: boolean;
+} {
+  const trimmed = rawSlug.trim();
+  if (/\.js$/i.test(trimmed)) {
+    return { base: trimmed.slice(0, -3), ext: ".js", hasExplicitExt: true };
+  }
+  if (/\.ts$/i.test(trimmed)) {
+    return { base: trimmed.slice(0, -3), ext: ".ts", hasExplicitExt: true };
+  }
+  return { base: trimmed, ext: ".ts", hasExplicitExt: false };
+}
+
+export function sanitizeScriptSlug(raw: string): string {
+  const stripped = raw
+    .trim()
+    .replace(/\.(?:mts|cts|tsx|ts|mjs|cjs|jsx|js|json)$/i, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return stripped || "script";
+}
+
+export function uniqueScriptSlug(baseSlug: string, existingSlugs: ReadonlySet<string>): string {
+  const clean = sanitizeScriptSlug(baseSlug);
+  if (!existingSlugs.has(clean)) return clean;
+  let index = 2;
+  while (existingSlugs.has(`${clean}-${index}`)) {
+    index += 1;
+  }
+  return `${clean}-${index}`;
+}
+
+export function downloadScriptFile(script: Pick<ScriptItem, "slug" | "name" | "code">): void {
+  const base = (script.slug || script.name || "script").trim();
+  const safeBase = base.replace(/[\\/:*?"<>|]/g, "-");
+  const fileName = /\.(?:ts|js|mts|mjs)$/i.test(safeBase) ? safeBase : `${safeBase}.ts`;
+  const blob = new Blob([script.code], { type: "text/typescript;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+export interface ParsedUploadedScript {
+  slug: string;
+  name: string;
+  enabled: boolean;
+  code: string;
+}
+
+export async function parseUploadedScriptFiles(
+  files: readonly File[],
+): Promise<{ imported: ParsedUploadedScript[]; errors: string[] }> {
+  const imported: ParsedUploadedScript[] = [];
+  const errors: string[] = [];
+
+  for (const file of files) {
+    if (file.size > MAX_SCRIPT_FILE_BYTES) {
+      errors.push(`${file.name}: 文件超过 512KB 限制`);
+      continue;
+    }
+
+    const lower = file.name.toLowerCase();
+    const isJson = lower.endsWith(".json");
+    const isCode = /\.(?:ts|js|mts|mjs)$/i.test(lower);
+    if (!isJson && !isCode) {
+      errors.push(`${file.name}: 仅支持 .ts / .js / .mts / .mjs / .json 文件`);
+      continue;
+    }
+
+    const text = await file.text();
+    if (isJson) {
+      try {
+        const parsed: unknown = JSON.parse(text);
+        const parsedScripts =
+          typeof parsed === "object" && parsed !== null && "scripts" in parsed
+            ? (parsed as Record<string, unknown>).scripts
+            : undefined;
+        const list: unknown[] | null = Array.isArray(parsed)
+          ? (parsed as unknown[])
+          : Array.isArray(parsedScripts)
+            ? (parsedScripts as unknown[])
+            : null;
+        if (!list) {
+          errors.push(`${file.name}: JSON 必须为脚本数组或包含 scripts 数组`);
+          continue;
+        }
+        for (let i = 0; i < list.length; i += 1) {
+          const entry = list[i];
+          if (typeof entry !== "object" || entry === null) continue;
+          const obj = entry as Record<string, unknown>;
+          const code = typeof obj.code === "string" ? obj.code : "";
+          const rawSlug =
+            typeof obj.slug === "string" && obj.slug.trim()
+              ? obj.slug.trim()
+              : `${sanitizeScriptSlug(file.name)}-${i + 1}`;
+          const slug = sanitizeScriptSlug(rawSlug);
+          const name =
+            typeof obj.name === "string" && obj.name.trim() ? obj.name.trim() : slug;
+          const enabled = typeof obj.enabled === "boolean" ? obj.enabled : true;
+          imported.push({ slug, name, enabled, code });
+        }
+      } catch {
+        errors.push(`${file.name}: JSON 解析失败`);
+      }
+      continue;
+    }
+
+    const slug = sanitizeScriptSlug(file.name);
+    const name = file.name.replace(/\.(?:ts|js|mts|mjs)$/i, "") || slug;
+    imported.push({
+      slug,
+      name,
+      enabled: true,
+      code: text,
+    });
+  }
+
+  return { imported, errors };
+}

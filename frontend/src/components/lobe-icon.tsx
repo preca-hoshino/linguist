@@ -6,6 +6,7 @@ interface LobeIconProps {
   label: string;
   size?: number;
   className?: string;
+  loading?: "eager" | "lazy";
 }
 
 const PALETTE = ["#4B7FFF", "#0EA5E9", "#10B981", "#6366F1", "#F59E0B", "#EC4899"] as const;
@@ -18,15 +19,28 @@ function monogramColor(seed: string): string {
   return PALETTE[Math.abs(hash) % PALETTE.length] ?? "#4B7FFF";
 }
 
-export function LobeIcon({ slug, label, size = 20, className }: LobeIconProps) {
+export function LobeIcon({
+  slug,
+  label,
+  size = 20,
+  className,
+  loading = "eager",
+}: LobeIconProps) {
   const normalized = slug.trim().toLowerCase().replace(/\.svg$/, "");
   const fallbackBase = normalized.endsWith("-color")
     ? normalized.slice(0, -"-color".length)
     : "";
 
-  const [step, setStep] = useState<"primary" | "mono" | "badge">(
-    normalized ? "primary" : "badge",
-  );
+  const [failedState, setFailedState] = useState<{
+    slug: string;
+    step: "primary" | "mono" | "badge";
+  } | null>(null);
+
+  const step: "primary" | "mono" | "badge" = !normalized
+    ? "badge"
+    : failedState?.slug === normalized
+      ? failedState.step
+      : "primary";
 
   if (step === "badge") {
     const ch = (label.trim().charAt(0) || slug.trim().charAt(0) || "M").toUpperCase();
@@ -66,6 +80,8 @@ export function LobeIcon({ slug, label, size = 20, className }: LobeIconProps) {
         alt={label}
         width={size}
         height={size}
+        loading={loading}
+        decoding="async"
         className={cn("object-contain", isMonochrome && "dark:invert")}
         style={{
           width: size,
@@ -74,9 +90,9 @@ export function LobeIcon({ slug, label, size = 20, className }: LobeIconProps) {
         }}
         onError={() => {
           if (step === "primary" && fallbackBase) {
-            setStep("mono");
+            setFailedState({ slug: normalized, step: "mono" });
           } else {
-            setStep("badge");
+            setFailedState({ slug: normalized, step: "badge" });
           }
         }}
       />

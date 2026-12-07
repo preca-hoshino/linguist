@@ -14,6 +14,7 @@ export interface NamedItem {
   id: string;
   slug: string;
   name: string;
+  icon?: string;
 }
 
 export interface ScriptSummaryItem {
@@ -73,6 +74,7 @@ export interface ListItems {
 export interface DetailItems {
   providers: ParentItem & {
     hasApiKey: boolean;
+    apiKey?: string;
     models: NamedItem[];
     scripts: ScriptItem[];
   };
@@ -81,6 +83,7 @@ export interface DetailItems {
   };
   projects: ParentItem & {
     apiKey: string;
+    previousApiKeyExpiresAt?: string | null;
     callModels: NamedItem[];
     scripts: ScriptItem[];
   };
@@ -126,6 +129,31 @@ export interface ValidateScriptsResult {
   hooks?: string[];
   error?: string;
   message?: string;
+}
+
+export type IconVariant = "color" | "mono" | "text";
+
+export interface IconCatalogItem {
+  slug: string;
+  name: string;
+  baseName: string;
+  variant: IconVariant;
+}
+
+export interface IconPack {
+  id: string;
+  label: string;
+  icons: IconCatalogItem[];
+}
+
+export interface IconCatalogResponse {
+  packs: IconPack[];
+}
+
+export type CatalogDialogTab = "properties" | "scripts";
+
+export interface ScriptDraftItem extends ScriptItem {
+  clientKey: string;
 }
 
 export { catalogPath, catalogTitles } from "./navigation";
