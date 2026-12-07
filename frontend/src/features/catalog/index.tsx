@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
-import { AlertTriangle, Plus, RefreshCw } from "lucide-react";
+import { AlertTriangle, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import type { TFunction } from "i18next";
@@ -514,27 +514,12 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
             <h1 className="text-2xl font-bold tracking-tight">{title}</h1>
             <p className="text-sm text-muted-foreground">{description}</p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="gap-1.5"
-              disabled={queryResult.isFetching}
-              onClick={refresh}
-            >
-              <RefreshCw
-                className={queryResult.isFetching ? "size-3.5 animate-spin" : "size-3.5"}
-              />
-              {t("common.refresh")}
-            </Button>
-            <Button size="sm" className="gap-1.5" asChild>
-              <Link to={createPath()}>
-                <Plus className="size-4" />
-                {t("catalog.createBtn", { title })}
-              </Link>
-            </Button>
-          </div>
+          <Button size="sm" className="gap-1.5" asChild>
+            <Link to={createPath()}>
+              <Plus className="size-4" />
+              {t("catalog.createBtn", { title })}
+            </Link>
+          </Button>
         </div>
 
         {pageData && revisionMismatch && status ? (
