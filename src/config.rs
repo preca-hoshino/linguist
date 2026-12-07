@@ -28,6 +28,111 @@ pub struct AppConfig {
     pub oidc: OidcConfig,
     /// WebSocket real-time synchronization settings.
     pub ws: WsConfig,
+    /// API MCP (Model Context Protocol) server and sandbox settings.
+    pub mcp: McpConfig,
+}
+
+/// API MCP (Model Context Protocol) server, temporary token auth, and Boa sandbox settings.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct McpConfig {
+    /// Whether the API MCP Streamable HTTP endpoint is enabled.
+    pub enabled: bool,
+    /// HTTP mount path for the MCP endpoint (must start with `/`).
+    pub path: String,
+    /// Optional static temporary MCP token (empty = auto-generated and sealed in PostgreSQL).
+    pub token: String,
+    /// Whether MCP API execution is restricted to read-only operations.
+    pub read_only: bool,
+    /// Whether sensitive `apiKey` fields are redacted in MCP responses.
+    pub redact_secrets: bool,
+    /// Number of dedicated Boa sandbox worker threads.
+    pub workers: usize,
+    /// Maximum concurrent MCP tool executions.
+    pub max_concurrency: usize,
+    /// Pure JS CPU timeout per tool call in milliseconds.
+    pub cpu_timeout_ms: u64,
+    /// Total wall-clock timeout per tool call in milliseconds (including awaited API calls).
+    pub wall_timeout_ms: u64,
+    /// Maximum Boa VM buffer memory limit in MiB.
+    pub memory_limit_mb: u64,
+    /// Maximum loop iterations per tool call.
+    pub loop_iteration_limit: u64,
+    /// Maximum `linguist.request()` calls permitted per `execute` invocation.
+    pub max_api_calls: usize,
+    /// Maximum JS/TS `code` payload size in bytes.
+    pub max_code_bytes: usize,
+    /// Maximum formatted output length in characters before truncation.
+    pub max_output_chars: usize,
+}
+
+impl std::fmt::Debug for McpConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let token_label = if self.token.trim().is_empty() {
+            ""
+        } else {
+            "[REDACTED]"
+        };
+        f.debug_struct("McpConfig")
+            .field("enabled", &self.enabled)
+            .field("path", &self.path)
+            .field("token", &token_label)
+            .field("read_only", &self.read_only)
+            .field("redact_secrets", &self.redact_secrets)
+            .field("workers", &self.workers)
+            .field("max_concurrency", &self.max_concurrency)
+            .field("cpu_timeout_ms", &self.cpu_timeout_ms)
+            .field("wall_timeout_ms", &self.wall_timeout_ms)
+            .field("memory_limit_mb", &self.memory_limit_mb)
+            .field("loop_iteration_limit", &self.loop_iteration_limit)
+            .field("max_api_calls", &self.max_api_calls)
+            .field("max_code_bytes", &self.max_code_bytes)
+            .field("max_output_chars", &self.max_output_chars)
+            .finish()
+    }
+}
+
+impl Default for McpConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            path: "/mcp".to_string(),
+            token: String::new(),
+            read_only: false,
+            redact_secrets: true,
+            workers: 2,
+            max_concurrency: 8,
+            cpu_timeout_ms: 1000,
+            wall_timeout_ms: 15_000,
+            memory_limit_mb: 64,
+            loop_iteration_limit: 200_000,
+            max_api_calls: 30,
+            max_code_bytes: 64 * 1024,
+            max_output_chars: 40_000,
+        }
+    }
+}
+
+impl McpConfig {
+    /// Returns the normalized HTTP mount path (leading `/`, no trailing `/` unless root).
+    #[must_use]
+    pub fn normalized_path(&self) -> String {
+        let trimmed = self.path.trim();
+        if trimmed.is_empty() || trimmed == "/" {
+            return "/mcp".to_string();
+        }
+        let with_leading = if trimmed.starts_with('/') {
+            trimmed.to_string()
+        } else {
+            format!("/{trimmed}")
+        };
+        let stripped = with_leading.trim_end_matches('/');
+        if stripped.is_empty() {
+            "/mcp".to_string()
+        } else {
+            stripped.to_string()
+        }
+    }
 }
 
 /// WebSocket real-time synchronization limits and push throttling settings.

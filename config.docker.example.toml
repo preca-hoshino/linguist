@@ -74,3 +74,21 @@ heartbeat_interval_secs = 20
 idle_timeout_secs = 60
 logs_push_min_interval_ms = 1000
 stats_push_min_interval_ms = 2000
+
+[mcp]
+# API MCP（Cloudflare Code Mode 风格：search + execute 双工具，带临时 Token 鉴权）
+enabled = true
+path = "/mcp"
+# 可选：手动固定临时 MCP Token（留空时自动生成并加密存储在 PostgreSQL，也可通过 LINGUIST_MCP_TOKEN 覆盖）
+# token = ""
+read_only = false
+redact_secrets = true
+workers = 2
+max_concurrency = 8
+cpu_timeout_ms = 1000
+wall_timeout_ms = 15000
+memory_limit_mb = 64
+loop_iteration_limit = 200000
+max_api_calls = 30
+max_code_bytes = 65536
+max_output_chars = 40000

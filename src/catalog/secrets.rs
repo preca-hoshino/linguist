@@ -14,6 +14,8 @@ pub struct CatalogSecrets {
     fingerprints: hmac::Key,
     /// Key material for authenticated encryption of upstream credentials.
     upstream: [u8; 32],
+    /// Key material for authenticated encryption of the temporary MCP access token.
+    mcp_token: [u8; 32],
 }
 
 impl fmt::Debug for CatalogSecrets {
@@ -52,6 +54,7 @@ impl CatalogSecrets {
         Ok(Self {
             fingerprints: hmac::Key::new(hmac::HMAC_SHA256, &derive(b"linguist catalog v1")),
             upstream: derive(b"linguist upstream keys v1"),
+            mcp_token: derive(b"linguist mcp token v1"),
         })
     }
 
@@ -74,19 +77,7 @@ impl CatalogSecrets {
         if key.is_empty() {
             return Ok(None);
         }
-        let mut nonce = [0; aead::NONCE_LEN];
-        SystemRandom::new()
-            .fill(&mut nonce)
-            .map_err(|_| anyhow!("catalog nonce generation failed"))?;
-        let mut data = key.as_bytes().to_vec();
-        self.aead_key()?
-            .seal_in_place_append_tag(
-                Nonce::assume_unique_for_key(nonce),
-                Aad::from(provider_id.as_bytes()),
-                &mut data,
-            )
-            .map_err(|_| anyhow!("catalog credential encryption failed"))?;
-        Ok(Some([nonce.as_slice(), &data].concat()))
+        seal_with_key(&self.upstream, provider_id.as_bytes(), key).map(Some)
     }
 
     /// Authenticates and decrypts a stored provider key.
@@ -95,27 +86,65 @@ impl CatalogSecrets {
         provider_id: &str,
         stored: Option<Vec<u8>>,
     ) -> Result<String> {
-        let Some(mut data) = stored else {
+        let Some(data) = stored else {
             return Ok(String::new());
         };
-        let (nonce, ciphertext) = data
-            .split_at_mut_checked(aead::NONCE_LEN)
-            .context("invalid encrypted catalog credential")?;
-        let nonce = Nonce::try_assume_unique_for_key(nonce)
-            .map_err(|_| anyhow!("invalid catalog credential nonce"))?;
-        let bytes = self
-            .aead_key()?
-            .open_in_place(nonce, Aad::from(provider_id.as_bytes()), ciphertext)
-            .map_err(|_| anyhow!("cannot unlock catalog credential"))?;
-        String::from_utf8(bytes.to_vec()).context("invalid catalog credential encoding")
+        open_with_key(&self.upstream, provider_id.as_bytes(), &data)
     }
 
-    /// Builds a `ring` key from the derived encryption material.
-    fn aead_key(&self) -> Result<LessSafeKey> {
-        UnboundKey::new(&aead::CHACHA20_POLY1305, &self.upstream)
-            .map(LessSafeKey::new)
-            .map_err(|_| anyhow!("invalid catalog encryption key"))
+    /// Encrypts the temporary MCP access token with a random nonce.
+    ///
+    /// # Errors
+    /// Returns an error if nonce generation or AEAD sealing fails.
+    pub(crate) fn seal_mcp_token(&self, token: &str) -> Result<Vec<u8>> {
+        seal_with_key(&self.mcp_token, b"mcp_temp_token_v1", token)
     }
+
+    /// Authenticates and decrypts the stored temporary MCP access token.
+    ///
+    /// # Errors
+    /// Returns an error if the ciphertext is malformed or fails authentication.
+    pub(crate) fn open_mcp_token(&self, stored: &[u8]) -> Result<String> {
+        open_with_key(&self.mcp_token, b"mcp_temp_token_v1", stored)
+    }
+}
+
+/// Seals `plaintext` using ChaCha20-Poly1305 with a random nonce and domain-separated `aad`.
+fn seal_with_key(raw_key: &[u8; 32], aad: &[u8], plaintext: &str) -> Result<Vec<u8>> {
+    let mut nonce = [0; aead::NONCE_LEN];
+    SystemRandom::new()
+        .fill(&mut nonce)
+        .map_err(|_| anyhow!("catalog nonce generation failed"))?;
+    let mut data = plaintext.as_bytes().to_vec();
+    build_aead_key(raw_key)?
+        .seal_in_place_append_tag(
+            Nonce::assume_unique_for_key(nonce),
+            Aad::from(aad),
+            &mut data,
+        )
+        .map_err(|_| anyhow!("catalog credential encryption failed"))?;
+    Ok([nonce.as_slice(), &data].concat())
+}
+
+/// Opens and authenticates `stored` ciphertext sealed by [`seal_with_key`].
+fn open_with_key(raw_key: &[u8; 32], aad: &[u8], stored: &[u8]) -> Result<String> {
+    let mut data = stored.to_vec();
+    let (nonce, ciphertext) = data
+        .split_at_mut_checked(aead::NONCE_LEN)
+        .context("invalid encrypted catalog credential")?;
+    let nonce = Nonce::try_assume_unique_for_key(nonce)
+        .map_err(|_| anyhow!("invalid catalog credential nonce"))?;
+    let bytes = build_aead_key(raw_key)?
+        .open_in_place(nonce, Aad::from(aad), ciphertext)
+        .map_err(|_| anyhow!("cannot unlock catalog credential"))?;
+    String::from_utf8(bytes.to_vec()).context("invalid catalog credential encoding")
+}
+
+/// Builds a `ring` ChaCha20-Poly1305 key from raw 32-byte key material.
+fn build_aead_key(raw_key: &[u8; 32]) -> Result<LessSafeKey> {
+    UnboundKey::new(&aead::CHACHA20_POLY1305, raw_key)
+        .map(LessSafeKey::new)
+        .map_err(|_| anyhow!("invalid catalog encryption key"))
 }
 
 /// Compares incoming and console tokens without short-circuiting on a differing byte.
