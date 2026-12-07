@@ -1255,6 +1255,7 @@ async fn query_overview_day_aggregates(
     };
 
     for row in day_rows {
+        let row_success: i64 = row.try_get("success_count")?;
         let cell = ContributionDayCell {
             date: row.try_get("stat_date")?,
             total_tokens: row.try_get("total_tokens")?,
@@ -1262,8 +1263,8 @@ async fn query_overview_day_aggregates(
             output_tokens: row.try_get("output_tokens")?,
             cache_read_tokens: row.try_get("cache_read_tokens")?,
             request_count: row.try_get("request_count")?,
+            success_count: row_success,
         };
-        let row_success: i64 = row.try_get("success_count")?;
         let row_ttft_ms: f64 = row.try_get("sum_ttft_ms")?;
         let row_gen_ms: f64 = row.try_get("sum_generation_duration_ms")?;
         if cell.request_count > 0 {

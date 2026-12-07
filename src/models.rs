@@ -623,6 +623,9 @@ pub struct ContributionDayCell {
     pub cache_read_tokens: i64,
     /// Total requests on that day.
     pub request_count: i64,
+    /// Successful (2xx) requests on that day.
+    #[serde(default)]
+    pub success_count: i64,
 }
 
 /// Full response DTO for `GET /api/v1/stats/overview`.
