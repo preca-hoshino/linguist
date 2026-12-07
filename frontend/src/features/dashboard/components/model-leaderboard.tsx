@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { ChevronRight, LayoutGrid, List } from "lucide-react";
+import { LayoutGrid, List } from "lucide-react";
+import { catalogPath } from "@/features/catalog/navigation";
 import { LobeIcon } from "@/components/lobe-icon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -101,10 +102,7 @@ function formatTtftCompact(ms: number): string {
 function metricScore(item: LeaderboardItem, sort: LeaderboardSort): number {
   const group = metricGroupForSort(sort);
   if (group === "tps") return resolveTps(item, sort).value;
-  if (group === "ttft") {
-    const ttft = resolveTtft(item, sort);
-    return ttft > 0 ? 100_000 / ttft : 0;
-  }
+  if (group === "ttft") return resolveTtft(item, sort);
   return resolveSuccess(item, sort);
 }
 
@@ -314,18 +312,25 @@ export function ModelLeaderboard({
                     modelSlug={item.modelSlug}
                     modelId={item.modelId}
                     providerIcon={item.providerIcon}
+                    to={catalogPath("provider-models", {
+                      provider_id: item.providerId,
+                      edit: item.modelId,
+                    })}
                   />
 
                   <div className="flex items-center justify-between gap-2 border-y border-border/50 py-2">
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <LobeIcon slug={item.providerIcon} label={item.providerName} size={14} />
+                    <Link
+                      to={catalogPath("providers", { edit: item.providerId })}
+                      className="-mx-2 -my-1 flex min-w-0 items-center gap-2 rounded-md px-2 py-1 transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <LobeIcon slug={item.providerIcon} label={item.providerName} size={16} />
                       <span
-                        className="truncate text-xs font-medium text-muted-foreground"
+                        className="truncate text-sm font-medium text-foreground/85"
                         title={item.providerName}
                       >
                         {item.providerName}
                       </span>
-                    </div>
+                    </Link>
                     <span className="mono shrink-0 text-[11px] text-muted-foreground">
                       {formatInteger(item.requestCount)} req
                     </span>
@@ -375,19 +380,6 @@ export function ModelLeaderboard({
                         </div>
                       </TooltipContent>
                     </Tooltip>
-
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Link
-                          to="/data?tab=performance"
-                          aria-label={`查看 ${item.modelName} 性能详情`}
-                          className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted/50 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                        >
-                          <ChevronRight className="size-4" />
-                        </Link>
-                      </TooltipTrigger>
-                      <TooltipContent>前往性能监控</TooltipContent>
-                    </Tooltip>
                   </div>
                 </div>
               );
@@ -404,7 +396,7 @@ export function ModelLeaderboard({
               return (
                 <div
                   key={`${item.providerId}/${item.modelId}`}
-                  className="grid grid-cols-[32px_minmax(0,1.6fr)_auto_auto_28px] items-center gap-3 rounded-lg border bg-muted/20 px-3 py-2.5 transition-colors hover:bg-muted/35 sm:grid-cols-[32px_minmax(0,1.5fr)_minmax(100px,0.9fr)_auto_auto_28px] lg:grid-cols-[32px_minmax(210px,1.5fr)_minmax(120px,0.9fr)_minmax(120px,1.1fr)_116px_72px_28px]"
+                  className="grid grid-cols-[32px_minmax(0,1.6fr)_auto_auto] items-center gap-3 rounded-lg border bg-muted/20 px-3 py-2.5 transition-colors hover:bg-muted/35 sm:grid-cols-[32px_minmax(0,1.5fr)_minmax(110px,0.9fr)_auto_auto] lg:grid-cols-[32px_minmax(210px,1.5fr)_minmax(130px,0.9fr)_minmax(120px,1.1fr)_116px_72px]"
                 >
                   <Badge
                     variant={idx === 0 ? "default" : "outline"}
@@ -419,16 +411,25 @@ export function ModelLeaderboard({
                     modelSlug={item.modelSlug}
                     modelId={item.modelId}
                     providerIcon={item.providerIcon}
+                    to={catalogPath("provider-models", {
+                      provider_id: item.providerId,
+                      edit: item.modelId,
+                    })}
                   />
 
-                  <div className="hidden min-w-0 items-center gap-2 sm:flex">
-                    <LobeIcon slug={item.providerIcon} label={item.providerName} size={16} />
-                    <span
-                      className="truncate text-xs font-medium text-muted-foreground"
-                      title={item.providerName}
+                  <div className="hidden min-w-0 sm:flex">
+                    <Link
+                      to={catalogPath("providers", { edit: item.providerId })}
+                      className="-mx-2 -my-1 flex min-w-0 items-center gap-2 rounded-md px-2 py-1 transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      {item.providerName}
-                    </span>
+                      <LobeIcon slug={item.providerIcon} label={item.providerName} size={18} />
+                      <span
+                        className="truncate text-sm font-medium text-foreground/85"
+                        title={item.providerName}
+                      >
+                        {item.providerName}
+                      </span>
+                    </Link>
                   </div>
 
                   <div className="hidden lg:block">
@@ -454,14 +455,6 @@ export function ModelLeaderboard({
                     </div>
                     <div className="text-[11px] text-muted-foreground">req</div>
                   </div>
-
-                  <Link
-                    to="/data?tab=performance"
-                    aria-label={`查看 ${item.modelName} 性能详情`}
-                    className="flex size-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                  >
-                    <ChevronRight className="size-4" />
-                  </Link>
                 </div>
               );
             })}

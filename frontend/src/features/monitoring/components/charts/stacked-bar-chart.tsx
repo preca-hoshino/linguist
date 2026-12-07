@@ -24,6 +24,8 @@ interface StackedBarChartProps {
   series: StackedSeriesDef[];
   formatValue?: (v: number) => string;
   height?: number;
+  showLegend?: boolean;
+  highlightedKey?: string | null;
 }
 
 export function StackedBarChart({
@@ -31,8 +33,11 @@ export function StackedBarChart({
   series,
   formatValue = (v) => v.toFixed(0),
   height = 220,
+  showLegend = true,
+  highlightedKey,
 }: StackedBarChartProps) {
-  const [highlighted, setHighlighted] = useState<string | null>(null);
+  const [internalHighlighted, setInternalHighlighted] = useState<string | null>(null);
+  const highlighted = highlightedKey !== undefined ? highlightedKey : internalHighlighted;
 
   const chartConfig = useMemo<ChartConfig>(() => {
     const cfg: ChartConfig = {};
@@ -103,32 +108,34 @@ export function StackedBarChart({
         </BarChart>
       </ChartContainer>
 
-      <div className="flex flex-wrap gap-1.5">
-        {series.map((s) => (
-          <button
-            key={s.key}
-            type="button"
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors",
-              highlighted === s.key
-                ? "border-primary bg-primary/10"
-                : "bg-muted/40 hover:bg-muted",
-            )}
-            onMouseEnter={() => {
-              setHighlighted(s.key);
-            }}
-            onMouseLeave={() => {
-              setHighlighted(null);
-            }}
-            onClick={() => {
-              setHighlighted((prev) => (prev === s.key ? null : s.key));
-            }}
-          >
-            <span className="size-2 rounded-[2px]" style={{ backgroundColor: s.color }} />
-            <span>{s.label}</span>
-          </button>
-        ))}
-      </div>
+      {showLegend && (
+        <div className="flex flex-wrap gap-1.5">
+          {series.map((s) => (
+            <button
+              key={s.key}
+              type="button"
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors",
+                highlighted === s.key
+                  ? "border-primary bg-primary/10"
+                  : "bg-muted/40 hover:bg-muted",
+              )}
+              onMouseEnter={() => {
+                setInternalHighlighted(s.key);
+              }}
+              onMouseLeave={() => {
+                setInternalHighlighted(null);
+              }}
+              onClick={() => {
+                setInternalHighlighted((prev) => (prev === s.key ? null : s.key));
+              }}
+            >
+              <span className="size-2 rounded-[2px]" style={{ backgroundColor: s.color }} />
+              <span>{s.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

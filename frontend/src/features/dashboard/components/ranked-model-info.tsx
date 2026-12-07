@@ -1,3 +1,4 @@
+import { Link } from "react-router";
 import { LobeIcon } from "@/components/lobe-icon";
 
 interface RankedModelInfoProps {
@@ -6,6 +7,7 @@ interface RankedModelInfoProps {
   modelSlug?: string;
   modelId: string;
   providerIcon: string;
+  to?: string;
 }
 
 export function RankedModelInfo({
@@ -14,11 +16,12 @@ export function RankedModelInfo({
   modelSlug,
   modelId,
   providerIcon,
+  to,
 }: RankedModelInfoProps) {
   const upstreamId = modelSlug || modelId;
 
-  return (
-    <div className="flex min-w-0 items-center gap-3">
+  const content = (
+    <>
       <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border bg-background shadow-xs">
         <LobeIcon slug={modelIcon || providerIcon} label={modelName} size={20} />
       </div>
@@ -27,13 +30,23 @@ export function RankedModelInfo({
         <div className="truncate text-sm font-semibold text-foreground" title={modelName}>
           {modelName}
         </div>
-        <div
-          className="mono truncate text-[11px] text-muted-foreground"
-          title={upstreamId}
-        >
+        <div className="mono truncate text-[11px] text-muted-foreground" title={upstreamId}>
           {upstreamId}
         </div>
       </div>
-    </div>
+    </>
   );
+
+  if (to) {
+    return (
+      <Link
+        to={to}
+        className="-mx-2 -my-1 flex min-w-0 items-center gap-3 rounded-lg px-2 py-1 transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {content}
+      </Link>
+    );
+  }
+
+  return <div className="flex min-w-0 items-center gap-3">{content}</div>;
 }
