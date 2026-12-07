@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
-import { RealtimeStatusBadge } from "@/components/realtime-status-badge";
 import { Separator } from "@/components/ui/separator";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 
@@ -42,7 +41,6 @@ export function Header({ className, fixed = false, children, ...props }: HeaderP
         <SidebarTrigger variant="outline" className="max-md:scale-110" />
         <Separator orientation="vertical" className="h-6" />
         {children}
-        <RealtimeStatusBadge />
       </div>
     </header>
   );

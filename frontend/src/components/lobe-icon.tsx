@@ -51,6 +51,7 @@ export function LobeIcon({ slug, label, size = 20, className }: LobeIconProps) {
   }
 
   const activeSlug = step === "primary" ? normalized : fallbackBase;
+  const isMonochrome = !activeSlug.endsWith("-color");
 
   return (
     <span
@@ -65,7 +66,7 @@ export function LobeIcon({ slug, label, size = 20, className }: LobeIconProps) {
         alt={label}
         width={size}
         height={size}
-        className="object-contain"
+        className={cn("object-contain", isMonochrome && "dark:invert")}
         style={{
           width: size,
           height: size,

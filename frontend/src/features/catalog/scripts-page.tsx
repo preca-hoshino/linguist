@@ -16,6 +16,7 @@ import { Main } from "@/components/layout/main";
 import { ProfileDropdown } from "@/components/profile-dropdown";
 import { Search } from "@/components/search";
 import { GithubLink } from "@/components/github-link";
+import { RealtimeStatusBadge } from "@/components/realtime-status-badge";
 import { LanguageSwitch } from "@/components/language-switch";
 import { ThemeSwitch } from "@/components/theme-switch";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -134,6 +135,7 @@ export function ScriptsPage() {
       <Header fixed>
         <Search className="me-auto" />
         <div className="flex items-center gap-2">
+          <RealtimeStatusBadge />
           <GithubLink />
           <LanguageSwitch />
           <ThemeSwitch />

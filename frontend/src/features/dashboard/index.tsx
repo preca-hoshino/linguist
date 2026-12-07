@@ -3,6 +3,7 @@ import { usePreferences } from "@/context/preferences-provider";
 import { useRealtimeSubscription } from "@/hooks/use-realtime-subscription";
 import { getBillingDashboard, billingError, type BillingDashboard } from "@/features/logs/api";
 import { GithubLink } from "@/components/github-link";
+import { RealtimeStatusBadge } from "@/components/realtime-status-badge";
 import { LanguageSwitch } from "@/components/language-switch";
 import { Header } from "@/components/layout/header";
 import { Main } from "@/components/layout/main";
@@ -114,6 +115,7 @@ export function DashboardPage() {
       <Header fixed>
         <Search className="me-auto" />
         <div className="flex items-center gap-2">
+          <RealtimeStatusBadge />
           <GithubLink />
           <LanguageSwitch />
           <ThemeSwitch />
