@@ -3,13 +3,11 @@ import {
   Ban,
   Boxes,
   CheckCircle2,
-  Copy,
   MoreVertical,
   Pencil,
   Trash2,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -36,6 +34,7 @@ interface CatalogCardProps<K extends CatalogResource> {
   resource: K;
   item: ListItems[K];
   editTo: string;
+  editScriptsTo?: string;
   selected: boolean;
   onSelectedChange: (checked: boolean) => void;
   onToggleEnabled: () => void;
@@ -47,6 +46,7 @@ export function CatalogCard<K extends CatalogResource>({
   resource,
   item,
   editTo,
+  editScriptsTo,
   selected,
   onSelectedChange,
   onToggleEnabled,
@@ -142,16 +142,6 @@ export function CatalogCard<K extends CatalogResource>({
                 )}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem
-                onClick={() => {
-                  void navigator.clipboard.writeText(item.slug);
-                  toast.success(t("catalog.copiedSlug", { slug: item.slug }));
-                }}
-              >
-                <Copy className="size-4" />
-                <span>{t("catalog.copySlug")}</span>
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
               <DropdownMenuItem variant="destructive" disabled={isBusy} onClick={onDelete}>
                 <Trash2 className="size-4" />
                 <span>{t("catalog.actions.delete")}</span>
@@ -215,6 +205,7 @@ export function CatalogCard<K extends CatalogResource>({
                 scriptCount={item.scriptCount}
                 scriptsSummary={item.scriptsSummary}
                 derivedHooks={item.derivedHooks}
+                editScriptsTo={editScriptsTo}
               />
             </div>
           </div>

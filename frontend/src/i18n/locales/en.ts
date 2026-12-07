@@ -45,14 +45,14 @@ export const en = {
   },
   nav: {
     groups: {
-      observability: "Observability",
+      observability: "Core",
       supply: "Supply",
       consumers: "Consumers",
-      orchestration: "Orchestration & System",
+      orchestration: "Routing & Ops",
     },
     items: {
       overview: "Overview",
-      monitoring: "Monitoring",
+      monitoring: "Data",
       usage: "Usage",
       performance: "Performance",
       routing: "Routing",
@@ -63,7 +63,7 @@ export const en = {
       providers: "Providers",
       providerModels: "Provider Models",
       projects: "Projects",
-      projectModels: "Call Models",
+      projectModels: "Project Models",
       routes: "Route Rules",
       settings: "Settings",
       appearance: "Appearance",
@@ -164,7 +164,7 @@ export const en = {
       providers: "Providers",
       "provider-models": "Provider Models",
       projects: "Projects",
-      "project-models": "Call Models",
+      "project-models": "Project Models",
       routes: "Route Rules",
     },
     descriptions: {

@@ -36,14 +36,16 @@ export function CommandMenu() {
       <CommandInput placeholder={t("search.inputPlaceholder")} />
       <CommandList className="max-h-80">
         <CommandEmpty>{t("search.empty")}</CommandEmpty>
-        {sidebarData.navGroups.map((group) => (
-          <CommandGroup key={group.title} heading={group.title}>
+        {sidebarData.navGroups.map((group) => {
+          const groupHeading = group.title ?? t("nav.groups.observability");
+          return (
+          <CommandGroup key={group.id} heading={groupHeading}>
             {group.items.map((navItem) => {
               if (!navItem.items) {
                 return (
                   <CommandItem
                     key={navItem.url}
-                    value={`${group.title} ${navItem.title} ${navItem.url}`}
+                    value={`${groupHeading} ${navItem.title} ${navItem.url}`}
                     onSelect={() => {
                       runCommand(() => {
                         void navigate(navItem.url);
@@ -73,7 +75,8 @@ export function CommandMenu() {
               ));
             })}
           </CommandGroup>
-        ))}
+          );
+        })}
         <CommandSeparator />
         <CommandGroup heading={t("search.themeSwitch")}>
           <CommandItem

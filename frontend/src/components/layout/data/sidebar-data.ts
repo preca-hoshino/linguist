@@ -20,7 +20,7 @@ export function getSidebarData(t: TFunction): { navGroups: NavGroupData[] } {
   return {
     navGroups: [
       {
-        title: t("nav.groups.observability"),
+        id: "core",
         items: [
           {
             title: t("nav.items.overview"),
@@ -39,14 +39,10 @@ export function getSidebarData(t: TFunction): { navGroups: NavGroupData[] } {
               { title: t("nav.items.runtime"), url: "/data?tab=runtime" },
             ],
           },
-          {
-            title: t("nav.items.logs"),
-            url: "/logs",
-            icon: ScrollText,
-          },
         ],
       },
       {
+        id: "supply",
         title: t("nav.groups.supply"),
         items: [
           {
@@ -62,6 +58,7 @@ export function getSidebarData(t: TFunction): { navGroups: NavGroupData[] } {
         ],
       },
       {
+        id: "consumers",
         title: t("nav.groups.consumers"),
         items: [
           {
@@ -77,12 +74,18 @@ export function getSidebarData(t: TFunction): { navGroups: NavGroupData[] } {
         ],
       },
       {
+        id: "orchestration",
         title: t("nav.groups.orchestration"),
         items: [
           {
             title: t("nav.items.routes"),
             url: "/routes",
             icon: GitBranch,
+          },
+          {
+            title: t("nav.items.logs"),
+            url: "/logs",
+            icon: ScrollText,
           },
           {
             title: t("nav.items.settings"),

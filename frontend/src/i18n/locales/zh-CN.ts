@@ -45,14 +45,14 @@ export const zhCN = {
   },
   nav: {
     groups: {
-      observability: "观测分析",
+      observability: "概览与数据",
       supply: "供给侧",
       consumers: "调用侧",
-      orchestration: "编排与系统",
+      orchestration: "编排与运维",
     },
     items: {
-      overview: "统计总览",
-      monitoring: "多维监控",
+      overview: "总览",
+      monitoring: "数据",
       usage: "用量",
       performance: "性能",
       routing: "路由",
@@ -63,9 +63,9 @@ export const zhCN = {
       providers: "提供商",
       providerModels: "提供商模型",
       projects: "项目",
-      projectModels: "项目调用模型",
+      projectModels: "项目模型",
       routes: "路由规则",
-      settings: "系统设置",
+      settings: "设置",
       appearance: "外观与主题",
       preferences: "控制台偏好",
       account: "账户与会话",
@@ -164,7 +164,7 @@ export const zhCN = {
       providers: "提供商",
       "provider-models": "提供商模型",
       projects: "项目",
-      "project-models": "项目调用模型",
+      "project-models": "项目模型",
       routes: "路由规则",
     },
     descriptions: {
@@ -178,7 +178,7 @@ export const zhCN = {
       providers: "提供商",
       "provider-models": "提供商模型",
       projects: "项目",
-      "project-models": "项目调用模型",
+      "project-models": "项目模型",
       routes: "路由规则",
     },
     columns: {

@@ -19,6 +19,7 @@ export type NavCollapsible = BaseNavItem & {
 export type NavItem = NavLink | NavCollapsible;
 
 export interface NavGroupData {
-  title: string;
+  id: string;
+  title?: string;
   items: NavItem[];
 }

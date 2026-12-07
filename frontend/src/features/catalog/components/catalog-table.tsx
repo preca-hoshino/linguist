@@ -12,14 +12,12 @@ import {
   Ban,
   Boxes,
   CheckCircle2,
-  Copy,
   GripVertical,
   MoreVertical,
   Pencil,
   Trash2,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { toast } from "sonner";
 import type { TFunction } from "i18next";
 import { cn } from "@/lib/utils";
 import {
@@ -56,7 +54,7 @@ import {
 interface BuildColumnsOptions<K extends CatalogResource> {
   resource: K;
   t: TFunction;
-  editPath: (item: ListItems[K]) => string;
+  editPath: (item: ListItems[K], tab?: "properties" | "scripts") => string;
   canReorder: boolean;
   isBusy: boolean;
   onMove?: (item: ListItems[K], delta: -1 | 1) => void;
@@ -269,6 +267,7 @@ function buildColumns<K extends CatalogResource>({
           scriptCount={row.original.scriptCount}
           scriptsSummary={row.original.scriptsSummary}
           derivedHooks={row.original.derivedHooks}
+          editScriptsTo={editPath(row.original, "scripts")}
         />
       ),
     },
@@ -354,16 +353,6 @@ function buildColumns<K extends CatalogResource>({
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
-                  onClick={() => {
-                    void navigator.clipboard.writeText(item.slug);
-                    toast.success(t("catalog.copiedSlug", { slug: item.slug }));
-                  }}
-                >
-                  <Copy className="size-4" />
-                  <span>{t("catalog.copySlug")}</span>
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
                   variant="destructive"
                   disabled={isBusy}
                   onClick={() => {
@@ -414,7 +403,7 @@ interface CatalogTableProps<K extends CatalogResource> {
   pageSize: number;
   totalRows: number;
   onPaginationChange: (next: PaginationState) => void;
-  editPath: (item: ListItems[K]) => string;
+  editPath: (item: ListItems[K], tab?: "properties" | "scripts") => string;
   itemKey: (item: ListItems[K]) => string;
   canReorder: boolean;
   onMove?: (item: ListItems[K], delta: -1 | 1) => void;
@@ -589,6 +578,7 @@ export function CatalogTable<K extends CatalogResource>({
             resource={resource}
             item={item}
             editTo={editPath(item)}
+            editScriptsTo={editPath(item, "scripts")}
             selected={row.getIsSelected()}
             onSelectedChange={(checked) => {
               row.toggleSelected(checked);

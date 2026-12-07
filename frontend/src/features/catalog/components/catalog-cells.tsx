@@ -1,5 +1,5 @@
 import { Link } from "react-router";
-import { Copy } from "lucide-react";
+import { Code2, Copy } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { LobeIcon } from "@/components/lobe-icon";
@@ -108,21 +108,39 @@ export function ScriptChainSummary({
   scriptCount,
   scriptsSummary,
   derivedHooks,
+  editScriptsTo,
 }: {
   scriptCount: number;
   scriptsSummary: ScriptSummaryItem[];
   derivedHooks: string[];
+  editScriptsTo?: string;
 }) {
   const { t } = useTranslation();
-  if (scriptCount === 0) return <span className="text-muted-foreground">—</span>;
+
+  const trigger = editScriptsTo ? (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="-ms-2 h-7 gap-1.5 px-2 text-xs font-medium text-primary hover:bg-muted/80"
+      asChild
+    >
+      <Link state="catalog-row" to={editScriptsTo}>
+        <Code2 className="size-3.5" />
+        <span>{t("catalog.scriptCount", { count: scriptCount })}</span>
+      </Link>
+    </Button>
+  ) : (
+    <span className="inline-flex cursor-default items-center gap-1.5 text-xs font-medium text-foreground tabular-nums">
+      <Code2 className="size-3.5" />
+      <span>{t("catalog.scriptCount", { count: scriptCount })}</span>
+    </span>
+  );
+
+  if (scriptCount === 0) return trigger;
 
   return (
     <Tooltip>
-      <TooltipTrigger asChild>
-        <span className="inline-block cursor-default text-xs font-medium text-foreground tabular-nums">
-          {t("catalog.scriptCount", { count: scriptCount })}
-        </span>
-      </TooltipTrigger>
+      <TooltipTrigger asChild>{trigger}</TooltipTrigger>
       <TooltipContent side="top" className="max-w-xs space-y-1 text-xs">
         {scriptsSummary.map((s) => (
           <div key={s.id} className="flex items-center justify-between gap-3">

@@ -4,7 +4,7 @@ export const catalogTitles: Record<CatalogResource, string> = {
   providers: "提供商",
   "provider-models": "提供商模型",
   projects: "项目",
-  "project-models": "项目调用模型",
+  "project-models": "项目模型",
   routes: "路由规则",
 };
 
