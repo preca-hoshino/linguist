@@ -2,13 +2,6 @@ import { useMemo, useState } from "react";
 import { useTheme } from "@/context/theme-provider";
 import { money, type BillingDashboard } from "@/features/logs/api";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatInteger, formatTokens } from "../api";
@@ -75,16 +68,9 @@ export function ContributionWall({
 
   const [metric, setMetric] = useState<WallMetric>("totalTokens");
   const [tooltip, setTooltip] = useState<TooltipState | null>(null);
-  const [selectedCurrency, setSelectedCurrency] = useState("");
 
-  const useConverted = Boolean(billing?.wallCurrency && billing.wallApproximate);
-  const costCurrency =
-    selectedCurrency && (billing?.totals.some((total) => total.currency === selectedCurrency) ?? false)
-      ? selectedCurrency
-      : useConverted
-        ? ""
-        : (billing?.totals[0]?.currency ?? "");
-  const currency = costCurrency || billing?.wallCurrency || "";
+  const currency =
+    billing?.displayCurrency || billing?.wallCurrency || billing?.totals[0]?.currency || "";
   const billingDays = useMemo(
     () => new Map(billing?.days.map((day) => [day.date, day]) ?? []),
     [billing],
@@ -118,9 +104,11 @@ export function ContributionWall({
         const iso = toIsoDate(cur);
         const entry = byDate.get(iso) ?? null;
         const costDay = billingDays.get(iso);
-        const cost = costCurrency
-          ? costDay?.totals.find((total) => total.currency === costCurrency)?.amount
-          : costDay?.wallAmount;
+        const cost =
+          costDay?.wallAmount ??
+          (currency
+            ? costDay?.totals.find((total) => total.currency === currency)?.amount
+            : costDay?.totals[0]?.amount);
         const val = metric === "cost" ? Number(cost ?? 0) : metricValue(entry, metric);
         if (val > peak) peak = val;
 
@@ -147,7 +135,7 @@ export function ContributionWall({
       maxMetric: peak,
       rangeStart: toIsoDate(firstDay),
     };
-  }, [days, metric, billingDays, costCurrency, billing?.today]);
+  }, [days, metric, billingDays, currency, billing?.today]);
 
   const cellSize = 12;
   const cellGap = 3;
@@ -167,34 +155,6 @@ export function ContributionWall({
             <CardDescription className="text-xs">{WALL_DESC[metric]}</CardDescription>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {metric === "cost" && billing ? (
-              <Select
-                value={costCurrency || (useConverted ? "__converted__" : "__empty__")}
-                onValueChange={(v) => {
-                  setSelectedCurrency(v === "__converted__" || v === "__empty__" ? "" : v);
-                }}
-              >
-                <SelectTrigger className="h-8 w-36 text-xs">
-                  <SelectValue placeholder="选择币种" />
-                </SelectTrigger>
-                <SelectContent>
-                  {useConverted ? (
-                    <SelectItem value="__converted__">
-                      参考折算 · {billing.wallCurrency}
-                    </SelectItem>
-                  ) : null}
-                  {billing.totals.map((total) => (
-                    <SelectItem key={total.currency} value={total.currency}>
-                      {total.currency}
-                    </SelectItem>
-                  ))}
-                  {!billing.totals.length ? (
-                    <SelectItem value="__empty__">暂无费用</SelectItem>
-                  ) : null}
-                </SelectContent>
-              </Select>
-            ) : null}
-
             <Tabs
               value={metric}
               onValueChange={(v) => {
@@ -261,9 +221,11 @@ export function ContributionWall({
 
                   {cells.map((cell) => {
                     const costDay = billingDays.get(cell.dateStr);
-                    const cost = costCurrency
-                      ? costDay?.totals.find((total) => total.currency === costCurrency)?.amount
-                      : costDay?.wallAmount;
+                    const cost =
+                      costDay?.wallAmount ??
+                      (currency
+                        ? costDay?.totals.find((total) => total.currency === currency)?.amount
+                        : costDay?.totals[0]?.amount);
                     const val =
                       metric === "cost" ? Number(cost ?? 0) : metricValue(cell.data, metric);
                     const fill = quantileColor(val, maxMetric, wallColors);
@@ -368,12 +330,8 @@ export function ContributionWall({
               if (!costDay || (costDay.totals.length === 0 && !costDay.wallAmount)) {
                 return <div className="text-[11px] text-muted-foreground">当日无消费记录</div>;
               }
-              const matched = costCurrency
-                ? costDay.totals.find((t) => t.currency === costCurrency)
-                : null;
-              const costText = matched
-                ? money(matched.amount, matched.currency)
-                : !costCurrency && costDay.wallAmount && currency
+              const costText =
+                costDay.wallAmount && currency
                   ? money(costDay.wallAmount, currency)
                   : costDay.totals.map((t) => money(t.amount, t.currency)).join(" · ");
               return <div className="mono text-[11px]">消费金额: {costText || "—"}</div>;
