@@ -148,6 +148,18 @@ pub struct RouteWriteInput {
     pub expected_revision: Option<i64>,
 }
 
+/// Batch operation supported by catalog list actions.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BatchAction {
+    /// Enable selected items.
+    Enable,
+    /// Disable selected items.
+    Disable,
+    /// Soft-delete selected items.
+    Delete,
+}
+
 /// Helper default `true`.
 const fn default_true() -> bool {
     true
@@ -1010,6 +1022,106 @@ impl PgCatalogProvider {
         }
         tx.commit().await?;
         Ok(rev)
+    }
+
+    /// Executes a batch enable, disable, or delete operation across multiple catalog IDs.
+    ///
+    /// # Errors
+    /// Returns an error on revision conflict, active child entities, missing targets, or DB error.
+    pub async fn batch_resource(
+        &self,
+        resource: Resource,
+        ids: &[String],
+        action: BatchAction,
+        expected_revision: Option<i64>,
+    ) -> Result<(i64, usize)> {
+        ensure!(!ids.is_empty(), "ids must not be empty");
+        ensure!(ids.len() <= 200, "too many ids in a single batch");
+
+        let mut tx = self.pool.begin().await?;
+        let rev = self.bump_revision(&mut tx, expected_revision).await?;
+
+        let (table, script_fk) = match resource {
+            Resource::Providers => ("catalog_providers", "provider_id"),
+            Resource::ProviderModels => ("catalog_provider_models", "provider_model_id"),
+            Resource::Projects => ("catalog_projects", "project_id"),
+            Resource::ProjectModels => ("catalog_project_models", "project_model_id"),
+            Resource::Routes => ("catalog_route_rules", "route_rule_id"),
+        };
+
+        let affected = match action {
+            BatchAction::Enable | BatchAction::Disable => {
+                let target_enabled = matches!(action, BatchAction::Enable);
+                sqlx::query(&format!(
+                    "UPDATE {table} \
+                     SET enabled = $2, updated_at = NOW() \
+                     WHERE id = ANY($1) AND NOT is_deleted"
+                ))
+                .bind(ids)
+                .bind(target_enabled)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected()
+            }
+            BatchAction::Delete => {
+                if matches!(resource, Resource::Providers) {
+                    let child_cnt: i64 = sqlx::query_scalar(
+                        "SELECT count(*) FROM catalog_provider_models WHERE provider_id = ANY($1) AND NOT is_deleted",
+                    )
+                    .bind(ids)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                    ensure!(
+                        child_cnt == 0,
+                        "has_children: selected providers still have {child_cnt} active models; delete them first"
+                    );
+                } else if matches!(resource, Resource::Projects) {
+                    let child_cnt: i64 = sqlx::query_scalar(
+                        "SELECT count(*) FROM catalog_project_models WHERE project_id = ANY($1) AND NOT is_deleted",
+                    )
+                    .bind(ids)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                    ensure!(
+                        child_cnt == 0,
+                        "has_children: selected projects still have {child_cnt} active call models; delete them first"
+                    );
+                }
+
+                let extra_set = match resource {
+                    Resource::Providers => ", encrypted_key = NULL",
+                    Resource::Projects => ", api_key = NULL",
+                    _ => "",
+                };
+                let rows = sqlx::query(&format!(
+                    "UPDATE {table} \
+                     SET is_deleted = TRUE, deleted_at = NOW(), enabled = FALSE, position = NULL{extra_set}, updated_at = NOW() \
+                     WHERE id = ANY($1) AND NOT is_deleted"
+                ))
+                .bind(ids)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+
+                if rows > 0 {
+                    sqlx::query(&format!(
+                        "UPDATE catalog_scripts \
+                         SET is_deleted = TRUE, deleted_at = NOW(), enabled = FALSE, position = NULL, updated_at = NOW() \
+                         WHERE {script_fk} = ANY($1) AND NOT is_deleted"
+                    ))
+                    .bind(ids)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                rows
+            }
+        };
+
+        if affected == 0 {
+            bail!("not_found: no matching active items found");
+        }
+        tx.commit().await?;
+        Ok((rev, usize::try_from(affected).unwrap_or(0)))
     }
 
     /// Reorders all active entries in a resource table according to `ordered_ids`.

@@ -13,6 +13,7 @@ use sqlx::PgPool;
 use crate::auth::session::AdminSession;
 use crate::catalog::postgres::PgCatalogProvider;
 use crate::catalog::postgres::catalog_status;
+use crate::catalog::postgres::write::BatchAction;
 use crate::catalog::read::{self, Filters, Resource};
 use crate::catalog::secrets::CatalogSecrets;
 use crate::catalog::sync;
@@ -33,6 +34,7 @@ pub(super) fn router() -> Router<AppState> {
         )
         .route("/api/v1/catalog/{resource}/detail", get(detail))
         .route("/api/v1/catalog/{resource}/reorder", post(reorder))
+        .route("/api/v1/catalog/{resource}/batch", post(batch))
 }
 
 /// Query parameters for lists, details, and deletes.
@@ -56,6 +58,9 @@ pub(crate) struct Parameters {
     /// Project short-hash scope for project models or routing.
     #[serde(default, alias = "projectId")]
     pub project_id: Option<String>,
+    /// Optional enabled status filter (`true` or `false`).
+    #[serde(default)]
+    pub enabled: Option<bool>,
     /// Optional expected revision for optimistic concurrency on delete.
     #[serde(default, alias = "expectedRevision")]
     pub expected_revision: Option<i64>,
@@ -85,6 +90,7 @@ impl Parameters {
             },
             provider: self.provider_id.as_deref().filter(|s| !s.is_empty()),
             project: self.project_id.as_deref().filter(|s| !s.is_empty()),
+            enabled: self.enabled,
             limit: if is_detail { 1 } else { size + 1 },
             offset: if is_detail { 0 } else { (page - 1) * size },
         }
@@ -99,6 +105,18 @@ pub(crate) struct ReorderInput {
     pub parent_id: Option<String>,
     /// Complete ordered list of IDs.
     pub ordered_ids: Vec<String>,
+    /// Optional optimistic concurrency revision.
+    pub expected_revision: Option<i64>,
+}
+
+/// Request payload for `POST /api/v1/catalog/{resource}/batch`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BatchInput {
+    /// Selected entity IDs.
+    pub ids: Vec<String>,
+    /// Batch action (`enable`, `disable`, `delete`).
+    pub action: BatchAction,
     /// Optional optimistic concurrency revision.
     pub expected_revision: Option<i64>,
 }
@@ -275,6 +293,25 @@ pub(crate) async fn reorder_catalog_value(
     Ok(refresh_runtime_after_write(state, &store, rev, None).await)
 }
 
+/// Executes a batch enable, disable, or delete operation across selected catalog entries.
+pub(crate) async fn batch_catalog_value(
+    state: &AppState,
+    resource: &str,
+    input: &BatchInput,
+) -> Result<Value, ApiError> {
+    let Some(resource) = parse_resource(resource) else {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "not_found"));
+    };
+    let store = build_pg_provider(state)?;
+    let (rev, affected) = store
+        .batch_resource(resource, &input.ids, input.action, input.expected_revision)
+        .await
+        .map_err(|err| write_api_error(&err))?;
+    let mut response = refresh_runtime_after_write(state, &store, rev, None).await;
+    response["affectedCount"] = json!(affected);
+    Ok(response)
+}
+
 /// Compiles and validates a candidate `scripts[]` chain for HTTP and WebSocket channels.
 pub(crate) fn validate_scripts_value(
     state: &AppState,
@@ -392,6 +429,20 @@ async fn reorder(
     value_or_error_response(reorder_catalog_value(&state, &resource, &input).await)
 }
 
+/// Batch-updates or deletes selected entries in a catalog resource table.
+async fn batch(
+    State(state): State<AppState>,
+    Extension(session): Extension<AdminSession>,
+    headers: HeaderMap,
+    Path(resource): Path<String>,
+    Json(input): Json<BatchInput>,
+) -> Response {
+    if !auth_api::verify_csrf(&session, &headers) {
+        return ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch").into_response();
+    }
+    value_or_error_response(batch_catalog_value(&state, &resource, &input).await)
+}
+
 /// Compiles and validates a candidate `scripts[]` chain without saving it.
 async fn validate_scripts(
     State(state): State<AppState>,
@@ -461,17 +512,17 @@ async fn fetch_value(
     let page = parameters.page.unwrap_or(1);
     let size = parameters.page_size.unwrap_or(25);
     match read::fetch(pool, resource, &parameters.filters(is_detail, page, size)).await {
-        Ok((revision, mut items)) if is_detail => items.pop().map_or_else(
+        Ok((revision, mut items, _total)) if is_detail => items.pop().map_or_else(
             || Err(ApiError::new(StatusCode::NOT_FOUND, "not_found")),
             |item| Ok(json!({ "revision": revision, "item": item })),
         ),
-        Ok((revision, mut items)) => {
+        Ok((revision, mut items, total)) => {
             let has_next = i64::try_from(items.len()).is_ok_and(|n| n > size);
             if has_next {
                 items.pop();
             }
             Ok(
-                json!({ "revision": revision, "items": items, "page": page, "pageSize": size, "hasNext": has_next }),
+                json!({ "revision": revision, "items": items, "page": page, "pageSize": size, "total": total, "hasNext": has_next }),
             )
         }
         Err(err) => Err(database_api_error(&err)),

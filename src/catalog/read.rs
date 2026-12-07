@@ -31,24 +31,26 @@ pub(crate) struct Filters<'a> {
     pub(crate) provider: Option<&'a str>,
     /// Owning project short-hash filter.
     pub(crate) project: Option<&'a str>,
+    /// Optional enabled status filter (`true` = enabled, `false` = disabled).
+    pub(crate) enabled: Option<bool>,
     /// Maximum number of rows, including the next-page probe.
     pub(crate) limit: i64,
     /// Number of preceding list rows.
     pub(crate) offset: i64,
 }
 
-/// Reads one revision and its requested rows as a consistent snapshot.
+/// Reads one revision, matching rows, and total matching count as a consistent snapshot.
 pub(crate) async fn fetch(
     pool: &PgPool,
     resource: Resource,
     filters: &Filters<'_>,
-) -> Result<(i64, Vec<Value>), sqlx::Error> {
+) -> Result<(i64, Vec<Value>, i64), sqlx::Error> {
     let mut tx = begin_read(pool).await?;
     let revision = sqlx::query_scalar("SELECT revision FROM catalog_state WHERE singleton")
         .fetch_one(&mut *tx)
         .await?;
 
-    let items = match resource {
+    let (items, total) = match resource {
         Resource::Providers | Resource::Projects => {
             fetch_parents(&mut tx, resource, filters).await?
         }
@@ -58,7 +60,7 @@ pub(crate) async fn fetch(
         Resource::Routes => fetch_routes(&mut tx, filters).await?,
     };
     tx.commit().await?;
-    Ok((revision, items))
+    Ok((revision, items, total))
 }
 
 /// Returns list summaries or one parent entity's full editable shape.
@@ -67,7 +69,7 @@ async fn fetch_parents(
     tx: &mut Transaction<'_, Postgres>,
     resource: Resource,
     f: &Filters<'_>,
-) -> Result<Vec<Value>, sqlx::Error> {
+) -> Result<(Vec<Value>, i64), sqlx::Error> {
     let (parents, models, parent_id, script_fk, detail_extras) =
         if matches!(resource, Resource::Providers) {
             (
@@ -86,6 +88,20 @@ async fn fetch_parents(
                 "'apiKey', COALESCE(p.api_key, ''), 'callModels', children.refs",
             )
         };
+
+    let count_sql = format!(
+        "SELECT count(*) FROM {parents}
+         WHERE NOT is_deleted
+           AND ($1::text IS NULL OR id = $1)
+           AND ($2::text IS NULL OR strpos(lower(id), lower($2)) > 0 OR strpos(lower(slug), lower($2)) > 0 OR strpos(lower(name), lower($2)) > 0)
+           AND ($3::boolean IS NULL OR enabled = $3)"
+    );
+    let total: i64 = sqlx::query_scalar(&count_sql)
+        .bind(f.id)
+        .bind(f.search)
+        .bind(f.enabled)
+        .fetch_one(&mut **tx)
+        .await?;
 
     let sql = format!(
         "SELECT jsonb_build_object(
@@ -108,8 +124,9 @@ async fn fetch_parents(
             WHERE NOT is_deleted
               AND ($1::text IS NULL OR id = $1)
               AND ($2::text IS NULL OR strpos(lower(id), lower($2)) > 0 OR strpos(lower(slug), lower($2)) > 0 OR strpos(lower(name), lower($2)) > 0)
+              AND ($3::boolean IS NULL OR enabled = $3)
             ORDER BY position ASC NULLS LAST, id ASC
-            LIMIT $3 OFFSET $4
+            LIMIT $4 OFFSET $5
          ) p
          CROSS JOIN LATERAL (
             SELECT count(*) AS count,
@@ -129,13 +146,16 @@ async fn fetch_parents(
          ORDER BY p.position ASC NULLS LAST, p.id ASC"
     );
 
-    sqlx::query_scalar(&sql)
+    let items = sqlx::query_scalar(&sql)
         .bind(f.id)
         .bind(f.search)
+        .bind(f.enabled)
         .bind(f.limit)
         .bind(f.offset)
         .fetch_all(&mut **tx)
-        .await
+        .await?;
+
+    Ok((items, total))
 }
 
 /// Reads models scoped by their parent (`provider_id` or `project_id`).
@@ -143,27 +163,47 @@ async fn fetch_models(
     tx: &mut Transaction<'_, Postgres>,
     resource: Resource,
     f: &Filters<'_>,
-) -> Result<Vec<Value>, sqlx::Error> {
-    let (parents, models, parent_id, script_fk, parent_filter, parent_cols) =
-        if matches!(resource, Resource::ProviderModels) {
-            (
-                "catalog_providers",
-                "catalog_provider_models",
-                "provider_id",
-                "provider_model_id",
-                f.provider,
-                "'providerId', p.id, 'providerSlug', p.slug, 'providerName', p.name",
-            )
-        } else {
-            (
-                "catalog_projects",
-                "catalog_project_models",
-                "project_id",
-                "project_model_id",
-                f.project,
-                "'projectId', p.id, 'projectSlug', p.slug, 'projectName', p.name",
-            )
-        };
+) -> Result<(Vec<Value>, i64), sqlx::Error> {
+    let (parents, models, parent_id, script_fk, parent_filter, parent_cols) = if matches!(
+        resource,
+        Resource::ProviderModels
+    ) {
+        (
+            "catalog_providers",
+            "catalog_provider_models",
+            "provider_id",
+            "provider_model_id",
+            f.provider,
+            "'providerId', p.id, 'providerSlug', p.slug, 'providerName', p.name, 'providerIcon', p.icon",
+        )
+    } else {
+        (
+            "catalog_projects",
+            "catalog_project_models",
+            "project_id",
+            "project_model_id",
+            f.project,
+            "'projectId', p.id, 'projectSlug', p.slug, 'projectName', p.name, 'projectIcon', p.icon",
+        )
+    };
+
+    let count_sql = format!(
+        "SELECT count(*)
+         FROM {models} m
+         JOIN {parents} p ON p.id = m.{parent_id} AND NOT p.is_deleted
+         WHERE NOT m.is_deleted
+           AND ($1::text IS NULL OR m.id = $1)
+           AND ($2::text IS NULL OR p.id = $2)
+           AND ($3::text IS NULL OR strpos(lower(m.id), lower($3)) > 0 OR strpos(lower(m.slug), lower($3)) > 0 OR strpos(lower(m.name), lower($3)) > 0)
+           AND ($4::boolean IS NULL OR m.enabled = $4)"
+    );
+    let total: i64 = sqlx::query_scalar(&count_sql)
+        .bind(f.id)
+        .bind(parent_filter)
+        .bind(f.search)
+        .bind(f.enabled)
+        .fetch_one(&mut **tx)
+        .await?;
 
     let sql = format!(
         "SELECT jsonb_build_object(
@@ -196,26 +236,46 @@ async fn fetch_models(
            AND ($1::text IS NULL OR m.id = $1)
            AND ($2::text IS NULL OR p.id = $2)
            AND ($3::text IS NULL OR strpos(lower(m.id), lower($3)) > 0 OR strpos(lower(m.slug), lower($3)) > 0 OR strpos(lower(m.name), lower($3)) > 0)
+           AND ($4::boolean IS NULL OR m.enabled = $4)
          ORDER BY p.position ASC NULLS LAST, m.position ASC NULLS LAST, m.id ASC
-         LIMIT $4 OFFSET $5"
+         LIMIT $5 OFFSET $6"
     );
 
-    sqlx::query_scalar(&sql)
+    let items = sqlx::query_scalar(&sql)
         .bind(f.id)
         .bind(parent_filter)
         .bind(f.search)
+        .bind(f.enabled)
         .bind(f.limit)
         .bind(f.offset)
         .fetch_all(&mut **tx)
-        .await
+        .await?;
+
+    Ok((items, total))
 }
 
 /// Reads ordered routing rules.
 async fn fetch_routes(
     tx: &mut Transaction<'_, Postgres>,
     f: &Filters<'_>,
-) -> Result<Vec<Value>, sqlx::Error> {
-    sqlx::query_scalar(
+) -> Result<(Vec<Value>, i64), sqlx::Error> {
+    let total: i64 = sqlx::query_scalar(
+        r"
+        SELECT count(*)
+        FROM catalog_route_rules r
+        WHERE NOT r.is_deleted
+          AND ($1::text IS NULL OR r.id = $1)
+          AND ($2::text IS NULL OR strpos(lower(r.id), lower($2)) > 0 OR strpos(lower(r.slug), lower($2)) > 0 OR strpos(lower(r.name), lower($2)) > 0)
+          AND ($3::boolean IS NULL OR r.enabled = $3)
+        ",
+    )
+    .bind(f.id)
+    .bind(f.search)
+    .bind(f.enabled)
+    .fetch_one(&mut **tx)
+    .await?;
+
+    let items = sqlx::query_scalar(
         r"
         SELECT jsonb_build_object(
             'id', r.id,
@@ -244,14 +304,18 @@ async fn fetch_routes(
         WHERE NOT r.is_deleted
           AND ($1::text IS NULL OR r.id = $1)
           AND ($2::text IS NULL OR strpos(lower(r.id), lower($2)) > 0 OR strpos(lower(r.slug), lower($2)) > 0 OR strpos(lower(r.name), lower($2)) > 0)
+          AND ($3::boolean IS NULL OR r.enabled = $3)
         ORDER BY r.position ASC NULLS LAST, r.id ASC
-        LIMIT $3 OFFSET $4
+        LIMIT $4 OFFSET $5
         ",
     )
     .bind(f.id)
     .bind(f.search)
+    .bind(f.enabled)
     .bind(f.limit)
     .bind(f.offset)
     .fetch_all(&mut **tx)
-    .await
+    .await?;
+
+    Ok((items, total))
 }

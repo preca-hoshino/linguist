@@ -1,6 +1,7 @@
 import { transportRpc } from "@/lib/transport";
 import { WsRpcError } from "@/lib/ws-client";
 import type {
+  CatalogBatchAction,
   CatalogDetails,
   CatalogPageData,
   CatalogResource,
@@ -47,6 +48,9 @@ function searchToParams(search: string): Record<string, unknown> {
     if (key === "page" || key === "page_size" || key === "expected_revision") {
       const n = Number(val);
       if (!Number.isNaN(n)) result[key] = n;
+    } else if (key === "enabled") {
+      if (val === "true") result[key] = true;
+      else if (val === "false") result[key] = false;
     } else {
       result[key] = val;
     }
@@ -178,6 +182,28 @@ export function reorderCatalogItems(
     isMutation: true,
     httpFallback: () =>
       requestJson<{ ok: boolean; revision: number }>(`${resource}/reorder`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrfToken,
+        },
+        body: JSON.stringify(payload),
+      }),
+  });
+}
+
+export function batchCatalogItems(
+  resource: CatalogResource,
+  payload: { ids: string[]; action: CatalogBatchAction; expectedRevision?: number },
+  csrfToken: string,
+) {
+  return catalogTransport<{ ok: boolean; revision: number; affectedCount?: number }>({
+    method: "catalog.batch",
+    params: { resource, ...payload },
+    csrfToken,
+    isMutation: true,
+    httpFallback: () =>
+      requestJson<{ ok: boolean; revision: number; affectedCount?: number }>(`${resource}/batch`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

@@ -50,12 +50,14 @@ export interface ProviderModel extends CatalogBaseItem {
   providerId: string;
   providerSlug: string;
   providerName: string;
+  providerIcon: string;
 }
 
 export interface ProjectModel extends CatalogBaseItem {
   projectId: string;
   projectSlug: string;
   projectName: string;
+  projectIcon: string;
 }
 
 export type CatalogRoute = CatalogBaseItem;
@@ -99,9 +101,12 @@ export interface CatalogPageData<T extends CatalogResource> {
   items: ListItems[T][];
   page: number;
   pageSize: number;
+  total: number;
   hasNext: boolean;
   revision: number;
 }
+
+export type CatalogBatchAction = "enable" | "disable" | "delete";
 
 export interface CatalogStatus {
   revision: number;
