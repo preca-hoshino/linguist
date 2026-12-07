@@ -24,7 +24,7 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
     esac \
     && rustup target add "$(cat /tmp/rust-target)"
 
-COPY Cargo.toml Cargo.lock ./
+COPY Cargo.toml Cargo.lock linguist.d.ts ./
 COPY migrations ./migrations
 COPY src ./src
 COPY icons/lobe ./icons/lobe
