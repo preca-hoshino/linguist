@@ -215,7 +215,7 @@ export function TokenStackedChart({
                       style={{ backgroundColor: s.color }}
                     />
 
-                    <div className="min-w-0 flex-1">
+                    <div className="min-w-0 flex-1 sm:flex-none sm:max-w-[58%]">
                       <RankedModelInfo
                         modelIcon={s.modelIcon}
                         modelName={s.modelName}
@@ -229,7 +229,7 @@ export function TokenStackedChart({
                       />
                     </div>
 
-                    <div className="hidden min-w-0 max-w-[110px] sm:flex">
+                    <div className="hidden min-w-0 sm:flex sm:flex-1">
                       <Link
                         to={catalogPath("providers", { edit: s.providerId })}
                         className="-mx-2 -my-1 inline-flex w-fit max-w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1 transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
