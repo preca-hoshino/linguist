@@ -1,8 +1,86 @@
 //! Official `LobeHub` SVG icons embedded in the application binary.
 
 use std::borrow::Cow;
+use std::sync::OnceLock;
+
+use serde::Serialize;
 
 use crate::web::embedded_assets::LobeIcons;
+
+/// Visual variant of an embedded `LobeHub` icon asset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IconVariant {
+    /// Full-color SVG icon (`*-color.svg`).
+    Color,
+    /// Monochrome SVG icon (adapted to light/dark theme via CSS invert).
+    Mono,
+    /// Wide wordmark/text SVG logo (`*-text.svg`).
+    Text,
+}
+
+/// Metadata entry describing one embedded `LobeHub` SVG icon.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IconCatalogItem {
+    /// Icon slug (filename without `.svg`), used in `/icons/{slug}.svg` and catalog `icon` fields.
+    pub slug: String,
+    /// Human-readable display label derived from the base brand name.
+    pub name: String,
+    /// Shared brand base slug with `-color` / `-text` suffix stripped.
+    pub base_name: String,
+    /// Visual variant (`color`, `mono`, or `text`).
+    pub variant: IconVariant,
+}
+
+/// Returns the cached catalog of all embedded `LobeHub` icons sorted by slug.
+#[must_use]
+pub fn list_lobe_icons() -> &'static [IconCatalogItem] {
+    static CATALOG: OnceLock<Vec<IconCatalogItem>> = OnceLock::new();
+    CATALOG.get_or_init(|| {
+        let mut items: Vec<IconCatalogItem> = LobeIcons::iter()
+            .filter_map(|name| {
+                let slug = name.strip_suffix(".svg")?.to_string();
+                let (base_name, variant) = if let Some(base) = slug.strip_suffix("-color") {
+                    (base.to_string(), IconVariant::Color)
+                } else if let Some(base) = slug.strip_suffix("-text") {
+                    (base.to_string(), IconVariant::Text)
+                } else {
+                    (slug.clone(), IconVariant::Mono)
+                };
+                let display_name = format_icon_display_name(&base_name);
+                Some(IconCatalogItem {
+                    slug,
+                    name: display_name,
+                    base_name,
+                    variant,
+                })
+            })
+            .collect();
+        items.sort_by(|a, b| a.slug.cmp(&b.slug));
+        items
+    })
+}
+
+/// Formats a kebab/snake-case icon base slug into a readable title label.
+fn format_icon_display_name(base_name: &str) -> String {
+    base_name
+        .split(['-', '_'])
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let mut chars = part.chars();
+            match chars.next() {
+                Some(first) => {
+                    let mut word = first.to_uppercase().to_string();
+                    word.push_str(chars.as_str());
+                    word
+                }
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
 
 /// Resolves an embedded SVG by slug, falling back to its monochrome icon when available.
 #[must_use]
@@ -84,6 +162,27 @@ mod tests {
         assert_eq!(
             resolve_icon_svg("xiaomimimo-color.svg"),
             resolve_icon_svg("xiaomimimo.svg")
+        );
+    }
+
+    #[test]
+    fn icon_catalog_lists_all_bundled_icons_with_variants() {
+        let items = list_lobe_icons();
+        assert_eq!(items.len(), 997);
+        assert!(
+            items
+                .iter()
+                .any(|item| item.slug == "deepseek-color" && item.variant == IconVariant::Color)
+        );
+        assert!(
+            items
+                .iter()
+                .any(|item| item.slug == "openai" && item.variant == IconVariant::Mono)
+        );
+        assert!(
+            items
+                .iter()
+                .any(|item| item.slug == "openai-text" && item.variant == IconVariant::Text)
         );
     }
 }

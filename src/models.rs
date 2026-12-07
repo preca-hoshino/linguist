@@ -123,6 +123,10 @@ pub struct ProjectConfig {
     pub enabled: bool,
     /// Plaintext gateway authentication key (stripped before entering `ScriptContext`).
     pub api_key: String,
+    /// Previously active project API key kept valid during a 10-minute rotation grace window.
+    pub previous_api_key: Option<String>,
+    /// Expiration timestamp of `previous_api_key`.
+    pub previous_api_key_expires_at: Option<DateTime<Utc>>,
     /// Ordered script chain.
     pub scripts: Vec<ScriptItem>,
     /// Pre-compiled declarations and hooks extracted from `scripts`.
@@ -1904,6 +1908,8 @@ mod tests {
             icon: "githubcopilot".to_string(),
             enabled: true,
             api_key: "secret-project-key".to_string(),
+            previous_api_key: None,
+            previous_api_key_expires_at: None,
             scripts: Vec::new(),
             compiled: CompiledScriptChain::default(),
             call_models: Vec::new(),

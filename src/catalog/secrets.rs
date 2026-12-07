@@ -90,7 +90,7 @@ impl CatalogSecrets {
     }
 
     /// Authenticates and decrypts a stored provider key.
-    pub(super) fn open_provider(
+    pub(crate) fn open_provider(
         &self,
         provider_id: &str,
         stored: Option<Vec<u8>>,

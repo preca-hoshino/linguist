@@ -325,8 +325,12 @@ impl PgCatalogProvider {
 
         let new_sealed = if input.clear_api_key {
             None
-        } else if let Some(raw_key) = input.api_key.as_deref().filter(|s| !s.is_empty()) {
-            self.secrets.seal_provider(&id, raw_key)?
+        } else if let Some(raw_key) = input.api_key.as_deref() {
+            if raw_key.trim().is_empty() {
+                None
+            } else {
+                self.secrets.seal_provider(&id, raw_key)?
+            }
         } else {
             old_key
         };
@@ -601,26 +605,57 @@ impl PgCatalogProvider {
         let mut tx = self.pool.begin().await?;
         let rev = self.bump_revision(&mut tx, input.expected_revision).await?;
 
-        let res = sqlx::query(
-            "UPDATE catalog_projects \
-             SET slug = $2, name = $3, icon = $4, enabled = $5, api_key = $6, \
-                 derived_tags = $7, derived_meta = $8, derived_hooks = $9, updated_at = NOW() \
-             WHERE id = $1 AND NOT is_deleted",
+        let existing_key: Option<Option<String>> = sqlx::query_scalar(
+            "SELECT api_key FROM catalog_projects WHERE id = $1 AND NOT is_deleted FOR UPDATE",
         )
         .bind(&id)
-        .bind(&slug)
-        .bind(&name)
-        .bind(&icon)
-        .bind(input.enabled)
-        .bind(&api_key)
-        .bind(&compiled.tags)
-        .bind(sqlx::types::Json(&compiled.meta))
-        .bind(&compiled.hooks)
-        .execute(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await?;
-
-        if res.rows_affected() == 0 {
+        let Some(old_key_opt) = existing_key else {
             bail!("not_found: active project '{id}' does not exist");
+        };
+        let rotated_from = old_key_opt
+            .map(|k| k.trim().to_string())
+            .filter(|k| !k.is_empty() && k != &api_key);
+
+        if let Some(prev_key) = rotated_from {
+            sqlx::query(
+                "UPDATE catalog_projects \
+                 SET slug = $2, name = $3, icon = $4, enabled = $5, api_key = $6, \
+                     previous_api_key = $10, previous_api_key_expires_at = NOW() + INTERVAL '10 minutes', \
+                     derived_tags = $7, derived_meta = $8, derived_hooks = $9, updated_at = NOW() \
+                 WHERE id = $1 AND NOT is_deleted",
+            )
+            .bind(&id)
+            .bind(&slug)
+            .bind(&name)
+            .bind(&icon)
+            .bind(input.enabled)
+            .bind(&api_key)
+            .bind(&compiled.tags)
+            .bind(sqlx::types::Json(&compiled.meta))
+            .bind(&compiled.hooks)
+            .bind(&prev_key)
+            .execute(&mut *tx)
+            .await?;
+        } else {
+            sqlx::query(
+                "UPDATE catalog_projects \
+                 SET slug = $2, name = $3, icon = $4, enabled = $5, api_key = $6, \
+                     derived_tags = $7, derived_meta = $8, derived_hooks = $9, updated_at = NOW() \
+                 WHERE id = $1 AND NOT is_deleted",
+            )
+            .bind(&id)
+            .bind(&slug)
+            .bind(&name)
+            .bind(&icon)
+            .bind(input.enabled)
+            .bind(&api_key)
+            .bind(&compiled.tags)
+            .bind(sqlx::types::Json(&compiled.meta))
+            .bind(&compiled.hooks)
+            .execute(&mut *tx)
+            .await?;
         }
 
         sync_entity_scripts(
@@ -973,7 +1008,7 @@ impl PgCatalogProvider {
                 let rows = sqlx::query(
                     "UPDATE catalog_projects \
                      SET is_deleted = TRUE, deleted_at = NOW(), enabled = FALSE, position = NULL, \
-                         api_key = NULL, updated_at = NOW() \
+                         api_key = NULL, previous_api_key = NULL, previous_api_key_expires_at = NULL, updated_at = NOW() \
                      WHERE id = $1 AND NOT is_deleted",
                 )
                 .bind(id)
@@ -1090,7 +1125,9 @@ impl PgCatalogProvider {
 
                 let extra_set = match resource {
                     Resource::Providers => ", encrypted_key = NULL",
-                    Resource::Projects => ", api_key = NULL",
+                    Resource::Projects => {
+                        ", api_key = NULL, previous_api_key = NULL, previous_api_key_expires_at = NULL"
+                    }
                     _ => "",
                 };
                 let rows = sqlx::query(&format!(

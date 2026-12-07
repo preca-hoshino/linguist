@@ -126,11 +126,26 @@ impl RuntimeCatalog {
     }
 
     /// Verifies a project bearer credential against an active project selected by `slug` in constant time.
+    /// Accepts either the current `api_key` or a rotated `previous_api_key` within its 10-minute grace window.
     #[must_use]
     pub fn verify_project_key(&self, project_slug: &str, token: &str) -> bool {
+        let now = chrono::Utc::now();
         self.find_project_by_slug(project_slug)
             .filter(|project| project.enabled && !project.api_key.trim().is_empty())
-            .is_some_and(|project| tokens_equal(project.api_key.as_bytes(), token.as_bytes()))
+            .is_some_and(|project| {
+                if tokens_equal(project.api_key.as_bytes(), token.as_bytes()) {
+                    return true;
+                }
+                if let (Some(prev), Some(expires_at)) = (
+                    project.previous_api_key.as_deref(),
+                    project.previous_api_key_expires_at,
+                ) && !prev.trim().is_empty()
+                    && now < expires_at
+                {
+                    return tokens_equal(prev.as_bytes(), token.as_bytes());
+                }
+                false
+            })
     }
 
     /// Looks up an active provider by immutable short-hash ID.
@@ -475,5 +490,60 @@ fn collect_currency_from_meta(meta: &serde_json::Map<String, Value>, out: &mut B
         if upper.len() == 3 && upper.bytes().all(|b| b.is_ascii_uppercase()) {
             out.insert(upper);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{Duration, Utc};
+
+    use super::*;
+    use crate::models::{CompiledScriptChain, ProjectConfig};
+
+    fn catalog_with_project(
+        api_key: &str,
+        previous_api_key: Option<&str>,
+        previous_api_key_expires_at: Option<chrono::DateTime<Utc>>,
+    ) -> RuntimeCatalog {
+        RuntimeCatalog::new(
+            vec![],
+            vec![ProjectConfig {
+                id: "prj_11111111".to_string(),
+                slug: "coding".to_string(),
+                name: "Coding".to_string(),
+                icon: "copilot-color".to_string(),
+                enabled: true,
+                api_key: api_key.to_string(),
+                previous_api_key: previous_api_key.map(str::to_string),
+                previous_api_key_expires_at,
+                scripts: vec![],
+                compiled: CompiledScriptChain::default(),
+                call_models: vec![],
+            }],
+            vec![],
+        )
+    }
+
+    #[test]
+    fn rotated_project_key_remains_valid_within_ten_minute_grace_window() {
+        let catalog = catalog_with_project(
+            "lg_new_key",
+            Some("lg_old_key"),
+            Some(Utc::now() + Duration::minutes(10)),
+        );
+        assert!(catalog.verify_project_key("coding", "lg_new_key"));
+        assert!(catalog.verify_project_key("coding", "lg_old_key"));
+        assert!(!catalog.verify_project_key("coding", "lg_wrong_key"));
+    }
+
+    #[test]
+    fn expired_rotated_project_key_is_rejected() {
+        let catalog = catalog_with_project(
+            "lg_new_key",
+            Some("lg_old_key"),
+            Some(Utc::now() - Duration::seconds(1)),
+        );
+        assert!(catalog.verify_project_key("coding", "lg_new_key"));
+        assert!(!catalog.verify_project_key("coding", "lg_old_key"));
     }
 }

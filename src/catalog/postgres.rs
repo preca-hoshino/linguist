@@ -285,6 +285,8 @@ impl CatalogProvider for PgCatalogProvider {
                     icon: proj.icon,
                     enabled: proj.enabled,
                     api_key: proj.api_key,
+                    previous_api_key: proj.previous_api_key,
+                    previous_api_key_expires_at: proj.previous_api_key_expires_at,
                     scripts: proj.scripts,
                     compiled,
                     call_models,
@@ -449,7 +451,7 @@ async fn read_projects(
     }
 
     let rows = sqlx::query_as::<_, ProjectRow>(
-        "SELECT id, slug, name, icon, enabled, api_key, is_deleted, deleted_at \
+        "SELECT id, slug, name, icon, enabled, api_key, previous_api_key, previous_api_key_expires_at, is_deleted, deleted_at \
          FROM catalog_projects \
          ORDER BY is_deleted ASC, position ASC NULLS LAST, id ASC",
     )
@@ -482,6 +484,8 @@ async fn read_projects(
             icon: row.icon,
             enabled: row.enabled,
             api_key: row.api_key.unwrap_or_default(),
+            previous_api_key: row.previous_api_key,
+            previous_api_key_expires_at: row.previous_api_key_expires_at,
             scripts: unit_scripts,
             call_models,
         });
@@ -582,6 +586,8 @@ struct RawProject {
     icon: String,
     enabled: bool,
     api_key: String,
+    previous_api_key: Option<String>,
+    previous_api_key_expires_at: Option<DateTime<Utc>>,
     scripts: Vec<ScriptItem>,
     call_models: Vec<RawCallModel>,
 }
@@ -647,6 +653,8 @@ mod rows {
         pub(super) icon: String,
         pub(super) enabled: bool,
         pub(super) api_key: Option<String>,
+        pub(super) previous_api_key: Option<String>,
+        pub(super) previous_api_key_expires_at: Option<DateTime<Utc>>,
         pub(super) is_deleted: bool,
         pub(super) deleted_at: Option<DateTime<Utc>>,
     }

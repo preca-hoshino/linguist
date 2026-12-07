@@ -2,7 +2,7 @@
 
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Extension, Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -27,6 +27,7 @@ use crate::web::auth_api;
 pub(super) fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/catalog/status", get(status))
+        .route("/api/v1/catalog/icons", get(list_icons))
         .route("/api/v1/catalog/scripts/validate", post(validate_scripts))
         .route(
             "/api/v1/catalog/{resource}",
@@ -162,6 +163,20 @@ fn build_pg_provider(state: &AppState) -> Result<PgCatalogProvider, ApiError> {
     ))
 }
 
+/// Computes `/api/v1/catalog/icons` payload for HTTP and WebSocket channels.
+#[must_use]
+pub(crate) fn query_catalog_icons_value() -> Value {
+    json!({
+        "packs": [
+            {
+                "id": "lobehub",
+                "label": "LobeHub",
+                "icons": crate::icons::list_lobe_icons(),
+            }
+        ]
+    })
+}
+
 /// Computes `/api/v1/catalog/status` payload for HTTP and WebSocket channels.
 pub(crate) async fn query_catalog_status_value(state: &AppState) -> Result<Value, ApiError> {
     let Some(pool) = &state.db_pool else {
@@ -199,7 +214,41 @@ pub(crate) async fn query_catalog_detail_value(
     let Some(pool) = &state.db_pool else {
         return Err(unavailable_err());
     };
-    fetch_value(pool, resource, parameters, true).await
+    let mut value = fetch_value(pool, resource, parameters, true).await?;
+    if resource == "providers"
+        && let Some(item) = value.get_mut("item").and_then(Value::as_object_mut)
+        && let Some(id) = item.get("id").and_then(Value::as_str).map(str::to_string)
+    {
+        let encrypted: Option<Option<Vec<u8>>> = sqlx::query_scalar(
+            "SELECT encrypted_key FROM catalog_providers WHERE id = $1 AND NOT is_deleted",
+        )
+        .bind(&id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|err| database_api_error(&err))?;
+
+        let decrypted = match encrypted.flatten() {
+            Some(blob) => {
+                let secrets = CatalogSecrets::from_env().map_err(|err| {
+                    ApiError::with_message(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "secrets_error",
+                        err.to_string(),
+                    )
+                })?;
+                secrets.open_provider(&id, Some(blob)).map_err(|err| {
+                    ApiError::with_message(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "secrets_error",
+                        err.to_string(),
+                    )
+                })?
+            }
+            None => String::new(),
+        };
+        item.insert("apiKey".to_string(), json!(decrypted));
+    }
+    Ok(value)
 }
 
 /// Creates a catalog resource entry for HTTP and WebSocket channels.
@@ -344,6 +393,16 @@ fn value_or_error_response(res: Result<Value, ApiError>) -> Response {
 /// Returns committed revision and this instance's loaded revision.
 async fn status(State(state): State<AppState>) -> Response {
     value_or_error_response(query_catalog_status_value(&state).await)
+}
+
+/// Returns available icon packs and embedded `LobeHub` icon metadata.
+async fn list_icons() -> Response {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        HeaderName::from_static("cache-control"),
+        HeaderValue::from_static("private, max-age=3600"),
+    );
+    (StatusCode::OK, headers, Json(query_catalog_icons_value())).into_response()
 }
 
 /// Returns a page of entries for the requested resource.

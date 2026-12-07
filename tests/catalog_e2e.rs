@@ -108,6 +108,8 @@ async fn catalog_endpoints_require_auth_and_db() {
             icon: "openai".to_string(),
             enabled: true,
             api_key: "proj-key".to_string(),
+            previous_api_key: None,
+            previous_api_key_expires_at: None,
             scripts: vec![],
             compiled: CompiledScriptChain::default(),
             call_models: vec![CallModelConfig {

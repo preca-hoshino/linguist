@@ -70,24 +70,26 @@ async fn fetch_parents(
     resource: Resource,
     f: &Filters<'_>,
 ) -> Result<(Vec<Value>, i64), sqlx::Error> {
-    let (parents, models, parent_id, script_fk, detail_extras) =
-        if matches!(resource, Resource::Providers) {
-            (
-                "catalog_providers",
-                "catalog_provider_models",
-                "provider_id",
-                "provider_id",
-                "'hasApiKey', p.encrypted_key IS NOT NULL, 'models', children.refs",
-            )
-        } else {
-            (
-                "catalog_projects",
-                "catalog_project_models",
-                "project_id",
-                "project_id",
-                "'apiKey', COALESCE(p.api_key, ''), 'callModels', children.refs",
-            )
-        };
+    let (parents, models, parent_id, script_fk, detail_extras) = if matches!(
+        resource,
+        Resource::Providers
+    ) {
+        (
+            "catalog_providers",
+            "catalog_provider_models",
+            "provider_id",
+            "provider_id",
+            "'hasApiKey', p.encrypted_key IS NOT NULL, 'models', children.refs",
+        )
+    } else {
+        (
+            "catalog_projects",
+            "catalog_project_models",
+            "project_id",
+            "project_id",
+            "'apiKey', COALESCE(p.api_key, ''), 'previousApiKeyExpiresAt', p.previous_api_key_expires_at, 'callModels', children.refs",
+        )
+    };
 
     let count_sql = format!(
         "SELECT count(*) FROM {parents}
@@ -130,7 +132,7 @@ async fn fetch_parents(
          ) p
          CROSS JOIN LATERAL (
             SELECT count(*) AS count,
-                   coalesce(jsonb_agg(jsonb_build_object('id', m.id, 'slug', m.slug, 'name', m.name) ORDER BY m.position)
+                   coalesce(jsonb_agg(jsonb_build_object('id', m.id, 'slug', m.slug, 'name', m.name, 'icon', m.icon) ORDER BY m.position)
                        FILTER (WHERE $1::text IS NOT NULL), '[]'::jsonb) AS refs
             FROM {models} m WHERE m.{parent_id} = p.id AND NOT m.is_deleted
          ) children

@@ -1135,6 +1135,8 @@ mod tests {
                 icon: "githubcopilot".to_string(),
                 enabled: true,
                 api_key: "lin-proj-coding".to_string(),
+                previous_api_key: None,
+                previous_api_key_expires_at: None,
                 scripts: proj_scripts,
                 compiled: proj_comp,
                 call_models: vec![CallModelConfig {
