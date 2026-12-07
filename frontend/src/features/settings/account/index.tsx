@@ -2,6 +2,7 @@ import { useState } from "react";
 import { LogOut, ShieldCheck } from "lucide-react";
 import { useAuth } from "@/context/auth-provider";
 import { SignOutDialog } from "@/components/sign-out-dialog";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -20,9 +21,19 @@ export function AccountSettings() {
       <div className="space-y-6">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0">
-            <div>
-              <CardTitle className="text-base">管理员身份信息</CardTitle>
-              <CardDescription>通过统一身份认证（OIDC PKCE）签发的管理会话</CardDescription>
+            <div className="flex items-center gap-3">
+              <Avatar className="size-11">
+                {user?.avatarUrl ? (
+                  <AvatarImage src={user.avatarUrl} alt={user.displayName || "Admin"} />
+                ) : null}
+                <AvatarFallback className="text-sm font-semibold">
+                  {(user?.displayName || user?.subject || "LG").slice(0, 2).toUpperCase()}
+                </AvatarFallback>
+              </Avatar>
+              <div>
+                <CardTitle className="text-base">管理员身份信息</CardTitle>
+                <CardDescription>通过统一身份认证（OIDC PKCE）签发的管理会话</CardDescription>
+              </div>
             </div>
             <Badge variant="secondary" className="gap-1">
               <ShieldCheck className="size-3.5 text-emerald-500" />

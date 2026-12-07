@@ -2,6 +2,7 @@ export interface AuthUser {
   subject: string;
   email: string | null;
   displayName: string | null;
+  avatarUrl: string | null;
 }
 
 export interface AuthSession {
@@ -9,6 +10,7 @@ export interface AuthSession {
   subject: string;
   email: string | null;
   displayName: string | null;
+  avatarUrl: string | null;
   csrfToken: string;
   expiresAt: string;
 }
@@ -43,6 +45,7 @@ export async function fetchAuthMe(signal?: AbortSignal): Promise<AuthCheckResult
       subject: data.subject,
       email: data.email ?? null,
       displayName: data.displayName ?? null,
+      avatarUrl: data.avatarUrl ?? null,
       csrfToken: data.csrfToken,
       expiresAt: data.expiresAt,
     },

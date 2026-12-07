@@ -77,6 +77,7 @@ export function App() {
             subject: session.subject,
             email: session.email,
             displayName: session.displayName,
+            avatarUrl: session.avatarUrl,
           }
         : null,
       csrfToken: session?.csrfToken ?? "",
