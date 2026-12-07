@@ -287,12 +287,6 @@ function buildColumns<K extends CatalogResource>({
         const item = row.original;
         const rows = table.getRowModel().rows;
         const rowIndex = row.index;
-        const childModelsTo =
-          resource === "providers"
-            ? catalogPath("provider-models", { provider_id: item.id })
-            : resource === "projects"
-              ? catalogPath("project-models", { project_id: item.id })
-              : null;
 
         return (
           <div className="flex items-center justify-end gap-1">
@@ -327,38 +321,19 @@ function buildColumns<K extends CatalogResource>({
               </>
             ) : null}
 
-            <Button variant="ghost" size="sm" className="h-7 gap-1 px-2" asChild>
-              <Link
-                aria-label={`${t("common.edit")} ${item.name || item.id}`}
-                state="catalog-row"
-                to={editPath(item)}
-              >
-                <Pencil className="size-3" />
-                <span className="hidden xl:inline">{t("common.edit")}</span>
-              </Link>
-            </Button>
-
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" className="size-7" aria-label={t("common.actions")}>
+                <Button variant="ghost" size="icon" className="size-8" aria-label={t("common.actions")}>
                   <MoreVertical className="size-4" />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-44">
+              <DropdownMenuContent align="end" className="w-40">
                 <DropdownMenuItem asChild>
                   <Link state="catalog-row" to={editPath(item)}>
                     <Pencil className="size-4" />
                     <span>{t("catalog.actions.edit")}</span>
                   </Link>
                 </DropdownMenuItem>
-                {childModelsTo ? (
-                  <DropdownMenuItem asChild>
-                    <Link to={childModelsTo}>
-                      <Boxes className="size-4" />
-                      <span>{t("catalog.actions.viewModels")}</span>
-                    </Link>
-                  </DropdownMenuItem>
-                ) : null}
                 <DropdownMenuItem
                   disabled={isBusy}
                   onClick={() => {
@@ -378,15 +353,6 @@ function buildColumns<K extends CatalogResource>({
                   )}
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  onClick={() => {
-                    void navigator.clipboard.writeText(item.id);
-                    toast.success(t("catalog.copiedId", { id: item.id }));
-                  }}
-                >
-                  <Copy className="size-4" />
-                  <span>{t("catalog.copyId")}</span>
-                </DropdownMenuItem>
                 <DropdownMenuItem
                   onClick={() => {
                     void navigator.clipboard.writeText(item.slug);

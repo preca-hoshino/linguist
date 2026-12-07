@@ -128,14 +128,6 @@ export function CatalogCard<K extends CatalogResource>({
                   <span>{t("catalog.actions.edit")}</span>
                 </Link>
               </DropdownMenuItem>
-              {childModelsTo ? (
-                <DropdownMenuItem asChild>
-                  <Link to={childModelsTo}>
-                    <Boxes className="size-4" />
-                    <span>{t("catalog.actions.viewModels")}</span>
-                  </Link>
-                </DropdownMenuItem>
-              ) : null}
               <DropdownMenuItem disabled={isBusy} onClick={onToggleEnabled}>
                 {item.enabled ? (
                   <>
@@ -150,15 +142,6 @@ export function CatalogCard<K extends CatalogResource>({
                 )}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem
-                onClick={() => {
-                  void navigator.clipboard.writeText(item.id);
-                  toast.success(t("catalog.copiedId", { id: item.id }));
-                }}
-              >
-                <Copy className="size-4" />
-                <span>{t("catalog.copyId")}</span>
-              </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={() => {
                   void navigator.clipboard.writeText(item.slug);

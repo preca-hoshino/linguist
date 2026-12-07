@@ -13,7 +13,7 @@ export function ShortHashBadge({ id }: { id: string }) {
   return (
     <button
       type="button"
-      className="mono inline-flex items-center gap-1 rounded border bg-muted/50 px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+      className="group mono -ms-1.5 inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground"
       title={t("catalog.copyIdTitle", { id })}
       onClick={(e) => {
         e.stopPropagation();
@@ -22,7 +22,7 @@ export function ShortHashBadge({ id }: { id: string }) {
       }}
     >
       <span>{id}</span>
-      <Copy className="size-2.5 opacity-60" />
+      <Copy className="size-3 opacity-0 transition-opacity group-hover:opacity-70 group-focus-visible:opacity-70" />
     </button>
   );
 }
@@ -42,22 +42,20 @@ export function CatalogEntityCell({
 }) {
   const displayName = name || slug || id;
   return (
-    <div className="flex items-center gap-2.5">
-      <LobeIcon key={`${id}:${icon}`} slug={icon} label={displayName} size={24} />
-      <div className="min-w-0">
-        <Link
-          state="catalog-row"
-          to={editTo}
-          className="block max-w-52 truncate font-medium text-foreground hover:underline"
-          title={displayName}
-        >
-          {displayName}
-        </Link>
-        <div className="mono max-w-52 truncate text-xs text-muted-foreground" title={slug || id}>
-          {slug || id}
+    <Button
+      variant="ghost"
+      size="sm"
+      className="-ms-2 h-auto max-w-60 justify-start gap-2.5 px-2 py-1 text-start font-normal hover:bg-muted/80"
+      asChild
+    >
+      <Link state="catalog-row" to={editTo} title={`${displayName} (${slug || id})`}>
+        <LobeIcon key={`${id}:${icon}`} slug={icon} label={displayName} size={24} />
+        <div className="min-w-0">
+          <div className="truncate font-medium text-foreground">{displayName}</div>
+          <div className="mono truncate text-xs text-muted-foreground">{slug || id}</div>
         </div>
-      </div>
-    </div>
+      </Link>
+    </Button>
   );
 }
 
@@ -118,37 +116,12 @@ export function ScriptChainSummary({
   const { t } = useTranslation();
   if (scriptCount === 0) return <span className="text-muted-foreground">—</span>;
 
-  const content = (
-    <div className="space-y-1">
-      <div className="flex flex-wrap items-center gap-1">
-        <span className="text-xs font-medium">{t("catalog.scriptCount", { count: scriptCount })}</span>
-        {scriptsSummary.slice(0, 2).map((s) => (
-          <Badge
-            key={s.id}
-            variant="outline"
-            className="max-w-28 truncate px-1.5 py-0 text-[10px] font-normal text-muted-foreground"
-          >
-            {s.name || s.slug || s.id}
-          </Badge>
-        ))}
-        {scriptsSummary.length > 2 ? (
-          <Badge variant="secondary" className="px-1 py-0 text-[10px]">
-            +{scriptsSummary.length - 2}
-          </Badge>
-        ) : null}
-      </div>
-      {derivedHooks.length > 0 ? (
-        <div className="mono max-w-60 truncate text-[11px] text-muted-foreground">
-          {derivedHooks.join(", ")}
-        </div>
-      ) : null}
-    </div>
-  );
-
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <div className="w-fit cursor-default">{content}</div>
+        <span className="inline-block cursor-default text-xs font-medium text-foreground tabular-nums">
+          {t("catalog.scriptCount", { count: scriptCount })}
+        </span>
       </TooltipTrigger>
       <TooltipContent side="top" className="max-w-xs space-y-1 text-xs">
         {scriptsSummary.map((s) => (
@@ -159,6 +132,11 @@ export function ScriptChainSummary({
             </span>
           </div>
         ))}
+        {derivedHooks.length > 0 ? (
+          <div className="mono border-t border-border/40 pt-1 text-[11px] opacity-80">
+            {derivedHooks.join(", ")}
+          </div>
+        ) : null}
       </TooltipContent>
     </Tooltip>
   );

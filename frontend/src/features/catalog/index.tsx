@@ -230,15 +230,12 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
   const scopedParentId = urlParentId || undefined;
 
   const canReorder =
+    resource === "routes" &&
     Boolean(pageData) &&
     !urlQ &&
     !urlEnabled &&
     pageData?.page === 1 &&
-    !pageData.hasNext &&
-    (resource === "providers" ||
-      resource === "projects" ||
-      resource === "routes" ||
-      Boolean(scopedParentId));
+    !pageData.hasNext;
 
   const submitOrder = useCallback(
     async (reordered: ListItems[K][], parentFallback?: string) => {
