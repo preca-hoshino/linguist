@@ -17,6 +17,7 @@ import { DataMonitoringPage } from "@/features/monitoring";
 import { SettingsPage } from "@/features/settings";
 import { AccountSettings } from "@/features/settings/account";
 import { AppearanceSettings } from "@/features/settings/appearance";
+import { McpSettings } from "@/features/settings/mcp";
 import { PreferencesSettings } from "@/features/settings/preferences";
 import { SystemSettings } from "@/features/settings/system";
 
@@ -119,6 +120,7 @@ export function App() {
                       <Route path="preferences" element={<PreferencesSettings />} />
                       <Route path="account" element={<AccountSettings />} />
                       <Route path="system" element={<SystemSettings />} />
+                      <Route path="mcp" element={<McpSettings />} />
                     </Route>
                     <Route path="*" element={<Navigate replace to="/" />} />
                   </Routes>

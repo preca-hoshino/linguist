@@ -1,5 +1,5 @@
 import { Outlet } from "react-router";
-import { Palette, ServerCog, ShieldCheck, SlidersHorizontal } from "lucide-react";
+import { Palette, Plug, ServerCog, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import { Separator } from "@/components/ui/separator";
 import { Header } from "@/components/layout/header";
 import { Main } from "@/components/layout/main";
@@ -31,6 +31,11 @@ const sidebarNavItems = [
     title: "系统状态",
     href: "/settings/system",
     icon: <ServerCog className="size-4" />,
+  },
+  {
+    title: "API MCP",
+    href: "/settings/mcp",
+    icon: <Plug className="size-4" />,
   },
 ];
 
