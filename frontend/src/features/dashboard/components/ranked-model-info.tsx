@@ -41,7 +41,7 @@ export function RankedModelInfo({
     return (
       <Link
         to={to}
-        className="-mx-2 -my-1 flex min-w-0 items-center gap-3 rounded-lg px-2 py-1 transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="-mx-2 -my-1 inline-flex w-fit max-w-full min-w-0 items-center gap-3 rounded-lg px-2 py-1 transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         {content}
       </Link>

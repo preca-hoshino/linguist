@@ -55,10 +55,10 @@ export function LobeIcon({ slug, label, size = 20, className }: LobeIconProps) {
   return (
     <span
       className={cn(
-        "inline-flex shrink-0 items-center justify-center rounded-md bg-muted/60 p-0.5 dark:bg-muted/80",
+        "inline-flex shrink-0 items-center justify-center",
         className,
       )}
-      style={{ width: size + 4, height: size + 4 }}
+      style={{ width: size, height: size }}
     >
       <img
         src={`/icons/${encodeURIComponent(activeSlug)}.svg`}

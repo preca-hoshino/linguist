@@ -713,8 +713,17 @@ pub struct DailyModelSlice {
     pub model_slug: String,
     /// Model display name.
     pub model_name: String,
+    /// Model icon slug.
+    #[serde(default)]
+    pub model_icon: String,
     /// Provider short-hash ID.
     pub provider_id: String,
+    /// Provider display name.
+    #[serde(default)]
+    pub provider_name: String,
+    /// Provider icon slug.
+    #[serde(default)]
+    pub provider_icon: String,
     /// Total tokens for this model on this day.
     pub total_tokens: i64,
     /// Input tokens.

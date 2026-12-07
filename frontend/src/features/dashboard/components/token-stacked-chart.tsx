@@ -2,12 +2,14 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { catalogPath } from "@/features/catalog/navigation";
 import { StackedBarChart } from "@/features/monitoring/components/charts/stacked-bar-chart";
+import { LobeIcon } from "@/components/lobe-icon";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { formatTokens, modelColor } from "../api";
 import type { DailyMetric, DailyModelDay } from "../types";
+import { RankedModelInfo } from "./ranked-model-info";
 
 interface TokenStackedChartProps {
   daysData: DailyModelDay[];
@@ -38,8 +40,12 @@ const METRIC_META: Record<DailyMetric, { label: string; desc: string }> = {
 interface ModelSeriesInfo {
   key: string;
   providerId: string;
+  providerName: string;
+  providerIcon: string;
   modelId: string;
+  modelSlug: string;
   modelName: string;
+  modelIcon: string;
   color: string;
   total: number;
 }
@@ -74,8 +80,12 @@ export function TokenStackedChart({
           totals.set(key, {
             key,
             providerId: slice.providerId,
+            providerName: slice.providerName ?? slice.providerId,
+            providerIcon: slice.providerIcon ?? "",
             modelId: slice.modelId,
+            modelSlug: slice.modelSlug ?? slice.modelId,
             modelName: slice.modelName,
+            modelIcon: slice.modelIcon ?? "",
             color: modelColor(key),
             total: val,
           });
@@ -94,9 +104,9 @@ export function TokenStackedChart({
 
   return (
     <div className="grid gap-4 lg:grid-cols-7">
-      <Card className="gap-4 py-5 lg:col-span-4">
+      <Card className="min-w-0 gap-4 overflow-hidden py-5 lg:col-span-4">
         <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 px-5 py-0">
-          <div className="space-y-1">
+          <div className="min-w-0 space-y-1">
             <CardTitle className="text-base font-semibold">Token 消耗趋势</CardTitle>
             <CardDescription className="text-xs">
               最近 {daysWindow} 天 · {METRIC_META[metric].desc}
@@ -160,9 +170,9 @@ export function TokenStackedChart({
         </CardContent>
       </Card>
 
-      <Card className="gap-4 py-5 lg:col-span-3">
+      <Card className="min-w-0 gap-4 overflow-hidden py-5 lg:col-span-3">
         <CardHeader className="flex flex-row items-start justify-between gap-2 px-5 py-0">
-          <div className="space-y-1">
+          <div className="min-w-0 space-y-1">
             <CardTitle className="text-base font-semibold">模型用量分布</CardTitle>
             <CardDescription className="text-xs">
               最近 {daysWindow} 天累计 {formatTokens(grandTotal)} Tokens（{METRIC_META[metric].label}）
@@ -173,8 +183,8 @@ export function TokenStackedChart({
         <CardContent className="px-5 py-0">
           {loading ? (
             <div className="space-y-3">
-              {Array.from({ length: 6 }).map((_, i) => (
-                <Skeleton key={i} className="h-9 w-full rounded-md" />
+              {Array.from({ length: 5 }).map((_, i) => (
+                <Skeleton key={i} className="h-12 w-full rounded-lg" />
               ))}
             </div>
           ) : seriesList.length === 0 ? (
@@ -182,20 +192,16 @@ export function TokenStackedChart({
               暂无模型用量数据
             </div>
           ) : (
-            <div className="max-h-[280px] space-y-1.5 overflow-y-auto pr-1">
+            <div className="max-h-[280px] space-y-2 overflow-y-auto pr-2">
               {seriesList.map((s) => {
                 const sharePct = grandTotal > 0 ? (s.total / grandTotal) * 100 : 0;
                 const isHighlighted = highlightedKey === s.key;
                 return (
-                  <Link
+                  <div
                     key={s.key}
-                    to={catalogPath("provider-models", {
-                      provider_id: s.providerId,
-                      edit: s.modelId,
-                    })}
                     className={cn(
-                      "flex items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-sm transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                      isHighlighted && "bg-muted/80",
+                      "flex items-center gap-3 rounded-lg border bg-muted/20 px-3 py-2 transition-colors hover:bg-muted/35",
+                      isHighlighted && "border-primary/40 bg-muted/50",
                     )}
                     onMouseEnter={() => {
                       setHighlightedKey(s.key);
@@ -204,25 +210,49 @@ export function TokenStackedChart({
                       setHighlightedKey(null);
                     }}
                   >
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <span
-                        className="size-2.5 shrink-0 rounded-[2px]"
-                        style={{ backgroundColor: s.color }}
+                    <span
+                      className="h-8 w-1 shrink-0 rounded-full"
+                      style={{ backgroundColor: s.color }}
+                    />
+
+                    <div className="min-w-0 flex-1">
+                      <RankedModelInfo
+                        modelIcon={s.modelIcon}
+                        modelName={s.modelName}
+                        modelSlug={s.modelSlug}
+                        modelId={s.modelId}
+                        providerIcon={s.providerIcon}
+                        to={catalogPath("provider-models", {
+                          provider_id: s.providerId,
+                          edit: s.modelId,
+                        })}
                       />
-                      <span className="truncate font-medium text-foreground" title={s.modelName}>
-                        {s.modelName}
-                      </span>
                     </div>
 
-                    <div className="flex shrink-0 items-baseline gap-2">
-                      <span className="mono text-xs text-muted-foreground">
-                        {sharePct.toFixed(1)}%
-                      </span>
-                      <span className="mono text-xs font-semibold tabular-nums text-foreground">
-                        {formatTokens(s.total)}
-                      </span>
+                    <div className="hidden min-w-0 max-w-[110px] sm:flex">
+                      <Link
+                        to={catalogPath("providers", { edit: s.providerId })}
+                        className="-mx-2 -my-1 inline-flex w-fit max-w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1 transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <LobeIcon slug={s.providerIcon} label={s.providerName} size={16} />
+                        <span
+                          className="truncate text-sm font-medium text-foreground/85"
+                          title={s.providerName}
+                        >
+                          {s.providerName}
+                        </span>
+                      </Link>
                     </div>
-                  </Link>
+
+                    <div className="shrink-0 text-end">
+                      <div className="mono text-xs font-semibold tabular-nums text-foreground">
+                        {formatTokens(s.total)}
+                      </div>
+                      <div className="mono text-[11px] tabular-nums text-muted-foreground">
+                        {sharePct.toFixed(1)}%
+                      </div>
+                    </div>
+                  </div>
                 );
               })}
             </div>

@@ -77,8 +77,12 @@ export interface LeaderboardItem {
 
 export interface DailyModelSlice {
   modelId: string;
+  modelSlug?: string;
   modelName: string;
+  modelIcon?: string;
   providerId: string;
+  providerName?: string;
+  providerIcon?: string;
   totalTokens: number;
   inputTokens: number;
   outputTokens: number;

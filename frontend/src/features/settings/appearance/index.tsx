@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { runWithThemeTransition } from "@/lib/view-transition";
-import { useLayout, type Variant } from "@/context/layout-provider";
+import { useLayout, type Collapsible, type Variant } from "@/context/layout-provider";
 import { usePreferences, type TableDensity } from "@/context/preferences-provider";
 import { useTheme, type Theme } from "@/context/theme-provider";
 import { Button } from "@/components/ui/button";
@@ -12,7 +12,7 @@ import { ContentSection } from "../components/content-section";
 export function AppearanceSettings() {
   const { t } = useTranslation();
   const { theme, setTheme, resetTheme } = useTheme();
-  const { variant, setVariant, resetLayout } = useLayout();
+  const { variant, setVariant, collapsible, setCollapsible, resetLayout } = useLayout();
   const { preferences, updatePreferences } = usePreferences();
 
   return (
@@ -110,6 +110,39 @@ export function AppearanceSettings() {
                 ["inset", "内嵌 Inset"],
                 ["floating", "悬浮 Floating"],
                 ["sidebar", "标准 Sidebar"],
+              ] as const
+            ).map(([value, label]) => (
+              <label
+                key={value}
+                className="flex cursor-pointer items-center gap-2 rounded-lg border p-3 text-sm font-medium transition-colors has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-primary/5"
+              >
+                <RadioGroupItem value={value} />
+                <span>{label}</span>
+              </label>
+            ))}
+          </RadioGroup>
+        </div>
+
+        <div className="space-y-3 max-md:hidden">
+          <div>
+            <Label className="text-sm font-medium">侧边栏折叠模式</Label>
+            <p className="text-xs text-muted-foreground">
+              设置侧边栏收起后的展示形态。
+            </p>
+          </div>
+          <RadioGroup
+            value={collapsible}
+            onValueChange={(val) => {
+              setCollapsible(val as Collapsible);
+              toast.success("已更新侧边栏折叠模式");
+            }}
+            className="grid max-w-md grid-cols-3 gap-3"
+          >
+            {(
+              [
+                ["icon", "图标栏"],
+                ["offcanvas", "完全收起"],
+                ["none", "固定展开"],
               ] as const
             ).map(([value, label]) => (
               <label

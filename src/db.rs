@@ -1575,12 +1575,16 @@ pub async fn query_daily_models(
         let bucket_date: NaiveDate = row.try_get("stat_date")?;
         let pid: String = row.try_get("provider_id")?;
         let mid: String = row.try_get("model_id")?;
-        let (model_slug, model_name, _, _) = catalog.directory.model_display(&pid, &mid);
+        let (_, provider_name, provider_icon, _) = catalog.directory.provider_display(&pid);
+        let (model_slug, model_name, model_icon, _) = catalog.directory.model_display(&pid, &mid);
         let slice = DailyModelSlice {
             model_id: mid,
             model_slug,
             model_name,
+            model_icon,
             provider_id: pid,
+            provider_name,
+            provider_icon,
             total_tokens: row.try_get("total_tokens")?,
             input_tokens: row.try_get("input_tokens")?,
             output_tokens: row.try_get("output_tokens")?,

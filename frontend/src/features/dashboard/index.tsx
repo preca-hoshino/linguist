@@ -2,7 +2,6 @@ import { useState } from "react";
 import { usePreferences } from "@/context/preferences-provider";
 import { useRealtimeSubscription } from "@/hooks/use-realtime-subscription";
 import { getBillingDashboard, billingError, type BillingDashboard } from "@/features/logs/api";
-import { ConfigDrawer } from "@/components/config-drawer";
 import { GithubLink } from "@/components/github-link";
 import { LanguageSwitch } from "@/components/language-switch";
 import { Header } from "@/components/layout/header";
@@ -118,7 +117,6 @@ export function DashboardPage() {
           <GithubLink />
           <LanguageSwitch />
           <ThemeSwitch />
-          <ConfigDrawer />
           <ProfileDropdown />
         </div>
       </Header>

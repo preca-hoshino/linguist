@@ -5,7 +5,6 @@ import { toast } from "sonner";
 import { useAuth } from "@/context/auth-provider";
 import { useRealtime } from "@/context/realtime-provider";
 import { useSearch } from "@/context/search-provider";
-import { ConfigDrawer } from "@/components/config-drawer";
 import { Header } from "@/components/layout/header";
 import { Main } from "@/components/layout/main";
 import { ProfileDropdown } from "@/components/profile-dropdown";
@@ -297,7 +296,6 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
           <GithubLink />
           <LanguageSwitch />
           <ThemeSwitch />
-          <ConfigDrawer />
           <ProfileDropdown />
         </div>
       </Header>

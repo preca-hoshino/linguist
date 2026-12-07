@@ -3,7 +3,6 @@ import { Link } from "react-router";
 import { LayoutGrid, List } from "lucide-react";
 import { catalogPath } from "@/features/catalog/navigation";
 import { LobeIcon } from "@/components/lobe-icon";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -125,21 +124,6 @@ function primaryMetric(
   return { label: "Success", value: pct.toFixed(1), unit: "%" };
 }
 
-function secondarySummary(item: LeaderboardItem, sort: LeaderboardSort): string {
-  const group = metricGroupForSort(sort);
-  const tps = resolveTps(item, sort);
-  const ttft = formatTtftCompact(resolveTtft(item, sort));
-  const success = `${resolveSuccess(item, sort).toFixed(1)}%`;
-
-  if (group === "tps") {
-    return `TTFT ${ttft} · Success ${success}`;
-  }
-  if (group === "ttft") {
-    return `${tps.label} ${tps.value.toFixed(1)} tok/s · Success ${success}`;
-  }
-  return `${tps.label} ${tps.value.toFixed(1)} tok/s · TTFT ${ttft}`;
-}
-
 export function ModelLeaderboard({
   items,
   sort,
@@ -163,9 +147,10 @@ export function ModelLeaderboard({
     setDisplayedSort(latestSortRef.current);
   }, [items]);
 
+  const topItems = items.slice(0, 10);
   const activeGroup = metricGroupForSort(sort);
   const variants = METRIC_VARIANTS[activeGroup];
-  const maxScore = items.reduce(
+  const maxScore = topItems.reduce(
     (acc, item) => Math.max(acc, metricScore(item, displayedSort)),
     0,
   );
@@ -297,14 +282,14 @@ export function ModelLeaderboard({
             所选时间窗口内暂无测速样本
           </div>
         ) : viewMode === "cards" ? (
-          <div ref={scrollRef} className="flex snap-x gap-4 overflow-x-auto pb-2">
-            {items.map((item, idx) => {
+          <div ref={scrollRef} className="flex snap-x gap-3.5 overflow-x-auto pb-1">
+            {topItems.map((item, idx) => {
               const primary = primaryMetric(item, displayedSort);
 
               return (
                 <div
                   key={`${item.providerId}/${item.modelId}`}
-                  className="flex min-w-[264px] max-w-[290px] shrink-0 snap-start flex-col justify-between gap-3 rounded-xl border bg-muted/20 p-4 transition-colors hover:bg-muted/40"
+                  className="flex min-w-[248px] max-w-[276px] shrink-0 snap-start flex-col justify-between gap-2 rounded-xl border bg-muted/20 p-3.5 transition-colors hover:bg-muted/40"
                 >
                   <RankedModelInfo
                     modelIcon={item.modelIcon}
@@ -318,10 +303,10 @@ export function ModelLeaderboard({
                     })}
                   />
 
-                  <div className="flex items-center justify-between gap-2 border-y border-border/50 py-2">
+                  <div className="flex items-center justify-between gap-2 border-y border-border/50 py-1.5">
                     <Link
                       to={catalogPath("providers", { edit: item.providerId })}
-                      className="-mx-2 -my-1 flex min-w-0 items-center gap-2 rounded-md px-2 py-1 transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="-mx-1.5 -my-0.5 inline-flex w-fit max-w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-0.5 transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <LobeIcon slug={item.providerIcon} label={item.providerName} size={16} />
                       <span
@@ -336,58 +321,53 @@ export function ModelLeaderboard({
                     </span>
                   </div>
 
-                  <div className="flex items-end justify-between gap-2">
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <div className="cursor-default">
-                          <div className="flex items-baseline gap-2">
-                            <span className="mono text-lg font-bold text-muted-foreground/60">
-                              #{idx + 1}
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <div className="flex cursor-default items-baseline justify-between gap-2">
+                        <div className="flex items-baseline gap-2">
+                          <span className="mono text-base font-bold text-muted-foreground/60">
+                            #{idx + 1}
+                          </span>
+                          <div className="flex items-baseline gap-1">
+                            <span className="mono text-xl font-bold tracking-tight text-foreground">
+                              {primary.value}
                             </span>
-                            <div className="flex items-baseline gap-1">
-                              <span className="mono text-2xl font-bold tracking-tight text-foreground">
-                                {primary.value}
-                              </span>
-                              <span className="text-xs font-medium text-muted-foreground">
-                                {primary.unit}
-                              </span>
-                            </div>
-                            <span className="text-[11px] font-medium text-muted-foreground">
-                              {primary.label}
+                            <span className="text-xs font-medium text-muted-foreground">
+                              {primary.unit}
                             </span>
                           </div>
-                          <div className="mono mt-0.5 text-[11px] text-muted-foreground">
-                            {secondarySummary(item, displayedSort)}
-                          </div>
                         </div>
-                      </TooltipTrigger>
-                      <TooltipContent side="top" className="mono space-y-1 text-xs">
-                        <div>
-                          Decode: P50 {item.p50DecodeTps.toFixed(1)} / Weighted{" "}
-                          {(item.weightedDecodeTps ?? item.avgDecodeTps).toFixed(1)} / P90{" "}
-                          {item.p90DecodeTps.toFixed(1)} tok/s
-                        </div>
-                        <div>E2E: {item.avgE2eTps.toFixed(1)} tok/s</div>
-                        <div>
-                          TTFT: P50 {formatTtftCompact(item.p50TtftMs ?? item.avgTtftMs)} / P90{" "}
-                          {formatTtftCompact(item.p90TtftMs ?? item.avgTtftMs)} / Avg{" "}
-                          {formatTtftCompact(item.avgTtftMs)}
-                        </div>
-                        <div>
-                          Success: Delivered {(item.successRate ?? 0).toFixed(1)}% / HTTP 2xx{" "}
-                          {(item.httpSuccessRate ?? 0).toFixed(1)}% (
-                          {formatInteger(item.totalRequests ?? item.requestCount)} total)
-                        </div>
-                      </TooltipContent>
-                    </Tooltip>
-                  </div>
+                        <span className="text-[11px] font-medium text-muted-foreground">
+                          {primary.label}
+                        </span>
+                      </div>
+                    </TooltipTrigger>
+                    <TooltipContent side="top" className="mono space-y-1 text-xs">
+                      <div>
+                        Decode: P50 {item.p50DecodeTps.toFixed(1)} / Weighted{" "}
+                        {(item.weightedDecodeTps ?? item.avgDecodeTps).toFixed(1)} / P90{" "}
+                        {item.p90DecodeTps.toFixed(1)} tok/s
+                      </div>
+                      <div>E2E: {item.avgE2eTps.toFixed(1)} tok/s</div>
+                      <div>
+                        TTFT: P50 {formatTtftCompact(item.p50TtftMs ?? item.avgTtftMs)} / P90{" "}
+                        {formatTtftCompact(item.p90TtftMs ?? item.avgTtftMs)} / Avg{" "}
+                        {formatTtftCompact(item.avgTtftMs)}
+                      </div>
+                      <div>
+                        Success: Delivered {(item.successRate ?? 0).toFixed(1)}% / HTTP 2xx{" "}
+                        {(item.httpSuccessRate ?? 0).toFixed(1)}% (
+                        {formatInteger(item.totalRequests ?? item.requestCount)} total)
+                      </div>
+                    </TooltipContent>
+                  </Tooltip>
                 </div>
               );
             })}
           </div>
         ) : (
-          <div className="space-y-2.5">
-            {items.map((item, idx) => {
+          <div className="space-y-2">
+            {topItems.map((item, idx) => {
               const score = metricScore(item, displayedSort);
               const primary = primaryMetric(item, displayedSort);
               const widthPct =
@@ -396,31 +376,30 @@ export function ModelLeaderboard({
               return (
                 <div
                   key={`${item.providerId}/${item.modelId}`}
-                  className="grid grid-cols-[32px_minmax(0,1.6fr)_auto_auto] items-center gap-3 rounded-lg border bg-muted/20 px-3 py-2.5 transition-colors hover:bg-muted/35 sm:grid-cols-[32px_minmax(0,1.5fr)_minmax(110px,0.9fr)_auto_auto] lg:grid-cols-[32px_minmax(210px,1.5fr)_minmax(130px,0.9fr)_minmax(120px,1.1fr)_116px_72px]"
+                  className="grid grid-cols-[28px_minmax(0,1.6fr)_auto_auto] items-center gap-3 rounded-lg border bg-muted/20 px-3 py-2 transition-colors hover:bg-muted/35 sm:grid-cols-[28px_minmax(0,1.5fr)_minmax(110px,0.9fr)_auto_auto] lg:grid-cols-[28px_minmax(210px,1.5fr)_minmax(130px,0.9fr)_minmax(120px,1.1fr)_116px_72px]"
                 >
-                  <Badge
-                    variant={idx === 0 ? "default" : "outline"}
-                    className="mono size-7 justify-center px-0 text-xs"
-                  >
+                  <span className="mono text-center text-sm font-bold text-muted-foreground/70">
                     #{idx + 1}
-                  </Badge>
+                  </span>
 
-                  <RankedModelInfo
-                    modelIcon={item.modelIcon}
-                    modelName={item.modelName}
-                    modelSlug={item.modelSlug}
-                    modelId={item.modelId}
-                    providerIcon={item.providerIcon}
-                    to={catalogPath("provider-models", {
-                      provider_id: item.providerId,
-                      edit: item.modelId,
-                    })}
-                  />
+                  <div className="min-w-0">
+                    <RankedModelInfo
+                      modelIcon={item.modelIcon}
+                      modelName={item.modelName}
+                      modelSlug={item.modelSlug}
+                      modelId={item.modelId}
+                      providerIcon={item.providerIcon}
+                      to={catalogPath("provider-models", {
+                        provider_id: item.providerId,
+                        edit: item.modelId,
+                      })}
+                    />
+                  </div>
 
                   <div className="hidden min-w-0 sm:flex">
                     <Link
                       to={catalogPath("providers", { edit: item.providerId })}
-                      className="-mx-2 -my-1 flex min-w-0 items-center gap-2 rounded-md px-2 py-1 transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="-mx-2 -my-1 inline-flex w-fit max-w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <LobeIcon slug={item.providerIcon} label={item.providerName} size={18} />
                       <span

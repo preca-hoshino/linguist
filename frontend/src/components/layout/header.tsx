@@ -41,8 +41,8 @@ export function Header({ className, fixed = false, children, ...props }: HeaderP
       >
         <SidebarTrigger variant="outline" className="max-md:scale-110" />
         <Separator orientation="vertical" className="h-6" />
-        <RealtimeStatusBadge />
         {children}
+        <RealtimeStatusBadge />
       </div>
     </header>
   );
