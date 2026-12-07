@@ -107,21 +107,80 @@ export function getCatalogStatus(signal: AbortSignal) {
   });
 }
 
+const ICON_CATALOG_STORAGE_KEY = "linguist:catalog-icons:v1";
+const ICON_CATALOG_TTL_MS = 24 * 60 * 60 * 1000;
+
+interface StoredIconCatalog {
+  savedAt: number;
+  data: IconCatalogResponse;
+}
+
 let cachedIconCatalog: IconCatalogResponse | null = null;
+let cachedIconCatalogSavedAt = 0;
 let inflightIconCatalog: Promise<IconCatalogResponse> | null = null;
 
-export async function listCatalogIcons(signal?: AbortSignal): Promise<IconCatalogResponse> {
+function readStoredIconCatalog(): StoredIconCatalog | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(ICON_CATALOG_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      "savedAt" in parsed &&
+      typeof parsed.savedAt === "number" &&
+      "data" in parsed &&
+      typeof parsed.data === "object" &&
+      parsed.data !== null &&
+      "packs" in parsed.data &&
+      Array.isArray(parsed.data.packs) &&
+      parsed.data.packs.length > 0
+    ) {
+      return parsed as StoredIconCatalog;
+    }
+  } catch {
+    // Ignore corrupt or blocked localStorage entries.
+  }
+  return null;
+}
+
+function writeStoredIconCatalog(data: IconCatalogResponse, savedAt: number): void {
+  if (typeof window === "undefined") return;
+  try {
+    const payload: StoredIconCatalog = { savedAt, data };
+    window.localStorage.setItem(ICON_CATALOG_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore quota or privacy mode errors.
+  }
+}
+
+export function getCachedCatalogIcons(): IconCatalogResponse | null {
   if (cachedIconCatalog) {
     return cachedIconCatalog;
   }
+  const stored = readStoredIconCatalog();
+  if (!stored) return null;
+  cachedIconCatalog = stored.data;
+  cachedIconCatalogSavedAt = stored.savedAt;
+  return cachedIconCatalog;
+}
+
+function isIconCatalogCacheFresh(): boolean {
+  return cachedIconCatalog !== null && Date.now() - cachedIconCatalogSavedAt < ICON_CATALOG_TTL_MS;
+}
+
+function fetchIconCatalogShared(): Promise<IconCatalogResponse> {
   if (!inflightIconCatalog) {
     inflightIconCatalog = catalogTransport<IconCatalogResponse>({
       method: "catalog.icons",
-      signal,
       httpFallback: (sig) => requestJson<IconCatalogResponse>("icons", { signal: sig }),
     })
       .then((res) => {
+        const now = Date.now();
         cachedIconCatalog = res;
+        cachedIconCatalogSavedAt = now;
+        writeStoredIconCatalog(res, now);
         return res;
       })
       .finally(() => {
@@ -129,6 +188,29 @@ export async function listCatalogIcons(signal?: AbortSignal): Promise<IconCatalo
       });
   }
   return inflightIconCatalog;
+}
+
+export async function listCatalogIcons(options?: {
+  forceRefresh?: boolean;
+}): Promise<IconCatalogResponse> {
+  const existing = getCachedCatalogIcons();
+  if (!options?.forceRefresh && existing) {
+    if (!isIconCatalogCacheFresh()) {
+      void fetchIconCatalogShared().catch(() => {
+        // Keep stale cached catalog if background revalidation fails.
+      });
+    }
+    return existing;
+  }
+  return fetchIconCatalogShared();
+}
+
+export function prefetchCatalogIcons(): void {
+  const existing = getCachedCatalogIcons();
+  if (existing && isIconCatalogCacheFresh()) return;
+  void fetchIconCatalogShared().catch(() => {
+    // Best-effort warmup; picker retries on demand.
+  });
 }
 
 export function createCatalogItem(

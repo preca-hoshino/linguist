@@ -32,6 +32,7 @@ import {
   deleteCatalogItem,
   getCatalogDetails,
   listCatalog,
+  prefetchCatalogIcons,
   updateCatalogItem,
   validateScripts,
 } from "../api";
@@ -269,6 +270,10 @@ export function CatalogDialog<K extends CatalogResource>({
   const nameInputRef = useRef<HTMLInputElement>(null);
   const slugInputRef = useRef<HTMLInputElement>(null);
   const apiKeyInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    prefetchCatalogIcons();
+  }, []);
 
   useEffect(() => {
     if (resource !== "provider-models" && resource !== "project-models") return;
@@ -724,17 +729,30 @@ export function CatalogDialog<K extends CatalogResource>({
           )}
           onEscapeKeyDown={(event) => {
             const active = document.activeElement;
-            if (active?.closest(".monaco-editor")) {
+            if (
+              active?.closest(".monaco-editor") ||
+              document.querySelector('[data-icon-picker-modal="true"]')
+            ) {
               event.preventDefault();
             }
           }}
           onPointerDownOutside={(event) => {
-            if ((event.target as HTMLElement | null)?.closest(".monaco-editor")) {
+            const target = event.target as HTMLElement | null;
+            if (
+              target?.closest(".monaco-editor") ||
+              target?.closest('[data-icon-picker-modal="true"]') ||
+              document.querySelector('[data-icon-picker-modal="true"]')
+            ) {
               event.preventDefault();
             }
           }}
           onInteractOutside={(event) => {
-            if ((event.target as HTMLElement | null)?.closest(".monaco-editor")) {
+            const target = event.target as HTMLElement | null;
+            if (
+              target?.closest(".monaco-editor") ||
+              target?.closest('[data-icon-picker-modal="true"]') ||
+              document.querySelector('[data-icon-picker-modal="true"]')
+            ) {
               event.preventDefault();
             }
           }}

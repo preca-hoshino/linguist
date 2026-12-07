@@ -89,7 +89,7 @@ async fn serve_icon_handler(Path(icon_name): Path<String>) -> Response {
     );
     headers.insert(
         HeaderName::from_static("cache-control"),
-        HeaderValue::from_static("public, max-age=86400"),
+        HeaderValue::from_static("public, max-age=604800, stale-while-revalidate=86400"),
     );
     (StatusCode::OK, headers, axum::body::Body::from(svg)).into_response()
 }
