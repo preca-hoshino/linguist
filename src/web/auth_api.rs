@@ -221,6 +221,7 @@ async fn me_handler(Extension(session): Extension<AdminSession>) -> Response {
             "subject": session.subject,
             "email": session.email,
             "displayName": session.display_name,
+            "avatarUrl": session.avatar_url,
             "csrfToken": session.csrf_token,
             "expiresAt": session.expires_at,
         })),

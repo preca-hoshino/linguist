@@ -55,6 +55,9 @@ pub struct AdminSession {
     pub email: Option<String>,
     /// Optional display name for UI display.
     pub display_name: Option<String>,
+    /// Optional avatar URL for UI display.
+    #[serde(default)]
+    pub avatar_url: Option<String>,
     /// Per-session CSRF token.
     pub csrf_token: String,
     /// Absolute expiration timestamp.
@@ -221,6 +224,15 @@ pub async fn consume_login_transaction(
     }))
 }
 
+/// Sanitizes an optional OIDC avatar URL, allowing only `http://` and `https://` URLs.
+fn sanitize_avatar_url(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    if trimmed.is_empty() || (!trimmed.starts_with("https://") && !trimmed.starts_with("http://")) {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
 /// Records the OIDC identity for audit/association and creates a fixed 8-hour admin session.
 ///
 /// # Errors
@@ -231,27 +243,37 @@ pub async fn upsert_identity_and_create_session(
     claims: &IdTokenClaims,
     issuer: &str,
 ) -> Result<CreatedSession> {
+    let email = claims
+        .email
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     let display_name = claims
         .name
         .as_deref()
         .or(claims.preferred_username.as_deref())
         .map(str::trim)
-        .filter(|s| !s.is_empty());
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let avatar_url = sanitize_avatar_url(claims.picture.as_deref());
 
     let identity_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO oidc_identities (id, issuer, subject, email, display_name, first_seen_at, last_login_at)
-         VALUES ($1, $2, $3, $4, $5, NOW(), NOW())
+        "INSERT INTO oidc_identities (id, issuer, subject, email, display_name, avatar_url, first_seen_at, last_login_at)
+         VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW())
          ON CONFLICT (issuer, subject) DO UPDATE
-         SET email = COALESCE(EXCLUDED.email, oidc_identities.email),
-             display_name = COALESCE(EXCLUDED.display_name, oidc_identities.display_name),
+         SET email = EXCLUDED.email,
+             display_name = EXCLUDED.display_name,
+             avatar_url = EXCLUDED.avatar_url,
              last_login_at = NOW()
          RETURNING id",
     )
     .bind(Uuid::new_v4())
     .bind(issuer)
     .bind(&claims.sub)
-    .bind(claims.email.as_deref())
-    .bind(display_name)
+    .bind(email.as_deref())
+    .bind(display_name.as_deref())
+    .bind(avatar_url.as_deref())
     .fetch_one(pool)
     .await
     .context("failed to upsert OIDC identity record")?;
@@ -282,8 +304,9 @@ pub async fn upsert_identity_and_create_session(
             session_id,
             issuer: issuer.to_string(),
             subject: claims.sub.clone(),
-            email: claims.email.clone(),
-            display_name: display_name.map(str::to_string),
+            email,
+            display_name,
+            avatar_url,
             csrf_token: csrf_token.clone(),
             expires_at,
         };
@@ -342,7 +365,7 @@ pub async fn load_valid_admin_session(
 
     let row = sqlx::query(
         "SELECT s.id, s.issuer, s.subject, s.csrf_token, s.expires_at,
-                i.email, i.display_name
+                i.email, i.display_name, i.avatar_url
          FROM admin_sessions s
          JOIN oidc_identities i ON i.id = s.identity_id
          WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > NOW()",
@@ -368,6 +391,7 @@ pub async fn load_valid_admin_session(
         subject,
         email: row.get("email"),
         display_name: row.get("display_name"),
+        avatar_url: row.get("avatar_url"),
         csrf_token: row.get("csrf_token"),
         expires_at: row.get("expires_at"),
     };

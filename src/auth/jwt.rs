@@ -73,6 +73,9 @@ pub struct IdTokenClaims {
     /// Optional preferred username fallback for display.
     #[serde(default)]
     pub preferred_username: Option<String>,
+    /// Optional avatar image URL claim (`picture`).
+    #[serde(default)]
+    pub picture: Option<String>,
 }
 
 /// OIDC `aud` claim representation supporting either a single string or a list.

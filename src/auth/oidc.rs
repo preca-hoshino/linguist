@@ -7,6 +7,7 @@ use anyhow::{Context, Result, bail};
 use reqwest::Url;
 use serde::Deserialize;
 use tokio::sync::RwLock;
+use tracing::warn;
 
 use crate::auth::jwt::{IdTokenClaims, Jwks, verify_id_token};
 use crate::config::ValidatedOidcConfig;
@@ -28,6 +29,9 @@ pub struct OidcDiscovery {
     pub token_endpoint: String,
     /// JSON Web Key Set URL.
     pub jwks_uri: String,
+    /// Optional `UserInfo` endpoint URL.
+    #[serde(default)]
+    pub userinfo_endpoint: Option<String>,
 }
 
 /// Token endpoint response fields needed for OIDC authorization code flow.
@@ -35,6 +39,29 @@ pub struct OidcDiscovery {
 struct TokenResponse {
     /// Signed OIDC ID token (JWT).
     id_token: Option<String>,
+    /// `OAuth2` access token used to fetch fresh profile claims from `userinfo_endpoint`.
+    #[serde(default)]
+    access_token: Option<String>,
+}
+
+/// Subset of claims returned by the OIDC `UserInfo` endpoint.
+#[derive(Debug, Deserialize)]
+struct UserInfoClaims {
+    /// Subject identifier.
+    #[serde(default)]
+    sub: Option<String>,
+    /// Email address.
+    #[serde(default)]
+    email: Option<String>,
+    /// Display name.
+    #[serde(default)]
+    name: Option<String>,
+    /// Preferred username fallback.
+    #[serde(default)]
+    preferred_username: Option<String>,
+    /// Avatar URL.
+    #[serde(default)]
+    picture: Option<String>,
 }
 
 /// Cached discovery document and JWKS keys.
@@ -149,7 +176,7 @@ impl OidcClient {
 
         let now_unix = chrono::Utc::now().timestamp();
         let jwks = self.jwks(&discovery.jwks_uri, false).await?;
-        if let Ok(claims) = verify_id_token(
+        let mut claims = if let Ok(claims) = verify_id_token(
             id_token,
             &jwks,
             &self.config.issuer,
@@ -157,7 +184,7 @@ impl OidcClient {
             expected_nonce,
             now_unix,
         ) {
-            Ok(claims)
+            claims
         } else {
             // Retry once with freshly fetched JWKS in case the IdP rotated keys.
             let fresh_jwks = self.jwks(&discovery.jwks_uri, true).await?;
@@ -168,8 +195,42 @@ impl OidcClient {
                 &self.config.client_id,
                 expected_nonce,
                 now_unix,
-            )
+            )?
+        };
+
+        if let (Some(access_token), Some(userinfo_url)) = (
+            token_resp.access_token.as_deref().filter(|t| !t.is_empty()),
+            discovery
+                .userinfo_endpoint
+                .as_deref()
+                .filter(|u| !u.is_empty()),
+        ) {
+            match self.fetch_userinfo(userinfo_url, access_token).await {
+                Ok(info) => merge_userinfo_claims(&mut claims, info),
+                Err(err) => {
+                    warn!(error = %err, "failed to fetch OIDC userinfo; using ID token claims");
+                }
+            }
         }
+
+        Ok(claims)
+    }
+
+    /// Fetches profile claims from the OIDC `UserInfo` endpoint using the access token.
+    async fn fetch_userinfo(&self, endpoint: &str, access_token: &str) -> Result<UserInfoClaims> {
+        let resp = self
+            .http
+            .get(endpoint)
+            .bearer_auth(access_token)
+            .send()
+            .await
+            .context("OIDC userinfo request failed")?;
+        if !resp.status().is_success() {
+            bail!("OIDC userinfo endpoint returned HTTP {}", resp.status());
+        }
+        resp.json::<UserInfoClaims>()
+            .await
+            .context("invalid OIDC userinfo JSON response")
     }
 
     /// Loads the OIDC discovery document from cache or `<issuer>/.well-known/openid-configuration`.
@@ -236,5 +297,31 @@ impl OidcClient {
         let mut guard = self.cache.write().await;
         guard.jwks = Some((jwks.clone(), Instant::now()));
         Ok(jwks)
+    }
+}
+
+/// Merges fresh `UserInfo` claims onto verified `IdTokenClaims` when `sub` matches (or is omitted).
+fn merge_userinfo_claims(claims: &mut IdTokenClaims, info: UserInfoClaims) {
+    if let Some(sub) = info.sub.as_deref()
+        && sub != claims.sub
+    {
+        warn!(
+            id_token_sub = %claims.sub,
+            userinfo_sub = %sub,
+            "ignoring OIDC userinfo claims due to subject mismatch"
+        );
+        return;
+    }
+    if let Some(email) = info.email.filter(|s| !s.trim().is_empty()) {
+        claims.email = Some(email);
+    }
+    if let Some(name) = info.name.filter(|s| !s.trim().is_empty()) {
+        claims.name = Some(name);
+    }
+    if let Some(preferred) = info.preferred_username.filter(|s| !s.trim().is_empty()) {
+        claims.preferred_username = Some(preferred);
+    }
+    if let Some(picture) = info.picture.filter(|s| !s.trim().is_empty()) {
+        claims.picture = Some(picture);
     }
 }

@@ -89,6 +89,7 @@ async fn ws_full_realtime_lifecycle_and_parallel_http(pool: PgPool) {
         email: Some("admin@example.test".into()),
         name: Some("Admin".into()),
         preferred_username: Some("admin".into()),
+        picture: None,
     };
     let created =
         upsert_identity_and_create_session(&pool, None, &claims, "https://idp.example.test/oidc")
