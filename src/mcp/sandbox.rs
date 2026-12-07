@@ -488,13 +488,8 @@ async fn execute_sandbox_job(
         eval_val
     };
 
-    let value = if resolved.is_null_or_undefined() {
-        Value::Null
-    } else {
-        resolved
-            .to_json(&mut boa)
-            .map_err(|err| anyhow!("return value is not JSON-serializable: {err}"))?
-    };
+    let value = js_value_to_serde_json(&resolved, &mut boa)
+        .map_err(|err| anyhow!("return value is not JSON-serializable: {err}"))?;
 
     let buf = console_buf.borrow();
     Ok(SandboxOutput {
@@ -559,7 +554,7 @@ fn js_console_write(level: Option<&str>, args: &[JsValue], ctx: &mut Context) ->
     let mut parts = Vec::with_capacity(args.len());
     for arg in args {
         let s = if arg.is_object() {
-            arg.to_json(ctx).map_or_else(
+            js_value_to_serde_json(arg, ctx).map_or_else(
                 |_| {
                     arg.to_string(ctx)
                         .map_or_else(|_| "[object]".to_string(), |j| j.to_std_string_escaped())
@@ -601,7 +596,7 @@ fn register_linguist_request(boa: &mut Context) -> Result<()> {
 /// Native implementation of `await linguist.request({ method, path, query, body, throwOnError })`.
 fn js_linguist_request(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let opt_val = args.get_or_undefined(0);
-    let raw_json = opt_val.to_json(ctx).map_err(|err| {
+    let raw_json = js_value_to_serde_json(opt_val, ctx).map_err(|err| {
         JsNativeError::typ().with_message(format!("linguist.request options must be JSON: {err}"))
     })?;
     let throw_on_error = raw_json
@@ -674,4 +669,43 @@ fn js_linguist_request(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue>
         .as_callable()
         .ok_or_else(|| JsNativeError::typ().with_message("promise wrapper is not callable"))?;
     callable.call(&JsValue::undefined(), &[promise.into()], ctx)
+}
+
+/// Safely converts a [`JsValue`] to [`serde_json::Value`] via ECMAScript `JSON.stringify`.
+///
+/// Unlike `boa_engine`'s `JsValue::to_json()`, which panics with `not yet implemented` when
+/// an object contains `undefined` properties, `JSON.stringify` omits `undefined` object
+/// properties, converts `undefined` array elements to `null`, and returns JS errors cleanly.
+fn js_value_to_serde_json(val: &JsValue, ctx: &mut Context) -> Result<Value> {
+    if val.is_null_or_undefined() {
+        return Ok(Value::Null);
+    }
+
+    let json_global = ctx
+        .global_object()
+        .get(js_string!("JSON"), ctx)
+        .map_err(|err| anyhow!("missing JSON global: {err}"))?;
+    let json_obj = json_global
+        .as_object()
+        .ok_or_else(|| anyhow!("JSON global is not an object"))?;
+    let stringify_fn = json_obj
+        .get(js_string!("stringify"), ctx)
+        .map_err(|err| anyhow!("missing JSON.stringify: {err}"))?;
+    let stringify_callable = stringify_fn
+        .as_callable()
+        .ok_or_else(|| anyhow!("JSON.stringify is not callable"))?;
+
+    let encoded = stringify_callable
+        .call(&json_global, std::slice::from_ref(val), ctx)
+        .map_err(|err| anyhow!("{err}"))?;
+
+    if encoded.is_null_or_undefined() {
+        return Ok(Value::Null);
+    }
+
+    let s = encoded
+        .as_string()
+        .ok_or_else(|| anyhow!("JSON.stringify did not return a string"))?
+        .to_std_string_escaped();
+    serde_json::from_str(&s).map_err(|err| anyhow!("JSON parse error: {err}"))
 }

@@ -372,6 +372,27 @@ async fn mcp_search_and_execute_codemode_and_guardrails() {
     )
     .await;
     assert_eq!(loop_resp["result"]["isError"], true);
+
+    // 5. Exact user reproducer: stats/overview with optional chaining and nullish coalescing
+    let (status, overview_resp) = post_mcp(
+        &app,
+        "/mcp",
+        Some(TEST_TOKEN),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 14,
+            "method": "tools/call",
+            "params": {
+                "name": "execute",
+                "arguments": {
+                    "code": "async () => {\n  const r = await linguist.request({ method: \"GET\", path: \"/api/v1/stats/overview\", throwOnError: false });\n  return { ok: r?.ok ?? true, status: r?.status, hasDays: Array.isArray(r?.days) ? r.days.length : null, keys: Object.keys(r ?? {}) };\n}"
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(overview_resp["result"]["isError"], false);
 }
 
 #[tokio::test]
