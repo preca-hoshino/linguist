@@ -26,8 +26,8 @@ import type {
 export function DashboardPage() {
   const { preferences } = usePreferences();
 
-  const [leaderboardDays, setLeaderboardDays] = useState(30);
   const [leaderboardSort, setLeaderboardSort] = useState<LeaderboardSort>("p50_decode_tps");
+  const leaderboardDays = 30;
   const [dailyDays, setDailyDays] = useState(30);
 
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
@@ -55,7 +55,7 @@ export function DashboardPage() {
     params: {
       projectId: "",
       providerId: "",
-      ...(leaderboardDays > 0 ? { days: leaderboardDays } : {}),
+      days: leaderboardDays,
       sort: leaderboardSort,
     },
     pollIntervalMs: effectivePollMs,
@@ -67,7 +67,7 @@ export function DashboardPage() {
       fetchLeaderboard(
         "",
         "",
-        leaderboardDays > 0 ? leaderboardDays : undefined,
+        leaderboardDays,
         leaderboardSort,
         signal,
       ),
@@ -159,10 +159,8 @@ export function DashboardPage() {
 
         <ModelLeaderboard
           items={leaderboard ?? []}
-          days={leaderboardDays}
           sort={leaderboardSort}
           loading={!leaderboard && leaderboardSub.isRefreshing}
-          onDaysChange={setLeaderboardDays}
           onSortChange={setLeaderboardSort}
         />
 

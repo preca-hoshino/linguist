@@ -14,10 +14,8 @@ import { RankedModelInfo } from "./ranked-model-info";
 
 interface ModelLeaderboardProps {
   items: LeaderboardItem[];
-  days: number;
   sort: LeaderboardSort;
   loading?: boolean;
-  onDaysChange: (days: number) => void;
   onSortChange: (sort: LeaderboardSort) => void;
 }
 
@@ -146,13 +144,12 @@ function secondarySummary(item: LeaderboardItem, sort: LeaderboardSort): string 
 
 export function ModelLeaderboard({
   items,
-  days,
   sort,
   loading = false,
-  onDaysChange,
   onSortChange,
 }: ModelLeaderboardProps) {
   const [viewMode, setViewMode] = useState<LeaderboardViewMode>("cards");
+  const [displayedSort, setDisplayedSort] = useState<LeaderboardSort>(sort);
   const [lastVariantByGroup, setLastVariantByGroup] = useState<
     Record<LeaderboardMetricGroup, LeaderboardSort>
   >({
@@ -161,10 +158,19 @@ export function ModelLeaderboard({
     success: "success_rate",
   });
   const scrollRef = useRef<HTMLDivElement>(null);
+  const latestSortRef = useRef<LeaderboardSort>(sort);
+  latestSortRef.current = sort;
+
+  useEffect(() => {
+    setDisplayedSort(latestSortRef.current);
+  }, [items]);
 
   const activeGroup = metricGroupForSort(sort);
   const variants = METRIC_VARIANTS[activeGroup];
-  const maxScore = items.reduce((acc, item) => Math.max(acc, metricScore(item, sort)), 0);
+  const maxScore = items.reduce(
+    (acc, item) => Math.max(acc, metricScore(item, displayedSort)),
+    0,
+  );
 
   useEffect(() => {
     setLastVariantByGroup((prev) =>
@@ -205,25 +211,6 @@ export function ModelLeaderboard({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Tabs
-            value={String(days)}
-            onValueChange={(v) => {
-              onDaysChange(Number(v));
-            }}
-          >
-            <TabsList className="h-8">
-              <TabsTrigger value="7" className="text-xs">
-                7d
-              </TabsTrigger>
-              <TabsTrigger value="30" className="text-xs">
-                30d
-              </TabsTrigger>
-              <TabsTrigger value="0" className="text-xs">
-                All
-              </TabsTrigger>
-            </TabsList>
-          </Tabs>
-
           <Tabs value={activeGroup} onValueChange={handleGroupChange}>
             <TabsList className="h-8">
               <TabsTrigger value="tps" className="text-xs">
@@ -314,7 +301,7 @@ export function ModelLeaderboard({
         ) : viewMode === "cards" ? (
           <div ref={scrollRef} className="flex snap-x gap-4 overflow-x-auto pb-2">
             {items.map((item, idx) => {
-              const primary = primaryMetric(item, sort);
+              const primary = primaryMetric(item, displayedSort);
 
               return (
                 <div
@@ -365,7 +352,7 @@ export function ModelLeaderboard({
                             </span>
                           </div>
                           <div className="mono mt-0.5 text-[11px] text-muted-foreground">
-                            {secondarySummary(item, sort)}
+                            {secondarySummary(item, displayedSort)}
                           </div>
                         </div>
                       </TooltipTrigger>
@@ -409,17 +396,15 @@ export function ModelLeaderboard({
         ) : (
           <div className="space-y-2.5">
             {items.map((item, idx) => {
-              const score = metricScore(item, sort);
-              const tps = resolveTps(item, sort);
-              const ttft = formatTtftCompact(resolveTtft(item, sort));
-              const success = resolveSuccess(item, sort);
+              const score = metricScore(item, displayedSort);
+              const primary = primaryMetric(item, displayedSort);
               const widthPct =
                 maxScore > 0 ? Math.max(6, Math.min(100, (score / maxScore) * 100)) : 0;
 
               return (
                 <div
                   key={`${item.providerId}/${item.modelId}`}
-                  className="grid grid-cols-[32px_minmax(0,1.5fr)_auto_auto_28px] items-center gap-3 rounded-lg border bg-muted/20 px-3 py-2.5 transition-colors hover:bg-muted/35 sm:grid-cols-[32px_minmax(0,1.4fr)_minmax(100px,0.8fr)_auto_auto_auto_28px] lg:grid-cols-[32px_minmax(200px,1.4fr)_minmax(110px,0.8fr)_minmax(100px,1fr)_96px_84px_82px_28px]"
+                  className="grid grid-cols-[32px_minmax(0,1.6fr)_auto_auto_28px] items-center gap-3 rounded-lg border bg-muted/20 px-3 py-2.5 transition-colors hover:bg-muted/35 sm:grid-cols-[32px_minmax(0,1.5fr)_minmax(100px,0.9fr)_auto_auto_28px] lg:grid-cols-[32px_minmax(210px,1.5fr)_minmax(120px,0.9fr)_minmax(120px,1.1fr)_116px_72px_28px]"
                 >
                   <Badge
                     variant={idx === 0 ? "default" : "outline"}
@@ -457,22 +442,17 @@ export function ModelLeaderboard({
 
                   <div className="text-end">
                     <div className="mono text-xs font-semibold">
-                      {tps.value.toFixed(1)}{" "}
-                      <span className="font-normal text-muted-foreground">tok/s</span>
+                      {primary.value}{" "}
+                      <span className="font-normal text-muted-foreground">{primary.unit}</span>
                     </div>
-                    <div className="text-[10px] text-muted-foreground">{tps.label}</div>
-                  </div>
-
-                  <div className="hidden text-end sm:block">
-                    <div className="mono text-xs font-semibold">{ttft}</div>
-                    <div className="text-[10px] text-muted-foreground">TTFT</div>
+                    <div className="text-[10px] text-muted-foreground">{primary.label}</div>
                   </div>
 
                   <div className="text-end">
-                    <div className="mono text-xs font-semibold">{success.toFixed(1)}%</div>
-                    <div className="mono text-[10px] text-muted-foreground">
-                      {formatInteger(item.requestCount)} req
+                    <div className="mono text-xs font-semibold">
+                      {formatInteger(item.requestCount)}
                     </div>
+                    <div className="text-[11px] text-muted-foreground">req</div>
                   </div>
 
                   <Link
