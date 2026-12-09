@@ -1,5 +1,6 @@
 //! HTTP and WebSocket protocol adapters for the gateway and administrative dashboard.
 
+mod admin_routes;
 pub(crate) mod api_error;
 pub(crate) mod auth_api;
 pub(crate) mod billing_api;
@@ -23,21 +24,9 @@ pub fn build_router(state: AppState) -> Router {
         .merge(static_files::router())
         .layer(CorsLayer::permissive());
 
-    let admin_protected = stats_api::router()
-        .merge(billing_api::stats_router())
-        .merge(catalog_api::router())
-        .merge(billing_api::router())
-        .merge(crate::mcp::admin_router())
-        .merge(auth_api::protected_router())
-        .merge(ws_api::router())
-        .route_layer(from_fn_with_state(
-            state.clone(),
-            auth_api::require_admin_session,
-        ));
-
     let mut router = public
         .merge(auth_api::public_router())
-        .merge(admin_protected);
+        .merge(admin_routes::router(&state));
 
     if state.mcp.is_some() {
         router = router.merge(crate::mcp::mcp_router(state.clone(), &state.config.mcp));
