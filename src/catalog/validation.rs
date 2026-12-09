@@ -12,7 +12,7 @@ use crate::models::ScriptItem;
 ///
 /// # Errors
 /// Returns an error if duplicate/blank IDs, slugs, or invalid script items are found.
-pub(super) fn validate(catalog: &RuntimeCatalog) -> Result<()> {
+pub(crate) fn validate(catalog: &RuntimeCatalog) -> Result<()> {
     unique_values(
         catalog.providers.iter().map(|p| p.id.as_str()),
         "provider id",

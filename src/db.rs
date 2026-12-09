@@ -15,6 +15,7 @@ use uuid::Uuid;
 use crate::billing::fx::{RateSnapshot, convert_totals};
 use crate::catalog::RuntimeCatalog;
 
+pub mod catalog;
 mod pool;
 mod request_logs;
 mod stats;

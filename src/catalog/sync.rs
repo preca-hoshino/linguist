@@ -10,8 +10,8 @@ use tokio::sync::Notify;
 use tokio::time::{self, MissedTickBehavior};
 use tracing::{info, warn};
 
-use super::postgres::PgCatalogProvider;
 use super::{CatalogProvider, RuntimeCatalog};
+use crate::db::catalog::PgCatalogProvider;
 use crate::realtime::{RealtimeHub, RealtimeSignal};
 use crate::redis_store::RedisStore;
 

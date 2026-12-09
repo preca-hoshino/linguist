@@ -5,9 +5,9 @@ use serde::Deserialize;
 use sqlx::{Postgres, Transaction};
 
 use super::PgCatalogProvider;
-use super::validation::validate_script_items;
-use crate::catalog::read::Resource;
 use crate::catalog::short_id::{self, EntityKind};
+use crate::catalog::validation::validate_script_items;
+use crate::db::catalog::read::Resource;
 use crate::models::{CompiledScriptChain, ScriptItem, infer_model_icon, infer_provider_icon};
 use crate::script_engine::compiler::ScriptScope;
 

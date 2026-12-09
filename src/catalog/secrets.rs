@@ -64,16 +64,12 @@ impl CatalogSecrets {
     }
 
     /// Identifies the shared master key without revealing it.
-    pub(in crate::catalog) fn key_tag(&self) -> [u8; 32] {
+    pub(crate) fn key_tag(&self) -> [u8; 32] {
         self.fingerprint(b"linguist catalog key check")
     }
 
     /// Encrypts one provider key with a random nonce bound to the provider ID.
-    pub(in crate::catalog) fn seal_provider(
-        &self,
-        provider_id: &str,
-        key: &str,
-    ) -> Result<Option<Vec<u8>>> {
+    pub(crate) fn seal_provider(&self, provider_id: &str, key: &str) -> Result<Option<Vec<u8>>> {
         if key.is_empty() {
             return Ok(None);
         }

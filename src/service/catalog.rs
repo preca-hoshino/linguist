@@ -5,12 +5,11 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use crate::catalog::postgres::PgCatalogProvider;
-use crate::catalog::postgres::catalog_status;
 use crate::catalog::postgres::write::BatchAction;
 use crate::catalog::read::{self, Filters, Resource};
 use crate::catalog::secrets::CatalogSecrets;
 use crate::catalog::sync;
+use crate::db::catalog::{PgCatalogProvider, catalog_status};
 use crate::models::ScriptItem;
 use crate::script_engine::compiler::ScriptScope;
 use crate::service::api_error::ApiError;
