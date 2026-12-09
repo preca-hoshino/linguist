@@ -1,11 +1,14 @@
 //! SSRF-checked `linguist.http` execution and singleflight cache integration.
 
+use std::error::Error as StdError;
 use std::net::{IpAddr, SocketAddr};
 use std::str::FromStr;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
+use bytes::{Bytes, BytesMut};
+use futures::{Stream, StreamExt};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
@@ -179,12 +182,37 @@ pub(super) async fn perform_raw_http(
 
     let resp = req.send().await.context("HTTP request failed")?;
     let status = resp.status().as_u16();
-    let bytes = resp.bytes().await.context("failed to read HTTP response")?;
-    if bytes.len() > MAX_HTTP_BODY_BYTES {
-        bail!("HTTP response exceeded 1 MiB limit ({} bytes)", bytes.len());
+    if resp
+        .content_length()
+        .is_some_and(|length| length > MAX_HTTP_BODY_BYTES as u64)
+    {
+        bail!("HTTP response exceeded 1 MiB limit");
     }
+    let initial_capacity = resp
+        .content_length()
+        .unwrap_or_default()
+        .min(MAX_HTTP_BODY_BYTES as u64);
+    let initial_capacity = usize::try_from(initial_capacity).unwrap_or(MAX_HTTP_BODY_BYTES);
+    let bytes = read_bounded_body(resp.bytes_stream(), initial_capacity).await?;
     let body_text = String::from_utf8_lossy(&bytes).to_string();
     Ok(json!({ "status": status, "body": body_text }).to_string())
+}
+
+/// Reads a response stream while retaining no more than the configured response-body limit.
+async fn read_bounded_body<S, E>(mut stream: S, initial_capacity: usize) -> Result<Bytes>
+where
+    S: Stream<Item = std::result::Result<Bytes, E>> + Unpin,
+    E: StdError + Send + Sync + 'static,
+{
+    let mut bytes = BytesMut::with_capacity(initial_capacity.min(MAX_HTTP_BODY_BYTES));
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.context("failed to read HTTP response")?;
+        if bytes.len().saturating_add(chunk.len()) > MAX_HTTP_BODY_BYTES {
+            bail!("HTTP response exceeded 1 MiB limit");
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes.freeze())
 }
 
 /// Checks whether an IP address is loopback, private, link-local, CGNAT, or multicast.
@@ -211,5 +239,52 @@ pub(super) fn is_private_or_reserved_ip(ip: IpAddr) -> bool {
                     .to_ipv4_mapped()
                     .is_some_and(|v4| is_private_or_reserved_ip(IpAddr::V4(v4)))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_HTTP_BODY_BYTES, read_bounded_body};
+    use bytes::Bytes;
+    use futures::stream;
+
+    #[tokio::test]
+    async fn bounded_reader_accepts_exact_limit_without_content_length() {
+        let first = Bytes::from(vec![b'a'; MAX_HTTP_BODY_BYTES / 2]);
+        let second = Bytes::from(vec![b'b'; MAX_HTTP_BODY_BYTES / 2]);
+        let chunks = stream::iter([Ok::<_, std::io::Error>(first), Ok(second)]);
+        let result = read_bounded_body(chunks, 0).await;
+        assert!(result.is_ok());
+        if let Ok(body) = result {
+            assert_eq!(body.len(), MAX_HTTP_BODY_BYTES);
+            assert_eq!(body[0], b'a');
+            assert_eq!(body[MAX_HTTP_BODY_BYTES - 1], b'b');
+        }
+    }
+
+    #[tokio::test]
+    async fn bounded_reader_rejects_streamed_body_over_limit() {
+        let first = Bytes::from(vec![b'a'; MAX_HTTP_BODY_BYTES]);
+        let second = Bytes::from_static(b"b");
+        let chunks = stream::iter([Ok::<_, std::io::Error>(first), Ok(second)]);
+        let result = read_bounded_body(chunks, 0).await;
+        assert!(result.is_err());
+        assert!(
+            result
+                .err()
+                .is_some_and(|error| error.to_string().contains("1 MiB"))
+        );
+    }
+
+    #[tokio::test]
+    async fn bounded_reader_rejects_stream_errors() {
+        let chunks = stream::iter([Err::<Bytes, _>(std::io::Error::other("fixture error"))]);
+        let result = read_bounded_body(chunks, 0).await;
+        assert!(result.is_err());
+        assert!(
+            result
+                .err()
+                .is_some_and(|error| format!("{error:#}").contains("fixture error"))
+        );
     }
 }
