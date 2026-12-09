@@ -1,0 +1,136 @@
+//! Retry-chain billing lookup services.
+
+use std::collections::BTreeMap;
+use std::str::FromStr;
+
+use axum::http::StatusCode;
+use chrono::{DateTime, Utc};
+use rust_decimal::Decimal;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sqlx::{PgPool, Row, postgres::PgRow};
+use uuid::Uuid;
+
+use crate::billing::fx::{RateSnapshot, convert_totals};
+use crate::service::api_error::ApiError;
+use crate::state::AppState;
+
+use super::common::database_api_error;
+
+/// Query for all upstream attempts of one original request.
+#[derive(Debug, Deserialize)]
+pub(crate) struct AttemptsQuery {
+    /// Identifier of any logged attempt in the group.
+    #[serde(alias = "requestUid")]
+    pub request_uid: Uuid,
+    /// One-based page of attempts.
+    #[serde(default)]
+    pub page: Option<i64>,
+}
+
+/// Computes `/api/v1/billing/attempts` and `/api/v1/stats/billing/attempts` payload.
+pub(crate) async fn query_billing_attempts_value(
+    state: &AppState,
+    query: &AttemptsQuery,
+) -> Result<Value, ApiError> {
+    if query
+        .page
+        .is_some_and(|page| !(1..=100_000).contains(&page))
+    {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid_query"));
+    }
+    let Some(pool) = state.db_pool.as_ref() else {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "billing_unavailable",
+        ));
+    };
+    match fetch_attempts(pool, state, query).await {
+        Ok(Some(result)) => Ok(result),
+        Ok(None) => Err(ApiError::new(StatusCode::NOT_FOUND, "request_not_found")),
+        Err(error) => Err(database_api_error(&error)),
+    }
+}
+
+/// Reads one retry chain and its snapshot from the same database revision.
+async fn fetch_attempts(
+    pool: &PgPool,
+    state: &AppState,
+    query: &AttemptsQuery,
+) -> Result<Option<Value>, anyhow::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    let root: Option<Uuid> = sqlx::query_scalar(
+        "SELECT coalesce(parent_request_uid,request_uid) FROM request_logs WHERE request_uid=$1",
+    )
+    .bind(query.request_uid)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(root) = root else {
+        return Ok(None);
+    };
+    let rows = sqlx::query(
+        "SELECT request_uid, parent_request_uid, attempt_index, created_at, project_id, provider_id, model_id, status_code, billing_currency, billing_amount::text AS amount, billing_status, billing_details FROM request_logs WHERE parent_request_uid=$1 OR (request_uid=$1 AND parent_request_uid IS NULL) ORDER BY attempt_index, created_at, id LIMIT 51 OFFSET $2",
+    ).bind(root).bind((query.page.unwrap_or(1)-1)*50).fetch_all(&mut *tx).await?;
+    let totals = sqlx::query("SELECT billing_currency, sum(billing_amount)::text AS amount, count(*) AS count FROM request_logs WHERE (parent_request_uid=$1 OR (request_uid=$1 AND parent_request_uid IS NULL)) AND billing_amount IS NOT NULL GROUP BY billing_currency ORDER BY billing_currency")
+        .bind(root).fetch_all(&mut *tx).await?;
+    let unpriced: i64 = sqlx::query_scalar("SELECT count(*) FROM request_logs WHERE (parent_request_uid=$1 OR (request_uid=$1 AND parent_request_uid IS NULL)) AND billing_amount IS NULL")
+        .bind(root).fetch_one(&mut *tx).await?;
+    let raw: Option<Value> =
+        sqlx::query_scalar("SELECT billing_fx_rates FROM catalog_state WHERE singleton")
+            .fetch_one(&mut *tx)
+            .await?;
+    tx.commit().await?;
+    let snapshot: Option<RateSnapshot> = raw.map(serde_json::from_value).transpose()?;
+    let catalog = state.catalog.load();
+    let display = state.config.billing.display_currency.as_deref();
+    let has_next = rows.len() > 50;
+    let items: Vec<Value> = rows
+        .iter()
+        .take(50)
+        .map(|row| attempt_json(row, &catalog.directory, display, snapshot.as_ref()))
+        .collect::<Result<_, _>>()?;
+    let totals: Vec<Value> = totals.iter().map(|row| Ok(json!({"currency":row.try_get::<String,_>("billing_currency")?,"amount":row.try_get::<String,_>("amount")?,"count":row.try_get::<i64,_>("count")?}))).collect::<Result<_,sqlx::Error>>()?;
+    Ok(Some(
+        json!({"requestUid":root,"items":items,"totals":totals,"unpriced":unpriced,"hasNext":has_next}),
+    ))
+}
+
+/// Serializes one attempt with an optional reference conversion and directory name resolution.
+pub(super) fn attempt_json(
+    row: &PgRow,
+    directory: &crate::models::EntityDirectory,
+    display: Option<&str>,
+    snapshot: Option<&RateSnapshot>,
+) -> Result<Value, sqlx::Error> {
+    let project_id: String = row.try_get("project_id")?;
+    let provider_id: String = row.try_get("provider_id")?;
+    let model_id: String = row.try_get("model_id")?;
+    let (_, project_name, _, _) = directory.project_display(&project_id);
+    let (_, provider_name, _, _) = directory.provider_display(&provider_id);
+    let (_, model_name, _, _) = directory.model_display(&provider_id, &model_id);
+    let currency: Option<String> = row.try_get("billing_currency")?;
+    let amount: Option<String> = row.try_get("amount")?;
+    let converted = match (&currency, &amount, display) {
+        (Some(currency), Some(amount), Some(target)) => {
+            let values = BTreeMap::from([(
+                currency.clone(),
+                Decimal::from_str(amount).map_err(|error| sqlx::Error::Decode(Box::new(error)))?,
+            )]);
+            convert_totals(&values, target, snapshot).map(|value| value.to_string())
+        }
+        _ => None,
+    };
+    Ok(json!({
+        "requestUid": row.try_get::<Uuid,_>("request_uid")?, "parentRequestUid": row.try_get::<Option<Uuid>,_>("parent_request_uid")?,
+        "attemptIndex": row.try_get::<i16,_>("attempt_index")?, "createdAt": row.try_get::<DateTime<Utc>,_>("created_at")?,
+        "projectId": project_id, "projectName": project_name,
+        "providerId": provider_id, "providerName": provider_name,
+        "modelId": model_id, "modelName": model_name,
+        "statusCode": row.try_get::<i32,_>("status_code")?, "currency": currency,
+        "amount": amount, "convertedAmount": converted, "billingStatus": row.try_get::<Option<String>,_>("billing_status")?,
+        "details": row.try_get::<Option<Value>,_>("billing_details")?
+    }))
+}

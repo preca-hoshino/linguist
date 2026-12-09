@@ -2,5 +2,6 @@
 
 pub(crate) mod api_error;
 pub(crate) mod auth;
+pub(crate) mod billing;
 pub(crate) mod health;
 pub(crate) mod stats;

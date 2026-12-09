@@ -13,6 +13,10 @@ use serde_json::{Map, Value, json};
 
 use crate::mcp::auth::McpAccessPolicy;
 use crate::service::api_error::ApiError;
+use crate::service::billing::{
+    AttemptsQuery, DashboardQuery, FxQuery, ReportQuery, query_billing_attempts_value,
+    query_billing_dashboard_value, query_billing_report_value, query_fx_value,
+};
 use crate::service::health::query_healthz_value;
 use crate::service::stats::{
     DailyModelsQuery, LeaderboardQuery, MonitoringQuery, OverviewQuery, RecentRequestsQuery,
@@ -22,10 +26,6 @@ use crate::service::stats::{
     query_overview_value, query_recent_requests_value,
 };
 use crate::state::AppState;
-use crate::web::billing_api::{
-    AttemptsQuery, DashboardQuery, FxQuery, ReportQuery, query_billing_attempts_value,
-    query_billing_dashboard_value, query_billing_report_value, query_fx_value,
-};
 use crate::web::catalog_api::{
     BatchInput, Parameters as CatalogParameters, ReorderInput, ValidateScriptsInput,
     batch_catalog_value, create_catalog_value, delete_catalog_value, query_catalog_detail_value,
