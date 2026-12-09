@@ -1,0 +1,207 @@
+//! Normalized catalog and compiled-script configuration types.
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+/// Single script unit inside an entity's ordered script chain (`scripts[]`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptItem {
+    /// Immutable short-hash identifier (`scr_<8hex>`), empty when creating a new draft script.
+    #[serde(default)]
+    pub id: String,
+    /// Editable slug identifier unique within the owning entity.
+    #[serde(default)]
+    pub slug: String,
+    /// Human-readable display label.
+    pub name: String,
+    /// Whether this script participates in compilation and execution.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// TypeScript or JavaScript source code.
+    #[serde(default)]
+    pub code: String,
+}
+
+/// Helper default returning `true` for serde defaults.
+const fn default_true() -> bool {
+    true
+}
+
+/// Pre-compiled executable representation of one enabled script unit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompiledScriptUnit {
+    /// Process-unique monotonic identifier for VM module caching.
+    pub compile_id: u64,
+    /// Script identifier.
+    pub id: String,
+    /// Script display name.
+    pub name: String,
+    /// Transpiled JavaScript source ready for lifecycle hook execution.
+    pub js_code: String,
+    /// Names of lifecycle hooks exported by this unit.
+    pub hooks: Vec<String>,
+    /// Whether the `onBilling` hook is exported.
+    pub has_on_billing: bool,
+}
+
+/// Aggregated compile-time metadata extracted from an entity's ordered `scripts[]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CompiledScriptChain {
+    /// Deduplicated union of `export const tags` across enabled scripts.
+    pub tags: Vec<String>,
+    /// Shallow-merged `export const meta` across enabled scripts (later overwrites earlier).
+    pub meta: Map<String, Value>,
+    /// Distinct registered hook names exported in lifecycle order.
+    pub hooks: Vec<String>,
+    /// Ordered compiled units for enabled scripts that export at least one runtime hook.
+    pub units: Vec<CompiledScriptUnit>,
+}
+
+/// Normalized supply-side provider configuration loaded into `RuntimeCatalog`.
+#[derive(Debug, Clone)]
+pub struct ProviderConfig {
+    /// Immutable short-hash identifier (`prv_<8hex>`).
+    pub id: String,
+    /// Editable provider slug (unique among active providers).
+    pub slug: String,
+    /// Human-readable display name.
+    pub name: String,
+    /// Gateway-managed `LobeHub` icon slug.
+    pub icon: String,
+    /// Whether this provider is enabled.
+    pub enabled: bool,
+    /// Upstream bearer API key (exposed only in `onPrepareAttempt` and `onBilling`, scrubbed from logs).
+    pub api_key: String,
+    /// Ordered script chain.
+    pub scripts: Vec<ScriptItem>,
+    /// Pre-compiled declarations and hooks extracted from `scripts`.
+    pub compiled: CompiledScriptChain,
+    /// Configured models under this provider.
+    pub models: Vec<ModelConfig>,
+}
+
+/// Normalized supply-side model configuration loaded into `RuntimeCatalog`.
+#[derive(Debug, Clone)]
+pub struct ModelConfig {
+    /// Immutable short-hash identifier (`mdl_<8hex>`).
+    pub id: String,
+    /// Owning provider short-hash identifier (`prv_<8hex>`).
+    pub provider_id: String,
+    /// Editable upstream model slug (default `body.model` sent to upstream).
+    pub slug: String,
+    /// Display name.
+    pub name: String,
+    /// Gateway-managed `LobeHub` icon slug.
+    pub icon: String,
+    /// Whether this model is enabled.
+    pub enabled: bool,
+    /// Ordered script chain.
+    pub scripts: Vec<ScriptItem>,
+    /// Pre-compiled declarations and hooks extracted from `scripts`.
+    pub compiled: CompiledScriptChain,
+}
+
+/// Normalized consume-side project configuration.
+#[derive(Debug, Clone)]
+pub struct ProjectConfig {
+    /// Immutable short-hash identifier (`prj_<8hex>`).
+    pub id: String,
+    /// Editable URL path slug (`/model/{slug}/v1/...`, unique among active projects).
+    pub slug: String,
+    /// Project display name.
+    pub name: String,
+    /// Gateway-managed `LobeHub` icon slug.
+    pub icon: String,
+    /// Whether this project is enabled.
+    pub enabled: bool,
+    /// Plaintext gateway authentication key (stripped before entering `ScriptContext`).
+    pub api_key: String,
+    /// Previously active project API key kept valid during a 10-minute rotation grace window.
+    pub previous_api_key: Option<String>,
+    /// Expiration timestamp of `previous_api_key`.
+    pub previous_api_key_expires_at: Option<DateTime<Utc>>,
+    /// Ordered script chain.
+    pub scripts: Vec<ScriptItem>,
+    /// Pre-compiled declarations and hooks extracted from `scripts`.
+    pub compiled: CompiledScriptChain,
+    /// Configured call models.
+    pub call_models: Vec<CallModelConfig>,
+}
+
+/// Normalized consume-side call-model configuration.
+#[derive(Debug, Clone)]
+pub struct CallModelConfig {
+    /// Immutable short-hash identifier (`cml_<8hex>`).
+    pub id: String,
+    /// Owning project short-hash identifier (`prj_<8hex>`).
+    pub project_id: String,
+    /// Editable `OpenAI` model slug clients send as `model` (unique within project).
+    pub slug: String,
+    /// Display name.
+    pub name: String,
+    /// Gateway-managed `LobeHub` icon slug.
+    pub icon: String,
+    /// Whether this call model is enabled.
+    pub enabled: bool,
+    /// Ordered script chain.
+    pub scripts: Vec<ScriptItem>,
+    /// Pre-compiled declarations and hooks extracted from `scripts`.
+    pub compiled: CompiledScriptChain,
+}
+
+/// Normalized routing rule stored in `RuntimeCatalog` (evaluated in `position` order).
+#[derive(Debug, Clone)]
+pub struct RouteRuleConfig {
+    /// Immutable short-hash identifier (`rte_<8hex>`, exposed as `ctx.route.ruleId`).
+    pub id: String,
+    /// Editable route rule slug (unique among active routes).
+    pub slug: String,
+    /// Rule display name.
+    pub name: String,
+    /// Gateway-managed `LobeHub` icon slug.
+    pub icon: String,
+    /// Enabled flag.
+    pub enabled: bool,
+    /// Ascending evaluation order.
+    pub position: i64,
+    /// Ordered script chain.
+    pub scripts: Vec<ScriptItem>,
+    /// Pre-compiled declarations and hooks extracted from `scripts`.
+    pub compiled: CompiledScriptChain,
+}
+
+/// Lightweight metadata entry for both active and soft-deleted catalog entities.
+#[derive(Debug, Clone, Default)]
+pub struct DirectoryEntry {
+    /// Immutable short-hash identifier.
+    pub id: String,
+    /// Last known editable slug.
+    pub slug: String,
+    /// Last known display name.
+    pub name: String,
+    /// Last known icon slug.
+    pub icon: String,
+    /// Owning parent short-hash ID for models and call models.
+    pub parent_id: Option<String>,
+    /// Whether this entity has been soft-deleted.
+    pub is_deleted: bool,
+    /// Soft-deletion timestamp when `is_deleted` is true.
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+/// Full entity lookup directory (including soft-deleted entries) for zero-redundancy telemetry joins.
+#[derive(Debug, Clone, Default)]
+pub struct EntityDirectory {
+    /// All providers keyed by short-hash `id`.
+    pub providers: std::collections::HashMap<String, DirectoryEntry>,
+    /// All provider models keyed by short-hash `id`.
+    pub models: std::collections::HashMap<String, DirectoryEntry>,
+    /// All projects keyed by short-hash `id`.
+    pub projects: std::collections::HashMap<String, DirectoryEntry>,
+    /// All project call models keyed by short-hash `id`.
+    pub call_models: std::collections::HashMap<String, DirectoryEntry>,
+    /// All routing rules keyed by short-hash `id`.
+    pub routes: std::collections::HashMap<String, DirectoryEntry>,
+}
