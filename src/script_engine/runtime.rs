@@ -5,8 +5,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::str::FromStr;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as AnyhowContext, Result, anyhow, bail};
@@ -22,14 +22,16 @@ use boa_engine::{
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{mpsc, oneshot};
 
 use crate::config::ScriptEngineConfig;
 use crate::models::{CompiledScriptUnit, EntityInfo, ProviderInfo};
 use crate::script_engine::compiler::{HOOK_SPECS, HookPhase, host_hooks_for_mb};
 
 mod http;
+mod http_cache;
 use http::execute_http_fetch;
+use http_cache::HttpCache;
 
 /// Cost breakdown bucket category aligned with `monitoring_db` and `DataMonitoringPage`.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -197,60 +199,6 @@ pub struct BillingExecutionOutput {
     pub details: Value,
     /// Optional token overrides requested by script.
     pub usage_override: Option<UsageOverride>,
-}
-
-/// Cached HTTP response entry for `linguist.http` TTL cache.
-#[derive(Debug, Clone)]
-struct CachedHttpEntry {
-    /// Expiration instant.
-    expires_at: Instant,
-    /// Cached JSON payload `{ status, body }`.
-    payload: String,
-}
-
-/// Map of inflight HTTP requests keyed by cache key.
-type InflightHttpMap = Mutex<HashMap<String, watch::Receiver<Option<Result<String, String>>>>>;
-
-/// Thread-safe Singleflight + TTL memory cache for `linguist.http`.
-#[derive(Debug, Default)]
-struct HttpCache {
-    /// Completed cached entries keyed by `cacheKey`.
-    entries: Mutex<HashMap<String, CachedHttpEntry>>,
-    /// Active inflight fetches keyed by `cacheKey`.
-    inflight: InflightHttpMap,
-}
-
-impl HttpCache {
-    /// Looks up a non-expired cached entry.
-    fn get(&self, key: &str) -> Option<String> {
-        let mut guard = self.entries.lock().ok()?;
-        let entry = guard.get(key)?;
-        if Instant::now() < entry.expires_at {
-            return Some(entry.payload.clone());
-        }
-        guard.remove(key);
-        None
-    }
-
-    /// Inserts a cached entry with `ttl_secs`.
-    fn insert(&self, key: String, payload: String, ttl_secs: u64) {
-        if ttl_secs == 0 {
-            return;
-        }
-        if let Ok(mut guard) = self.entries.lock() {
-            if guard.len() > 4096 {
-                let now = Instant::now();
-                guard.retain(|_, v| v.expires_at > now);
-            }
-            guard.insert(
-                key,
-                CachedHttpEntry {
-                    expires_at: Instant::now() + Duration::from_secs(ttl_secs),
-                    payload,
-                },
-            );
-        }
-    }
 }
 
 /// Snapshot of script engine lifecycle execution and `linguist.http` cache metrics.
