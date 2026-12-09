@@ -16,7 +16,6 @@ use crate::auth::session::{
     create_login_transaction, extract_session_cookie, load_valid_admin_session, revoke_session,
     sanitize_return_to, upsert_identity_and_create_session,
 };
-use crate::catalog::secrets::tokens_equal;
 use crate::state::AppState;
 
 /// Registers `/auth/login`, `/auth/callback`, and `/auth/logout`.
@@ -252,7 +251,7 @@ async fn logout_handler(State(state): State<AppState>, request: Request) -> Resp
                     .get("x-csrf-token")
                     .and_then(|v| v.to_str().ok())
                     .unwrap_or("");
-                if !tokens_equal(session.csrf_token.as_bytes(), provided_csrf.as_bytes()) {
+                if !crate::service::auth::verify_csrf_token(&session, Some(provided_csrf)) {
                     return json_error(StatusCode::FORBIDDEN, "csrf_mismatch");
                 }
                 if let Err(err) = revoke_session(pool, state.redis.as_ref(), raw_token).await {
@@ -283,15 +282,6 @@ async fn logout_handler(State(state): State<AppState>, request: Request) -> Resp
         resp.headers_mut().insert(header::SET_COOKIE, cookie);
     }
     resp
-}
-
-/// Verifies `X-CSRF-Token` against the active [`AdminSession`] on state-changing admin routes.
-pub(crate) fn verify_csrf(session: &AdminSession, headers: &axum::http::HeaderMap) -> bool {
-    let provided = headers
-        .get("x-csrf-token")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    tokens_equal(session.csrf_token.as_bytes(), provided.as_bytes())
 }
 
 /// Returns a JSON error response with `Cache-Control: no-store`.

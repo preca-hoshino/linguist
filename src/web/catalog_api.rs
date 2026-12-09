@@ -21,7 +21,6 @@ use crate::models::ScriptItem;
 use crate::script_engine::compiler::ScriptScope;
 use crate::state::AppState;
 use crate::web::api_error::ApiError;
-use crate::web::auth_api;
 
 /// Registers catalog read-write endpoints (protected by admin session middleware).
 pub(super) fn router() -> Router<AppState> {
@@ -437,7 +436,7 @@ async fn create(
     Path(resource): Path<String>,
     Json(payload): Json<Value>,
 ) -> Response {
-    if !auth_api::verify_csrf(&session, &headers) {
+    if !crate::service::auth::verify_csrf(&session, &headers) {
         return ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch").into_response();
     }
     value_or_error_response(create_catalog_value(&state, &resource, payload).await)
@@ -451,7 +450,7 @@ async fn update(
     Path(resource): Path<String>,
     Json(payload): Json<Value>,
 ) -> Response {
-    if !auth_api::verify_csrf(&session, &headers) {
+    if !crate::service::auth::verify_csrf(&session, &headers) {
         return ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch").into_response();
     }
     value_or_error_response(update_catalog_value(&state, &resource, payload).await)
@@ -465,7 +464,7 @@ async fn remove(
     Path(resource): Path<String>,
     query: Result<Query<Parameters>, QueryRejection>,
 ) -> Response {
-    if !auth_api::verify_csrf(&session, &headers) {
+    if !crate::service::auth::verify_csrf(&session, &headers) {
         return ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch").into_response();
     }
     let Ok(Query(parameters)) = query else {
@@ -482,7 +481,7 @@ async fn reorder(
     Path(resource): Path<String>,
     Json(input): Json<ReorderInput>,
 ) -> Response {
-    if !auth_api::verify_csrf(&session, &headers) {
+    if !crate::service::auth::verify_csrf(&session, &headers) {
         return ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch").into_response();
     }
     value_or_error_response(reorder_catalog_value(&state, &resource, &input).await)
@@ -496,7 +495,7 @@ async fn batch(
     Path(resource): Path<String>,
     Json(input): Json<BatchInput>,
 ) -> Response {
-    if !auth_api::verify_csrf(&session, &headers) {
+    if !crate::service::auth::verify_csrf(&session, &headers) {
         return ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch").into_response();
     }
     value_or_error_response(batch_catalog_value(&state, &resource, &input).await)
@@ -509,7 +508,7 @@ async fn validate_scripts(
     headers: HeaderMap,
     Json(input): Json<ValidateScriptsInput>,
 ) -> Response {
-    if !auth_api::verify_csrf(&session, &headers) {
+    if !crate::service::auth::verify_csrf(&session, &headers) {
         return ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch").into_response();
     }
     value_or_error_response(validate_scripts_value(&state, &input))

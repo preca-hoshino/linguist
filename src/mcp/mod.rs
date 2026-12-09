@@ -28,7 +28,6 @@ use crate::db;
 use crate::redis_store::RedisStore;
 use crate::service::api_error::ApiError;
 use crate::state::AppState;
-use crate::web::auth_api;
 
 use self::auth::{McpTokenStore, require_mcp_token};
 use self::sandbox::McpSandboxPool;
@@ -242,7 +241,7 @@ async fn rotate_mcp_token_handler(
     Extension(session): Extension<AdminSession>,
     headers: HeaderMap,
 ) -> Response {
-    if !auth_api::verify_csrf(&session, &headers) {
+    if !crate::service::auth::verify_csrf(&session, &headers) {
         return ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch").into_response();
     }
     match rotate_mcp_token_value(&state).await {

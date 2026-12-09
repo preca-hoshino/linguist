@@ -5,7 +5,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::auth::session::AdminSession;
-use crate::catalog::secrets::tokens_equal;
 use crate::service::api_error::ApiError;
 use crate::service::stats::{
     DailyModelsQuery, LeaderboardQuery, MonitoringQuery, OverviewQuery, RecentRequestsQuery,
@@ -85,16 +84,6 @@ fn parse_params<T: serde::de::DeserializeOwned>(params: Value) -> Result<T, ApiE
     serde_json::from_value(normalized).map_err(|err| {
         ApiError::with_message(StatusCode::BAD_REQUEST, "invalid_params", err.to_string())
     })
-}
-
-/// Verifies `csrfToken` for state-changing WebSocket RPC calls.
-fn verify_ws_csrf(session: &AdminSession, csrf_token: Option<&str>) -> Result<(), ApiError> {
-    let provided = csrf_token.unwrap_or("");
-    if tokens_equal(session.csrf_token.as_bytes(), provided.as_bytes()) {
-        Ok(())
-    } else {
-        Err(ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch"))
-    }
 }
 
 /// Executes a one-shot WebSocket RPC method, enforcing CSRF on write operations.
@@ -213,37 +202,51 @@ async fn dispatch_write_rpc(
 ) -> Result<Value, ApiError> {
     match method {
         "catalog.create" => {
-            verify_ws_csrf(session, csrf_token)?;
+            if !crate::service::auth::verify_csrf_token(session, csrf_token) {
+                return Err(ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch"));
+            }
             let p: CatalogWriteParams = parse_params(params)?;
             create_catalog_value(state, &p.resource, p.payload).await
         }
         "catalog.update" => {
-            verify_ws_csrf(session, csrf_token)?;
+            if !crate::service::auth::verify_csrf_token(session, csrf_token) {
+                return Err(ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch"));
+            }
             let p: CatalogWriteParams = parse_params(params)?;
             update_catalog_value(state, &p.resource, p.payload).await
         }
         "catalog.delete" => {
-            verify_ws_csrf(session, csrf_token)?;
+            if !crate::service::auth::verify_csrf_token(session, csrf_token) {
+                return Err(ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch"));
+            }
             let p: CatalogResourceParams = parse_params(params)?;
             delete_catalog_value(state, &p.resource, &p.query).await
         }
         "catalog.reorder" => {
-            verify_ws_csrf(session, csrf_token)?;
+            if !crate::service::auth::verify_csrf_token(session, csrf_token) {
+                return Err(ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch"));
+            }
             let p: CatalogReorderParams = parse_params(params)?;
             reorder_catalog_value(state, &p.resource, &p.input).await
         }
         "catalog.batch" => {
-            verify_ws_csrf(session, csrf_token)?;
+            if !crate::service::auth::verify_csrf_token(session, csrf_token) {
+                return Err(ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch"));
+            }
             let p: CatalogBatchParams = parse_params(params)?;
             batch_catalog_value(state, &p.resource, &p.input).await
         }
         "catalog.scripts.validate" => {
-            verify_ws_csrf(session, csrf_token)?;
+            if !crate::service::auth::verify_csrf_token(session, csrf_token) {
+                return Err(ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch"));
+            }
             let input: ValidateScriptsInput = parse_params(params)?;
             validate_scripts_value(state, &input)
         }
         "mcp.token.rotate" => {
-            verify_ws_csrf(session, csrf_token)?;
+            if !crate::service::auth::verify_csrf_token(session, csrf_token) {
+                return Err(ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch"));
+            }
             crate::mcp::rotate_mcp_token_value(state).await
         }
         _ => Err(ApiError::with_message(
