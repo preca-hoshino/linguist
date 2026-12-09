@@ -17,6 +17,12 @@ use crate::service::billing::{
     AttemptsQuery, DashboardQuery, FxQuery, ReportQuery, query_billing_attempts_value,
     query_billing_dashboard_value, query_billing_report_value, query_fx_value,
 };
+use crate::service::catalog::{
+    BatchInput, Parameters as CatalogParameters, ReorderInput, ValidateScriptsInput,
+    batch_catalog_value, create_catalog_value, delete_catalog_value, query_catalog_detail_value,
+    query_catalog_icons_value, query_catalog_list_value, query_catalog_status_value,
+    reorder_catalog_value, update_catalog_value, validate_scripts_value,
+};
 use crate::service::health::query_healthz_value;
 use crate::service::stats::{
     DailyModelsQuery, LeaderboardQuery, MonitoringQuery, OverviewQuery, RecentRequestsQuery,
@@ -26,12 +32,6 @@ use crate::service::stats::{
     query_overview_value, query_recent_requests_value,
 };
 use crate::state::AppState;
-use crate::web::catalog_api::{
-    BatchInput, Parameters as CatalogParameters, ReorderInput, ValidateScriptsInput,
-    batch_catalog_value, create_catalog_value, delete_catalog_value, query_catalog_detail_value,
-    query_catalog_icons_value, query_catalog_list_value, query_catalog_status_value,
-    reorder_catalog_value, update_catalog_value, validate_scripts_value,
-};
 
 /// Normalized request payload passed from the Boa sandbox's `linguist.request()`.
 #[derive(Debug, Clone, Deserialize)]
