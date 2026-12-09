@@ -1,3 +1,5 @@
 //! Shared in-process application services used by HTTP, WebSocket, and MCP adapters.
 
+pub(crate) mod api_error;
 pub(crate) mod health;
+pub(crate) mod stats;

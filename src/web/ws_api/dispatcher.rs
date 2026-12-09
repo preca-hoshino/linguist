@@ -6,8 +6,15 @@ use serde_json::{Value, json};
 
 use crate::auth::session::AdminSession;
 use crate::catalog::secrets::tokens_equal;
+use crate::service::api_error::ApiError;
+use crate::service::stats::{
+    DailyModelsQuery, LeaderboardQuery, MonitoringQuery, OverviewQuery, RecentRequestsQuery,
+    RuntimeMonitoringQuery, query_daily_models_value, query_leaderboard_value,
+    query_monitoring_cost_value, query_monitoring_errors_value, query_monitoring_performance_value,
+    query_monitoring_routing_value, query_monitoring_runtime_value, query_monitoring_traffic_value,
+    query_overview_value, query_recent_requests_value,
+};
 use crate::state::AppState;
-use crate::web::api_error::ApiError;
 use crate::web::billing_api::{
     AttemptsQuery, DashboardQuery, FxQuery, ReportQuery, query_billing_attempts_value,
     query_billing_dashboard_value, query_billing_report_value, query_fx_value,
@@ -17,13 +24,6 @@ use crate::web::catalog_api::{
     batch_catalog_value, create_catalog_value, delete_catalog_value, query_catalog_detail_value,
     query_catalog_icons_value, query_catalog_list_value, query_catalog_status_value,
     reorder_catalog_value, update_catalog_value, validate_scripts_value,
-};
-use crate::web::stats_api::{
-    DailyModelsQuery, LeaderboardQuery, MonitoringQuery, OverviewQuery, RecentRequestsQuery,
-    RuntimeMonitoringQuery, query_daily_models_value, query_leaderboard_value,
-    query_monitoring_cost_value, query_monitoring_errors_value, query_monitoring_performance_value,
-    query_monitoring_routing_value, query_monitoring_runtime_value, query_monitoring_traffic_value,
-    query_overview_value, query_recent_requests_value,
 };
 use crate::web::ws_api::protocol::{PushMode, WsErrorPayload};
 

@@ -26,8 +26,8 @@ use crate::catalog::secrets::CatalogSecrets;
 use crate::config::McpConfig;
 use crate::db;
 use crate::redis_store::RedisStore;
+use crate::service::api_error::ApiError;
 use crate::state::AppState;
-use crate::web::api_error::ApiError;
 use crate::web::auth_api;
 
 use self::auth::{McpTokenStore, require_mcp_token};
