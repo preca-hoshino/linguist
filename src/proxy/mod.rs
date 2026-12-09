@@ -3,6 +3,12 @@
 
 pub mod stream_inspector;
 
+mod headers;
+use headers::{
+    apply_outbound_headers, inject_provider_auth_if_absent, is_protected_response_header,
+    redact_headers_json, script_visible_headers, verify_project_auth,
+};
+
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -2561,120 +2567,6 @@ fn finalize_response_error(
         );
         state.emit_log(record);
     }
-}
-
-/// Filters authorization and cookie headers from the inbound lifecycle context.
-fn script_visible_headers(headers: &HeaderMap) -> BTreeMap<String, String> {
-    headers
-        .iter()
-        .filter_map(|(name, value)| {
-            let lower = name.as_str().to_ascii_lowercase();
-            if matches!(
-                lower.as_str(),
-                "authorization" | "cookie" | "set-cookie" | "proxy-authorization" | "x-api-key"
-            ) {
-                return None;
-            }
-            value.to_str().ok().map(|value| (lower, value.to_string()))
-        })
-        .collect()
-}
-
-/// Returns whether a response header is reserved for gateway protocol control.
-fn is_protected_response_header(name: &HeaderName) -> bool {
-    matches!(
-        name.as_str(),
-        "connection"
-            | "transfer-encoding"
-            | "content-length"
-            | "set-cookie"
-            | "www-authenticate"
-            | "proxy-authenticate"
-    )
-}
-
-/// Verifies the request's `Authorization: Bearer <token>` against the path project's `apiKey`.
-///
-/// Unknown projects, projects without a configured key, and wrong/missing tokens all produce the
-/// same `401` response so project IDs cannot be enumerated.
-fn verify_project_auth(
-    catalog: &crate::catalog::RuntimeCatalog,
-    project_id: &str,
-    headers: &HeaderMap,
-) -> Option<Response> {
-    let authorized = extract_bearer_token(headers)
-        .is_some_and(|token| catalog.verify_project_key(project_id, token));
-
-    if authorized {
-        None
-    } else {
-        Some(openai_error(
-            StatusCode::UNAUTHORIZED,
-            "Invalid or missing project Bearer API key",
-            "authentication_error",
-        ))
-    }
-}
-
-/// Extracts Bearer token from `Authorization` header.
-fn extract_bearer_token(headers: &HeaderMap) -> Option<&str> {
-    let auth = headers.get("authorization")?.to_str().ok()?.trim();
-    auth.strip_prefix("Bearer ")
-        .or_else(|| auth.strip_prefix("bearer "))
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-}
-
-/// Injects `authorization: Bearer <api_key>` unless Stage ⑤ already defined an authorization header.
-fn inject_provider_auth_if_absent(headers: &mut BTreeMap<String, String>, api_key: &str) {
-    if api_key.trim().is_empty() {
-        return;
-    }
-    let has_auth = headers
-        .keys()
-        .any(|k| k.eq_ignore_ascii_case("authorization"));
-    if !has_auth {
-        headers.insert("authorization".to_string(), format!("Bearer {api_key}"));
-    }
-}
-
-/// Applies script-prepared outbound headers while ensuring `Content-Type` is sent at most once.
-///
-/// Stage ① seeds `"content-type": "application/json"`, and scripts may override or remove it.
-/// Because `reqwest::RequestBuilder::header` appends rather than replaces, always calling
-/// `.header(CONTENT_TYPE, "application/json")` afterward emits duplicate `content-type` headers
-/// that strict upstreams (such as `DeepSeek`) reject with HTTP 415.
-fn apply_outbound_headers(
-    mut req_builder: reqwest::RequestBuilder,
-    outbound_headers: &BTreeMap<String, String>,
-) -> reqwest::RequestBuilder {
-    let mut has_content_type = false;
-    for (k, v) in outbound_headers {
-        if k.eq_ignore_ascii_case("content-type") {
-            if has_content_type {
-                continue;
-            }
-            has_content_type = true;
-        }
-        req_builder = req_builder.header(k, v);
-    }
-    if !has_content_type {
-        req_builder = req_builder.header(CONTENT_TYPE, "application/json");
-    }
-    req_builder
-}
-
-/// Redacts sensitive authorization headers before storing debug payload snapshots.
-fn redact_headers_json(headers: &BTreeMap<String, String>) -> Value {
-    let mut map = Map::new();
-    for (k, v) in headers {
-        if k.eq_ignore_ascii_case("authorization") || k.eq_ignore_ascii_case("x-api-key") {
-            map.insert(k.clone(), Value::String("***REDACTED***".to_string()));
-        } else {
-            map.insert(k.clone(), Value::String(v.clone()));
-        }
-    }
-    Value::Object(map)
 }
 
 /// Builds `InspectionMetadata` from a prepared Stage ⑤ `ScriptContext`.
