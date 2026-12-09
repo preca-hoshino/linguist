@@ -17,6 +17,7 @@ mod counters;
 mod dto;
 mod http;
 mod process;
+mod response;
 mod sampler;
 
 pub use counters::{RouteGroup, RuntimeCounters};
