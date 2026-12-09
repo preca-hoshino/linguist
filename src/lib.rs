@@ -1,7 +1,9 @@
 //! Linguist programmable script-routed `OpenAI` Chat API gateway and token telemetry library.
 
+pub(crate) mod assets;
 pub mod auth;
 pub mod billing;
+pub mod bootstrap;
 pub mod catalog;
 pub mod config;
 pub mod db;

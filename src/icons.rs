@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 
 use serde::Serialize;
 
-use crate::web::embedded_assets::LobeIcons;
+use crate::assets::LobeIcons;
 
 /// Visual variant of an embedded `LobeHub` icon asset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
