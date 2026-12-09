@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
-import { Pause, Play, RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { usePreferences } from "@/context/preferences-provider";
+import { useRealtime } from "@/context/realtime-provider";
 import { useRealtimeSubscription } from "@/hooks/use-realtime-subscription";
 import { fetchRecentRequests } from "@/features/dashboard/api";
-import type { RecentRequestsResponse } from "@/features/dashboard/types";
+import type { FilterEntityItem, RecentRequestItem, RecentRequestsResponse } from "@/features/dashboard/types";
 import { GithubLink } from "@/components/github-link";
 import { LanguageSwitch } from "@/components/language-switch";
 import { Header } from "@/components/layout/header";
@@ -15,19 +15,48 @@ import { RealtimeStatusBadge } from "@/components/realtime-status-badge";
 import { Search } from "@/components/search";
 import { ThemeSwitch } from "@/components/theme-switch";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
 import { RequestBillingSheet } from "./components/request-billing-sheet";
 import { RequestsTable } from "./components/requests-table";
+import { isActivePhase, isTerminal, parseRequestPhase, type LiveRequest } from "./lifecycle";
+import { dateRangeBounds, isWithinDateRange, parseLocalDate } from "./date-range";
+import { reconcileRecentRequests } from "./history";
+import { useLiveRequests } from "./use-live-requests";
+
+const EMPTY_HISTORY: RecentRequestItem[] = [];
+const EMPTY_ENTITIES: FilterEntityItem[] = [];
+const EMPTY_LIVE: LiveRequest[] = [];
+
+const LogsHeader = memo(function LogsHeader() {
+  return (
+    <Header fixed>
+      <Search className="me-auto min-w-0" />
+      <div className="flex items-center gap-2">
+        <RealtimeStatusBadge />
+        <GithubLink />
+        <LanguageSwitch />
+        <ThemeSwitch />
+        <ProfileDropdown />
+      </div>
+    </Header>
+  );
+});
 
 export function RequestLogsPage() {
   const { t } = useTranslation();
   const { preferences } = usePreferences();
+  const { isLiveWs } = useRealtime();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const selectedProject = searchParams.get("project") ?? "";
   const selectedProvider = searchParams.get("provider") ?? "";
   const selectedModel = searchParams.get("model") ?? "";
-  const selectedStatus = searchParams.get("status") ?? "";
+  const selectedStatus = parseRequestPhase(searchParams.get("status"));
+  const liveOnly = isActivePhase(selectedStatus);
+  const rawFrom = searchParams.get("from") ?? "";
+  const rawTo = searchParams.get("to") ?? "";
+  const dateFrom = parseLocalDate(rawFrom) ? rawFrom : "";
+  const dateTo = parseLocalDate(rawTo) && (!dateFrom || rawTo >= dateFrom) ? rawTo : "";
+  const dateBounds = useMemo(() => dateRangeBounds(dateFrom, dateTo), [dateFrom, dateTo]);
   const page = Math.max(1, Number(searchParams.get("page") ?? "1") || 1);
   const rawPageSize = Number(searchParams.get("page_size") ?? "");
   const pageSize =
@@ -35,18 +64,21 @@ export function RequestLogsPage() {
       ? rawPageSize
       : preferences.defaultLogsPageSize;
 
-  const [autoRefresh, setAutoRefresh] = useState(
-    preferences.transportMode === "ws" || preferences.pollingIntervalMs > 0,
-  );
-  const [data, setData] = useState<RecentRequestsResponse | null>(null);
+  const historyParams = {
+    projectId: selectedProject,
+    providerId: selectedProvider,
+    modelId: selectedModel,
+    status: selectedStatus === "completed" ? "success" : selectedStatus === "failed" ? "error" : undefined,
+    ...dateBounds,
+    page: liveOnly ? 1 : page,
+    pageSize,
+  };
+  const historyKey = JSON.stringify(historyParams);
+  const autoRefresh = preferences.transportMode === "ws" || preferences.pollingIntervalMs > 0;
+  const [history, setHistory] = useState<{ key: string; data: RecentRequestsResponse } | null>(null);
   const [selectedRequestUid, setSelectedRequestUid] = useState<string | null>(null);
-
-  const effectivePollMs =
-    preferences.pollingIntervalMs > 0 ? preferences.pollingIntervalMs : 5000;
-
-  useEffect(() => {
-    setAutoRefresh(preferences.transportMode === "ws" || preferences.pollingIntervalMs > 0);
-  }, [preferences.pollingIntervalMs, preferences.transportMode]);
+  const { items: lifecycleRows, finishedRoots } = useLiveRequests(isLiveWs);
+  const effectivePollMs = preferences.pollingIntervalMs || 5000;
 
   const updateParams = useCallback(
     (mutator: (next: URLSearchParams) => void) => {
@@ -62,22 +94,19 @@ export function RequestLogsPage() {
     [setSearchParams],
   );
 
-  const { isLiveWs, isRefreshing, lastUpdated, errorMsg, refreshNow } =
+  const { isRefreshing, errorMsg } =
     useRealtimeSubscription<RecentRequestsResponse>({
       topic: "stats.recentRequests",
-      params: {
-        projectId: selectedProject,
-        providerId: selectedProvider,
-        modelId: selectedModel,
-        status: selectedStatus,
-        page,
-        pageSize,
-      },
+      params: historyParams,
       pollIntervalMs: effectivePollMs,
       autoRefresh,
+      trackLastUpdated: false,
       onData: (resp) => {
-        setData(resp);
-        if (resp.totalPages > 0 && page > resp.totalPages) {
+        setHistory((previous) => {
+          const next = reconcileRecentRequests(previous?.data, resp);
+          return previous?.key === historyKey && previous.data === next ? previous : { key: historyKey, data: next };
+        });
+        if (!liveOnly && resp.totalPages > 0 && page > resp.totalPages) {
           updateParams((next) => {
             if (resp.totalPages > 1) {
               next.set("page", String(resp.totalPages));
@@ -87,80 +116,41 @@ export function RequestLogsPage() {
           });
         }
       },
-      httpFetcher: (signal) =>
-        fetchRecentRequests(
-          {
-            projectId: selectedProject,
-            providerId: selectedProvider,
-            modelId: selectedModel,
-            status: selectedStatus,
-            page,
-            pageSize,
-          },
-          signal,
-        ),
+      httpFetcher: (signal) => fetchRecentRequests(historyParams, signal),
     });
+
+  const data = history?.key === historyKey ? history.data : undefined;
+  const catalog = history?.data;
+  const historyItems = liveOnly ? EMPTY_HISTORY : data?.items ?? EMPTY_HISTORY;
+  const persistedUids = useMemo(() => new Set(historyItems.map((item) => item.requestUid)), [historyItems]);
+  const liveRetryRoots = useMemo(() => new Set(lifecycleRows.filter((item) => item.attemptIndex > 1).map((item) => item.requestUid)), [lifecycleRows]);
+  const liveItems = useMemo(() => {
+    if ((!liveOnly && page !== 1) || lifecycleRows.length === 0) return EMPTY_LIVE;
+    return lifecycleRows.filter((item) => {
+      if (selectedStatus && item.phase !== selectedStatus) return false;
+      if (isTerminal(item.phase) && persistedUids.has(item.attemptUid ?? item.requestUid)) return false;
+      return isWithinDateRange(item.createdAt, dateBounds)
+        && (!selectedProject || item.projectId === selectedProject)
+        && (!selectedProvider || item.providerId === selectedProvider)
+        && (!selectedModel || item.modelId === selectedModel);
+    }).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }, [dateBounds, lifecycleRows, liveOnly, page, persistedUids, selectedModel, selectedProject, selectedProvider, selectedStatus]);
+  const items = useMemo(() => {
+    if (liveItems.length === 0) return historyItems;
+    // Logs can be persisted before the completion event reaches the browser.
+    const liveAttempts = new Set(liveItems.map((item) => item.attemptUid ?? item.requestUid));
+    const visible = historyItems.filter((item) => !liveAttempts.has(item.requestUid));
+    return visible.length === historyItems.length ? historyItems : visible;
+  }, [historyItems, liveItems]);
 
   return (
     <>
-      <Header fixed>
-        <Search className="me-auto" />
-        <div className="flex items-center gap-2">
-          <RealtimeStatusBadge />
-          <GithubLink />
-          <LanguageSwitch />
-          <ThemeSwitch />
-          <ProfileDropdown />
-        </div>
-      </Header>
+      <LogsHeader />
 
-      <Main className="flex flex-1 flex-col gap-4 sm:gap-6">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight">{t("logs.title")}</h1>
-            <p className="text-sm text-muted-foreground">
-              {t("logs.subtitle")}
-              {lastUpdated ? ` · ${t("logs.updatedAt", { time: lastUpdated })}` : ""}
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant={autoRefresh ? "secondary" : "outline"}
-              size="sm"
-              className="gap-1.5"
-              onClick={() => {
-                setAutoRefresh((prev) => !prev);
-              }}
-            >
-              {autoRefresh ? (
-                <>
-                  <Pause className="size-3.5" />
-                  {isLiveWs
-                    ? t("logs.livePush")
-                    : t("logs.polling", {
-                        seconds: Math.round((preferences.pollingIntervalMs || 5000) / 1000),
-                      })}
-                </>
-              ) : (
-                <>
-                  <Play className="size-3.5" />
-                  {t("logs.paused")}
-                </>
-              )}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="gap-1.5"
-              disabled={isRefreshing}
-              onClick={refreshNow}
-            >
-              <RefreshCw className={isRefreshing ? "size-3.5 animate-spin" : "size-3.5"} />
-              {t("common.refresh")}
-            </Button>
-          </div>
+      <Main className="flex min-w-0 flex-1 flex-col gap-4 sm:gap-6">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">{t("logs.title")}</h1>
+          <p className="text-sm text-muted-foreground">{t("logs.subtitle")}</p>
         </div>
 
         {errorMsg ? (
@@ -171,21 +161,26 @@ export function RequestLogsPage() {
         ) : null}
 
         <RequestsTable
-          items={data?.items ?? []}
-          projects={data?.projects ?? []}
-          providers={data?.providers ?? []}
-          models={data?.models ?? []}
+          items={items}
+          liveRetryRoots={liveRetryRoots}
+          liveItems={liveItems}
+          finishedRoots={finishedRoots}
+          isLiveWs={isLiveWs}
+          projects={catalog?.projects ?? EMPTY_ENTITIES}
+          providers={catalog?.providers ?? EMPTY_ENTITIES}
+          models={catalog?.models ?? EMPTY_ENTITIES}
           selectedProject={selectedProject}
           selectedProvider={selectedProvider}
           selectedModel={selectedModel}
           selectedStatus={selectedStatus}
+          dateFrom={dateFrom}
+          dateTo={dateTo}
           page={data?.page ?? page}
           pageSize={data?.pageSize ?? pageSize}
           total={data?.total ?? 0}
           totalPages={data?.totalPages ?? 1}
-          isLoading={!data && isRefreshing}
-          isFetching={isRefreshing}
-          displayCurrency={data?.displayCurrency ?? null}
+          isLoading={!liveOnly && !data && liveItems.length === 0 && isRefreshing}
+          isFetching={!liveOnly && !data && isRefreshing}
           onProjectChange={(val) => {
             updateParams((next) => {
               if (val) next.set("project", val);
@@ -214,12 +209,23 @@ export function RequestLogsPage() {
               next.delete("page");
             });
           }}
+          onDateRangeChange={(from, to) => {
+            updateParams((next) => {
+              if (from) next.set("from", from);
+              else next.delete("from");
+              if (to) next.set("to", to);
+              else next.delete("to");
+              next.delete("page");
+            });
+          }}
           onResetFilters={() => {
             updateParams((next) => {
               next.delete("project");
               next.delete("provider");
               next.delete("model");
               next.delete("status");
+              next.delete("from");
+              next.delete("to");
               next.delete("page");
             });
           }}
@@ -239,9 +245,7 @@ export function RequestLogsPage() {
               next.delete("page");
             });
           }}
-          onSelectBilling={(uid) => {
-            setSelectedRequestUid(uid);
-          }}
+          onSelectBilling={setSelectedRequestUid}
         />
       </Main>
 

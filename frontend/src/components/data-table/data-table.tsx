@@ -1,4 +1,4 @@
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, memo, useState, type ReactNode } from "react";
 import {
   flexRender,
   getCoreRowModel,
@@ -72,6 +72,7 @@ interface DataTableProps<TData, TValue> {
   sorting?: SortingState;
   onSortingChange?: OnChangeFn<SortingState>;
   extraToolbarActions?: ReactNode;
+  extraFilters?: ReactNode;
   enableRowSelection?: boolean | ((row: Row<TData>) => boolean);
   getRowId?: (originalRow: TData, index: number) => string;
   renderBulkActions?: (table: ReactTable<TData>) => ReactNode;
@@ -82,7 +83,35 @@ interface DataTableProps<TData, TValue> {
   cardSkeletonCount?: number;
   onRowClick?: (row: Row<TData>) => void;
   getRowProps?: (row: Row<TData>, index: number) => React.HTMLAttributes<HTMLTableRowElement>;
+  /** Optional decoration anchored to the row and rendered inside its last visible cell. */
+  renderRowDecoration?: (row: Row<TData>) => ReactNode;
+  /** Opt in for cells driven only by immutable row data and the column definitions. */
+  memoizeCells?: boolean;
 }
+
+interface TableRowCellsProps<TData, TValue> {
+  row: Row<TData>;
+  columns: ColumnDef<TData, TValue>[];
+  visibleColumns: ReturnType<ReactTable<TData>["getVisibleLeafColumns"]>;
+  renderRowDecoration?: (row: Row<TData>) => ReactNode;
+}
+
+function TableRowCells<TData, TValue>({ row, renderRowDecoration }: TableRowCellsProps<TData, TValue>): ReactNode {
+  const cells = row.getVisibleCells();
+  return cells.map((cell, index) => (
+    <TableCell key={cell.id}>
+      {flexRender(cell.column.columnDef.cell, cell.getContext())}
+      {index === cells.length - 1 ? renderRowDecoration?.(row) : null}
+    </TableCell>
+  ));
+}
+
+// TanStack rebuilds row/cell models when data changes, even for unchanged originals.
+const MemoizedTableRowCells = memo(TableRowCells, (prev, next) =>
+  prev.row.id === next.row.id && prev.row.original === next.row.original
+    && prev.columns === next.columns && prev.visibleColumns === next.visibleColumns
+    && prev.renderRowDecoration === next.renderRowDecoration,
+) as typeof TableRowCells;
 
 export function DataTable<TData, TValue>({
   columns,
@@ -111,6 +140,7 @@ export function DataTable<TData, TValue>({
   sorting: controlledSorting,
   onSortingChange: setControlledSorting,
   extraToolbarActions,
+  extraFilters,
   enableRowSelection = false,
   getRowId,
   renderBulkActions,
@@ -121,6 +151,8 @@ export function DataTable<TData, TValue>({
   cardSkeletonCount = 6,
   onRowClick,
   getRowProps,
+  renderRowDecoration,
+  memoizeCells = false,
 }: DataTableProps<TData, TValue>) {
   const { t } = useTranslation();
   const [internalSorting, setInternalSorting] = useState<SortingState>(initialSorting);
@@ -199,6 +231,8 @@ export function DataTable<TData, TValue>({
   });
 
   const rows = table.getRowModel().rows;
+  const visibleColumns = table.getVisibleLeafColumns();
+  const RowCells = memoizeCells ? MemoizedTableRowCells : TableRowCells;
   const resolvedTotalRows = totalRows ?? (manualPagination ? undefined : table.getFilteredRowModel().rows.length);
 
   return (
@@ -214,6 +248,7 @@ export function DataTable<TData, TValue>({
         isFiltered={isFiltered}
         onResetFilters={onResetFilters}
         extraActions={extraToolbarActions}
+        extraFilters={extraFilters}
         supportsCards={supportsCards}
         viewMode={activeViewMode}
         onViewModeChange={handleViewModeChange}
@@ -263,7 +298,7 @@ export function DataTable<TData, TValue>({
               {isLoading ? (
                 Array.from({ length: 5 }).map((_, rowIdx) => (
                   <TableRow key={`skeleton-${rowIdx}`}>
-                    {table.getVisibleLeafColumns().map((col) => (
+                    {visibleColumns.map((col) => (
                       <TableCell key={`skeleton-cell-${rowIdx}-${col.id}`}>
                         <Skeleton className="h-5 w-full min-w-10" />
                       </TableCell>
@@ -290,18 +325,14 @@ export function DataTable<TData, TValue>({
                         customProps?.className,
                       )}
                     >
-                      {row.getVisibleCells().map((cell) => (
-                        <TableCell key={cell.id}>
-                          {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                        </TableCell>
-                      ))}
+                      <RowCells row={row} columns={columns} visibleColumns={visibleColumns} renderRowDecoration={renderRowDecoration} />
                     </TableRow>
                   );
                 })
               ) : (
                 <TableRow>
                   <TableCell
-                    colSpan={Math.max(1, table.getVisibleLeafColumns().length)}
+                    colSpan={Math.max(1, visibleColumns.length)}
                     className="h-24 text-center text-muted-foreground"
                   >
                     {emptyMessage ?? t("table.noResults")}

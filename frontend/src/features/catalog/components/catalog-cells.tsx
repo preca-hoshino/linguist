@@ -2,7 +2,7 @@ import { Link } from "react-router";
 import { Code2, Copy } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { LobeIcon } from "@/components/lobe-icon";
+import { EntityDisplay } from "@/components/entity-display";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -49,11 +49,7 @@ export function CatalogEntityCell({
       asChild
     >
       <Link state="catalog-row" to={editTo} title={`${displayName} (${slug || id})`}>
-        <LobeIcon key={`${id}:${icon}`} slug={icon} label={displayName} size={24} />
-        <div className="min-w-0">
-          <div className="truncate font-medium text-foreground">{displayName}</div>
-          <div className="mono truncate text-xs text-muted-foreground">{slug || id}</div>
-        </div>
+        <EntityDisplay id={id} slug={slug} name={name} icon={icon} subtitle={slug || id} size={24} />
       </Link>
     </Button>
   );
@@ -81,8 +77,7 @@ export function ParentEntityLinkCell({
       asChild
     >
       <Link to={to} state="catalog-row" title={`${displayName} (${slug || id})`}>
-        <LobeIcon key={`${id}:${icon}`} slug={icon} label={displayName} size={18} />
-        <span className="truncate font-medium">{displayName}</span>
+        <EntityDisplay id={id} slug={slug} name={name} icon={icon} size={18} />
       </Link>
     </Button>
   );

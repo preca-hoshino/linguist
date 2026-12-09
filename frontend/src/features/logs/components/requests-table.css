@@ -1,0 +1,79 @@
+.logs-request-row {
+  position: relative;
+  animation: logs-row-enter 180ms ease-out backwards;
+}
+
+@keyframes logs-row-enter {
+  from { opacity: 0; }
+}
+
+.logs-row-pulse {
+  position: absolute;
+  inset: 1px 2px;
+  border-radius: 6px;
+  background: oklch(0.65 0.16 267 / 11%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.logs-row-ribbon {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke-width: 2;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 220ms ease-out;
+}
+
+.logs-active-row .logs-row-ribbon {
+  opacity: 1;
+}
+
+@starting-style {
+  .logs-active-row .logs-row-ribbon { opacity: 0; }
+}
+
+.logs-row-ribbon rect {
+  x: 2px;
+  y: 2px;
+  width: calc(100% - 4px);
+  height: calc(100% - 4px);
+  rx: 5px;
+}
+
+.logs-row-ribbon-track {
+  stroke: oklch(0.67 0.16 267 / 28%);
+}
+
+/* pathLength normalizes the perimeter to 100, including all four sides. */
+.logs-row-ribbon-sweep {
+  --logs-ribbon-start: 0px;
+  stroke: oklch(0.64 0.18 255 / 85%);
+  stroke-dasharray: 16 84;
+  stroke-dashoffset: var(--logs-ribbon-start);
+  stroke-linecap: round;
+  animation: logs-ribbon-lap 1.8s linear infinite paused;
+}
+
+.logs-row-ribbon-tip {
+  --logs-ribbon-start: -12px;
+  stroke: oklch(0.69 0.19 296);
+  stroke-dasharray: 6 94;
+}
+
+.logs-active-row .logs-row-ribbon[data-onscreen] .logs-row-ribbon-sweep {
+  animation-play-state: running;
+}
+
+@keyframes logs-ribbon-lap {
+  to { stroke-dashoffset: calc(var(--logs-ribbon-start) - 100px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .logs-request-row { animation: none; }
+  .logs-row-ribbon { transition: none; }
+  .logs-row-ribbon-sweep, .logs-row-pulse { display: none; }
+}

@@ -39,6 +39,7 @@ interface DataTableToolbarProps<TData> {
   isFiltered?: boolean;
   onResetFilters?: () => void;
   extraActions?: React.ReactNode;
+  extraFilters?: React.ReactNode;
   supportsCards?: boolean;
   viewMode?: DataTableViewMode;
   onViewModeChange?: (mode: DataTableViewMode) => void;
@@ -56,6 +57,7 @@ export function DataTableToolbar<TData>({
   isFiltered: controlledFiltered,
   onResetFilters,
   extraActions,
+  extraFilters,
   supportsCards = false,
   viewMode = "table",
   onViewModeChange,
@@ -138,6 +140,8 @@ export function DataTableToolbar<TData>({
             />
           );
         })}
+
+        {extraFilters}
 
         {isFiltered ? (
           <Button

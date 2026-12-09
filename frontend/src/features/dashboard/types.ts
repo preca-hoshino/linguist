@@ -99,9 +99,11 @@ export interface RecentRequestItem {
   projectId: string;
   projectSlug?: string;
   projectName: string;
+  projectIcon: string;
   callModelId: string;
   callModelSlug?: string;
   callModelName: string;
+  callModelIcon: string;
   providerId: string;
   providerSlug?: string;
   providerName: string;
@@ -113,7 +115,14 @@ export interface RecentRequestItem {
   routeRuleId: string | null;
   routeRuleName?: string | null;
   attemptIndex: number;
+  hasRetries?: boolean;
   statusCode: number;
+  upstreamStatusCode?: number | null;
+  downstreamStatusCode?: number | null;
+  upstreamOutcome: string | null;
+  downstreamOutcome: string | null;
+  tokenSource: string;
+  cacheHitRate: number | null;
   isStream: boolean;
   inputTokens: number;
   outputTokens: number;
@@ -123,6 +132,7 @@ export interface RecentRequestItem {
   extraTokens: Record<string, number>;
   totalTokens: number;
   ttftMs: number;
+  firstTokenObserved?: boolean | null;
   totalDurationMs: number;
   decodeTps: number;
   e2eTps: number;

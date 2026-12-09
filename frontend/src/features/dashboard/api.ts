@@ -140,6 +140,8 @@ export interface RecentRequestsParams {
   providerId?: string;
   modelId?: string;
   status?: string;
+  startTime?: string;
+  endTime?: string;
   page?: number;
   pageSize?: number;
 }
@@ -153,6 +155,8 @@ export async function fetchRecentRequests(
     provider_id: params.providerId,
     model_id: params.modelId,
     status: params.status,
+    start_time: params.startTime,
+    end_time: params.endTime,
     page: params.page,
     page_size: params.pageSize,
   });
@@ -163,6 +167,8 @@ export async function fetchRecentRequests(
       providerId: params.providerId,
       modelId: params.modelId,
       status: params.status,
+      startTime: params.startTime,
+      endTime: params.endTime,
       page: params.page,
       pageSize: params.pageSize,
     },
