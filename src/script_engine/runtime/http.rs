@@ -10,8 +10,8 @@ use anyhow::{Context, Result, anyhow, bail};
 use bytes::{Bytes, BytesMut};
 use futures::{Stream, StreamExt};
 use serde_json::{Value, json};
-use tokio::sync::watch;
 
+use super::http_cache::InflightRequest;
 use super::{HttpContext, JsHttpOptions};
 
 /// Maximum response body size accepted by `linguist.http` (1 MiB).
@@ -35,67 +35,58 @@ pub(super) async fn execute_http_fetch(
     }
 
     if let Some(cache_key) = opts.cache_key.clone() {
-        let mut inflight_rx: Option<watch::Receiver<Option<Result<String, String>>>> = None;
-        let mut leader_tx: Option<watch::Sender<Option<Result<String, String>>>> = None;
-
-        if let Ok(mut guard) = http.cache.inflight.lock() {
-            if let Some(existing_rx) = guard.get(&cache_key) {
-                inflight_rx = Some(existing_rx.clone());
-            } else {
-                let (tx, rx) = watch::channel(None);
-                guard.insert(cache_key.clone(), rx);
-                leader_tx = Some(tx);
+        match http.cache.begin_or_join(cache_key.clone()) {
+            Some(InflightRequest::Follower(mut rx)) => {
+                http.counters
+                    .http_singleflight_coalesced
+                    .fetch_add(1, Ordering::Relaxed);
+                let wait_res = tokio::time::timeout(
+                    Duration::from_millis(opts.timeout_ms.unwrap_or(default_timeout_ms).max(100)),
+                    async {
+                        loop {
+                            if let Some(res) = rx.borrow().clone() {
+                                return res;
+                            }
+                            if rx.changed().await.is_err() {
+                                return Err("inflight request cancelled".to_string());
+                            }
+                        }
+                    },
+                )
+                .await;
+                match wait_res {
+                    Ok(Ok(val)) => Ok(val),
+                    Ok(Err(msg)) => bail!("{msg}"),
+                    Err(_) => bail!("timed out waiting for singleflight cache"),
+                }
             }
-        }
-
-        if let Some(mut rx) = inflight_rx {
-            http.counters
-                .http_singleflight_coalesced
-                .fetch_add(1, Ordering::Relaxed);
-            let wait_res = tokio::time::timeout(
-                Duration::from_millis(opts.timeout_ms.unwrap_or(default_timeout_ms).max(100)),
-                async {
-                    loop {
-                        if let Some(res) = rx.borrow().clone() {
-                            return res;
-                        }
-                        if rx.changed().await.is_err() {
-                            return Err("inflight request cancelled".to_string());
-                        }
+            Some(InflightRequest::Leader(leader)) => {
+                let res = perform_raw_http(&http, &url, &opts, default_timeout_ms).await;
+                match res {
+                    Ok(payload) => {
+                        http.cache.insert(
+                            cache_key,
+                            payload.clone(),
+                            opts.cache_ttl_secs.unwrap_or(60),
+                        );
+                        leader.finish(Ok(payload.clone()));
+                        Ok(payload)
                     }
-                },
-            )
-            .await;
-            return match wait_res {
-                Ok(Ok(val)) => Ok(val),
-                Ok(Err(msg)) => bail!("{msg}"),
-                Err(_) => bail!("timed out waiting for singleflight cache"),
-            };
-        }
-
-        let res = perform_raw_http(&http, &url, &opts, default_timeout_ms).await;
-        if let Ok(mut guard) = http.cache.inflight.lock() {
-            guard.remove(&cache_key);
-        }
-        match res {
-            Ok(payload) => {
-                http.cache.insert(
-                    cache_key,
-                    payload.clone(),
-                    opts.cache_ttl_secs.unwrap_or(60),
-                );
-                if let Some(tx) = leader_tx {
-                    let _ = tx.send(Some(Ok(payload.clone())));
+                    Err(err) => {
+                        http.counters.http_errors.fetch_add(1, Ordering::Relaxed);
+                        let msg = err.to_string();
+                        leader.finish(Err(msg.clone()));
+                        bail!("{msg}")
+                    }
                 }
-                Ok(payload)
             }
-            Err(err) => {
-                http.counters.http_errors.fetch_add(1, Ordering::Relaxed);
-                let msg = err.to_string();
-                if let Some(tx) = leader_tx {
-                    let _ = tx.send(Some(Err(msg.clone())));
+            None => {
+                // If the bounded registry is unavailable, preserve the direct-fetch behavior.
+                let res = perform_raw_http(&http, &url, &opts, default_timeout_ms).await;
+                if res.is_err() {
+                    http.counters.http_errors.fetch_add(1, Ordering::Relaxed);
                 }
-                bail!("{msg}")
+                res
             }
         }
     } else {
