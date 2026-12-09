@@ -62,10 +62,13 @@ jobs:
           cargo machete
           cargo test --locked
 
-      - name: PostgreSQL catalog integration tests
+      - name: PostgreSQL integration tests
         env:
           DATABASE_URL: postgres://postgres:catalog_ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres
-        run: cargo test --locked --test catalog_e2e -- --ignored
+        run: |
+          cargo test --locked --test catalog_e2e -- --ignored
+          cargo test --locked --lib recent_requests_filter_both_open_ends_and_count -- --ignored
+          cargo test --locked --test ws_e2e ws_full_realtime_lifecycle_and_parallel_http -- --ignored
 
   build:
     name: Build (${{ matrix.name }})
