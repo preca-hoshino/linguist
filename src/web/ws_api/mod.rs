@@ -323,6 +323,25 @@ async fn handle_socket(socket: WebSocket, state: AppState, session: AdminSession
                         }
                     }
                     Ok(signal) => {
+                        if let RealtimeSignal::RequestLifecycle { item } = &signal {
+                            for (sub_id, entry) in &mut subs {
+                                if entry.topic == "stats.requestLifecycle" {
+                                    // If the initial snapshot is still in flight, request another
+                                    // snapshot instead of allowing it to overwrite a newer delta.
+                                    if entry.inflight {
+                                        entry.dirty = true;
+                                    } else {
+                                        entry.seq = entry.seq.saturating_add(1);
+                                        let frame = ServerFrame::Push {
+                                            sub_id: sub_id.clone(), topic: entry.topic.clone(),
+                                            seq: entry.seq, ts: Utc::now().timestamp_millis(),
+                                            mode: PushMode::Delta, data: json!({ "item": item }),
+                                        };
+                                        if out_tx.try_send(frame).is_err() { entry.dirty = true; }
+                                    }
+                                }
+                            }
+                        }
                         forward_global_event(&signal, &out_tx);
                         mark_dirty_and_trigger(&state, &signal, &mut subs, &push_res_tx);
                     }
@@ -527,6 +546,7 @@ fn forward_global_event(signal: &RealtimeSignal, out_tx: &mpsc::Sender<ServerFra
             });
         }
         RealtimeSignal::LogsPersisted { .. }
+        | RealtimeSignal::RequestLifecycle { .. }
         | RealtimeSignal::RuntimeSampled
         | RealtimeSignal::SessionRevoked { .. } => {}
     }
@@ -620,9 +640,11 @@ fn spawn_topic_eval(
 /// Returns the minimum push interval for a given subscription topic.
 fn topic_min_interval(state: &AppState, topic: &str) -> Duration {
     match topic {
-        "monitoring.runtime" | "catalog.status" | "catalog.list" | "catalog.detail" => {
-            Duration::ZERO
-        }
+        "monitoring.runtime"
+        | "stats.requestLifecycle"
+        | "catalog.status"
+        | "catalog.list"
+        | "catalog.detail" => Duration::ZERO,
         "stats.recentRequests" => Duration::from_millis(state.config.ws.logs_push_min_interval_ms),
         _ => Duration::from_millis(state.config.ws.stats_push_min_interval_ms),
     }
@@ -644,6 +666,7 @@ fn topic_matches_signal(topic: &str, signal: &RealtimeSignal) -> bool {
                 | "monitoring.cost"
                 | "billing.dashboard"
         ),
+        RealtimeSignal::RequestLifecycle { .. } | RealtimeSignal::SessionRevoked { .. } => false,
         RealtimeSignal::RuntimeSampled => topic == "monitoring.runtime",
         RealtimeSignal::CatalogChanged { .. } => matches!(
             topic,
@@ -663,6 +686,5 @@ fn topic_matches_signal(topic: &str, signal: &RealtimeSignal) -> bool {
             topic,
             "billing.dashboard" | "monitoring.cost" | "stats.recentRequests"
         ),
-        RealtimeSignal::SessionRevoked { .. } => false,
     }
 }

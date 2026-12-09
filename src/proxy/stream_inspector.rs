@@ -226,6 +226,8 @@ struct ParsedUsage {
     completion: i64,
     /// Cached read tokens.
     cache_read: i64,
+    /// Whether this usage object contained a cache-read counter.
+    cache_read_reported: bool,
     /// Cache creation tokens.
     cache_creation: i64,
     /// Reasoning tokens.
@@ -480,11 +482,13 @@ impl StreamTelemetryTracker {
             input_tokens: input,
             output_tokens: output,
             cache_read_tokens: cache_read,
+            cache_read_reported: self.usage.as_ref().map(|usage| usage.cache_read_reported),
             cache_creation_tokens: cache_creation,
             reasoning_tokens: reasoning,
             total_tokens: total,
             extra_tokens: self.extra_tokens.clone(),
             ttft_ms,
+            first_token_observed: Some(self.t_first_token.is_some()),
             total_duration_ms,
             generation_duration_ms,
             decode_tps,
@@ -682,8 +686,7 @@ impl StreamTelemetryTracker {
             .get("prompt_tokens_details")
             .and_then(|d| d.get("cached_tokens"))
             .and_then(Value::as_i64)
-            .or_else(|| usage.get("prompt_cache_hit_tokens").and_then(Value::as_i64))
-            .unwrap_or(0);
+            .or_else(|| usage.get("prompt_cache_hit_tokens").and_then(Value::as_i64));
 
         let cache_creation_tokens = usage
             .get("prompt_tokens_details")
@@ -724,7 +727,8 @@ impl StreamTelemetryTracker {
         self.usage = Some(ParsedUsage {
             prompt: input_tokens,
             completion: output_tokens,
-            cache_read: cache_read_tokens,
+            cache_read: cache_read_tokens.unwrap_or(0),
+            cache_read_reported: cache_read_tokens.is_some(),
             cache_creation: cache_creation_tokens,
             reasoning: reasoning_tokens,
             combined_total: total_tokens,
@@ -1190,6 +1194,30 @@ mod tests {
     }
 
     #[test]
+    fn cache_read_reporting_distinguishes_zero_from_missing() {
+        for (usage, expected) in [
+            (
+                r#"{"prompt_tokens":10,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":0}}"#,
+                Some(true),
+            ),
+            (r#"{"prompt_tokens":10,"completion_tokens":2}"#, Some(false)),
+            (
+                r#"{"prompt_tokens":10,"completion_tokens":2,"prompt_cache_hit_tokens":4}"#,
+                Some(true),
+            ),
+        ] {
+            let mut tracker = StreamTelemetryTracker::new(test_meta(true, false));
+            let chunk = format!("data: {{\"choices\":[],\"usage\":{usage}}}\n\n");
+            tracker.process_sse_chunk(chunk.as_bytes());
+            let (_, record) = tracker.finalize(None, None).unwrap();
+            assert_eq!(record.cache_read_reported, expected);
+        }
+        let mut tracker = StreamTelemetryTracker::new(test_meta(true, false));
+        let (_, record) = tracker.finalize(None, None).unwrap();
+        assert_eq!(record.cache_read_reported, None);
+    }
+
+    #[test]
     fn sse_inspector_tracks_ttft_decode_tps_usage_and_model_rewrite() {
         let mut tracker = StreamTelemetryTracker::new(test_meta(true, true));
         thread::sleep(Duration::from_millis(60));
@@ -1253,7 +1281,8 @@ mod tests {
         );
         let streamed_res = streamed.finalize(None, None);
         assert!(streamed_res.is_some());
-        if let Some((streamed_m, _)) = streamed_res {
+        if let Some((streamed_m, streamed_record)) = streamed_res {
+            assert_eq!(streamed_record.first_token_observed, Some(true));
             let streamed_expected = 100.0 / (streamed_m.generation_duration_ms / 1000.0);
             assert!((streamed_m.decode_tps - streamed_expected).abs() < 1e-6);
         }
@@ -1277,11 +1306,33 @@ mod tests {
         );
         let ns_res = non_stream.finalize(None, None);
         assert!(ns_res.is_some());
-        if let Some((ns_m, _)) = ns_res {
+        if let Some((ns_m, ns_record)) = ns_res {
+            assert_eq!(ns_record.first_token_observed, Some(false));
             assert!(ns_m.ttft_ms.abs() < f64::EPSILON);
             assert!(ns_m.decode_tps.abs() < f64::EPSILON);
             assert!(ns_m.e2e_tps > 0.0);
         }
+    }
+
+    #[test]
+    fn first_token_observed_is_not_inferred_from_usage() {
+        let mut tracker = StreamTelemetryTracker::new(test_meta(true, false));
+        tracker.process_sse_chunk(
+            b"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":20}}\n\n",
+        );
+        assert!(
+            tracker
+                .finalize(None, None)
+                .is_some_and(|(_, record)| record.first_token_observed == Some(false))
+        );
+
+        let mut tracker = StreamTelemetryTracker::new(test_meta(true, false));
+        tracker.process_sse_chunk(b"data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\n");
+        assert!(
+            tracker
+                .finalize(Some("stream interrupted".into()), None)
+                .is_some_and(|(_, record)| record.first_token_observed == Some(true))
+        );
     }
 
     #[test]

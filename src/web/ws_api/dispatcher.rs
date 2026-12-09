@@ -289,7 +289,7 @@ pub(super) fn validate_subscription(topic: &str, params: &Value) -> Result<(), A
             let _: DashboardQuery = parse_params(params.clone())?;
             Ok(())
         }
-        "catalog.status" => Ok(()),
+        "stats.requestLifecycle" | "catalog.status" => Ok(()),
         "catalog.list" | "catalog.detail" => {
             let _: CatalogResourceParams = parse_params(params.clone())?;
             Ok(())
@@ -311,6 +311,12 @@ pub(super) async fn evaluate_topic_push(
 ) -> Result<(PushMode, Value), ApiError> {
     if topic == "monitoring.runtime" {
         return evaluate_runtime_topic(state, params, is_initial);
+    }
+    if topic == "stats.requestLifecycle" {
+        return Ok((
+            PushMode::Snapshot,
+            json!({ "items": state.realtime.live_requests() }),
+        ));
     }
     let bypass_cache = !is_initial;
     let val = match topic {

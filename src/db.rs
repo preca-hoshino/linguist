@@ -635,8 +635,8 @@ async fn insert_request_log_rows_batch(
             request_uid, parent_request_uid, attempt_index, created_at, \
             project_id, call_model_id, provider_id, model_id, route_rule_id, \
             is_stream, status_code, input_tokens, output_tokens, \
-            cache_read_tokens, cache_creation_tokens, reasoning_tokens, total_tokens, \
-            ttft_ms, total_duration_ms, generation_duration_ms, decode_tps, e2e_tps, \
+            cache_read_tokens, cache_read_reported, cache_creation_tokens, reasoning_tokens, total_tokens, \
+            ttft_ms, first_token_observed, total_duration_ms, generation_duration_ms, decode_tps, e2e_tps, \
             finish_reason, reasoning_effort, token_source, script_state, \
             billing_amount, billing_currency, billing_status, billing_details, extra_tokens, \
             gateway_overhead_ms, routing_ms, attempt_prep_ms, upstream_header_ms, \
@@ -664,10 +664,12 @@ async fn insert_request_log_rows_batch(
                 .push_bind(rec.input_tokens)
                 .push_bind(rec.output_tokens)
                 .push_bind(rec.cache_read_tokens)
+                .push_bind(rec.cache_read_reported)
                 .push_bind(rec.cache_creation_tokens)
                 .push_bind(rec.reasoning_tokens)
                 .push_bind(rec.total_tokens)
                 .push_bind(rec.ttft_ms)
+                .push_bind(rec.first_token_observed)
                 .push_bind(rec.total_duration_ms)
                 .push_bind(rec.generation_duration_ms)
                 .push_bind(rec.decode_tps)
@@ -1019,11 +1021,13 @@ fn build_demo_record(
         input_tokens,
         output_tokens,
         cache_read_tokens,
+        cache_read_reported: Some(true),
         cache_creation_tokens: 0,
         reasoning_tokens,
         extra_tokens: BTreeMap::new(),
         total_tokens,
         ttft_ms,
+        first_token_observed: Some(true),
         total_duration_ms,
         generation_duration_ms,
         decode_tps,
@@ -1667,7 +1671,7 @@ pub fn normalize_pagination(page: u32, page_size: u32, total: i64) -> (u32, u32,
 ///
 /// # Errors
 /// Returns an error if the database query fails.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub async fn query_recent_requests(
     pool: &PgPool,
     catalog: &RuntimeCatalog,
@@ -1676,6 +1680,8 @@ pub async fn query_recent_requests(
     provider_id: Option<&str>,
     model_id: Option<&str>,
     status: Option<&str>,
+    start_time: Option<DateTime<Utc>>,
+    end_time: Option<DateTime<Utc>>,
     page: u32,
     page_size: u32,
 ) -> Result<RecentRequestsResponse> {
@@ -1701,15 +1707,19 @@ pub async fn query_recent_requests(
           AND ($3::TEXT IS NULL OR model_id = $3)
           AND (
               $4::TEXT IS NULL
-              OR ($4 = 'success' AND status_code < 400)
-              OR ($4 = 'error' AND status_code >= 400)
+              OR ($4 = 'success' AND status_code < 400 AND COALESCE(upstream_outcome, '') <> 'stream_error' AND COALESCE(downstream_outcome, '') NOT IN ('error', 'disconnected'))
+              OR ($4 = 'error' AND (status_code >= 400 OR COALESCE(upstream_outcome, '') = 'stream_error' OR COALESCE(downstream_outcome, '') IN ('error', 'disconnected')))
           )
+          AND ($5::TIMESTAMPTZ IS NULL OR created_at >= $5)
+          AND ($6::TIMESTAMPTZ IS NULL OR created_at < $6)
         ",
     )
     .bind(project_id)
     .bind(provider_id)
     .bind(model_id)
     .bind(status_filter)
+    .bind(start_time)
+    .bind(end_time)
     .fetch_one(&mut *tx)
     .await?;
 
@@ -1720,27 +1730,37 @@ pub async fn query_recent_requests(
             project_id, call_model_id,
             provider_id, model_id,
             route_rule_id, attempt_index, status_code, is_stream,
+            (attempt_index > 1 OR EXISTS (
+                SELECT 1 FROM request_logs AS retry
+                WHERE retry.parent_request_uid = COALESCE(log.parent_request_uid, log.request_uid)
+                  AND retry.attempt_index > 1
+            )) AS has_retries,
+            upstream_status_code, downstream_status_code, upstream_outcome, downstream_outcome, token_source, cache_read_reported,
             input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
             reasoning_tokens, extra_tokens, total_tokens,
-            ttft_ms, total_duration_ms, decode_tps, e2e_tps,
+            ttft_ms, first_token_observed, total_duration_ms, decode_tps, e2e_tps,
             billing_currency, billing_amount::text AS billing_amount, billing_status
-        FROM request_logs
+        FROM request_logs AS log
         WHERE ($1::TEXT IS NULL OR project_id = $1)
           AND ($2::TEXT IS NULL OR provider_id = $2)
           AND ($3::TEXT IS NULL OR model_id = $3)
           AND (
               $4::TEXT IS NULL
-              OR ($4 = 'success' AND status_code < 400)
-              OR ($4 = 'error' AND status_code >= 400)
+              OR ($4 = 'success' AND status_code < 400 AND COALESCE(upstream_outcome, '') <> 'stream_error' AND COALESCE(downstream_outcome, '') NOT IN ('error', 'disconnected'))
+              OR ($4 = 'error' AND (status_code >= 400 OR COALESCE(upstream_outcome, '') = 'stream_error' OR COALESCE(downstream_outcome, '') IN ('error', 'disconnected')))
           )
+          AND ($5::TIMESTAMPTZ IS NULL OR created_at >= $5)
+          AND ($6::TIMESTAMPTZ IS NULL OR created_at < $6)
         ORDER BY created_at DESC, id DESC
-        LIMIT $5 OFFSET $6
+        LIMIT $7 OFFSET $8
         ",
     )
     .bind(project_id)
     .bind(provider_id)
     .bind(model_id)
     .bind(status_filter)
+    .bind(start_time)
+    .bind(end_time)
     .bind(i64::from(clamped_size))
     .bind(offset)
     .fetch_all(&mut *tx)
@@ -1782,6 +1802,16 @@ pub async fn query_recent_requests(
     })
 }
 
+/// Calculates cache-read percentage only when the counters establish a valid denominator.
+#[allow(clippy::cast_precision_loss)]
+fn request_cache_hit_rate(input: i64, cache_read: i64, reported: Option<bool>) -> Option<f64> {
+    ((reported == Some(true) || (reported.is_none() && cache_read > 0))
+        && input > 0
+        && cache_read >= 0
+        && cache_read <= input)
+        .then(|| (cache_read as f64) * 100.0 / (input as f64))
+}
+
 /// Maps one `request_logs` row into a `RecentRequestItem` with catalog directory resolution and FX conversion.
 fn map_recent_request_row(
     row: &sqlx::postgres::PgRow,
@@ -1795,8 +1825,9 @@ fn map_recent_request_row(
     let mid: String = row.try_get("model_id")?;
     let route_rule_id: Option<String> = row.try_get("route_rule_id")?;
 
-    let (project_slug, project_name, _, _) = catalog.directory.project_display(&project_id);
-    let (call_model_slug, call_model_name, _, _) =
+    let (project_slug, project_name, project_icon, _) =
+        catalog.directory.project_display(&project_id);
+    let (call_model_slug, call_model_name, call_model_icon, _) =
         catalog.directory.call_model_display(&call_model_id);
     let (provider_slug, provider_name, provider_icon, _) = catalog.directory.provider_display(&pid);
     let (model_slug, model_name, model_icon, _) = catalog.directory.model_display(&pid, &mid);
@@ -1817,15 +1848,22 @@ fn map_recent_request_row(
         _ => None,
     };
 
+    let input_tokens: i64 = row.try_get("input_tokens")?;
+    let cache_read_tokens: i64 = row.try_get("cache_read_tokens")?;
+    let cache_reported: Option<bool> = row.try_get("cache_read_reported")?;
+    let cache_hit_rate = request_cache_hit_rate(input_tokens, cache_read_tokens, cache_reported);
+
     Ok(RecentRequestItem {
         request_uid: row.try_get("request_uid")?,
         created_at: row.try_get("created_at")?,
         project_id,
         project_slug,
         project_name,
+        project_icon,
         call_model_id,
         call_model_slug,
         call_model_name,
+        call_model_icon,
         provider_id: pid,
         provider_slug,
         provider_name,
@@ -1837,11 +1875,18 @@ fn map_recent_request_row(
         route_rule_id,
         route_rule_name,
         attempt_index: row.try_get("attempt_index")?,
+        has_retries: row.try_get("has_retries")?,
         status_code: row.try_get("status_code")?,
+        upstream_status_code: row.try_get("upstream_status_code")?,
+        downstream_status_code: row.try_get("downstream_status_code")?,
+        upstream_outcome: row.try_get("upstream_outcome")?,
+        downstream_outcome: row.try_get("downstream_outcome")?,
+        token_source: row.try_get("token_source")?,
+        cache_hit_rate,
         is_stream: row.try_get("is_stream")?,
-        input_tokens: row.try_get("input_tokens")?,
+        input_tokens,
         output_tokens: row.try_get("output_tokens")?,
-        cache_read_tokens: row.try_get("cache_read_tokens")?,
+        cache_read_tokens,
         cache_creation_tokens: row.try_get("cache_creation_tokens")?,
         reasoning_tokens: row.try_get("reasoning_tokens")?,
         extra_tokens: row
@@ -1851,6 +1896,7 @@ fn map_recent_request_row(
             .unwrap_or_default(),
         total_tokens: row.try_get("total_tokens")?,
         ttft_ms: row.try_get("ttft_ms")?,
+        first_token_observed: row.try_get("first_token_observed")?,
         total_duration_ms: row.try_get("total_duration_ms")?,
         decode_tps: row.try_get("decode_tps")?,
         e2e_tps: row.try_get("e2e_tps")?,
@@ -1865,6 +1911,17 @@ fn map_recent_request_row(
 mod tests {
     use super::*;
     use rustls::pki_types::pem::PemObject;
+
+    #[test]
+    fn request_cache_rate_preserves_unknown_and_validates_input() {
+        assert_eq!(request_cache_hit_rate(100, 80, Some(true)), Some(80.0));
+        assert_eq!(request_cache_hit_rate(100, 0, Some(true)), Some(0.0));
+        assert_eq!(request_cache_hit_rate(100, 0, None), None);
+        assert_eq!(request_cache_hit_rate(100, 20, None), Some(20.0));
+        assert_eq!(request_cache_hit_rate(100, 20, Some(false)), None);
+        assert_eq!(request_cache_hit_rate(0, 0, Some(true)), None);
+        assert_eq!(request_cache_hit_rate(100, 101, Some(true)), None);
+    }
 
     #[test]
     fn pagination_bounds_and_total_pages() {
@@ -1902,6 +1959,41 @@ mod tests {
             .collect();
         assert_eq!(decoded.len(), 1);
         assert_eq!(decoded[0].as_ref(), sample_bytes.as_slice());
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    #[ignore = "requires a disposable PostgreSQL server via DATABASE_URL"]
+    async fn recent_requests_filter_both_open_ends_and_count(pool: PgPool) -> Result<()> {
+        sqlx::query("INSERT INTO catalog_providers (id, slug, position, name, icon) VALUES ('prv_11111111', 'provider', 0, 'Provider', 'openai')").execute(&pool).await?;
+        sqlx::query("INSERT INTO catalog_provider_models (id, provider_id, slug, position, name, icon) VALUES ('mdl_11111111', 'prv_11111111', 'model', 0, 'Model', 'openai')").execute(&pool).await?;
+        sqlx::query("INSERT INTO catalog_projects (id, slug, position, name, icon, api_key) VALUES ('prj_11111111', 'proj', 0, 'Proj', 'openai', 'test')").execute(&pool).await?;
+        sqlx::query("INSERT INTO catalog_project_models (id, project_id, slug, position, name, icon) VALUES ('cml_11111111', 'prj_11111111', 'cm', 0, 'CM', 'openai')").execute(&pool).await?;
+        let times = [
+            "2026-12-01T00:00:00Z",
+            "2026-12-02T00:00:00Z",
+            "2026-12-03T00:00:00Z",
+        ];
+        for time in &times {
+            sqlx::query("INSERT INTO request_logs (request_uid, created_at, project_id, call_model_id, provider_id, model_id, status_code, is_stream) VALUES ($1, $2, 'prj_11111111', 'cml_11111111', 'prv_11111111', 'mdl_11111111', 200, true)")
+                .bind(Uuid::new_v4())
+                .bind(DateTime::parse_from_rfc3339(time)?.with_timezone(&Utc))
+                .execute(&pool).await?;
+        }
+        let catalog = RuntimeCatalog::new(vec![], vec![], vec![]);
+        let start = DateTime::parse_from_rfc3339(times[1])?.with_timezone(&Utc);
+        let end = DateTime::parse_from_rfc3339(times[2])?.with_timezone(&Utc);
+        let query = |from, to| {
+            query_recent_requests(
+                &pool, &catalog, None, None, None, None, None, from, to, 1, 1,
+            )
+        };
+        let both = query(Some(start), Some(end)).await?;
+        assert_eq!(both.total, 1);
+        assert_eq!(both.items[0].created_at, start);
+        assert_eq!(query(None, Some(end)).await?.total, 2);
+        assert_eq!(query(Some(start), None).await?.total, 2);
+        assert_eq!(query(None, None).await?.total, 3);
+        Ok(())
     }
 
     #[sqlx::test(migrations = "./migrations")]

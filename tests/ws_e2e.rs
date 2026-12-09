@@ -195,6 +195,63 @@ async fn ws_full_realtime_lifecycle_and_parallel_http(pool: PgPool) {
     assert_eq!(delta["type"], "push");
     assert_eq!(delta["mode"], "delta");
 
+    // Lifecycle subscriptions provide a snapshot then versioned deltas without payload data.
+    ws.send(Message::Text(
+        json!({ "type": "sub", "id": "s-live", "subId": "live1", "topic": "stats.requestLifecycle", "params": {} })
+            .to_string().into(),
+    )).await.unwrap();
+    let ack: Value =
+        serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert_eq!(ack["ok"], true);
+    let snap: Value =
+        serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert_eq!(snap["mode"], "snapshot");
+    assert_eq!(snap["data"]["items"], json!([]));
+    let id = uuid::Uuid::new_v4();
+    let now = chrono::Utc::now();
+    state
+        .realtime
+        .start_request(linguist::realtime::LiveRequest {
+            request_uid: id,
+            attempt_uid: None,
+            version: 1,
+            phase: "received".into(),
+            created_at: now,
+            updated_at: now,
+            project_id: "p".into(),
+            project_slug: "project".into(),
+            project_name: "Project".into(),
+            project_icon: String::new(),
+            call_model_id: "c".into(),
+            call_model_slug: "model".into(),
+            call_model_name: "Model".into(),
+            call_model_icon: String::new(),
+            provider_id: String::new(),
+            provider_slug: String::new(),
+            provider_name: String::new(),
+            provider_icon: String::new(),
+            model_id: String::new(),
+            model_slug: String::new(),
+            model_name: String::new(),
+            model_icon: String::new(),
+            attempt_index: 0,
+            status_code: None,
+            error_category: None,
+            is_stream: true,
+        });
+    let delta: Value =
+        serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert_eq!(delta["mode"], "delta");
+    assert_eq!(delta["data"]["item"]["requestUid"], id.to_string());
+    assert_eq!(delta["data"]["item"]["phase"], "received");
+    state
+        .realtime
+        .update_request(id, |item| item.phase = "waiting".into());
+    let next: Value =
+        serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert_eq!(next["data"]["item"]["phase"], "waiting");
+    assert!(next["data"]["item"]["version"].as_u64() > delta["data"]["item"]["version"].as_u64());
+
     // 6. Write RPC without CSRF token is rejected with 403 csrf_mismatch.
     ws.send(Message::Text(
         json!({

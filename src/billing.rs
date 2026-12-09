@@ -187,6 +187,7 @@ fn apply_usage_override(rec: &mut RequestLogRecord, ov: UsageOverride) {
     }
     if let Some(v) = ov.cache_read_tokens {
         rec.cache_read_tokens = v.max(0);
+        rec.cache_read_reported = Some(true);
     }
     if let Some(v) = ov.cache_creation_tokens {
         rec.cache_creation_tokens = v.max(0);

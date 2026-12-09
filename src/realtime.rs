@@ -1,8 +1,9 @@
 //! In-process real-time event bus (`RealtimeHub`) with optional Redis Pub/Sub cross-instance
 //! bridging and graceful shutdown coordination for WebSocket connections.
 
-use std::sync::Arc;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use futures::StreamExt;
@@ -16,6 +17,64 @@ use crate::redis_store::RedisStore;
 /// Broadcast channel capacity for internal real-time signals.
 const BROADCAST_CAPACITY: usize = 256;
 
+/// A compact, non-sensitive snapshot of one in-flight client request.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveRequest {
+    /// Root request identifier shared by all attempts.
+    pub request_uid: Uuid,
+    /// Current attempt identifier, absent until a candidate is selected.
+    pub attempt_uid: Option<Uuid>,
+    /// Monotonically increasing revision for this request.
+    pub version: u64,
+    /// Current request stage.
+    pub phase: String,
+    /// Request creation time.
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    /// Most recent stage change.
+    pub updated_at: chrono::DateTime<chrono::Utc>,
+    /// Project identifiers and presentation fields.
+    pub project_id: String,
+    /// Project slug.
+    pub project_slug: String,
+    /// Project name.
+    pub project_name: String,
+    /// Project icon.
+    pub project_icon: String,
+    /// Project model ID.
+    pub call_model_id: String,
+    /// Project model slug.
+    pub call_model_slug: String,
+    /// Project model name.
+    pub call_model_name: String,
+    /// Project model icon.
+    pub call_model_icon: String,
+    /// Provider ID once selected.
+    pub provider_id: String,
+    /// Provider slug.
+    pub provider_slug: String,
+    /// Provider name.
+    pub provider_name: String,
+    /// Provider icon.
+    pub provider_icon: String,
+    /// Provider model ID.
+    pub model_id: String,
+    /// Provider model slug.
+    pub model_slug: String,
+    /// Provider model name.
+    pub model_name: String,
+    /// Provider model icon.
+    pub model_icon: String,
+    /// One-based attempt number, or zero before routing.
+    pub attempt_index: u16,
+    /// Final HTTP status, when known.
+    pub status_code: Option<u16>,
+    /// Safe failure category, without upstream error bodies or secrets.
+    pub error_category: Option<String>,
+    /// Whether the client requested streaming.
+    pub is_stream: bool,
+}
+
 /// Real-time domain signal emitted by gateway subsystems and consumed by active WebSocket sessions.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -24,6 +83,11 @@ pub enum RealtimeSignal {
     LogsPersisted {
         /// Number of persisted records in the committed batch.
         count: u64,
+    },
+    /// A live request changed phase or target (local instance only).
+    RequestLifecycle {
+        /// Latest version of the request snapshot.
+        item: Box<LiveRequest>,
     },
     /// A new 5-second runtime metrics sample was collected.
     RuntimeSampled,
@@ -78,6 +142,8 @@ pub struct RealtimeHub {
     shutdown_rx: watch::Receiver<bool>,
     /// Optional Redis store for cross-instance Pub/Sub signal bridging.
     redis: Mutex<Option<RedisStore>>,
+    /// Bounded process-local request snapshots, including recently finished requests.
+    requests: StdMutex<HashMap<Uuid, LiveRequest>>,
 }
 
 impl Default for RealtimeHub {
@@ -91,6 +157,7 @@ impl Default for RealtimeHub {
             shutdown_tx,
             shutdown_rx,
             redis: Mutex::new(None),
+            requests: StdMutex::new(HashMap::new()),
         }
     }
 }
@@ -177,6 +244,72 @@ impl RealtimeHub {
             .try_update(Ordering::AcqRel, Ordering::Relaxed, |val| {
                 Some(val.saturating_sub(1))
             });
+    }
+
+    /// Returns a bounded snapshot for new or reconnected subscribers.
+    #[must_use]
+    pub fn live_requests(&self) -> Vec<LiveRequest> {
+        let Ok(mut requests) = self.requests.lock() else {
+            return Vec::new();
+        };
+        Self::prune_requests(&mut requests);
+        requests.values().cloned().collect()
+    }
+
+    /// Discards expired snapshots and limits memory under sustained traffic.
+    fn prune_requests(requests: &mut HashMap<Uuid, LiveRequest>) {
+        let now = chrono::Utc::now();
+        requests.retain(|_, item| {
+            let max_age = if matches!(item.phase.as_str(), "completed" | "failed") {
+                60
+            } else {
+                7200
+            };
+            (now - item.updated_at).num_seconds() < max_age
+        });
+        while requests.len() > 1024 {
+            if let Some(id) = requests
+                .values()
+                .min_by_key(|item| item.updated_at)
+                .map(|item| item.request_uid)
+            {
+                requests.remove(&id);
+            } else {
+                break;
+            }
+        }
+    }
+
+    /// Starts tracking a request after authentication and basic input validation.
+    pub fn start_request(self: &Arc<Self>, item: LiveRequest) {
+        if let Ok(mut requests) = self.requests.lock() {
+            requests.insert(item.request_uid, item.clone());
+            Self::prune_requests(&mut requests);
+            self.emit(RealtimeSignal::RequestLifecycle {
+                item: Box::new(item),
+            });
+        }
+    }
+
+    /// Mutates a request atomically and emits a versioned snapshot.
+    pub fn update_request(self: &Arc<Self>, id: Uuid, update: impl FnOnce(&mut LiveRequest)) {
+        let Ok(mut requests) = self.requests.lock() else {
+            return;
+        };
+        let Some(item) = requests.get_mut(&id) else {
+            return;
+        };
+        if matches!(item.phase.as_str(), "completed" | "failed") {
+            return;
+        }
+        update(item);
+        item.version = item.version.saturating_add(1);
+        item.updated_at = chrono::Utc::now();
+        // Publish while holding the registry lock so concurrent updates cannot be
+        // delivered out of revision order on the local broadcast channel.
+        self.emit(RealtimeSignal::RequestLifecycle {
+            item: Box::new(item.clone()),
+        });
     }
 
     /// Broadcasts a signal locally and, if configured, publishes cross-instance signals to Redis.

@@ -489,6 +489,8 @@ pub struct RequestLogRecord {
     pub output_tokens: i64,
     /// Prompt cache read tokens.
     pub cache_read_tokens: i64,
+    /// Whether the upstream explicitly reported a cache-read counter.
+    pub cache_read_reported: Option<bool>,
     /// Prompt cache creation tokens.
     pub cache_creation_tokens: i64,
     /// Reasoning/thinking tokens.
@@ -499,6 +501,8 @@ pub struct RequestLogRecord {
     pub extra_tokens: BTreeMap<String, i64>,
     /// Time to first token in milliseconds.
     pub ttft_ms: f64,
+    /// Whether the streaming inspector observed an actual first content token.
+    pub first_token_observed: Option<bool>,
     /// Total elapsed duration in milliseconds.
     pub total_duration_ms: f64,
     /// Net decode generation duration in milliseconds (`total - ttft`).
@@ -763,6 +767,9 @@ pub struct RecentRequestItem {
     pub project_slug: String,
     /// Project display name.
     pub project_name: String,
+    /// Project icon slug.
+    #[serde(default)]
+    pub project_icon: String,
     /// Consume-side call model short-hash ID.
     pub call_model_id: String,
     /// Consume-side call model slug.
@@ -770,6 +777,9 @@ pub struct RecentRequestItem {
     pub call_model_slug: String,
     /// Consume-side call model display name.
     pub call_model_name: String,
+    /// Consume-side call model icon slug.
+    #[serde(default)]
+    pub call_model_icon: String,
     /// Provider short-hash ID.
     pub provider_id: String,
     /// Provider slug.
@@ -795,8 +805,25 @@ pub struct RecentRequestItem {
     pub route_rule_name: Option<String>,
     /// Attempt index (1 = primary, >1 = fallback).
     pub attempt_index: i16,
+    /// Whether this request has a recorded retry, independent of the current filters.
+    #[serde(default)]
+    pub has_retries: bool,
     /// HTTP status code.
     pub status_code: i32,
+    /// Upstream HTTP status, when response headers were received.
+    #[serde(default)]
+    pub upstream_status_code: Option<i32>,
+    /// Downstream HTTP status, when known.
+    #[serde(default)]
+    pub downstream_status_code: Option<i32>,
+    /// Upstream attempt outcome, if recorded.
+    pub upstream_outcome: Option<String>,
+    /// Downstream delivery outcome, if recorded.
+    pub downstream_outcome: Option<String>,
+    /// Source of the token counters.
+    pub token_source: String,
+    /// Cache-hit percentage when the input and reported cache counters are reliable.
+    pub cache_hit_rate: Option<f64>,
     /// Streaming request flag.
     pub is_stream: bool,
     /// Input tokens.
@@ -815,6 +842,9 @@ pub struct RecentRequestItem {
     pub extra_tokens: BTreeMap<String, i64>,
     /// TTFT in milliseconds.
     pub ttft_ms: f64,
+    /// Whether a first token was observed; null on historical rows.
+    #[serde(default)]
+    pub first_token_observed: Option<bool>,
     /// Total duration in milliseconds.
     pub total_duration_ms: f64,
     /// Net decode tokens per second.

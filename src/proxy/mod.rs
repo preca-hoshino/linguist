@@ -156,7 +156,29 @@ impl Drop for OutboundInflightGuard<'_> {
     }
 }
 
+/// Marks a request failed if its handler is cancelled before the response body takes over.
+struct PendingRequestGuard {
+    /// Live request registry.
+    hub: Arc<crate::realtime::RealtimeHub>,
+    /// Root request identifier.
+    id: Uuid,
+    /// Whether response-body finalization has taken responsibility.
+    handed_off: bool,
+}
+
+impl Drop for PendingRequestGuard {
+    fn drop(&mut self) {
+        if !self.handed_off {
+            self.hub.update_request(self.id, |item| {
+                item.phase = "failed".into();
+                item.error_category = Some("cancelled".into());
+            });
+        }
+    }
+}
+
 /// Shared Stages ①..③ + upstream dispatch pipeline for `/model/{project_id}/v1/...`.
+#[allow(clippy::too_many_lines)]
 async fn handle_routed_chat(
     state: AppState,
     catalog: Arc<RuntimeCatalog>,
@@ -187,7 +209,48 @@ async fn handle_routed_chat(
     };
 
     let parent_uid = Uuid::new_v4();
-    match run_routing_stages(
+    let now = Utc::now();
+    let project = catalog.find_project_by_slug(project_id);
+    let call_model = catalog
+        .resolve_project_and_call_model(project_id, &requested_model)
+        .map(|(_, model)| model);
+    state.realtime.start_request(crate::realtime::LiveRequest {
+        request_uid: parent_uid,
+        attempt_uid: None,
+        version: 1,
+        phase: "received".into(),
+        created_at: now,
+        updated_at: now,
+        project_id: project.map_or_else(|| project_id.to_string(), |p| p.id.clone()),
+        project_slug: project.map_or_else(|| project_id.to_string(), |p| p.slug.clone()),
+        project_name: project.map_or_else(|| project_id.to_string(), |p| p.name.clone()),
+        project_icon: project.map_or_else(String::new, |p| p.icon.clone()),
+        call_model_id: call_model.map_or_else(String::new, |m| m.id.clone()),
+        call_model_slug: call_model.map_or_else(String::new, |m| m.slug.clone()),
+        call_model_name: call_model.map_or_else(String::new, |m| m.name.clone()),
+        call_model_icon: call_model.map_or_else(String::new, |m| m.icon.clone()),
+        provider_id: String::new(),
+        provider_slug: String::new(),
+        provider_name: String::new(),
+        provider_icon: String::new(),
+        model_id: String::new(),
+        model_slug: String::new(),
+        model_name: String::new(),
+        model_icon: String::new(),
+        attempt_index: 0,
+        status_code: None,
+        error_category: None,
+        is_stream: body_map
+            .get("stream")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    });
+    let mut pending_guard = PendingRequestGuard {
+        hub: Arc::clone(&state.realtime),
+        id: parent_uid,
+        handed_off: false,
+    };
+    let response = match run_routing_stages(
         &catalog,
         &state.metrics,
         &state.engine,
@@ -206,9 +269,19 @@ async fn handle_routed_chat(
         Ok(StageOutcome::Rejected(reject)) => {
             let status =
                 StatusCode::from_u16(reject.status_code).unwrap_or(StatusCode::BAD_REQUEST);
+            state.realtime.update_request(parent_uid, |item| {
+                item.phase = "failed".into();
+                item.status_code = Some(status.as_u16());
+                item.error_category = Some("routing_rejected".into());
+            });
             openai_error(status, &reject.message, "script_rejected")
         }
         Err(err) => {
+            state.realtime.update_request(parent_uid, |item| {
+                item.phase = "failed".into();
+                item.status_code = Some(500);
+                item.error_category = Some("routing_error".into());
+            });
             warn!(error = %err, "routing script stage failed");
             openai_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -216,7 +289,9 @@ async fn handle_routed_chat(
                 "script_error",
             )
         }
-    }
+    };
+    pending_guard.handed_off = true;
+    response
 }
 
 /// Upstream status and classification attached to an attempt response.
@@ -315,6 +390,28 @@ impl FinalizeBodyState {
             return;
         }
         self.finalized = true;
+        let status = self.downstream_status;
+        if let Ok(id) = Uuid::parse_str(&self.ctx.request.uid) {
+            self.state.realtime.update_request(id, |item| {
+                item.phase = if downstream_outcome == "delivered" && status < 400 {
+                    "completed"
+                } else {
+                    "failed"
+                }
+                .into();
+                item.status_code = Some(status);
+                if item.phase == "failed" {
+                    item.error_category = Some(
+                        if downstream_outcome == "disconnected" {
+                            "disconnected"
+                        } else {
+                            "request_failed"
+                        }
+                        .into(),
+                    );
+                }
+            });
+        }
         match run_finalize_hooks(
             &self.state,
             &self.catalog,
@@ -341,6 +438,13 @@ impl Drop for FinalizeBodyState {
             return;
         }
         self.finalized = true;
+        if let Ok(id) = Uuid::parse_str(&self.ctx.request.uid) {
+            self.state.realtime.update_request(id, |item| {
+                item.phase = "failed".into();
+                item.status_code = Some(self.downstream_status);
+                item.error_category = Some("disconnected".into());
+            });
+        }
         let state = self.state.clone();
         let catalog = Arc::clone(&self.catalog);
         let ctx = self.ctx.clone();
@@ -517,6 +621,19 @@ async fn try_single_endpoint(
         return AttemptOutcome::Retry(None);
     };
 
+    let attempt_uid = if idx == 0 { parent_uid } else { Uuid::new_v4() };
+    state.realtime.update_request(parent_uid, |item| {
+        item.attempt_uid = Some(attempt_uid);
+        item.attempt_index = attempt_num;
+        item.provider_id.clone_from(&provider.id);
+        item.provider_slug.clone_from(&provider.slug);
+        item.provider_name.clone_from(&provider.name);
+        item.provider_icon.clone_from(&provider.icon);
+        item.model_id.clone_from(&model.id);
+        item.model_slug.clone_from(&model.slug);
+        item.model_name.clone_from(&model.name);
+        item.model_icon.clone_from(&model.icon);
+    });
     let mut attempt_ctx = match prepare_attempt_context(
         catalog,
         &plan.snapshot_ctx,
@@ -556,8 +673,6 @@ async fn try_single_endpoint(
         attempt_prep_ms,
         upstream_header_ms: 0.0,
     };
-    let attempt_uid = if idx == 0 { parent_uid } else { Uuid::new_v4() };
-
     send_upstream_attempt(
         state,
         catalog,
@@ -661,6 +776,12 @@ async fn send_upstream_attempt(
     let saved_headers = keep_error_payload.then_some(outbound_headers);
     let saved_body = keep_error_payload.then_some(outbound_body);
 
+    state
+        .realtime
+        .update_request(parent_uid, |item| item.phase = "sending".into());
+    state
+        .realtime
+        .update_request(parent_uid, |item| item.phase = "waiting".into());
     let upstream_res = match req_builder.body(body_bytes).send().await {
         Ok(resp) => {
             timings.upstream_header_ms = t_start.elapsed().as_secs_f64() * 1000.0;
@@ -1505,6 +1626,16 @@ async fn stream_sse_response(
             );
         }
     };
+    let live_uid = meta.parent_request_uid;
+    let live_hub = Arc::clone(&state.realtime);
+    let mut started_transferring = false;
+    let transformed_stream = transformed_stream.map(move |chunk| {
+        if !started_transferring && chunk.as_ref().is_ok_and(|bytes| !bytes.is_empty()) {
+            started_transferring = true;
+            live_hub.update_request(live_uid, |item| item.phase = "transferring".into());
+        }
+        chunk
+    });
     let inspected_stream =
         InspectedByteStream::new(transformed_stream, meta, state.metrics.clone(), on_complete);
     (
@@ -2729,11 +2860,13 @@ fn record_failed_attempt(
         input_tokens: 0,
         output_tokens: 0,
         cache_read_tokens: 0,
+        cache_read_reported: None,
         cache_creation_tokens: 0,
         reasoning_tokens: 0,
         extra_tokens: BTreeMap::new(),
         total_tokens: 0,
         ttft_ms: elapsed_ms,
+        first_token_observed: Some(false),
         total_duration_ms: elapsed_ms,
         generation_duration_ms: 0.0,
         decode_tps: 0.0,

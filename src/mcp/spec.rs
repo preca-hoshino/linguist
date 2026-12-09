@@ -430,6 +430,8 @@ fn build_raw_spec() -> Value {
                     param_query("providerId", "Optional provider ID filter", "string"),
                     param_query("modelId", "Optional model ID filter", "string"),
                     param_query("status", "Status filter: all | success | error", "string"),
+                    param_query("startTime", "Inclusive RFC 3339 timestamp", "string"),
+                    param_query("endTime", "Exclusive RFC 3339 timestamp", "string"),
                     param_query("page", "1-based page index (default 1)", "integer"),
                     param_query("pageSize", "Page size (1..100, default 20)", "integer"),
                 ],

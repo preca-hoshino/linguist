@@ -432,6 +432,130 @@ async fn spawn_gateway_with_config(catalog: RuntimeCatalog, cfg: AppConfig) -> S
     format!("http://{addr}")
 }
 
+/// Verifies that lifecycle snapshots follow a real fallback request without leaking its body.
+#[tokio::test]
+async fn live_request_tracks_fallback_and_completion() {
+    let (mock_url, _) = spawn_mock_upstream().await;
+    let engine = ScriptEngine::new(ScriptEngineConfig::default());
+    let state = AppState::new(
+        AppConfig::default(),
+        Arc::new(ArcSwap::from_pointee(build_e2e_catalog(&mock_url))),
+        MetricsCache::new(&MetricsConfig::default()),
+        engine,
+        None,
+        None,
+    )
+    .unwrap();
+    let mut signals = state.realtime.subscribe();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = web::build_router(state.clone());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let response = post_chat(
+        &reqwest::Client::new(),
+        format!("http://{addr}/model/coding/v1/chat/completions"),
+        Some("lin-proj-coding-secret"),
+        "smart-coder",
+        false,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let _ = response.bytes().await.unwrap();
+    let mut phases = Vec::new();
+    let mut targets = Vec::new();
+    while let Ok(signal) = signals.try_recv() {
+        if let linguist::realtime::RealtimeSignal::RequestLifecycle { item } = signal {
+            phases.push(item.phase.clone());
+            targets.push((item.attempt_index, item.provider_id.clone()));
+            let serialized = serde_json::to_string(&item).unwrap();
+            assert!(!serialized.contains("lin-proj-coding-secret"));
+            assert!(!serialized.contains("messages"));
+        }
+    }
+    assert_eq!(phases.first().map(String::as_str), Some("received"));
+    assert!(phases.iter().any(|p| p == "sending"));
+    assert!(phases.iter().any(|p| p == "waiting"));
+    assert_eq!(phases.last().map(String::as_str), Some("completed"));
+    assert!(
+        targets
+            .iter()
+            .any(|(attempt, provider)| *attempt == 1 && provider == "primary-prov")
+    );
+    assert!(
+        targets
+            .iter()
+            .any(|(attempt, provider)| *attempt == 2 && provider == "fallback-prov")
+    );
+    let snapshots = state.realtime.live_requests();
+    assert_eq!(snapshots.len(), 1);
+    assert_eq!(snapshots[0].phase, "completed");
+    server.abort();
+}
+
+/// A streaming request reports transmission only when bytes reach the response body.
+#[tokio::test]
+async fn live_request_tracks_stream_and_disconnect() {
+    let app = Router::new().route("/primary/v1/chat/completions", post(mock_slow_response));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mock_url = format!("http://{}", listener.local_addr().unwrap());
+    let upstream = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let engine = ScriptEngine::new(ScriptEngineConfig::default());
+    let state = AppState::new(
+        AppConfig::default(),
+        Arc::new(ArcSwap::from_pointee(build_e2e_catalog(&mock_url))),
+        MetricsCache::new(&MetricsConfig::default()),
+        engine,
+        None,
+        None,
+    )
+    .unwrap();
+    let mut signals = state.realtime.subscribe();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let gateway = tokio::spawn(async move {
+        axum::serve(listener, web::build_router(state))
+            .await
+            .unwrap();
+    });
+    let response = post_chat(
+        &reqwest::Client::new(),
+        format!("http://{addr}/model/coding/v1/chat/completions"),
+        Some("lin-proj-coding-secret"),
+        "smart-coder",
+        true,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut stream = response.bytes_stream();
+    assert!(stream.next().await.unwrap().is_ok());
+    drop(stream);
+    let mut phases = Vec::new();
+    tokio::time::timeout(Duration::from_secs(4), async {
+        loop {
+            if let linguist::realtime::RealtimeSignal::RequestLifecycle { item } =
+                signals.recv().await.unwrap()
+            {
+                phases.push(item.phase.clone());
+                if item.phase == "failed" {
+                    break;
+                }
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(
+        phases.iter().any(|p| p == "transferring"),
+        "phases: {phases:?}"
+    );
+    assert!(
+        !phases.iter().any(|p| p == "completed"),
+        "phases: {phases:?}"
+    );
+    gateway.abort();
+    upstream.abort();
+}
+
 /// Sends either an active or a stalled SSE response, or a slowly delivered JSON response.
 async fn mock_slow_response(Json(body): Json<Value>) -> Response {
     let scenario = body["test_scenario"]

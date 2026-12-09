@@ -6,6 +6,7 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -119,6 +120,12 @@ pub(crate) struct RecentRequestsQuery {
     /// Optional status filter (`all`, `success`, `error`).
     #[serde(default)]
     pub status: Option<String>,
+    /// Inclusive start timestamp (RFC 3339).
+    #[serde(default, alias = "startTime")]
+    pub start_time: Option<String>,
+    /// Exclusive end timestamp (RFC 3339).
+    #[serde(default, alias = "endTime")]
+    pub end_time: Option<String>,
     /// One-based page index (default 1).
     #[serde(default)]
     pub page: Option<u32>,
@@ -133,6 +140,22 @@ pub(crate) struct RecentRequestsQuery {
 /// Normalizes empty strings to `None`.
 fn clean_opt(val: Option<&str>) -> Option<&str> {
     val.map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// Parses a user-supplied log boundary without assuming a server timezone.
+fn parse_log_time(raw: Option<&str>, field: &str) -> Result<Option<DateTime<Utc>>, ApiError> {
+    let Some(value) = clean_opt(raw) else {
+        return Ok(None);
+    };
+    DateTime::parse_from_rfc3339(value)
+        .map(|date| Some(date.with_timezone(&Utc)))
+        .map_err(|_| {
+            ApiError::with_message(
+                StatusCode::BAD_REQUEST,
+                "invalid_query",
+                format!("{field} must be an RFC 3339 timestamp"),
+            )
+        })
 }
 
 /// Computes a short-TTL cache duration in seconds based on monitoring range.
@@ -375,6 +398,15 @@ pub(crate) async fn query_recent_requests_value(
     state: &AppState,
     query: &RecentRequestsQuery,
 ) -> Result<Value, ApiError> {
+    let start_time = parse_log_time(query.start_time.as_deref(), "start_time")?;
+    let end_time = parse_log_time(query.end_time.as_deref(), "end_time")?;
+    if matches!((start_time, end_time), (Some(start), Some(end)) if start >= end) {
+        return Err(ApiError::with_message(
+            StatusCode::BAD_REQUEST,
+            "invalid_query",
+            "start_time must be before end_time",
+        ));
+    }
     let catalog = state.catalog.load();
     let page = query.page.unwrap_or(1).max(1);
     let page_size = query.page_size.or(query.limit).unwrap_or(20).clamp(1, 100);
@@ -403,6 +435,8 @@ pub(crate) async fn query_recent_requests_value(
         clean_opt(query.provider_id.as_deref()),
         clean_opt(query.model_id.as_deref()),
         clean_opt(query.status.as_deref()),
+        start_time,
+        end_time,
         page,
         page_size,
     )
@@ -741,4 +775,30 @@ fn db_api_error(err: &anyhow::Error) -> ApiError {
         StatusCode::INTERNAL_SERVER_ERROR,
         format!("database query error: {err}"),
     )
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod log_time_tests {
+    use super::*;
+
+    #[test]
+    fn parses_optional_rfc3339_log_bounds() {
+        assert_eq!(parse_log_time(None, "start_time").unwrap(), None);
+        assert_eq!(parse_log_time(Some("  "), "start_time").unwrap(), None);
+        let utc = parse_log_time(Some("2026-12-09T08:00:00Z"), "start_time").unwrap();
+        let offset = parse_log_time(Some("2026-12-09T16:00:00+08:00"), "start_time").unwrap();
+        assert_eq!(utc, offset);
+        assert_eq!(
+            parse_log_time(Some("2026-12-09"), "start_time")
+                .unwrap_err()
+                .status,
+            StatusCode::BAD_REQUEST
+        );
+        let query: RecentRequestsQuery = serde_json::from_value(
+            json!({"startTime": "2026-12-09T08:00:00Z", "endTime": "2026-12-10T08:00:00Z"}),
+        )
+        .unwrap();
+        assert!(query.start_time.is_some() && query.end_time.is_some());
+    }
 }
