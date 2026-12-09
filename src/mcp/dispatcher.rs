@@ -1,7 +1,7 @@
 //! In-process REST API dispatcher for MCP `execute` (`linguist.request`).
 //!
-//! Calls existing `pub(crate)` service functions from `catalog_api`, `stats_api`,
-//! `billing_api`, and `proxy::query_healthz_value` directly in-process, avoiding
+//! Calls existing `pub(crate)` application functions from `catalog_api`, `stats_api`,
+//! `billing_api`, and `service::health` directly in-process, avoiding
 //! loopback HTTP overhead and SSRF surface.
 
 use std::collections::BTreeMap;
@@ -12,7 +12,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 use crate::mcp::auth::McpAccessPolicy;
-use crate::proxy::query_healthz_value;
+use crate::service::health::query_healthz_value;
 use crate::state::AppState;
 use crate::web::api_error::ApiError;
 use crate::web::billing_api::{

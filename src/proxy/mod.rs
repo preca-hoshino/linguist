@@ -49,52 +49,9 @@ pub fn router() -> Router<AppState> {
         .route("/model/{project_id}/v1/models", get(project_list_models))
 }
 
-/// Computes service, database, and Redis readiness payload for `/healthz` and MCP.
-pub(crate) async fn query_healthz_value(state: &AppState) -> (StatusCode, Value) {
-    let (db_ok, db_label) = if let Some(pool) = &state.db_pool {
-        match sqlx::query("SELECT 1").execute(pool).await {
-            Ok(_) => (true, "ok".to_string()),
-            Err(err) => (false, format!("error: {err}")),
-        }
-    } else {
-        (true, "disabled".to_string())
-    };
-
-    let (redis_ok, redis_label) = if let Some(redis) = &state.redis {
-        match redis.ping().await {
-            Ok(_) => (true, "ok".to_string()),
-            Err(err) => (redis.fail_open(), format!("degraded: {err}")),
-        }
-    } else {
-        (true, "disabled".to_string())
-    };
-
-    let overall_ok = db_ok && redis_ok;
-    let status_code = if overall_ok {
-        StatusCode::OK
-    } else {
-        StatusCode::SERVICE_UNAVAILABLE
-    };
-    let status_str = if overall_ok && !redis_label.starts_with("degraded") {
-        "ok"
-    } else {
-        "degraded"
-    };
-
-    (
-        status_code,
-        json!({
-            "status": status_str,
-            "service": "linguist",
-            "database": db_label,
-            "redis": redis_label,
-        }),
-    )
-}
-
 /// Service, database, and Redis readiness endpoint used by deployments and monitoring.
 async fn healthz_handler(State(state): State<AppState>) -> Response {
-    let (status_code, body) = query_healthz_value(&state).await;
+    let (status_code, body) = crate::service::health::query_healthz_value(&state).await;
     (status_code, Json(body)).into_response()
 }
 
