@@ -778,6 +778,8 @@ fn capitalize_ascii(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
     use super::*;
 
     fn contains_ref(val: &Value) -> bool {
@@ -791,6 +793,53 @@ mod tests {
             Value::Array(arr) => arr.iter().any(contains_ref),
             _ => false,
         }
+    }
+
+    #[test]
+    fn frozen_http_contract_fixture_matches_openapi_and_mcp_dispatcher() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../scripts/bench/contracts/http-openapi.json"
+        ))
+        .unwrap();
+        assert_eq!(fixture["schemaVersion"], 1);
+        assert_eq!(fixture["baselineCommit"], "9633a72");
+
+        let paths = resolved_openapi_spec()["paths"].as_object().unwrap();
+        for (path, methods) in fixture["operations"].as_object().unwrap() {
+            let actual_methods = paths
+                .get(path)
+                .unwrap_or_else(|| panic!("OpenAPI contract path disappeared: {path}"));
+            for (method, contract) in methods.as_object().unwrap() {
+                let operation = actual_methods.get(method).unwrap_or_else(|| {
+                    panic!("OpenAPI contract method disappeared: {method} {path}")
+                });
+                assert_eq!(operation["operationId"], contract["operationId"]);
+                assert!(crate::mcp::dispatcher::is_supported_route(method, path));
+
+                let parameters = operation["parameters"].as_array();
+                for required in contract["requiredQuery"].as_array().unwrap() {
+                    let name = required.as_str().unwrap();
+                    assert!(
+                        parameters.is_some_and(|params| {
+                            params.iter().any(|parameter| {
+                                parameter["in"] == "query"
+                                    && parameter["name"] == name
+                                    && parameter["required"] == true
+                            })
+                        }),
+                        "missing required query parameter {name} for {method} {path}"
+                    );
+                }
+            }
+        }
+
+        assert!(crate::mcp::dispatcher::is_supported_route(
+            "GET", "/healthz"
+        ));
+        assert!(!crate::mcp::dispatcher::is_supported_route(
+            "GET",
+            "/api/v1/mcp/info"
+        ));
     }
 
     #[test]

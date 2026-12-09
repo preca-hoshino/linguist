@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "baselineCommit": "9633a72",
+  "description": "Selected stable existing HTTP operations and required query names, read from the resolved OpenAPI document without a database.",
+  "operations": {
+    "/healthz": {"get": {"operationId": "getHealthz", "requiredQuery": []}},
+    "/api/v1/catalog/providers": {
+      "get": {"operationId": "listProviders", "requiredQuery": []},
+      "post": {"operationId": "createProviders", "requiredQuery": []}
+    },
+    "/api/v1/catalog/scripts/validate": {"post": {"operationId": "validateCatalogScripts", "requiredQuery": []}},
+    "/api/v1/stats/overview": {"get": {"operationId": "getStatsOverview", "requiredQuery": []}},
+    "/api/v1/stats/recent-requests": {"get": {"operationId": "getRecentRequests", "requiredQuery": []}},
+    "/api/v1/stats/monitoring/runtime": {"get": {"operationId": "getMonitoringRuntime", "requiredQuery": []}},
+    "/api/v1/billing/attempts": {"get": {"operationId": "getBillingAttempts", "requiredQuery": ["requestUid"]}},
+    "/api/v1/billing/report": {"get": {"operationId": "getBillingReport", "requiredQuery": ["from", "to"]}}
+  },
+  "compatibilityAssertions": [
+    "Keep inclusive lower and exclusive upper timestamps for request-log queries.",
+    "Keep local-date end-of-day and DST conversion behavior in the caller/UI; the HTTP query uses an explicit exclusive upper bound.",
+    "Keep request attempt grouping independent of selected page and filters.",
+    "Do not expose management-only API operations in the MCP OpenAPI projection."
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "baselineCommit": "9633a72",
+  "protocolVersion": 1,
+  "serverFrames": [
+    {
+      "type": "hello",
+      "protocolVersion": 1,
+      "serverTime": 1700000000000,
+      "heartbeatIntervalMs": 20000,
+      "catalogRevision": 7,
+      "session": {
+        "subject": "fixture-admin",
+        "email": "admin@example.test",
+        "displayName": "Fixture Admin",
+        "csrfToken": "fixture-csrf-token",
+        "expiresAt": "2026-12-09T00:00:00+00:00"
+      }
+    },
+    {"type": "res", "id": "rpc-ok", "ok": true, "data": {"healthy": true}},
+    {"type": "res", "id": "rpc-error", "ok": false, "error": {"status": 400, "code": "invalid_params", "message": "invalid fixture"}},
+    {"type": "sub_ack", "id": "subscribe-1", "subId": "subscription-1", "ok": true},
+    {"type": "push", "subId": "subscription-1", "topic": "stats.requestLifecycle", "seq": 2, "ts": 1700000000001, "mode": "delta", "data": {"requestUid": "fixture-request", "phase": "completed"}},
+    {"type": "event", "event": "catalog.changed", "data": {"revision": 8}},
+    {"type": "pong", "ts": 1700000000002, "serverTs": 1700000000003}
+  ],
+  "clientFrames": [
+    {"type": "req", "id": "rpc-1", "method": "stats.overview", "params": {"days": 7}},
+    {"type": "req", "id": "write-1", "method": "catalog.update", "params": {"id": "prv_fixture"}, "csrfToken": "fixture-csrf-token"},
+    {"type": "sub", "id": "subscribe-1", "subId": "subscription-1", "topic": "monitoring.runtime", "params": {"window": "15m"}},
+    {"type": "unsub", "id": "unsubscribe-1", "subId": "subscription-1"},
+    {"type": "ping", "ts": 1700000000004}
+  ],
+  "compatibilityAssertions": [
+    "Protocol version stays 1 unless a coordinated browser/server migration is made.",
+    "Client req params default to JSON null and optional CSRF is emitted as csrfToken.",
+    "A write request carries csrfToken; protocol parsing alone does not grant authorization.",
+    "Server res and sub_ack omit absent optional fields rather than serializing null placeholders.",
+    "Push mode uses snapshot/delta and preserves subId, topic, sequence and timestamp wire names."
+  ]
+}

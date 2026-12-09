@@ -62,10 +62,24 @@ jobs:
           cargo machete
           cargo test --locked
 
+      - name: Offline PR 0 contract and benchmark fixtures
+        run: |
+          python -B -m unittest discover -s scripts/bench -p 'test_*.py' -v
+          cargo test --locked frozen_http_contract_fixture_matches_openapi_and_mcp_dispatcher
+          cargo test --locked frozen_ws_protocol_fixture_matches
+          cargo test --locked --test mcp_e2e
+          cargo test --locked --test ws_e2e ws_upgrade_requires_admin_session
+          cargo build --locked --release --example runtime-baseline
+          python -B scripts/bench/runtime/run.py --binary target/release/examples/runtime-baseline --runs 5 --iterations 250 --output "$RUNNER_TEMP/linguist-pr0-runtime-baseline.json"
+
       - name: PostgreSQL integration tests
         env:
           DATABASE_URL: postgres://postgres:catalog_ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres
+          MCP_BENCH_DATABASE_URL: postgres://postgres:catalog_ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/linguist_mcp_bench
+          PGPASSWORD: catalog_ci
         run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE linguist_mcp_bench'
+          cargo test --locked --test mcp_fixture -- --ignored
           cargo test --locked --test catalog_e2e -- --ignored
           cargo test --locked --lib recent_requests_filter_both_open_ends_and_count -- --ignored
           cargo test --locked --test ws_e2e ws_full_realtime_lifecycle_and_parallel_http -- --ignored

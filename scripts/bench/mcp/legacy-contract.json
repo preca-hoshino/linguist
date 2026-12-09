@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "baselineCommit": "9633a72",
+  "endpoint": "POST /mcp",
+  "transport": "stateless Streamable HTTP JSON-RPC 2.0",
+  "protocolVersions": ["2025-06-18", "2025-03-26", "2024-11-05"],
+  "serverName": "linguist-api-mcp",
+  "tools": {
+    "search": {
+      "propertyTypes": {"code": "string"},
+      "required": ["code"],
+      "additionalProperties": false,
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "execute": {
+      "propertyTypes": {"code": "string"},
+      "required": ["code"],
+      "additionalProperties": false,
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  "resourceMimeTypes": {
+    "linguist://contract/linguist.d.ts": "text/typescript",
+    "linguist://openapi/summary": "application/json"
+  }
+}

@@ -169,6 +169,7 @@ async fn mcp_temp_token_auth_and_cors_preflight() {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn mcp_protocol_initialize_tools_and_resources() {
     let app = build_mcp_router(McpConfig::default());
 
@@ -212,6 +213,90 @@ async fn mcp_protocol_initialize_tools_and_resources() {
         .map(|t| t["name"].as_str().unwrap())
         .collect();
     assert_eq!(tool_names, vec!["search", "execute"]);
+
+    // PR 0 legacy contract fixture: preserve the actual tool schemas, transport versions,
+    // and resource names before any future compact-profile or task-operation changes.
+    let frozen: Value =
+        serde_json::from_str(include_str!("../scripts/bench/mcp/legacy-contract.json")).unwrap();
+    assert_eq!(frozen["schemaVersion"], 1);
+    assert_eq!(frozen["endpoint"], "POST /mcp");
+    assert_eq!(frozen["serverName"], "linguist-api-mcp");
+    assert_eq!(tool_names, vec!["search", "execute"]);
+    assert_eq!(
+        frozen["tools"].as_object().unwrap().len(),
+        tool_names.len(),
+        "all listed tools must exist in the frozen contract"
+    );
+    for tool in tools["result"]["tools"].as_array().unwrap() {
+        let expected = &frozen["tools"][tool["name"].as_str().unwrap()];
+        let schema = &tool["inputSchema"];
+        assert_eq!(schema["type"], "object");
+        assert_eq!(schema["properties"]["code"]["type"], "string");
+        assert_eq!(
+            schema["properties"].as_object().unwrap().len(),
+            expected["propertyTypes"].as_object().unwrap().len()
+        );
+        for (property, property_type) in expected["propertyTypes"].as_object().unwrap() {
+            assert_eq!(schema["properties"][property]["type"], *property_type);
+        }
+        assert_eq!(schema["required"], expected["required"]);
+        assert_eq!(
+            schema["additionalProperties"],
+            expected["additionalProperties"]
+        );
+        for hint in [
+            "readOnlyHint",
+            "destructiveHint",
+            "idempotentHint",
+            "openWorldHint",
+        ] {
+            let expected_value = if tool["name"] == "execute" && hint == "destructiveHint" {
+                !McpConfig::default().read_only
+            } else {
+                expected[hint].as_bool().unwrap()
+            };
+            assert_eq!(
+                tool["annotations"][hint], expected_value,
+                "{}:{hint}",
+                tool["name"]
+            );
+        }
+    }
+    for protocol_version in frozen["protocolVersions"].as_array().unwrap() {
+        let (_, negotiated) = post_mcp(
+            &app,
+            "/mcp",
+            Some(TEST_TOKEN),
+            json!({
+                "jsonrpc": "2.0",
+                "id": 20,
+                "method": "initialize",
+                "params": { "protocolVersion": protocol_version }
+            }),
+        )
+        .await;
+        assert_eq!(
+            negotiated["result"]["protocolVersion"],
+            protocol_version.as_str().unwrap()
+        );
+    }
+    let (_, resources) = post_mcp(
+        &app,
+        "/mcp",
+        Some(TEST_TOKEN),
+        json!({"jsonrpc":"2.0","id":21,"method":"resources/list"}),
+    )
+    .await;
+    for (uri, mime) in frozen["resourceMimeTypes"].as_object().unwrap() {
+        assert!(
+            resources["result"]["resources"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|resource| resource["uri"] == *uri && resource["mimeType"] == *mime),
+            "missing legacy resource {uri}"
+        );
+    }
 
     let (status, res_read) = post_mcp(
         &app,
@@ -434,4 +519,20 @@ async fn mcp_read_only_blocks_catalog_mutations() {
     assert_eq!(parsed["ok"], false);
     assert_eq!(parsed["status"], 403);
     assert_eq!(parsed["error"]["error"], "mcp_read_only");
+
+    let (_, tools) = post_mcp(
+        &app,
+        "/mcp",
+        Some(TEST_TOKEN),
+        json!({"jsonrpc":"2.0","id":21,"method":"tools/list"}),
+    )
+    .await;
+    let execute_tool = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "execute")
+        .unwrap();
+    assert_eq!(execute_tool["annotations"]["readOnlyHint"], true);
+    assert_eq!(execute_tool["annotations"]["destructiveHint"], false);
 }

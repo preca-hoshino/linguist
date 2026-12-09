@@ -170,3 +170,135 @@ pub(super) enum ServerFrame {
         server_ts: i64,
     },
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used, clippy::unwrap_used)]
+
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn frozen_ws_protocol_fixture_matches_inbound_frames_and_optional_fields() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../scripts/bench/contracts/ws-protocol.json"
+        ))
+        .expect("WebSocket contract fixture is valid JSON");
+        assert_eq!(fixture["schemaVersion"], 1);
+        assert_eq!(fixture["baselineCommit"], "9633a72");
+        assert_eq!(fixture["protocolVersion"], PROTOCOL_VERSION);
+
+        let frames = fixture["clientFrames"]
+            .as_array()
+            .expect("client frames array");
+        assert_eq!(frames.len(), 5);
+        let mut saw_csrf_write = false;
+        for raw in frames {
+            let frame: ClientFrame = serde_json::from_value(raw.clone())
+                .expect("frozen client frame matches the wire protocol");
+            match frame {
+                ClientFrame::Req {
+                    method, csrf_token, ..
+                } => {
+                    if method == "catalog.update" {
+                        assert_eq!(csrf_token.as_deref(), Some("fixture-csrf-token"));
+                        saw_csrf_write = true;
+                    } else {
+                        assert!(csrf_token.is_none());
+                    }
+                }
+                ClientFrame::Sub { params, .. } => assert!(!params.is_null()),
+                ClientFrame::Unsub { .. } | ClientFrame::Ping { .. } => {}
+            }
+        }
+        assert!(saw_csrf_write);
+
+        let default_params: ClientFrame = serde_json::from_value(json!({
+            "type": "req", "id": "rpc-defaults", "method": "stats.overview"
+        }))
+        .expect("optional request params default successfully");
+        assert!(matches!(
+            default_params,
+            ClientFrame::Req {
+                params: Value::Null,
+                csrf_token: None,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn frozen_ws_protocol_fixture_matches_serialized_server_frames() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../scripts/bench/contracts/ws-protocol.json"
+        ))
+        .expect("WebSocket contract fixture is valid JSON");
+        let expected = fixture["serverFrames"]
+            .as_array()
+            .expect("server frames array");
+        assert_eq!(expected.len(), 7);
+
+        let actual = vec![
+            serde_json::to_value(ServerFrame::Hello {
+                protocol_version: PROTOCOL_VERSION,
+                server_time: 1_700_000_000_000,
+                heartbeat_interval_ms: 20_000,
+                catalog_revision: 7,
+                session: WsSessionInfo {
+                    subject: "fixture-admin".to_string(),
+                    email: Some("admin@example.test".to_string()),
+                    display_name: Some("Fixture Admin".to_string()),
+                    csrf_token: "fixture-csrf-token".to_string(),
+                    expires_at: "2026-12-09T00:00:00+00:00".to_string(),
+                },
+            })
+            .expect("hello serializes"),
+            serde_json::to_value(ServerFrame::Res {
+                id: "rpc-ok".to_string(),
+                ok: true,
+                data: Some(json!({"healthy":true})),
+                error: None,
+            })
+            .expect("success response serializes"),
+            serde_json::to_value(ServerFrame::Res {
+                id: "rpc-error".to_string(),
+                ok: false,
+                data: None,
+                error: Some(WsErrorPayload {
+                    status: 400,
+                    code: "invalid_params".to_string(),
+                    message: Some("invalid fixture".to_string()),
+                }),
+            })
+            .expect("error response serializes"),
+            serde_json::to_value(ServerFrame::SubAck {
+                id: "subscribe-1".to_string(),
+                sub_id: "subscription-1".to_string(),
+                ok: true,
+                error: None,
+            })
+            .expect("subscription acknowledgement serializes"),
+            serde_json::to_value(ServerFrame::Push {
+                sub_id: "subscription-1".to_string(),
+                topic: "stats.requestLifecycle".to_string(),
+                seq: 2,
+                ts: 1_700_000_000_001,
+                mode: PushMode::Delta,
+                data: json!({"requestUid":"fixture-request","phase":"completed"}),
+            })
+            .expect("push serializes"),
+            serde_json::to_value(ServerFrame::Event {
+                event: "catalog.changed".to_string(),
+                data: json!({"revision":8}),
+            })
+            .expect("event serializes"),
+            serde_json::to_value(ServerFrame::Pong {
+                ts: 1_700_000_000_002,
+                server_ts: 1_700_000_000_003,
+            })
+            .expect("pong serializes"),
+        ];
+
+        assert_eq!(&actual, expected);
+    }
+}
