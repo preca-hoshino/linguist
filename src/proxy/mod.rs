@@ -9,6 +9,7 @@ mod finalize;
 mod headers;
 mod response_hooks;
 pub(crate) mod routing;
+mod sse_framing;
 mod sse_response;
 mod telemetry;
 mod upstream;

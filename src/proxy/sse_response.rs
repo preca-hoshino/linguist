@@ -22,6 +22,7 @@ use super::openai_error;
 use super::response_hooks::{
     apply_response_headers, response_hook_units, sanitized_upstream_context,
 };
+use super::sse_framing::SseEventFramer;
 use super::stream_inspector::{CompletionCallback, InspectedByteStream, InspectionMetadata};
 
 /// Streams SSE bytes through `InspectedByteStream` with zero buffering delay.
@@ -193,7 +194,7 @@ pub(super) async fn stage_sse_prefix(
     ),
     String,
 > {
-    let mut framer = crate::proxy::stream_inspector::SseEventFramer::new(max_bytes);
+    let mut framer = SseEventFramer::new(max_bytes);
     let mut prefix = Vec::new();
     loop {
         let Some(item) = source.next().await else {
@@ -280,7 +281,7 @@ struct SseTransformState {
     /// Queued transformed frames ready to emit.
     pending: VecDeque<bytes::Bytes>,
     /// SSE event framer.
-    framer: crate::proxy::stream_inspector::SseEventFramer,
+    framer: SseEventFramer,
     /// Shared gateway application state.
     state: AppState,
     /// Attempt script context.
@@ -311,7 +312,7 @@ pub(super) fn transform_sse_events(
         SseTransformState {
             source,
             pending: VecDeque::new(),
-            framer: crate::proxy::stream_inspector::SseEventFramer::new(1024 * 1024),
+            framer: SseEventFramer::new(1024 * 1024),
             state,
             ctx,
             upstream,
