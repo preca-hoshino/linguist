@@ -1,14 +1,186 @@
 //! SSE response buffering and lifecycle event transforms.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
 
 use futures::StreamExt;
 use futures::stream::{self, BoxStream};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use tracing::{info, warn};
 
+use crate::catalog::RuntimeCatalog;
 use crate::models::{CompiledScriptUnit, ScriptContext};
 use crate::state::AppState;
+
+use super::openai_error;
+use super::response_hooks::{
+    apply_response_headers, response_hook_units, sanitized_upstream_context,
+};
+use super::stream_inspector::{CompletionCallback, InspectedByteStream, InspectionMetadata};
+
+/// Streams SSE bytes through `InspectedByteStream` with zero buffering delay.
+#[allow(clippy::too_many_lines)]
+pub(super) async fn stream_sse_response(
+    state: &AppState,
+    catalog: &Arc<RuntimeCatalog>,
+    ctx: &ScriptContext,
+    upstream_res: reqwest::Response,
+    status: StatusCode,
+    meta: InspectionMetadata,
+) -> Response {
+    let upstream_context =
+        sanitized_upstream_context(status, Some("text/event-stream"), upstream_res.headers());
+    let mut response_headers = HeaderMap::new();
+    response_headers.insert(
+        HeaderName::from_static("content-type"),
+        HeaderValue::from_static("text/event-stream; charset=utf-8"),
+    );
+    response_headers.insert(
+        HeaderName::from_static("cache-control"),
+        HeaderValue::from_static("no-cache"),
+    );
+    response_headers.insert(
+        HeaderName::from_static("x-accel-buffering"),
+        HeaderValue::from_static("no"),
+    );
+    let header_units = match response_hook_units(catalog, ctx, "onResponseHeaders") {
+        Ok(units) => units,
+        Err(err) => {
+            return openai_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("Response header script setup failed: {err}"),
+                "script_error",
+            );
+        }
+    };
+    let (mut response_headers, response_state, buffer_mode) = match apply_response_headers(
+        state,
+        ctx,
+        &upstream_context,
+        header_units,
+        response_headers,
+    )
+    .await
+    {
+        Ok(result) => result,
+        Err(err) => {
+            return openai_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("Response header script failed: {err}"),
+                "script_error",
+            );
+        }
+    };
+    let event_units = match response_hook_units(catalog, ctx, "onStreamEvent") {
+        Ok(units) => units.into_iter().cloned().collect::<Vec<_>>(),
+        Err(err) => {
+            return openai_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("Stream event script setup failed: {err}"),
+                "script_error",
+            );
+        }
+    };
+    response_headers.insert(
+        HeaderName::from_static("content-type"),
+        HeaderValue::from_static("text/event-stream; charset=utf-8"),
+    );
+    let state_clone = state.clone();
+    let on_complete: CompletionCallback = Arc::new(move |record| {
+        if let Some(error) = &record.error_message {
+            warn!(target: "linguist::proxy", request_uid = %record.request_uid, provider = %record.provider_id, model = %record.model_id, attempt = record.attempt_index, error = %error, "SSE request interrupted");
+        } else {
+            info!(target: "linguist::proxy", request_uid = %record.request_uid, provider = %record.provider_id, model = %record.model_id, attempt = record.attempt_index, ttft_ms = record.ttft_ms, decode_tps = record.decode_tps, tokens = record.total_tokens, "completed SSE request");
+        }
+        state_clone.emit_log(record);
+    });
+    let upstream_stream: BoxStream<'static, Result<bytes::Bytes, std::io::Error>> = Box::pin(
+        upstream_res
+            .bytes_stream()
+            .map(|item| item.map_err(std::io::Error::other)),
+    );
+    let transformed_stream = transform_sse_events(
+        upstream_stream,
+        state.clone(),
+        ctx.clone(),
+        upstream_context,
+        response_state,
+        event_units,
+    );
+    let transformed_stream = match buffer_mode.as_str() {
+        "none" => transformed_stream,
+        "prefix" => match stage_sse_prefix(transformed_stream, 1024 * 1024).await {
+            Ok((prefix, remainder)) => {
+                let prefix_stream = if prefix.is_empty() {
+                    stream::empty().boxed()
+                } else {
+                    stream::once(async move { Ok(prefix) }).boxed()
+                };
+                prefix_stream.chain(remainder).boxed()
+            }
+            Err(err) => {
+                return openai_error(
+                    StatusCode::BAD_GATEWAY,
+                    &format!("SSE prefix buffering failed: {err}"),
+                    "response_buffer_error",
+                );
+            }
+        },
+        "whole" => match tokio::time::timeout(
+            Duration::from_secs(120),
+            collect_bounded_sse(transformed_stream, 8 * 1024 * 1024),
+        )
+        .await
+        {
+            Ok(Ok(body)) => stream::once(async move { Ok(body) }).boxed(),
+            Ok(Err(err)) => {
+                return openai_error(
+                    StatusCode::BAD_GATEWAY,
+                    &format!("SSE whole-response buffering failed: {err}"),
+                    "response_buffer_error",
+                );
+            }
+            Err(_) => {
+                return openai_error(
+                    StatusCode::GATEWAY_TIMEOUT,
+                    "SSE whole-response buffering exceeded its 120-second limit",
+                    "response_buffer_timeout",
+                );
+            }
+        },
+        other => {
+            return openai_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("Unknown SSE response buffering mode '{other}'"),
+                "script_error",
+            );
+        }
+    };
+    let live_uid = meta.parent_request_uid;
+    let live_hub = Arc::clone(&state.realtime);
+    let mut started_transferring = false;
+    let transformed_stream = transformed_stream.map(move |chunk| {
+        if !started_transferring && chunk.as_ref().is_ok_and(|bytes| !bytes.is_empty()) {
+            started_transferring = true;
+            live_hub.update_request(live_uid, |item| item.phase = "transferring".into());
+        }
+        chunk
+    });
+    let inspected_stream =
+        InspectedByteStream::new(transformed_stream, meta, state.metrics.clone(), on_complete);
+    (
+        status,
+        response_headers,
+        Body::from_stream(inspected_stream),
+    )
+        .into_response()
+}
 
 /// Buffers transformed SSE bytes through the first complete event, then resumes streaming the tail.
 pub(super) async fn stage_sse_prefix(

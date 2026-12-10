@@ -1,6 +1,19 @@
 //! Gateway and streaming contract tests.
 
-use super::*;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::StatusCode;
+use futures::{StreamExt, stream};
+use reqwest::header::CONTENT_TYPE;
+
+use crate::catalog::RuntimeCatalog;
+use crate::state::AppState;
+
+use super::headers::apply_outbound_headers;
+use super::router;
+use super::sse_response::{collect_bounded_sse, stage_sse_prefix};
 
 #[tokio::test]
 async fn prefix_buffer_stages_first_complete_event_and_preserves_remainder() {

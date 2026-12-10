@@ -1,12 +1,183 @@
 //! Terminal script lifecycle hooks and bounded audit persistence.
 
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::response::Response;
+use futures::StreamExt;
+use futures::stream::{self, BoxStream};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tracing::warn;
+use uuid::Uuid;
 
 use crate::catalog::RuntimeCatalog;
 use crate::models::{CompiledScriptUnit, ScriptContext};
 use crate::state::AppState;
+
+/// Per-body stream wrapper that invokes `onFinalize` once delivery completes or disconnects.
+struct FinalizeBodyState {
+    /// Underlying response body byte stream.
+    source: BoxStream<'static, Result<bytes::Bytes, std::io::Error>>,
+    /// Shared gateway application state.
+    state: AppState,
+    /// Catalog snapshot captured for this request.
+    catalog: Arc<RuntimeCatalog>,
+    /// Frozen request context snapshot.
+    ctx: ScriptContext,
+    /// Number of upstream attempts executed.
+    attempt_count: usize,
+    /// Final upstream HTTP status code, if any.
+    upstream_status: Option<u16>,
+    /// Final upstream outcome classification.
+    upstream_outcome: String,
+    /// Downstream HTTP status code returned to caller.
+    downstream_status: u16,
+    /// Guards against running `onFinalize` more than once.
+    finalized: bool,
+}
+
+impl FinalizeBodyState {
+    /// Runs `onFinalize` once with the observed `downstream_outcome`.
+    async fn finalize(&mut self, downstream_outcome: &str) {
+        if self.finalized {
+            return;
+        }
+        self.finalized = true;
+        let status = self.downstream_status;
+        if let Ok(id) = Uuid::parse_str(&self.ctx.request.uid) {
+            self.state.realtime.update_request(id, |item| {
+                item.phase = if downstream_outcome == "delivered" && status < 400 {
+                    "completed"
+                } else {
+                    "failed"
+                }
+                .into();
+                item.status_code = Some(status);
+                if item.phase == "failed" {
+                    item.error_category = Some(
+                        if downstream_outcome == "disconnected" {
+                            "disconnected"
+                        } else {
+                            "request_failed"
+                        }
+                        .into(),
+                    );
+                }
+            });
+        }
+        match run_finalize_hooks(
+            &self.state,
+            &self.catalog,
+            &self.ctx,
+            self.attempt_count,
+            self.upstream_status,
+            &self.upstream_outcome,
+            self.downstream_status,
+            downstream_outcome,
+        )
+        .await
+        {
+            Ok(audit) => schedule_finalize_audit(&self.state, &self.ctx, &audit),
+            Err(err) => {
+                warn!(target: "linguist::proxy", request_id = %self.ctx.request.uid, error = %err, "onFinalize script failed");
+            }
+        }
+    }
+}
+
+impl Drop for FinalizeBodyState {
+    fn drop(&mut self) {
+        if self.finalized {
+            return;
+        }
+        self.finalized = true;
+        if let Ok(id) = Uuid::parse_str(&self.ctx.request.uid) {
+            self.state.realtime.update_request(id, |item| {
+                item.phase = "failed".into();
+                item.status_code = Some(self.downstream_status);
+                item.error_category = Some("disconnected".into());
+            });
+        }
+        let state = self.state.clone();
+        let catalog = Arc::clone(&self.catalog);
+        let ctx = self.ctx.clone();
+        let attempt_count = self.attempt_count;
+        let upstream_status = self.upstream_status;
+        let upstream_outcome = self.upstream_outcome.clone();
+        let downstream_status = self.downstream_status;
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                match run_finalize_hooks(
+                    &state,
+                    &catalog,
+                    &ctx,
+                    attempt_count,
+                    upstream_status,
+                    &upstream_outcome,
+                    downstream_status,
+                    "disconnected",
+                )
+                .await
+                {
+                    Ok(audit) => schedule_finalize_audit(&state, &ctx, &audit),
+                    Err(err) => warn!(target: "linguist::proxy", request_id = %ctx.request.uid, error = %err, "onFinalize script failed after client disconnect"),
+                }
+            });
+        }
+    }
+}
+
+/// Wraps the response body stream so `onFinalize` fires on normal completion or client disconnect.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn finalize_response_body(
+    response: Response,
+    state: AppState,
+    catalog: Arc<RuntimeCatalog>,
+    ctx: ScriptContext,
+    attempt_count: usize,
+    upstream_status: Option<u16>,
+    upstream_outcome: &str,
+    downstream_status: u16,
+) -> Response {
+    let (parts, body) = response.into_parts();
+    let source: BoxStream<'static, Result<bytes::Bytes, std::io::Error>> = Box::pin(
+        body.into_data_stream()
+            .map(|item| item.map_err(std::io::Error::other)),
+    );
+    let wrapped = stream::unfold(
+        FinalizeBodyState {
+            source,
+            state,
+            catalog,
+            ctx,
+            attempt_count,
+            upstream_status,
+            upstream_outcome: upstream_outcome.to_string(),
+            downstream_status,
+            finalized: false,
+        },
+        |mut wrapped| async move {
+            match wrapped.source.next().await {
+                Some(Ok(bytes)) => Some((Ok(bytes), wrapped)),
+                Some(Err(err)) => {
+                    wrapped.finalize("disconnected").await;
+                    Some((Err(err), wrapped))
+                }
+                None => {
+                    let outcome = if (200..300).contains(&wrapped.downstream_status) {
+                        "delivered"
+                    } else {
+                        "rejected"
+                    };
+                    wrapped.finalize(outcome).await;
+                    None
+                }
+            }
+        },
+    );
+    Response::from_parts(parts, Body::from_stream(wrapped))
+}
 
 /// Decision returned by `onFinalize` lifecycle hooks.
 #[derive(Debug, Deserialize)]
