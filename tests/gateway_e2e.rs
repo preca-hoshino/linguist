@@ -808,25 +808,72 @@ async fn post_chat(
     req.send().await.unwrap()
 }
 
-/// Persists an unbilled primary failure and a separately priced fallback attempt.
-#[sqlx::test(migrations = "./migrations", fixtures("gateway_billing_catalog"))]
-#[ignore = "requires a disposable PostgreSQL server via DATABASE_URL"]
-async fn gateway_prices_each_attempt_from_its_captured_price(pool: sqlx::PgPool) {
-    let (mock_url, _) = spawn_mock_upstream().await;
-    let engine = ScriptEngine::new(ScriptEngineConfig::default());
-    let mut providers = e2e_providers(&engine, &mock_url);
-    let (m2_s, m2_c) = compile_code(
-        &engine,
+/// Blocks the first fallback after it reaches the upstream, until the test swaps the catalog.
+async fn spawn_billing_upstream() -> (String, Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>) {
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let fallback = {
+        let entered = Arc::clone(&entered);
+        let release = Arc::clone(&release);
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        move |Json(body): Json<Value>| {
+            let entered = Arc::clone(&entered);
+            let release = Arc::clone(&release);
+            let calls = Arc::clone(&calls);
+            async move {
+                if calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0 {
+                    entered.notify_one();
+                    release.notified().await;
+                }
+                mock_chat_response(&body)
+            }
+        }
+    };
+    let app = Router::new()
+        .route(
+            "/primary/v1/chat/completions",
+            post(|| async {
+                (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    Json(json!({"error":{"message":"mock failure"}})),
+                )
+            }),
+        )
+        .route("/fallback/v1/chat/completions", post(fallback));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (format!("http://{addr}"), entered, release)
+}
+
+fn fallback_price(
+    engine: &ScriptEngine,
+    mock_url: &str,
+    input: u32,
+    output: u32,
+) -> (Vec<ScriptItem>, CompiledScriptChain) {
+    compile_code(
+        engine,
         "m2-billing",
         &format!(
             "export const meta = {{ url: '{mock_url}/fallback', currencies: ['USD'] }};\n\
              export async function onBilling(b) {{\n\
-               const spec = {{ currency: 'USD', tiers: [{{ minInputTokens: 0, inputPrice: '2', outputPrice: '8', cacheWriteMode: 'input' }}] }};\n\
+               const spec = {{ currency: 'USD', tiers: [{{ minInputTokens: 0, inputPrice: '{input}', outputPrice: '{output}', cacheWriteMode: 'input' }}] }};\n\
                linguist.tierBilling(b, spec);\n\
              }}"
         ),
         ScriptScope::Model,
-    );
+    )
+}
+
+/// Persists each attempt across a catalog swap without repricing an in-flight request.
+#[sqlx::test(migrations = "./migrations", fixtures("gateway_billing_catalog"))]
+#[ignore = "requires a disposable PostgreSQL server via DATABASE_URL"]
+async fn gateway_prices_each_attempt_from_its_captured_price(pool: sqlx::PgPool) {
+    let (mock_url, entered, release) = spawn_billing_upstream().await;
+    let engine = ScriptEngine::new(ScriptEngineConfig::default());
+    let mut providers = e2e_providers(&engine, &mock_url);
+    let (m2_s, m2_c) = fallback_price(&engine, &mock_url, 2, 8);
     providers[0].id = "prv_11111111".to_string();
     providers[0].models[0].id = "mdl_11111111".to_string();
     providers[0].models[0].provider_id = providers[0].id.clone();
@@ -861,16 +908,21 @@ async fn gateway_prices_each_attempt_from_its_captured_price(pool: sqlx::PgPool)
         scripts: route_scripts,
         compiled: route_compiled,
     };
-    let catalog = RuntimeCatalog::new(providers, vec![project], vec![route]);
+    let catalog = RuntimeCatalog::new(providers, vec![project], vec![route]).with_revision(1);
+    let mut updated = catalog.clone().with_revision(2);
+    let (scripts, compiled) = fallback_price(&engine, &mock_url, 4, 16);
+    updated.providers[1].models[0].scripts = scripts;
+    updated.providers[1].models[0].compiled = compiled;
+    let active = Arc::new(ArcSwap::from_pointee(catalog));
     let cfg = AppConfig::default();
     let writer = LogWriterHandle::spawn(pool.clone(), cfg.database.clone(), 0, engine.clone());
     let state = AppState::new(
         cfg,
-        Arc::new(ArcSwap::from_pointee(catalog)),
+        Arc::clone(&active),
         MetricsCache::new(&MetricsConfig::default()),
         engine,
         Some(pool.clone()),
-        Some(writer),
+        Some(writer.clone()),
     )
     .unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -878,39 +930,58 @@ async fn gateway_prices_each_attempt_from_its_captured_price(pool: sqlx::PgPool)
     tokio::spawn(async move {
         let _ = axum::serve(listener, web::build_router(state)).await;
     });
-    let response = post_chat(
-        &reqwest::Client::new(),
-        format!("http://{addr}/model/coding/v1/chat/completions"),
-        Some("lin-proj-coding-secret"),
-        "smart-coder",
-        false,
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+    let request = || {
+        post_chat(
+            &client,
+            format!("http://{addr}/model/coding/v1/chat/completions"),
+            Some("lin-proj-coding-secret"),
+            "smart-coder",
+            false,
+        )
+    };
+    let swap = async {
+        tokio::time::timeout(Duration::from_secs(5), entered.notified())
+            .await
+            .expect("first fallback must reach the upstream before the swap");
+        active.store(Arc::new(updated));
+        release.notify_one();
+        request().await
+    };
+    let (old, new) = tokio::join!(request(), swap);
+    assert_eq!(old.status(), StatusCode::OK);
+    assert_eq!(new.status(), StatusCode::OK);
+    writer.flush_and_shutdown(Duration::from_secs(10)).await;
+    assert_billing_after_catalog_swap(&pool).await;
+}
+
+async fn assert_billing_after_catalog_swap(pool: &sqlx::PgPool) {
+    // The first primary failure is enqueued before the first fallback reaches the gate.
+    // Order by insertion, not by billed amount, to distinguish the two roots.
+    type AttemptGroup = (Vec<i16>, Vec<String>, Vec<String>, Vec<String>);
+    let groups: Vec<AttemptGroup> = sqlx::query_as(
+        "SELECT array_agg(attempt_index ORDER BY attempt_index),
+                array_agg(provider_id ORDER BY attempt_index),
+                array_agg(COALESCE(billing_status, '') ORDER BY attempt_index),
+                array_agg(COALESCE(billing_amount::text || ' ' || billing_currency, '') ORDER BY attempt_index)
+         FROM request_logs GROUP BY parent_request_uid ORDER BY min(id)",
     )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            let count: i64 = sqlx::query_scalar("SELECT count(*) FROM request_logs")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-            if count >= 2 {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
+    .fetch_all(pool)
     .await
     .unwrap();
-    let rows: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT provider_id, billing_amount::text, billing_status FROM request_logs ORDER BY attempt_index")
-        .fetch_all(&pool).await.unwrap();
-    assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0].0, "prv_11111111");
-    assert_eq!(rows[0].1, None);
-    assert_eq!(rows[0].2.as_deref(), Some("unbilled_error"));
-    assert_eq!(rows[1].0, "prv_22222222");
-    assert_eq!(rows[1].1.as_deref(), Some("0.000028"));
-    assert_eq!(rows[1].2.as_deref(), Some("priced"));
+    assert_eq!(groups.len(), 2);
+    for ((indices, providers, statuses, amounts), priced) in
+        groups.into_iter().zip(["0.000028 USD", "0.000056 USD"])
+    {
+        assert_eq!(indices, [1, 2]);
+        assert_eq!(providers, ["prv_11111111", "prv_22222222"]);
+        assert_eq!(statuses, ["unbilled_error", "priced"]);
+        assert_eq!(amounts, ["", priced]);
+    }
 }
 
 #[tokio::test]
