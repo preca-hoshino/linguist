@@ -1,11 +1,14 @@
 //! Background telemetry writer task and public enqueue handle.
 
+use futures::{StreamExt, stream::FuturesUnordered};
 use sqlx::PgPool;
 use tokio::sync::mpsc;
 use tracing::{error, warn};
 
+use crate::billing::{BillingResult, evaluate_record_billing};
 use crate::config::DatabaseConfig;
 use crate::models::RequestLogRecord;
+use crate::script_engine::ScriptEngine;
 
 use super::persist::persist_request_log_batch;
 
@@ -65,7 +68,7 @@ impl LogWriterHandle {
         pool: PgPool,
         config: DatabaseConfig,
         tz_offset_secs: i32,
-        engine: crate::script_engine::ScriptEngine,
+        engine: ScriptEngine,
     ) -> Self {
         Self::spawn_with_realtime(pool, config, tz_offset_secs, engine, None)
     }
@@ -77,7 +80,7 @@ impl LogWriterHandle {
         pool: PgPool,
         config: DatabaseConfig,
         tz_offset_secs: i32,
-        engine: crate::script_engine::ScriptEngine,
+        engine: ScriptEngine,
         realtime: Option<std::sync::Arc<crate::realtime::RealtimeHub>>,
     ) -> Self {
         let (tx, mut rx) = mpsc::channel::<LogWriterMsg>(1024);
@@ -150,6 +153,8 @@ impl LogWriterHandle {
 
 /// Maximum number of log records coalesced into one PostgreSQL transaction.
 const LOG_BATCH_MAX_SIZE: usize = 64;
+/// Maximum number of records evaluating billing at once in the writer.
+const LOG_BATCH_BILLING_CONCURRENCY: usize = 4;
 /// Maximum time to wait for additional records after the first record enters a batch.
 const LOG_BATCH_MAX_WAIT: std::time::Duration = std::time::Duration::from_millis(200);
 
@@ -158,7 +163,7 @@ async fn run_log_writer_loop(
     pool: PgPool,
     config: DatabaseConfig,
     tz_offset_secs: i32,
-    engine: crate::script_engine::ScriptEngine,
+    engine: ScriptEngine,
     rx: &mut mpsc::Receiver<LogWriterMsg>,
     counters: &LogWriterCounters,
     realtime: Option<&std::sync::Arc<crate::realtime::RealtimeHub>>,
@@ -220,7 +225,7 @@ async fn flush_log_batch(
     pool: &PgPool,
     config: &DatabaseConfig,
     tz_offset_secs: i32,
-    engine: &crate::script_engine::ScriptEngine,
+    engine: &ScriptEngine,
     batch: &mut Vec<RequestLogRecord>,
     counters: &LogWriterCounters,
     realtime: Option<&std::sync::Arc<crate::realtime::RealtimeHub>>,
@@ -229,12 +234,7 @@ async fn flush_log_batch(
         return;
     }
 
-    let billings = futures::future::join_all(
-        batch
-            .iter_mut()
-            .map(|rec| crate::billing::evaluate_record_billing(engine, rec)),
-    )
-    .await;
+    let billings = evaluate_batch_billing(engine, batch).await;
 
     for attempt in 1..=3 {
         match persist_request_log_batch(pool, config, tz_offset_secs, batch, &billings).await {
@@ -267,4 +267,35 @@ async fn flush_log_batch(
         }
     }
     batch.clear();
+}
+
+/// Evaluates records with a bounded number of in-flight futures and restores input order.
+async fn evaluate_batch_billing(
+    engine: &ScriptEngine,
+    batch: &mut [RequestLogRecord],
+) -> Vec<BillingResult> {
+    let mut evaluated = Vec::with_capacity(batch.len());
+    let mut remaining = batch.iter_mut().enumerate();
+    let mut pending = FuturesUnordered::new();
+    for (index, record) in remaining.by_ref().take(LOG_BATCH_BILLING_CONCURRENCY) {
+        pending.push(evaluate_indexed_record(engine, index, record));
+    }
+    while let Some(result) = pending.next().await {
+        evaluated.push(result);
+        if let Some((index, record)) = remaining.next() {
+            pending.push(evaluate_indexed_record(engine, index, record));
+        }
+    }
+    // SQL persistence zips billing results with the input records, not completion order.
+    evaluated.sort_unstable_by_key(|(index, _)| *index);
+    evaluated.into_iter().map(|(_, billing)| billing).collect()
+}
+
+/// Pairs each completed billing evaluation with the record it belongs to.
+async fn evaluate_indexed_record(
+    engine: &ScriptEngine,
+    index: usize,
+    record: &mut RequestLogRecord,
+) -> (usize, BillingResult) {
+    (index, evaluate_record_billing(engine, record).await)
 }
