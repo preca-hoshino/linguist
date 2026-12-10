@@ -559,7 +559,10 @@ async fn live_request_tracks_stream_and_disconnect() {
     upstream.abort();
 }
 
-/// Sends either an active or a stalled SSE response, or a slowly delivered JSON response.
+/// Size of each large JSON fixture segment; five segments exceed 1 MiB in total.
+const SLOW_JSON_SEGMENT_BYTES: usize = 256 * 1024;
+
+/// Sends active or stalled SSE, or JSON bodies with a paced delivery schedule.
 async fn mock_slow_response(Json(body): Json<Value>) -> Response {
     let scenario = body["test_scenario"]
         .as_str()
@@ -568,7 +571,8 @@ async fn mock_slow_response(Json(body): Json<Value>) -> Response {
     if scenario == "headers" {
         tokio::time::sleep(Duration::from_secs(6)).await;
     }
-    let content_type = if scenario == "json" {
+    let json_body = matches!(scenario.as_str(), "json" | "large-json");
+    let content_type = if json_body {
         "application/json"
     } else {
         "text/event-stream"
@@ -578,10 +582,18 @@ async fn mock_slow_response(Json(body): Json<Value>) -> Response {
             return None;
         }
         if index > 0 {
-            let delay = if scenario == "stalled" { 6 } else { 1 };
-            tokio::time::sleep(Duration::from_secs(delay)).await;
+            let delay = match scenario.as_str() {
+                "stalled" => Duration::from_secs(6),
+                "large-json" => Duration::from_millis(40),
+                _ => Duration::from_secs(1),
+            };
+            tokio::time::sleep(delay).await;
         }
-        let chunk = if scenario == "json" {
+        if scenario == "large-json" && (1..6).contains(&index) {
+            let chunk = bytes::Bytes::from(vec![b'a' + index; SLOW_JSON_SEGMENT_BYTES]);
+            return Some((Ok::<_, std::io::Error>(chunk), (index + 1, scenario)));
+        }
+        let chunk = if matches!(scenario.as_str(), "json" | "large-json") {
             if index == 0 {
                 "{\"content\":\""
             } else if index == 6 {
@@ -657,11 +669,12 @@ async fn streaming_timeout_tracks_inactivity_not_total_duration() {
         }
     };
 
-    let (active, stalled, json, headers) = tokio::join!(
+    let (active, stalled, json, headers, large_json) = tokio::join!(
         run("active", true),
         run("stalled", true),
         run("json", false),
         run("headers", true),
+        run("large-json", false),
     );
     assert_eq!(active.0, StatusCode::OK);
     let active = active
@@ -683,6 +696,16 @@ async fn streaming_timeout_tracks_inactivity_not_total_duration() {
         .1
         .expect("gateway should return a header timeout error response");
     assert!(String::from_utf8_lossy(&headers).contains("upstream_connection_error"));
+
+    // Unlike script-host HTTP fetches, gateway JSON responses are not limited to 1 MiB.
+    assert_eq!(large_json.0, StatusCode::OK);
+    let body: Value = serde_json::from_slice(&large_json.1.unwrap()).unwrap();
+    let content = body["content"].as_str().unwrap().as_bytes();
+    assert_eq!(content.len(), 5 * SLOW_JSON_SEGMENT_BYTES);
+    assert!(content.iter().enumerate().all(|(offset, byte)| {
+        *byte == b'b' + u8::try_from(offset / SLOW_JSON_SEGMENT_BYTES).unwrap()
+    }));
+    assert_eq!(body["choices"][0]["message"]["content"], "sanitized");
 }
 
 #[tokio::test]
