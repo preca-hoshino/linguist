@@ -30,7 +30,7 @@ pub struct ScriptEngine {
 }
 
 impl ScriptEngine {
-    /// Creates a new `ScriptEngine` from configuration and starts the `LocalSet` worker pool.
+    /// Creates a script engine. The worker threads and their HTTP client start on first execution.
     #[must_use]
     pub fn new(config: ScriptEngineConfig) -> Self {
         let cfg = Arc::new(config);
@@ -109,6 +109,62 @@ mod tests {
             tags: vec!["tools".to_string()],
             meta: Map::new(),
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn worker_pool_starts_only_on_execution_and_is_shared_by_clones() {
+        let engine = ScriptEngine::new(ScriptEngineConfig::default());
+        let idle_stats = engine.runtime_stats();
+        assert_eq!(idle_stats.lifecycle_calls, 0);
+        assert!(idle_stats.admission_foreground_capacity >= 2);
+        assert!(!engine.pool.has_started_workers());
+        let chain = engine
+            .compile_chain(
+                &[ScriptItem {
+                    id: "scr_00000010".into(),
+                    slug: "cold-start".into(),
+                    name: "First invocations after catalog load".into(),
+                    enabled: true,
+                    code: "export async function onIngress() { return { kind: 'continue' }; }"
+                        .into(),
+                }],
+                ScriptScope::Project,
+            )
+            .expect("compile ingress hook");
+        assert!(!engine.pool.has_started_workers());
+        let clone = engine.clone();
+        let context = json!({});
+        assert!(
+            engine
+                .execute_lifecycle_hook(&chain.units[0], "notRegistered", &context)
+                .await
+                .is_err()
+        );
+        assert!(!engine.pool.has_started_workers());
+        let unit = Arc::new(chain.units[0].clone());
+        let barrier = Arc::new(tokio::sync::Barrier::new(2));
+        let calls = [engine.clone(), clone.clone()].map(|engine| {
+            let unit = Arc::clone(&unit);
+            let barrier = Arc::clone(&barrier);
+            tokio::spawn(async move {
+                barrier.wait().await;
+                engine
+                    .execute_lifecycle_hook(&unit, "onIngress", &json!({}))
+                    .await
+            })
+        });
+        for call in calls {
+            assert_eq!(
+                call.await.unwrap().unwrap(),
+                Some(json!({"kind": "continue"}))
+            );
+        }
+        assert!(engine.pool.has_started_workers());
+        assert!(clone.pool.has_started_workers());
+        let stats = engine.runtime_stats();
+        assert_eq!(stats.lifecycle_calls, 2);
+        assert_eq!(stats.admission_admitted, 2);
+        assert_eq!(stats.admission_active_total, 0);
     }
 
     #[test]
