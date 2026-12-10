@@ -611,6 +611,32 @@ mod tests {
     }
 
     #[test]
+    fn openapi_write_operations_match_the_mcp_read_only_policy() {
+        let spec = resolved_openapi_spec();
+        let Some(paths) = spec.get("paths").and_then(Value::as_object) else {
+            return;
+        };
+        for (path, methods) in paths {
+            let Some(methods) = methods.as_object() else {
+                continue;
+            };
+            for method in methods.keys() {
+                let is_safe_post = method.eq_ignore_ascii_case("post")
+                    && matches!(
+                        path.as_str(),
+                        "/api/v1/catalog/scripts/validate" | "/api/v1/stats/billing"
+                    );
+                let expected_write = !method.eq_ignore_ascii_case("get") && !is_safe_post;
+                let actual_write = is_write_operation(&method.to_ascii_uppercase(), path);
+                assert_eq!(
+                    actual_write, expected_write,
+                    "read-only policy mismatch for {method} {path}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn redact_sensitive_fields_masks_provider_and_project_keys() {
         let mut detail = json!({
             "revision": 3,
