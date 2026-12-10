@@ -27,7 +27,6 @@ use tokio::sync::{Semaphore, mpsc, oneshot};
 use crate::config::McpConfig;
 use crate::mcp::auth::McpAccessPolicy;
 use crate::mcp::dispatcher::{McpApiRequest, dispatch_api_request};
-use crate::mcp::spec::resolved_openapi_spec;
 use crate::script_engine::compiler::{host_hooks_for_mb, strip_typescript_annotations};
 use crate::state::AppState;
 
@@ -52,8 +51,11 @@ pub struct SandboxOutput {
 
 /// Kind of MCP sandbox execution.
 enum SandboxTaskKind {
-    /// Read-only `OpenAPI` spec query (`spec` injected, no `linguist.request`).
-    Search,
+    /// Policy-filtered `OpenAPI` spec query (`spec` injected, no `linguist.request`).
+    Search {
+        /// Active MCP token policy used to filter advertised routes.
+        policy: McpAccessPolicy,
+    },
     /// API orchestration (`linguist.request` injected, no `spec`).
     Execute {
         /// Access policy enforced by the dispatcher.
@@ -69,6 +71,8 @@ struct SandboxJob {
     code: String,
     /// Reply channel for sandbox output.
     reply: oneshot::Sender<Result<SandboxOutput>>,
+    /// Keeps shared concurrency capacity until this job exits or is discarded.
+    _permit: tokio::sync::OwnedSemaphorePermit,
 }
 
 /// Dedicated Boa sandbox pool for MCP `search` and `execute`.
@@ -80,7 +84,7 @@ pub struct McpSandboxPool {
     workers: Vec<mpsc::Sender<SandboxJob>>,
     /// Round-robin worker index.
     rr: AtomicUsize,
-    /// Global concurrency semaphore.
+    /// Global concurrency semaphore shared with typed operations.
     semaphore: Arc<Semaphore>,
 }
 
@@ -91,6 +95,7 @@ impl McpSandboxPool {
         config: Arc<McpConfig>,
         state: &AppState,
         main_handle: &tokio::runtime::Handle,
+        semaphore: Arc<Semaphore>,
     ) -> Self {
         let worker_count = config.workers.max(1);
         let max_concurrency = config.max_concurrency.max(1);
@@ -116,15 +121,25 @@ impl McpSandboxPool {
                     let local = tokio::task::LocalSet::new();
                     local.block_on(&rt, async move {
                         while let Some(job) = rx.recv().await {
+                            if job.reply.is_closed() {
+                                continue;
+                            }
+                            let SandboxJob {
+                                kind,
+                                code,
+                                reply,
+                                _permit: permit,
+                            } = job;
                             let res = execute_sandbox_job(
                                 &worker_cfg,
                                 &worker_state,
                                 &worker_handle,
-                                job.kind,
-                                &job.code,
+                                kind,
+                                &code,
                             )
                             .await;
-                            let _ = job.reply.send(res);
+                            let _ = reply.send(res);
+                            drop(permit);
                         }
                     });
                 });
@@ -139,7 +154,7 @@ impl McpSandboxPool {
             config,
             workers,
             rr: AtomicUsize::new(0),
-            semaphore: Arc::new(Semaphore::new(max_concurrency)),
+            semaphore,
         }
     }
 
@@ -147,8 +162,9 @@ impl McpSandboxPool {
     ///
     /// # Errors
     /// Returns an error if concurrency limit, code size, syntax, or CPU/wall limits are exceeded.
-    pub async fn run_search(&self, code: String) -> Result<SandboxOutput> {
-        self.dispatch(SandboxTaskKind::Search, code).await
+    pub async fn run_search(&self, code: String, policy: McpAccessPolicy) -> Result<SandboxOutput> {
+        self.dispatch(SandboxTaskKind::Search { policy }, code)
+            .await
     }
 
     /// Runs an `execute` snippet with `linguist.request()` bound to `policy`.
@@ -166,6 +182,8 @@ impl McpSandboxPool {
 
     /// Enforces code size, concurrency semaphore, and wall-clock timeout around worker dispatch.
     async fn dispatch(&self, kind: SandboxTaskKind, code: String) -> Result<SandboxOutput> {
+        let started = std::time::Instant::now();
+        let wall_limit = Duration::from_millis(self.config.wall_timeout_ms.max(100));
         if code.len() > self.config.max_code_bytes {
             bail!(
                 "code exceeds maximum allowed size ({} > {} bytes)",
@@ -177,35 +195,45 @@ impl McpSandboxPool {
             bail!("code must not be empty");
         }
 
-        let _permit = tokio::time::timeout(
-            Duration::from_millis(500),
-            Arc::clone(&self.semaphore).acquire_owned(),
-        )
-        .await
-        .map_err(|_| anyhow!("MCP sandbox is busy (concurrency limit reached)"))?
-        .map_err(|_| anyhow!("MCP sandbox semaphore closed"))?;
+        let acquire_budget =
+            Duration::from_millis(500).min(wall_limit.saturating_sub(started.elapsed()));
+        let permit =
+            tokio::time::timeout(acquire_budget, Arc::clone(&self.semaphore).acquire_owned())
+                .await
+                .map_err(|_| {
+                    if started.elapsed() >= wall_limit {
+                        anyhow!(
+                            "MCP execution exceeded {}ms wall-clock timeout",
+                            wall_limit.as_millis()
+                        )
+                    } else {
+                        anyhow!("MCP sandbox is busy (concurrency limit reached)")
+                    }
+                })?
+                .map_err(|_| anyhow!("MCP sandbox semaphore closed"))?;
 
         let idx = self.rr.fetch_add(1, Ordering::Relaxed) % self.workers.len();
         let (tx, rx) = oneshot::channel();
-        self.workers[idx]
-            .send(SandboxJob {
-                kind,
-                code,
-                reply: tx,
-            })
-            .await
-            .map_err(|_| anyhow!("MCP sandbox worker channel closed"))?;
-
-        let wall_limit = Duration::from_millis(self.config.wall_timeout_ms.max(100));
-        tokio::time::timeout(wall_limit, rx)
-            .await
-            .map_err(|_| {
-                anyhow!(
-                    "MCP execution exceeded {}ms wall-clock timeout",
-                    wall_limit.as_millis()
-                )
-            })?
-            .map_err(|_| anyhow!("MCP sandbox worker dropped task"))?
+        tokio::time::timeout(wall_limit.saturating_sub(started.elapsed()), async {
+            self.workers[idx]
+                .send(SandboxJob {
+                    kind,
+                    code,
+                    reply: tx,
+                    _permit: permit,
+                })
+                .await
+                .map_err(|_| anyhow!("MCP sandbox worker channel closed"))?;
+            rx.await
+                .map_err(|_| anyhow!("MCP sandbox worker dropped task"))?
+        })
+        .await
+        .map_err(|_| {
+            anyhow!(
+                "MCP execution exceeded {}ms wall-clock timeout",
+                wall_limit.as_millis()
+            )
+        })?
     }
 }
 
@@ -401,11 +429,7 @@ async fn execute_sandbox_job(
     let console_buf = Rc::new(RefCell::new(ConsoleBuffer::default()));
     let api_calls_used = Rc::new(Cell::new(0usize));
     let policy = match kind {
-        SandboxTaskKind::Search => McpAccessPolicy {
-            read_only: true,
-            redact_secrets: true,
-        },
-        SandboxTaskKind::Execute { policy } => policy,
+        SandboxTaskKind::Search { policy } | SandboxTaskKind::Execute { policy } => policy,
     };
 
     let slot_id = NEXT_MCP_SLOT_ID.fetch_add(1, Ordering::Relaxed);
@@ -428,8 +452,9 @@ async fn execute_sandbox_job(
     register_console(&mut boa)?;
 
     match kind {
-        SandboxTaskKind::Search => {
-            let spec_val = JsValue::from_json(resolved_openapi_spec(), &mut boa)
+        SandboxTaskKind::Search { policy } => {
+            let filtered_spec = crate::mcp::spec::openapi_spec_for_policy(policy);
+            let spec_val = JsValue::from_json(&filtered_spec, &mut boa)
                 .map_err(|err| anyhow!("failed to inject OpenAPI spec into VM: {err}"))?;
             boa.global_object()
                 .define_property_or_throw(

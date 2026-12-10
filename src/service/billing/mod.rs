@@ -5,7 +5,9 @@ mod common;
 mod dashboard;
 mod report;
 
-pub(crate) use attempts::{AttemptsQuery, query_billing_attempts_value};
+pub(crate) use attempts::{
+    AttemptsQuery, query_billing_attempts_page_value, query_billing_attempts_value,
+};
 pub(crate) use dashboard::{
     DashboardQuery, FxQuery, query_billing_dashboard_value, query_fx_value,
 };

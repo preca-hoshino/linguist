@@ -33,9 +33,19 @@ pub(crate) async fn query_billing_attempts_value(
     state: &AppState,
     query: &AttemptsQuery,
 ) -> Result<Value, ApiError> {
+    query_billing_attempts_page_value(state, query, 50).await
+}
+
+/// Computes a retry-chain page with an internal page size while preserving the public API default.
+pub(crate) async fn query_billing_attempts_page_value(
+    state: &AppState,
+    query: &AttemptsQuery,
+    page_size: usize,
+) -> Result<Value, ApiError> {
     if query
         .page
         .is_some_and(|page| !(1..=100_000).contains(&page))
+        || !(1..=50).contains(&page_size)
     {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid_query"));
     }
@@ -45,7 +55,7 @@ pub(crate) async fn query_billing_attempts_value(
             "billing_unavailable",
         ));
     };
-    match fetch_attempts(pool, state, query).await {
+    match fetch_attempts(pool, state, query, page_size).await {
         Ok(Some(result)) => Ok(result),
         Ok(None) => Err(ApiError::new(StatusCode::NOT_FOUND, "request_not_found")),
         Err(error) => Err(database_api_error(&error)),
@@ -57,6 +67,7 @@ async fn fetch_attempts(
     pool: &PgPool,
     state: &AppState,
     query: &AttemptsQuery,
+    page_size: usize,
 ) -> Result<Option<Value>, anyhow::Error> {
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
@@ -71,9 +82,11 @@ async fn fetch_attempts(
     let Some(root) = root else {
         return Ok(None);
     };
+    let fetch_limit = i64::try_from(page_size + 1).unwrap_or(51);
+    let offset = (query.page.unwrap_or(1) - 1) * i64::try_from(page_size).unwrap_or(50);
     let rows = sqlx::query(
-        "SELECT request_uid, parent_request_uid, attempt_index, created_at, project_id, provider_id, model_id, status_code, billing_currency, billing_amount::text AS amount, billing_status, billing_details FROM request_logs WHERE parent_request_uid=$1 OR (request_uid=$1 AND parent_request_uid IS NULL) ORDER BY attempt_index, created_at, id LIMIT 51 OFFSET $2",
-    ).bind(root).bind((query.page.unwrap_or(1)-1)*50).fetch_all(&mut *tx).await?;
+        "SELECT request_uid, parent_request_uid, attempt_index, created_at, project_id, provider_id, model_id, status_code, billing_currency, billing_amount::text AS amount, billing_status, billing_details FROM request_logs WHERE parent_request_uid=$1 OR (request_uid=$1 AND parent_request_uid IS NULL) ORDER BY attempt_index, created_at, id LIMIT $3 OFFSET $2",
+    ).bind(root).bind(offset).bind(fetch_limit).fetch_all(&mut *tx).await?;
     let totals = sqlx::query("SELECT billing_currency, sum(billing_amount)::text AS amount, count(*) AS count FROM request_logs WHERE (parent_request_uid=$1 OR (request_uid=$1 AND parent_request_uid IS NULL)) AND billing_amount IS NOT NULL GROUP BY billing_currency ORDER BY billing_currency")
         .bind(root).fetch_all(&mut *tx).await?;
     let unpriced: i64 = sqlx::query_scalar("SELECT count(*) FROM request_logs WHERE (parent_request_uid=$1 OR (request_uid=$1 AND parent_request_uid IS NULL)) AND billing_amount IS NULL")
@@ -86,10 +99,10 @@ async fn fetch_attempts(
     let snapshot: Option<RateSnapshot> = raw.map(serde_json::from_value).transpose()?;
     let catalog = state.catalog.load();
     let display = state.config.billing.display_currency.as_deref();
-    let has_next = rows.len() > 50;
+    let has_next = rows.len() > page_size;
     let items: Vec<Value> = rows
         .iter()
-        .take(50)
+        .take(page_size)
         .map(|row| attempt_json(row, &catalog.directory, display, snapshot.as_ref()))
         .collect::<Result<_, _>>()?;
     let totals: Vec<Value> = totals.iter().map(|row| Ok(json!({"currency":row.try_get::<String,_>("billing_currency")?,"amount":row.try_get::<String,_>("amount")?,"count":row.try_get::<i64,_>("count")?}))).collect::<Result<_,sqlx::Error>>()?;

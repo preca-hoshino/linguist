@@ -13,6 +13,9 @@ use std::sync::OnceLock;
 
 use serde_json::{Map, Value, json};
 
+use crate::mcp::auth::McpAccessPolicy;
+use crate::mcp::operations::lookup;
+
 /// Embedded `linguist.d.ts` v2 script authoring contract exposed as an MCP resource.
 pub const LINGUIST_DTS: &str = include_str!("../../linguist.d.ts");
 
@@ -34,33 +37,66 @@ pub fn resolved_openapi_spec() -> &'static Value {
     })
 }
 
+/// Returns a policy-filtered `OpenAPI` view for legacy MCP search without changing the resource.
+#[must_use]
+pub fn openapi_spec_for_policy(policy: McpAccessPolicy) -> Value {
+    let mut spec = resolved_openapi_spec().clone();
+    let Some(paths) = spec.get_mut("paths").and_then(Value::as_object_mut) else {
+        return spec;
+    };
+    paths.retain(|path, methods| {
+        let Some(methods) = methods.as_object_mut() else {
+            return false;
+        };
+        methods.retain(|method, _| {
+            lookup(method, path)
+                .is_some_and(|operation| operation.side_effect.allowed(policy.read_only))
+        });
+        !methods.is_empty()
+    });
+    // The canonical spec has already been fully dereferenced, so these global schemas are
+    // redundant for allowed paths and would otherwise advertise DTOs used only by write routes.
+    if let Some(spec) = spec.as_object_mut() {
+        spec.remove("components");
+    }
+    spec
+}
+
 /// Returns a compact JSON summary of all MCP-accessible API operations grouped by tag.
 #[must_use]
 pub fn openapi_summary_json() -> &'static str {
-    SUMMARY_JSON.get_or_init(|| {
-        let spec = resolved_openapi_spec();
-        let mut ops = Vec::new();
-        if let Some(paths) = spec.get("paths").and_then(Value::as_object) {
-            for (path, methods) in paths {
-                if let Some(method_map) = methods.as_object() {
-                    for (method, op) in method_map {
-                        ops.push(json!({
-                            "method": method.to_uppercase(),
-                            "path": path,
-                            "summary": op.get("summary").and_then(Value::as_str).unwrap_or(""),
-                            "tags": op.get("tags").cloned().unwrap_or_else(|| json!([])),
-                        }));
-                    }
+    SUMMARY_JSON.get_or_init(|| build_openapi_summary(resolved_openapi_spec()))
+}
+
+/// Returns a compact `OpenAPI` summary containing only operations allowed by the active policy.
+#[must_use]
+pub fn openapi_summary_json_for_policy(policy: McpAccessPolicy) -> String {
+    build_openapi_summary(&openapi_spec_for_policy(policy))
+}
+
+/// Serializes path-level summaries from a previously policy-filtered `OpenAPI` view.
+fn build_openapi_summary(spec: &Value) -> String {
+    let mut ops = Vec::new();
+    if let Some(paths) = spec.get("paths").and_then(Value::as_object) {
+        for (path, methods) in paths {
+            if let Some(method_map) = methods.as_object() {
+                for (method, op) in method_map {
+                    ops.push(json!({
+                        "method": method.to_uppercase(),
+                        "path": path,
+                        "summary": op.get("summary").and_then(Value::as_str).unwrap_or(""),
+                        "tags": op.get("tags").cloned().unwrap_or_else(|| json!([])),
+                    }));
                 }
             }
         }
-        serde_json::to_string_pretty(&json!({
-            "info": spec.get("info").cloned().unwrap_or_else(|| json!({})),
-            "operationCount": ops.len(),
-            "operations": ops,
-        }))
-        .unwrap_or_else(|_| "{}".to_string())
-    })
+    }
+    serde_json::to_string_pretty(&json!({
+        "info": spec.get("info").cloned().unwrap_or_else(|| json!({})),
+        "operationCount": ops.len(),
+        "operations": ops,
+    }))
+    .unwrap_or_else(|_| "{}".to_string())
 }
 
 /// Recursively resolves internal `#/components/...` `$ref` pointers in place.

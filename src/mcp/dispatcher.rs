@@ -12,6 +12,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 use crate::mcp::auth::McpAccessPolicy;
+use crate::mcp::operations::{SideEffect, lookup as lookup_operation};
 use crate::service::api_error::ApiError;
 use crate::service::billing::{
     AttemptsQuery, DashboardQuery, FxQuery, ReportQuery, query_billing_attempts_value,
@@ -99,34 +100,7 @@ pub async fn dispatch_api_request(
 /// Returns `true` if `(method, path)` corresponds to a supported MCP-accessible route.
 #[must_use]
 pub fn is_supported_route(method: &str, path: &str) -> bool {
-    let method = method.trim().to_ascii_uppercase();
-    let path = path.split('?').next().unwrap_or(path).trim_end_matches('/');
-    let path = if path.is_empty() { "/" } else { path };
-
-    match (method.as_str(), path) {
-        (
-            "GET",
-            "/healthz"
-            | "/api/v1/catalog/status"
-            | "/api/v1/catalog/icons"
-            | "/api/v1/stats/overview"
-            | "/api/v1/stats/leaderboard"
-            | "/api/v1/stats/daily-models"
-            | "/api/v1/stats/recent-requests"
-            | "/api/v1/stats/monitoring/traffic"
-            | "/api/v1/stats/monitoring/performance"
-            | "/api/v1/stats/monitoring/routing"
-            | "/api/v1/stats/monitoring/errors"
-            | "/api/v1/stats/monitoring/cost"
-            | "/api/v1/stats/monitoring/runtime"
-            | "/api/v1/billing/fx"
-            | "/api/v1/billing/report"
-            | "/api/v1/billing/attempts"
-            | "/api/v1/stats/billing/attempts",
-        )
-        | ("POST", "/api/v1/catalog/scripts/validate" | "/api/v1/stats/billing") => true,
-        _ => parse_catalog_route(&method, path).is_some(),
-    }
+    lookup_operation(method, path).is_some()
 }
 
 /// Dispatches a normalized `(method, path)` to the underlying `pub(crate)` service function.
@@ -376,15 +350,14 @@ async fn dispatch_catalog_route(
 
 /// Returns `true` when `(method, path)` mutates persistent catalog state.
 fn is_write_operation(method: &str, path: &str) -> bool {
-    if method == "GET" {
-        return false;
-    }
-    !matches!(
-        (method, path),
-        (
-            "POST",
-            "/api/v1/catalog/scripts/validate" | "/api/v1/stats/billing"
-        )
+    lookup_operation(method, path).map_or_else(
+        || method != "GET",
+        |operation| {
+            !matches!(
+                operation.side_effect,
+                SideEffect::Read | SideEffect::Validate
+            )
+        },
     )
 }
 

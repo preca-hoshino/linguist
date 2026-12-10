@@ -188,6 +188,9 @@ async fn mcp_protocol_initialize_tools_and_resources() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
     assert_eq!(init["result"]["serverInfo"]["name"], "linguist-api-mcp");
+    let instructions = init["result"]["instructions"].as_str().unwrap();
+    assert!(instructions.contains("do not search first"));
+    assert!(instructions.contains("{ok,data}"));
 
     let (status, _) = post_mcp(
         &app,
@@ -232,14 +235,27 @@ async fn mcp_protocol_initialize_tools_and_resources() {
         let schema = &tool["inputSchema"];
         assert_eq!(schema["type"], "object");
         assert_eq!(schema["properties"]["code"]["type"], "string");
-        assert_eq!(
-            schema["properties"].as_object().unwrap().len(),
-            expected["propertyTypes"].as_object().unwrap().len()
-        );
         for (property, property_type) in expected["propertyTypes"].as_object().unwrap() {
             assert_eq!(schema["properties"][property]["type"], *property_type);
         }
-        assert_eq!(schema["required"], expected["required"]);
+        if tool["name"] == "search" {
+            assert_eq!(schema["properties"]["q"]["type"], "string");
+            assert_eq!(schema["properties"]["detail"]["type"], "boolean");
+            assert_eq!(schema["properties"]["limit"]["type"], "integer");
+            assert_eq!(schema["anyOf"][0]["required"], json!(["q"]));
+            assert_eq!(schema["anyOf"][1]["required"], json!(["code"]));
+        } else {
+            for (property, property_type) in [
+                ("op", "string"),
+                ("args", "object"),
+                ("view", "string"),
+                ("fields", "array"),
+            ] {
+                assert_eq!(schema["properties"][property]["type"], property_type);
+            }
+            assert_eq!(schema["anyOf"][0]["required"], json!(["op"]));
+            assert_eq!(schema["anyOf"][1]["required"], json!(["code"]));
+        }
         assert_eq!(
             schema["additionalProperties"],
             expected["additionalProperties"]
@@ -360,7 +376,14 @@ async fn mcp_search_and_execute_codemode_and_guardrails() {
     let search_text = search_resp["result"]["content"][0]["text"]
         .as_str()
         .unwrap();
-    assert!(search_text.contains("/api/v1/catalog/providers"));
+    let search_envelope: Value = serde_json::from_str(search_text).unwrap();
+    assert_eq!(search_envelope["ok"], true);
+    assert!(
+        search_envelope["data"]
+            .to_string()
+            .contains("/api/v1/catalog/providers")
+    );
+    assert_eq!(search_resp["result"]["structuredContent"], search_envelope);
 
     // 2. execute() chaining /healthz + /api/v1/catalog/scripts/validate + console.log
     let (status, exec_resp) = post_mcp(
@@ -404,9 +427,11 @@ async fn mcp_search_and_execute_codemode_and_guardrails() {
     assert_eq!(exec_resp["result"]["isError"], false);
     let exec_text = exec_resp["result"]["content"][0]["text"].as_str().unwrap();
     let parsed: Value = serde_json::from_str(exec_text).unwrap();
-    assert_eq!(parsed["result"]["health"], "ok");
-    assert_eq!(parsed["result"]["valid"], true);
-    assert_eq!(parsed["logs"][0], "validated true");
+    assert_eq!(parsed["ok"], true);
+    assert_eq!(parsed["data"]["result"]["health"], "ok");
+    assert_eq!(parsed["data"]["result"]["valid"], true);
+    assert_eq!(parsed["data"]["logs"][0], "validated true");
+    assert_eq!(exec_resp["result"]["structuredContent"], parsed);
 
     // 3. Exceeding max_api_calls (limit = 2)
     let (_, limit_resp) = post_mcp(
@@ -481,6 +506,7 @@ async fn mcp_search_and_execute_codemode_and_guardrails() {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn mcp_read_only_blocks_catalog_mutations() {
     let app = build_mcp_router(McpConfig {
         read_only: true,
@@ -516,15 +542,207 @@ async fn mcp_read_only_blocks_catalog_mutations() {
     assert_eq!(resp["result"]["isError"], false);
     let parsed: Value =
         serde_json::from_str(resp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(parsed["ok"], false);
-    assert_eq!(parsed["status"], 403);
-    assert_eq!(parsed["error"]["error"], "mcp_read_only");
+    assert_eq!(parsed["ok"], true);
+    assert_eq!(parsed["data"]["ok"], false);
+    assert_eq!(parsed["data"]["status"], 403);
+    assert_eq!(parsed["data"]["error"]["error"], "mcp_read_only");
+
+    let (_, filtered_search) = post_mcp(
+        &app,
+        "/mcp",
+        Some(TEST_TOKEN),
+        json!({"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"search","arguments":{"code":"async () => Object.entries(spec.paths).flatMap(([path, operations]) => Object.entries(operations).map(([method, operation]) => ({ method, path, operationId: operation.operationId })))"}}}),
+    ).await;
+    assert_eq!(filtered_search["result"]["isError"], false);
+    let searched: Value = serde_json::from_str(
+        filtered_search["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    let advertised = searched["data"].as_array().unwrap();
+    assert!(
+        advertised.iter().any(|route| {
+            route["method"] == "get" && route["path"] == "/api/v1/catalog/providers"
+        })
+    );
+    assert!(advertised.iter().all(|route| {
+        !(route["path"]
+            .as_str()
+            .is_some_and(|path| path.starts_with("/api/v1/catalog/"))
+            && ["post", "put", "delete"].contains(&route["method"].as_str().unwrap_or(""))
+            && route["path"] != "/api/v1/catalog/scripts/validate")
+    }));
+    assert!(advertised.iter().any(|route| {
+        route["method"] == "post" && route["path"] == "/api/v1/catalog/scripts/validate"
+    }));
+
+    let (_, summary_resource) = post_mcp(
+        &app,
+        "/mcp",
+        Some(TEST_TOKEN),
+        json!({"jsonrpc":"2.0","id":32,"method":"resources/read","params":{"uri":"linguist://openapi/summary"}}),
+    ).await;
+    let summary: Value = serde_json::from_str(
+        summary_resource["result"]["contents"][0]["text"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        summary["operations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|route| {
+                !(route["path"]
+                    .as_str()
+                    .is_some_and(|path| path.starts_with("/api/v1/catalog/"))
+                    && ["POST", "PUT", "DELETE"].contains(&route["method"].as_str().unwrap_or(""))
+                    && route["path"] != "/api/v1/catalog/scripts/validate")
+            })
+    );
+
+    let (_, direct) = post_mcp(
+        &app,
+        "/mcp",
+        Some(TEST_TOKEN),
+        json!({"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"execute","arguments":{"op":"system.health"}}}),
+    ).await;
+    assert_eq!(direct["result"]["isError"], false);
+    assert_eq!(direct["result"]["structuredContent"]["ok"], true);
+    assert_eq!(
+        direct["result"]["structuredContent"]["data"]["status"],
+        "ok"
+    );
+    assert_eq!(
+        direct["result"]["structuredContent"]["data"]["database"],
+        "disabled"
+    );
+
+    let (_, recent) = post_mcp(
+        &app,
+        "/mcp",
+        Some(TEST_TOKEN),
+        json!({"jsonrpc":"2.0","id":22,"method":"tools/call","params":{"name":"execute","arguments":{"op":"logs.recent","args":{"page":2,"limit":2}}}}),
+    ).await;
+    assert_eq!(
+        recent["result"]["isError"], false,
+        "recent operation result: {recent}"
+    );
+    assert_eq!(recent["result"]["structuredContent"]["data"]["page"], 2);
+    assert_eq!(recent["result"]["structuredContent"]["data"]["pageSize"], 2);
+    assert_eq!(
+        recent["result"]["structuredContent"]["data"]["items"],
+        json!([])
+    );
+
+    let (_, invalid_status) = post_mcp(
+        &app,
+        "/mcp",
+        Some(TEST_TOKEN),
+        json!({"jsonrpc":"2.0","id":23,"method":"tools/call","params":{"name":"execute","arguments":{"op":"logs.recent","args":{"status":"erro"}}}}),
+    ).await;
+    assert_eq!(invalid_status["result"]["isError"], true);
+    assert_eq!(
+        invalid_status["result"]["structuredContent"]["error"]["code"],
+        "invalid_operation"
+    );
+
+    let (_, unavailable_billing) = post_mcp(
+        &app,
+        "/mcp",
+        Some(TEST_TOKEN),
+        json!({"jsonrpc":"2.0","id":24,"method":"tools/call","params":{"name":"execute","arguments":{"op":"billing.attempts","args":{"requestUid":"00000000-0000-0000-0000-000000000001"}}}}),
+    ).await;
+    assert_eq!(unavailable_billing["result"]["isError"], true);
+    assert_eq!(
+        unavailable_billing["result"]["structuredContent"]["error"]["code"],
+        "billing_unavailable"
+    );
+    assert_eq!(
+        unavailable_billing["result"]["structuredContent"]["error"]["retryable"],
+        true
+    );
+    assert!(
+        unavailable_billing["result"]["structuredContent"]["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("could not be completed")
+    );
+
+    let (_, invalid_fields) = post_mcp(
+        &app,
+        "/mcp",
+        Some(TEST_TOKEN),
+        json!({"jsonrpc":"2.0","id":25,"method":"tools/call","params":{"name":"execute","arguments":{"op":"system.health","fields":["databasePassword"]}}}),
+    ).await;
+    assert_eq!(invalid_fields["result"]["isError"], true);
+    assert_eq!(
+        invalid_fields["result"]["structuredContent"]["error"]["code"],
+        "invalid_operation"
+    );
+    assert!(
+        invalid_fields["result"]["structuredContent"]["error"]["hint"]
+            .as_str()
+            .is_some()
+    );
+
+    let (_, discovered) = post_mcp(
+        &app,
+        "/mcp",
+        Some(TEST_TOKEN),
+        json!({"jsonrpc":"2.0","id":26,"method":"tools/call","params":{"name":"search","arguments":{"q":"system.health","detail":true}}}),
+    ).await;
+    assert_eq!(
+        discovered["result"]["structuredContent"]["data"]["operations"][0]["op"],
+        "system.health"
+    );
+
+    let (_, cjk_discovered) = post_mcp(
+        &app,
+        "/mcp",
+        Some(TEST_TOKEN),
+        json!({"jsonrpc":"2.0","id":27,"method":"tools/call","params":{"name":"search","arguments":{"q":"最近请求日志"}}}),
+    ).await;
+    assert_eq!(
+        cjk_discovered["result"]["structuredContent"]["data"]["operations"][0]["op"],
+        "logs.recent"
+    );
+
+    let (_, no_match) = post_mcp(
+        &app,
+        "/mcp",
+        Some(TEST_TOKEN),
+        json!({"jsonrpc":"2.0","id":28,"method":"tools/call","params":{"name":"search","arguments":{"q":"utterly-unknown-task"}}}),
+    ).await;
+    assert_eq!(
+        no_match["result"]["structuredContent"]["data"]["operations"],
+        json!([])
+    );
+    assert!(
+        no_match["result"]["structuredContent"]["data"]["suggestions"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty())
+    );
+
+    let (_, empty_resolve) = post_mcp(
+        &app,
+        "/mcp",
+        Some(TEST_TOKEN),
+        json!({"jsonrpc":"2.0","id":29,"method":"tools/call","params":{"name":"execute","arguments":{"op":"catalog.resolve","args":{"id":"missing"}}}}),
+    ).await;
+    assert_eq!(empty_resolve["result"]["isError"], false);
+    assert_eq!(
+        empty_resolve["result"]["structuredContent"]["data"]["items"],
+        json!([])
+    );
 
     let (_, tools) = post_mcp(
         &app,
         "/mcp",
         Some(TEST_TOKEN),
-        json!({"jsonrpc":"2.0","id":21,"method":"tools/list"}),
+        json!({"jsonrpc":"2.0","id":30,"method":"tools/list"}),
     )
     .await;
     let execute_tool = tools["result"]["tools"]

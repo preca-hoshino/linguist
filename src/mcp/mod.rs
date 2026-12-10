@@ -3,6 +3,7 @@
 
 pub mod auth;
 pub mod dispatcher;
+pub mod operations;
 pub mod protocol;
 pub mod sandbox;
 pub mod spec;
@@ -19,6 +20,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use tokio::sync::Semaphore;
 use tower_http::cors::{Any, CorsLayer};
 
 use crate::auth::session::AdminSession;
@@ -44,6 +46,10 @@ pub struct McpRuntime {
     auth: Arc<McpTokenStore>,
     /// Dedicated Boa JS/TS sandbox worker pool.
     sandbox: Arc<McpSandboxPool>,
+    /// Application state snapshot used by typed in-process operations (MCP field is unset).
+    state: AppState,
+    /// One request concurrency budget shared by typed operations and Boa sandbox calls.
+    operation_semaphore: Arc<Semaphore>,
 }
 
 impl McpRuntime {
@@ -61,11 +67,19 @@ impl McpRuntime {
     ) -> Result<Self> {
         let auth = Arc::new(McpTokenStore::init(&config, db_pool, secrets, redis).await?);
         let cfg = Arc::new(config);
-        let sandbox = Arc::new(McpSandboxPool::new(Arc::clone(&cfg), &state, &main_handle));
+        let operation_semaphore = Arc::new(Semaphore::new(cfg.max_concurrency.max(1)));
+        let sandbox = Arc::new(McpSandboxPool::new(
+            Arc::clone(&cfg),
+            &state,
+            &main_handle,
+            Arc::clone(&operation_semaphore),
+        ));
         Ok(Self {
             config: cfg,
             auth,
             sandbox,
+            state,
+            operation_semaphore,
         })
     }
 
@@ -82,11 +96,19 @@ impl McpRuntime {
             auth::McpTokenSource::Static,
         ));
         let cfg = Arc::new(config);
-        let sandbox = Arc::new(McpSandboxPool::new(Arc::clone(&cfg), state, main_handle));
+        let operation_semaphore = Arc::new(Semaphore::new(cfg.max_concurrency.max(1)));
+        let sandbox = Arc::new(McpSandboxPool::new(
+            Arc::clone(&cfg),
+            state,
+            main_handle,
+            Arc::clone(&operation_semaphore),
+        ));
         Self {
             config: cfg,
             auth,
             sandbox,
+            state: state.clone(),
+            operation_semaphore,
         }
     }
 
@@ -106,6 +128,26 @@ impl McpRuntime {
     #[must_use]
     pub fn sandbox(&self) -> &McpSandboxPool {
         &self.sandbox
+    }
+
+    /// Returns the captured application state for in-process MCP operations.
+    #[must_use]
+    pub fn app_state(&self) -> &AppState {
+        &self.state
+    }
+
+    /// Waits briefly for the shared read-operation concurrency budget.
+    ///
+    /// # Errors
+    /// Returns an error when MCP concurrency is saturated or the semaphore is closed.
+    pub async fn acquire_operation_permit(&self) -> Result<tokio::sync::OwnedSemaphorePermit> {
+        tokio::time::timeout(
+            std::time::Duration::from_millis(500),
+            Arc::clone(&self.operation_semaphore).acquire_owned(),
+        )
+        .await
+        .map_err(|_| anyhow::anyhow!("MCP sandbox is busy (concurrency limit reached)"))?
+        .map_err(|_| anyhow::anyhow!("MCP sandbox semaphore closed"))
     }
 }
 

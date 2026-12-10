@@ -65,6 +65,62 @@ fn frozen_http_contract_fixture_matches_openapi_and_mcp_dispatcher() {
 }
 
 #[test]
+fn openapi_search_view_respects_the_shared_side_effect_policy() {
+    use crate::mcp::auth::McpAccessPolicy;
+    use crate::mcp::operations::lookup;
+
+    let read_only_policy = McpAccessPolicy {
+        read_only: true,
+        redact_secrets: true,
+    };
+    let writable_policy = McpAccessPolicy {
+        read_only: false,
+        redact_secrets: true,
+    };
+    let full_spec = resolved_openapi_spec();
+    let read_only_spec = openapi_spec_for_policy(read_only_policy);
+    let writable_spec = openapi_spec_for_policy(writable_policy);
+    let summary: Value =
+        serde_json::from_str(&openapi_summary_json_for_policy(read_only_policy)).unwrap();
+    let advertised = summary["operations"].as_array().unwrap();
+    assert!(advertised.iter().any(|operation| {
+        operation["method"] == "GET" && operation["path"] == "/api/v1/catalog/providers"
+    }));
+    assert!(!advertised.iter().any(|operation| {
+        operation["path"] == "/api/v1/catalog/providers"
+            && ["POST", "PUT", "DELETE"].contains(&operation["method"].as_str().unwrap_or(""))
+    }));
+    assert!(advertised.iter().any(|operation| {
+        operation["method"] == "POST" && operation["path"] == "/api/v1/catalog/scripts/validate"
+    }));
+
+    for (path, methods) in full_spec["paths"].as_object().unwrap() {
+        for method in methods.as_object().unwrap().keys() {
+            let descriptor = lookup(method, path);
+            let read_only_allowed = descriptor.is_some_and(|route| route.side_effect.allowed(true));
+            let writable_allowed = descriptor.is_some_and(|route| route.side_effect.allowed(false));
+            assert_eq!(
+                read_only_spec["paths"][path][method].is_object(),
+                read_only_allowed,
+                "read-only visibility for {method} {path}"
+            );
+            assert_eq!(
+                writable_spec["paths"][path][method].is_object(),
+                writable_allowed,
+                "writable visibility for {method} {path}"
+            );
+        }
+    }
+
+    assert!(read_only_spec["paths"]["/api/v1/catalog/providers"]["get"].is_object());
+    assert!(read_only_spec["paths"]["/api/v1/catalog/providers"]["post"].is_null());
+    assert!(read_only_spec["paths"]["/api/v1/catalog/scripts/validate"]["post"].is_object());
+    assert!(read_only_spec["components"].is_null());
+    assert!(read_only_spec["paths"]["/api/v1/stats/billing"]["post"].is_object());
+    assert!(writable_spec["paths"]["/api/v1/catalog/providers"]["post"].is_object());
+}
+
+#[test]
 fn resolved_spec_has_no_remaining_refs_and_covers_expected_paths() {
     let spec = resolved_openapi_spec();
     assert!(!contains_ref(spec), "resolved spec must not contain $ref");

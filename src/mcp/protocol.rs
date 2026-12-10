@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::mcp::auth::{McpAccessPolicy, McpRequestContext};
-use crate::mcp::spec::{LINGUIST_DTS, openapi_summary_json};
+use crate::mcp::spec::{LINGUIST_DTS, openapi_summary_json_for_policy};
 use crate::mcp::tools::{call_tool, list_tools_value};
 use crate::state::AppState;
 
@@ -168,7 +168,7 @@ async fn handle_single_message(
         "tools/list" => Ok(list_tools_value(policy.read_only)),
         "tools/call" => handle_tools_call(mcp, policy, &params).await,
         "resources/list" => Ok(handle_resources_list()),
-        "resources/read" => handle_resources_read(&params),
+        "resources/read" => handle_resources_read(&params, policy),
         other => Err((-32601, format!("Method not found: '{other}'"))),
     };
 
@@ -204,7 +204,7 @@ fn handle_initialize(params: &Value) -> Value {
             "name": "linguist-api-mcp",
             "version": env!("CARGO_PKG_VERSION")
         },
-        "instructions": "Use `search` to inspect Linguist's pre-resolved OpenAPI 3.1 spec (`spec.paths`, `spec.components.schemas`) before calling `execute`. In `execute`, call `await linguist.request({ method, path, query, body })`. Always validate `scripts[]` via POST /api/v1/catalog/scripts/validate before creating or updating catalog items; read resource `linguist://contract/linguist.d.ts` for v2 script authoring types."
+        "instructions": "For common reads, call `execute` directly with `{op:'system.health'}`, `{op:'logs.recent',args:{...}}`, `{op:'billing.attempts',args:{requestUid:'...'}}`, or `{op:'catalog.resolve',args:{id:'...'}}`; do not search first. Use `search({q,detail?,limit?})` to discover other typed operations, or `search({code})` and `execute({code})` for long-tail OpenAPI work. Typed results use `{ok,data}` or `{ok:false,error}`. Catalog script writes must still be validated via POST /api/v1/catalog/scripts/validate; read resource `linguist://contract/linguist.d.ts` for v2 script authoring types."
     })
 }
 
@@ -251,7 +251,7 @@ fn handle_resources_list() -> Value {
 }
 
 /// Reads the requested MCP resource by `uri`.
-fn handle_resources_read(params: &Value) -> Result<Value, (i32, String)> {
+fn handle_resources_read(params: &Value, policy: McpAccessPolicy) -> Result<Value, (i32, String)> {
     let Some(uri) = params.get("uri").and_then(Value::as_str) else {
         return Err((
             -32602,
@@ -271,7 +271,7 @@ fn handle_resources_read(params: &Value) -> Result<Value, (i32, String)> {
             "contents": [{
                 "uri": RESOURCE_SUMMARY_URI,
                 "mimeType": "application/json",
-                "text": openapi_summary_json()
+                "text": openapi_summary_json_for_policy(policy)
             }]
         })),
         _ => Err((-32602, format!("Unknown resource URI '{uri}'"))),

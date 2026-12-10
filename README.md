@@ -89,6 +89,8 @@ curl -fsS http://127.0.0.1:9527/healthz
 
 ## API Endpoints
 
+MCP deployments on the typed-operation contract should review the [MCP operation upgrade notes](docs/mcp-operation-upgrade.md). The endpoint and two tool names are unchanged; common typed reads can be invoked directly with `execute({ op, args? })`, while `search({ q })` discovers typed operations and `{ code }` retains long-tail Code Mode. MCP results now use the `{ ok, data }` / `{ ok: false, error }` envelope in both text and `structuredContent`; clients consuming the previous bare Code Mode result or raw error string must update their parsers.
+
 All model traffic is project-scoped:
 
 ```text
