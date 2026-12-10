@@ -149,6 +149,6 @@ SELECT
     SUM(generation_duration_ms)
 FROM request_logs
 WHERE (created_at AT TIME ZONE 'UTC')::date >= (NOW() AT TIME ZONE 'UTC')::date - 6
-GROUP BY stat_date, project_id, provider_id, model_id;
+GROUP BY (created_at AT TIME ZONE 'UTC')::date, project_id, provider_id, model_id;
 
 COMMIT;

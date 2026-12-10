@@ -182,8 +182,12 @@ async fn mcp_task_fixture_migrates_and_matches_its_scoring_bindings() {
     assert_eq!(currencies, ["EUR", "USD"]);
 
     let aggregate = sqlx::query(
-        "SELECT request_count, success_count, input_tokens, output_tokens, \
-                cache_read_tokens, total_tokens \
+        "SELECT SUM(request_count)::BIGINT AS request_count, \
+                SUM(success_count)::BIGINT AS success_count, \
+                SUM(input_tokens)::BIGINT AS input_tokens, \
+                SUM(output_tokens)::BIGINT AS output_tokens, \
+                SUM(cache_read_tokens)::BIGINT AS cache_read_tokens, \
+                SUM(total_tokens)::BIGINT AS total_tokens \
          FROM daily_model_stats \
          WHERE stat_date >= (NOW() AT TIME ZONE 'UTC')::date - 1 \
            AND project_id = 'prj_00000001' AND provider_id = 'prv_00000001' \
