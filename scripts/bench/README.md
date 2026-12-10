@@ -48,3 +48,17 @@ python scripts/bench/runtime/run.py `
 ```
 
 On Linux use `target/release/examples/runtime-baseline` in the same command. Run baseline and candidate from independent build trees/processes on the same idle host with the same release toolchain, number of successful calls, context size and system load. Preserve the raw JSON for both. Collect Linux cgroup/peak RSS and allocator/heap profiles separately where available; on Windows supplement phase RSS samples with Windows performance tooling. The built-in RSS fields are **phase-boundary observations**, not peak/PSS, and the synchronous microbenchmark does not measure gateway request/streaming throughput, external I/O, allocations or MCP inference tokens. A performance decision requires the plan's additional gateway and memory-pressure profiles; do not treat this one microbenchmark as its acceptance gate.
+
+## Paired gateway slow-billing benchmark
+
+Build two release **gateway binaries** with the same toolchain and frontend assets from separate checkouts/target directories. Use Python 3.10+ and a local PostgreSQL installation with `initdb`, `pg_ctl`, and `psql`. The runner creates its own loopback-only, password-authenticated cluster in a temporary directory and verifies the cluster identity before creating any database. Do not pass it a connection URL or start it against an existing PostgreSQL instance. On Linux, run as an unprivileged user with `/proc` access.
+
+```powershell
+python -B scripts/bench/runtime/gateway.py `
+  --baseline $baselineBinary --baseline-sha $baselineSha `
+  --candidate $candidateBinary --candidate-sha $candidateSha `
+  --pg-bin 'C:/Program Files/PostgreSQL/18/bin' --pairs 5 `
+  --output .tmp/gateway-slow-billing-5-pairs.json
+```
+
+Use full Git SHAs and independently built binaries; the report also records binary hashes. On Linux, use the corresponding PostgreSQL bin directory (for example, `/usr/lib/postgresql/18/bin`) and the binaries without `.exe`. Fewer than five pairs are smoke-only. The runner alternates order, starts a new process and database for every run, and normally removes the disposable cluster on exit. Its summary is withheld if requests, actual pricing calls, correctly priced rows, or daily counts do not agree. Raw observations remain in the JSON report. Client latency excludes launch lag (recorded separately); phase samples contain RSS/working set (and Windows private bytes), and the OS high-water mark covers the whole process. This is not a saturation, SSE, reload, or production workload. See the [recorded five-pair observation](runtime/gateway-slow-billing-observation.md).
