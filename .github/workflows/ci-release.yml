@@ -82,6 +82,8 @@ jobs:
           cargo test --locked --test mcp_fixture -- --ignored
           cargo test --locked --test catalog_e2e -- --ignored
           cargo test --locked --lib recent_requests_filter_both_open_ends_and_count -- --ignored
+          cargo test --locked --lib billing_persists_unpriced_and_deduplicates_request_uid -- --ignored
+          cargo test --locked --test gateway_e2e gateway_prices_each_attempt_from_its_captured_price -- --ignored
           cargo test --locked --test ws_e2e ws_full_realtime_lifecycle_and_parallel_http -- --ignored
 
   build:

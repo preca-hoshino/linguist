@@ -782,7 +782,8 @@ async fn post_chat(
     req.send().await.unwrap()
 }
 
-#[sqlx::test(migrations = "./migrations")]
+/// Persists an unbilled primary failure and a separately priced fallback attempt.
+#[sqlx::test(migrations = "./migrations", fixtures("gateway_billing_catalog"))]
 #[ignore = "requires a disposable PostgreSQL server via DATABASE_URL"]
 async fn gateway_prices_each_attempt_from_its_captured_price(pool: sqlx::PgPool) {
     let (mock_url, _) = spawn_mock_upstream().await;
@@ -794,15 +795,47 @@ async fn gateway_prices_each_attempt_from_its_captured_price(pool: sqlx::PgPool)
         &format!(
             "export const meta = {{ url: '{mock_url}/fallback', currencies: ['USD'] }};\n\
              export async function onBilling(b) {{\n\
-               const spec = {{ currency: 'USD', tiers: [{{ minInputTokens: 0, inputPrice: '2', outputPrice: '8' }}] }};\n\
+               const spec = {{ currency: 'USD', tiers: [{{ minInputTokens: 0, inputPrice: '2', outputPrice: '8', cacheWriteMode: 'input' }}] }};\n\
                linguist.tierBilling(b, spec);\n\
              }}"
         ),
         ScriptScope::Model,
     );
+    providers[0].id = "prv_11111111".to_string();
+    providers[0].models[0].id = "mdl_11111111".to_string();
+    providers[0].models[0].provider_id = providers[0].id.clone();
+    providers[1].id = "prv_22222222".to_string();
+    providers[1].models[0].id = "mdl_22222222".to_string();
+    providers[1].models[0].provider_id = providers[1].id.clone();
     providers[1].models[0].scripts = m2_s;
     providers[1].models[0].compiled = m2_c;
-    let catalog = RuntimeCatalog::new(providers, e2e_projects(&engine), e2e_routes(&engine));
+    let mut project = e2e_projects(&engine).remove(1);
+    project.id = "prj_11111111".to_string();
+    project.call_models[0].id = "cml_11111111".to_string();
+    project.call_models[0].project_id = project.id.clone();
+    let (route_scripts, route_compiled) = compile_code(
+        &engine,
+        "billing-route",
+        "export async function onRoute() {
+            return {
+                kind: 'selectRoute',
+                target: { providerId: 'prv_11111111', modelId: 'mdl_11111111' },
+                fallbacks: [{ providerId: 'prv_22222222', modelId: 'mdl_22222222' }],
+            };
+        }",
+        ScriptScope::Route,
+    );
+    let route = RouteRuleConfig {
+        id: "rte_11111111".to_string(),
+        slug: "coding-smart".to_string(),
+        name: "Coding Smart".to_string(),
+        icon: "route".to_string(),
+        enabled: true,
+        position: 0,
+        scripts: route_scripts,
+        compiled: route_compiled,
+    };
+    let catalog = RuntimeCatalog::new(providers, vec![project], vec![route]);
     let cfg = AppConfig::default();
     let writer = LogWriterHandle::spawn(pool.clone(), cfg.database.clone(), 0, engine.clone());
     let state = AppState::new(
@@ -846,8 +879,10 @@ async fn gateway_prices_each_attempt_from_its_captured_price(pool: sqlx::PgPool)
         "SELECT provider_id, billing_amount::text, billing_status FROM request_logs ORDER BY attempt_index")
         .fetch_all(&pool).await.unwrap();
     assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0].2.as_deref(), Some("missing_usage"));
-    assert_eq!(rows[1].0, "fallback-prov");
+    assert_eq!(rows[0].0, "prv_11111111");
+    assert_eq!(rows[0].1, None);
+    assert_eq!(rows[0].2.as_deref(), Some("unbilled_error"));
+    assert_eq!(rows[1].0, "prv_22222222");
     assert_eq!(rows[1].1.as_deref(), Some("0.000028"));
     assert_eq!(rows[1].2.as_deref(), Some("priced"));
 }
