@@ -17,16 +17,23 @@ use super::{HttpContext, JsHttpOptions};
 
 /// Maximum response body size accepted by `linguist.http` (1 MiB).
 const MAX_HTTP_BODY_BYTES: usize = 1024 * 1024;
+/// Lowercase hex alphabet for cache digests.
+const CACHE_DIGEST_HEX: &[u8; 16] = b"0123456789abcdef";
 
 /// Executes an SSRF-checked HTTP request with optional Singleflight + TTL memory caching.
 pub(super) async fn execute_http_fetch(
     http: HttpContext,
+    cache_scope: Arc<[u64]>,
     url: String,
     opts: JsHttpOptions,
     default_timeout_ms: u64,
 ) -> Result<Arc<str>> {
     http.counters.http_calls.fetch_add(1, Ordering::Relaxed);
-    if let Some(cache_key) = &opts.cache_key
+    let cache_key = opts
+        .cache_key
+        .as_deref()
+        .and_then(|caller_key| cache_identity(&cache_scope, caller_key, &url, &opts));
+    if let Some(cache_key) = &cache_key
         && let Some(cached) = http.cache.get(cache_key)
     {
         http.counters
@@ -35,7 +42,7 @@ pub(super) async fn execute_http_fetch(
         return Ok(cached);
     }
 
-    if let Some(cache_key) = opts.cache_key.clone() {
+    if let Some(cache_key) = cache_key {
         match http.cache.begin_or_join(cache_key.clone()) {
             Some(InflightRequest::Follower(mut rx)) => {
                 http.counters
@@ -102,6 +109,36 @@ pub(super) async fn execute_http_fetch(
         }
         res
     }
+}
+
+/// Builds a non-reversible cache namespace bound to the script chain and full request semantics.
+fn cache_identity(
+    scope: &[u64],
+    caller_key: &str,
+    url: &str,
+    options: &super::JsHttpOptions,
+) -> Option<String> {
+    let mut headers = options
+        .headers
+        .iter()
+        .map(|(name, value)| (name.to_ascii_lowercase(), value.as_str()))
+        .collect::<Vec<_>>();
+    headers.sort_unstable();
+    let method = options
+        .method
+        .as_deref()
+        .unwrap_or("GET")
+        .trim()
+        .to_ascii_uppercase();
+    let identity =
+        serde_json::to_vec(&(scope, caller_key, url, method, headers, &options.body)).ok()?;
+    let digest = ring::digest::digest(&ring::digest::SHA256, &identity);
+    let mut key = String::with_capacity(64);
+    for byte in digest.as_ref() {
+        key.push(char::from(CACHE_DIGEST_HEX[usize::from(byte >> 4)]));
+        key.push(char::from(CACHE_DIGEST_HEX[usize::from(byte & 0x0f)]));
+    }
+    Some(key)
 }
 
 /// Validates target URL against SSRF rules and performs the bounded HTTP request.
@@ -241,9 +278,44 @@ pub(super) fn is_private_or_reserved_ip(ip: IpAddr) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_HTTP_BODY_BYTES, read_bounded_body};
+    use std::collections::BTreeMap;
+
+    use super::{MAX_HTTP_BODY_BYTES, cache_identity, read_bounded_body};
+    use crate::script_engine::runtime::JsHttpOptions;
     use bytes::Bytes;
     use futures::stream;
+
+    #[test]
+    fn cache_identity_is_scoped_to_script_and_full_request_semantics() {
+        let mut options = JsHttpOptions {
+            headers: BTreeMap::from([(
+                String::from("Authorization"),
+                String::from("Bearer tenant-a"),
+            )]),
+            ..JsHttpOptions::default()
+        };
+        let identity = cache_identity(&[10, 20], "catalog", "http://127.0.0.1/data", &options);
+        assert!(identity.is_some());
+        let Some(identity) = identity else { return };
+        assert_eq!(identity.len(), 64);
+        assert!(!identity.contains("tenant-a"));
+        assert_ne!(
+            cache_identity(&[10, 21], "catalog", "http://127.0.0.1/data", &options),
+            Some(identity.clone())
+        );
+        assert_ne!(
+            cache_identity(&[10, 20], "catalog", "http://127.0.0.1/other", &options),
+            Some(identity.clone())
+        );
+        options.headers.insert(
+            String::from("authorization"),
+            String::from("Bearer tenant-b"),
+        );
+        assert_ne!(
+            cache_identity(&[10, 20], "catalog", "http://127.0.0.1/data", &options),
+            Some(identity)
+        );
+    }
 
     #[tokio::test]
     async fn bounded_reader_accepts_exact_limit_without_content_length() {

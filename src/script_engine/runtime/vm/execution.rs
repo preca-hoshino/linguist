@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -23,6 +24,7 @@ pub(crate) use lifecycle::run_lifecycle_hook_local;
 /// Registers invocation-scoped host state and returns its cleanup guard.
 pub(super) fn register_slot(
     http: HttpContext,
+    cache_scope: Vec<u64>,
     draft: Rc<RefCell<DraftBuffer>>,
     max_http_calls: usize,
     default_net_timeout_ms: u64,
@@ -33,6 +35,7 @@ pub(super) fn register_slot(
     let slot = HostInvocationSlot {
         draft,
         http,
+        cache_scope: Arc::from(cache_scope),
         http_calls_used: Rc::new(AtomicUsize::new(0)),
         max_http_calls,
         default_net_timeout_ms,

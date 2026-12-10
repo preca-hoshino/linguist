@@ -32,6 +32,7 @@ pub(crate) async fn run_billing_chain_local(
     let draft_rc = Rc::new(RefCell::new(DraftBuffer::default()));
     let (slot_id, slot_guard) = register_slot(
         http.clone(),
+        units.iter().map(|unit| unit.compile_id).collect(),
         Rc::clone(&draft_rc),
         http.config.max_http_calls_billing,
         http.config.billing_net_timeout_ms.max(100),

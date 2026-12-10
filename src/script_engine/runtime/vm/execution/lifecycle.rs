@@ -31,6 +31,7 @@ pub(crate) async fn run_lifecycle_hook_local(
     let cpu_limit = Duration::from_millis(http.config.timeout_ms.max(1));
     let (slot_id, slot_guard) = register_slot(
         http.clone(),
+        vec![compile_id],
         Rc::new(RefCell::new(DraftBuffer::default())),
         http.config.max_http_calls_per_stage,
         http.config.net_timeout_ms.max(100),

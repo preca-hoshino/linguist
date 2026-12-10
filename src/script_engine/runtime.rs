@@ -79,6 +79,8 @@ struct HostInvocationSlot {
     draft: Rc<RefCell<DraftBuffer>>,
     /// HTTP helper context.
     http: HttpContext,
+    /// Compiled script units allowed to share this invocation's HTTP cache namespace.
+    cache_scope: Arc<[u64]>,
     /// Remaining HTTP call budget for this invocation.
     http_calls_used: Rc<AtomicUsize>,
     /// Max HTTP calls permitted in this invocation.
@@ -347,14 +349,15 @@ pub(super) fn js_http_fetch(
     };
 
     let slot_id = active_slot_id(ctx)?;
-    let (http, calls_used, max_calls, default_timeout_ms, allow_network) =
-        HOST_SLOTS.with(|map| {
+    let (http, cache_scope, calls_used, max_calls, default_timeout_ms, allow_network) = HOST_SLOTS
+        .with(|map| {
             let map_ref = map.borrow();
             let slot = map_ref
                 .get(&slot_id)
                 .ok_or_else(|| JsNativeError::typ().with_message("expired host slot"))?;
             Ok::<_, boa_engine::JsError>((
                 slot.http.clone(),
+                Arc::clone(&slot.cache_scope),
                 Rc::clone(&slot.http_calls_used),
                 slot.max_http_calls,
                 slot.default_net_timeout_ms,
@@ -379,7 +382,7 @@ pub(super) fn js_http_fetch(
 
     let promise = JsPromise::from_future(
         async move {
-            let result = execute_http_fetch(http, url, opts, default_timeout_ms).await;
+            let result = execute_http_fetch(http, cache_scope, url, opts, default_timeout_ms).await;
             match result {
                 Ok(raw_json) => Ok(if parse_json {
                     let parsed: Value = serde_json::from_str(&raw_json).map_err(|e| {
