@@ -180,6 +180,28 @@ pub struct RuntimeSnapshot {
     pub script_http_errors: u64,
     /// Current `linguist.http` cached entries.
     pub script_http_cache_entries: usize,
+    /// Maximum jobs admitted across queued and executing runtime work.
+    pub script_admission_total_capacity: usize,
+    /// Foreground lifecycle admission capacity.
+    pub script_admission_foreground_capacity: usize,
+    /// Background billing admission capacity.
+    pub script_admission_billing_capacity: usize,
+    /// Jobs admitted since process start.
+    pub script_admission_admitted: u64,
+    /// Foreground lifecycle jobs queued or executing.
+    pub script_admission_active_foreground: usize,
+    /// Background billing jobs queued or executing.
+    pub script_admission_active_billing: usize,
+    /// Total runtime jobs queued or executing.
+    pub script_admission_active_total: usize,
+    /// Estimated payload bytes reserved for queued and executing jobs.
+    pub script_admission_active_estimated_bytes: usize,
+    /// Maximum estimated payload bytes admitted across queued and running jobs.
+    pub script_admission_estimated_byte_capacity: usize,
+    /// Jobs rejected after the bounded admission wait.
+    pub script_admission_rejected: u64,
+    /// Most recent successful admission wait, in microseconds.
+    pub script_admission_last_wait_us: u64,
     /// Whether Redis is enabled in configuration.
     pub redis_enabled: bool,
     /// Whether Redis is currently connected.

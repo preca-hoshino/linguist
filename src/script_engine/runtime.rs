@@ -1,253 +1,63 @@
 //! Non-blocking `LocalSet` Boa JS runtime pool, CPU/IO dual-budget enforcement,
 //! `rust_decimal` billing helpers, and SSRF-guarded Singleflight `linguist.http`.
 
-use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
-use anyhow::{Context as AnyhowContext, Result, anyhow, bail};
-use boa_engine::builtins::promise::PromiseState;
-use boa_engine::job::{FutureJob, JobQueue, NativeJob};
+use anyhow::{Result, anyhow, bail};
 use boa_engine::object::builtins::JsPromise;
-use boa_engine::property::PropertyKey;
-use boa_engine::{
-    Context, JsArgs, JsNativeError, JsObject, JsResult, JsString, JsValue, Source, js_string,
-};
-use rust_decimal::Decimal;
-use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use boa_engine::{Context, JsArgs, JsNativeError, JsResult, JsValue, Source, js_string};
+use serde::Deserialize;
+use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::config::ScriptEngineConfig;
-use crate::models::{CompiledScriptUnit, EntityInfo, ProviderInfo};
-use crate::script_engine::compiler::{HOOK_SPECS, HookPhase, host_hooks_for_mb};
+use crate::models::CompiledScriptUnit;
+use crate::script_engine::compiler::HOOK_SPECS;
+use billing_host::active_slot_id;
 
+mod admission;
 mod billing_host;
 mod http;
 mod http_cache;
-use billing_host::{
-    active_slot_id, build_draft_js_object, parse_non_negative_decimal, register_linguist_globals,
-};
+mod types;
+mod vm;
+mod worker;
+use admission::{RuntimeAdmission, estimate_json_bytes};
 use http::execute_http_fetch;
 use http_cache::HttpCache;
-
-/// Cost breakdown bucket category aligned with `monitoring_db` and `DataMonitoringPage`.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum CostItemKind {
-    /// Prompt/input token cost.
-    Input,
-    /// Completion/output token cost.
-    Output,
-    /// Cache read token cost.
-    CacheRead,
-    /// Cache write/creation token cost.
-    CacheWrite,
-    /// Storage, per-request, flat total, or miscellaneous cost.
-    #[default]
-    Other,
-}
-
-impl CostItemKind {
-    /// Parses a string kind from JS (`"input"`, `"output"`, `"cache_read"`, `"cache_write"`, `"other"`).
-    fn from_js_str(raw: &str) -> Self {
-        match raw.trim() {
-            "input" => Self::Input,
-            "output" => Self::Output,
-            "cache_read" | "cacheRead" => Self::CacheRead,
-            "cache_write" | "cacheWrite" => Self::CacheWrite,
-            _ => Self::Other,
-        }
-    }
-}
-
-/// Single line item emitted into `b.draft` by `onBilling` scripts.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BillingLineItem {
-    /// Human-readable item description.
-    pub label: String,
-    /// Exact decimal amount string.
-    pub amount: String,
-    /// Cost bucket classification.
-    pub kind: CostItemKind,
-    /// Optional quantity label (e.g. `"1200 tok"`).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub quantity: Option<String>,
-    /// Optional unit price label.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub unit_price: Option<String>,
-}
-
-/// Optional Token usage overrides submitted via `b.draft.overrideUsage(...)`.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UsageOverride {
-    /// Overridden input tokens.
-    pub input_tokens: Option<i64>,
-    /// Overridden output tokens (triggers automatic `decode_tps` / `e2e_tps` recalculation).
-    pub output_tokens: Option<i64>,
-    /// Overridden cache read tokens.
-    pub cache_read_tokens: Option<i64>,
-    /// Overridden cache creation tokens.
-    pub cache_creation_tokens: Option<i64>,
-    /// Overridden reasoning tokens.
-    pub reasoning_tokens: Option<i64>,
-    /// Additional or overridden extra token counters.
-    pub extra_tokens: Option<BTreeMap<String, i64>>,
-}
-
-/// Mutable draft state mutated sequentially across `Provider` -> `Model` `onBilling` scripts.
-#[derive(Debug, Clone, Default)]
-pub(super) struct DraftBuffer {
-    /// Target currency code (3 uppercase ASCII letters).
-    currency: Option<String>,
-    /// Explicit billing status (`"priced"`, `"estimated"`, `"free"`, `"unpriced"`).
-    status: Option<String>,
-    /// Whether `b.draft.freeze()` was called.
-    frozen: bool,
-    /// Ordered line items.
-    items: Vec<BillingLineItem>,
-    /// Custom metadata map.
-    meta: Map<String, Value>,
-    /// Optional token overrides.
-    usage_override: Option<UsageOverride>,
-}
-
-/// Input payload serialized into `BillingContext` for `onBilling` scripts.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BillingInput {
-    /// Request start timestamp (ISO 8601 UTC).
-    pub request_started_at_utc: String,
-    /// Request completion timestamp (ISO 8601 UTC).
-    pub completed_at_utc: String,
-    /// 1-based attempt number.
-    pub attempt: i16,
-    /// Upstream HTTP status code.
-    pub status_code: i32,
-    /// Whether the request was streaming.
-    pub is_stream: bool,
-    /// Whether the stream was interrupted early.
-    pub interrupted: bool,
-    /// Consume-side project descriptor.
-    pub project: EntityInfo,
-    /// Consume-side call model descriptor.
-    pub call_model: EntityInfo,
-    /// Supply-side provider descriptor (host-bound credential reference only; no secret material).
-    pub provider: ProviderInfo,
-    /// Supply-side model descriptor.
-    pub model: EntityInfo,
-    /// Cross-stage `ctx.state` snapshot.
-    pub state: Value,
-    /// Measured request timings.
-    pub timings: BillingTimings,
-    /// Extracted token counters.
-    pub tokens: BillingTokens,
-    /// Full raw upstream `usage` object if present.
-    pub raw_usage: Option<Value>,
-}
-
-/// Timing summary exposed as `b.timings`.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BillingTimings {
-    /// Time to first token in ms.
-    pub ttft_ms: f64,
-    /// Total duration in ms.
-    pub total_duration_ms: f64,
-    /// Net decode generation duration in ms.
-    pub generation_duration_ms: f64,
-    /// Net decode tokens per second.
-    pub decode_tps: f64,
-}
-
-/// Token summary exposed as `b.tokens`.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BillingTokens {
-    /// Input tokens.
-    pub input: i64,
-    /// Output tokens.
-    pub output: i64,
-    /// Cache read tokens.
-    pub cache_read: i64,
-    /// Cache creation tokens.
-    pub cache_creation: i64,
-    /// Reasoning tokens.
-    pub reasoning: i64,
-    /// Total tokens.
-    pub total: i64,
-    /// Extra token counters.
-    pub extra: BTreeMap<String, i64>,
-    /// `"upstream_usage"` or `"fallback_estimated"`.
-    pub source: String,
-}
-
-/// Finalized result returned by `execute_billing_chain`.
-#[derive(Debug, Clone)]
-pub struct BillingExecutionOutput {
-    /// Exact original-currency total amount.
-    pub amount: Option<Decimal>,
-    /// Original 3-letter currency code.
-    pub currency: Option<String>,
-    /// Billing status (`"priced"`, `"estimated"`, `"free"`, `"unpriced"`, `"script_error"`).
-    pub status: String,
-    /// Structured JSONB details (`items`, `meta`, and 5 bucket totals).
-    pub details: Value,
-    /// Optional token overrides requested by script.
-    pub usage_override: Option<UsageOverride>,
-}
-
-/// Snapshot of script engine lifecycle execution and `linguist.http` cache metrics.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct ScriptRuntimeStats {
-    /// Total lifecycle hook invocations, excluding `onBilling`.
-    pub lifecycle_calls: u64,
-    /// Total lifecycle hook failures/timeouts, excluding `onBilling`.
-    pub lifecycle_errors: u64,
-    /// Total `onBilling` chain invocations.
-    pub on_billing_calls: u64,
-    /// Total `onBilling` chain failures/timeouts.
-    pub on_billing_errors: u64,
-    /// Total `linguist.http` requests initiated.
-    pub http_calls: u64,
-    /// Total `linguist.http` TTL cache hits.
-    pub http_cache_hits: u64,
-    /// Total `linguist.http` singleflight coalesced waits.
-    pub http_singleflight_coalesced: u64,
-    /// Total `linguist.http` requests blocked by SSRF guard.
-    pub http_ssrf_blocked: u64,
-    /// Total `linguist.http` network/timeout errors.
-    pub http_errors: u64,
-    /// Current number of cached `linguist.http` entries.
-    pub http_cache_entries: usize,
-}
+pub(super) use types::DraftBuffer;
+pub use types::{
+    BillingExecutionOutput, BillingInput, BillingLineItem, BillingTimings, BillingTokens,
+    CostItemKind, ScriptRuntimeStats, UsageOverride,
+};
+use worker::{RuntimeJob, estimate_billing_job_bytes, spawn_worker_thread};
 
 /// Atomic counters shared across `ScriptRuntimePool` workers and `HttpContext`.
 #[derive(Debug, Default)]
-struct ScriptRuntimeCounters {
+pub(super) struct ScriptRuntimeCounters {
     /// Total lifecycle hook invocations, excluding `onBilling`.
-    lifecycle_calls: std::sync::atomic::AtomicU64,
+    pub(super) lifecycle_calls: std::sync::atomic::AtomicU64,
     /// Total lifecycle hook failures/timeouts, excluding `onBilling`.
-    lifecycle_errors: std::sync::atomic::AtomicU64,
+    pub(super) lifecycle_errors: std::sync::atomic::AtomicU64,
     /// Total `onBilling` chain invocations.
-    on_billing_calls: std::sync::atomic::AtomicU64,
+    pub(super) on_billing_calls: std::sync::atomic::AtomicU64,
     /// Total `onBilling` chain failures/timeouts.
-    on_billing_errors: std::sync::atomic::AtomicU64,
+    pub(super) on_billing_errors: std::sync::atomic::AtomicU64,
     /// Total `linguist.http` requests initiated.
-    http_calls: std::sync::atomic::AtomicU64,
+    pub(super) http_calls: std::sync::atomic::AtomicU64,
     /// Total `linguist.http` TTL cache hits.
-    http_cache_hits: std::sync::atomic::AtomicU64,
+    pub(super) http_cache_hits: std::sync::atomic::AtomicU64,
     /// Total `linguist.http` singleflight coalesced waits.
-    http_singleflight_coalesced: std::sync::atomic::AtomicU64,
+    pub(super) http_singleflight_coalesced: std::sync::atomic::AtomicU64,
     /// Total `linguist.http` requests blocked by SSRF guard.
-    http_ssrf_blocked: std::sync::atomic::AtomicU64,
+    pub(super) http_ssrf_blocked: std::sync::atomic::AtomicU64,
     /// Total `linguist.http` network/timeout errors.
-    http_errors: std::sync::atomic::AtomicU64,
+    pub(super) http_errors: std::sync::atomic::AtomicU64,
 }
 
 /// Shared HTTP client and cache context injected into worker threads.
@@ -282,394 +92,6 @@ struct HostInvocationSlot {
 thread_local! {
     /// Thread-local active invocation registry keyed by `slot_id`.
     static HOST_SLOTS: RefCell<HashMap<u64, HostInvocationSlot>> = RefCell::new(HashMap::new());
-    /// Per-worker pool of warm reusable Boa VMs.
-    static WARM_VM_POOL: RefCell<Vec<WarmBoaVm>> = const { RefCell::new(Vec::new()) };
-}
-
-/// Cached compiled JS module factory inside a `WarmBoaVm`.
-struct CachedJsFactory {
-    /// Compiled `__linguist_module` factory function.
-    factory: JsObject,
-}
-
-/// Reusable Boa VM instance with pre-registered `linguist` globals, frozen built-in prototypes,
-/// and per-`compile_id` factory cache.
-struct WarmBoaVm {
-    /// Underlying Boa JS context.
-    boa: Context,
-    /// Shared async job queue.
-    job_queue: Rc<TokioJobQueue>,
-    /// Cached `__linguist_module` factories keyed by `CompiledScriptUnit::compile_id`.
-    factories: HashMap<u64, CachedJsFactory>,
-    /// Clean baseline global property keys snapshot.
-    clean_globals: HashSet<JsString>,
-    /// Number of invocations served by this VM (recycled periodically to bound GC heap).
-    invocations: u64,
-    /// Whether an unhandled error/timeout tainted this VM.
-    tainted: bool,
-}
-
-impl WarmBoaVm {
-    /// Builds a fresh `WarmBoaVm`, registers `linguist` globals, and freezes built-in prototypes.
-    fn new(config: &ScriptEngineConfig) -> Result<Self> {
-        let cpu_limit = Duration::from_millis(config.timeout_ms.max(1));
-        let job_queue = Rc::new(TokioJobQueue::new(cpu_limit));
-        let mut boa = boa_engine::context::ContextBuilder::new()
-            .host_hooks(host_hooks_for_mb(config.memory_limit_mb))
-            .job_queue(Rc::clone(&job_queue))
-            .build()
-            .map_err(|err| anyhow!("failed to initialize Boa JS context: {err}"))?;
-
-        let limits = boa.runtime_limits_mut();
-        limits.set_loop_iteration_limit(50_000);
-        limits.set_recursion_limit(256);
-        limits.set_stack_size_limit(8_192);
-
-        register_linguist_globals(&mut boa, 0)?;
-
-        // Freeze standard prototypes so user scripts cannot pollute them across invocations.
-        let freeze_code = b"
-            for (const proto of [
-                Object.prototype,
-                Array.prototype,
-                Function.prototype,
-                String.prototype,
-                Number.prototype,
-                Boolean.prototype,
-                Promise.prototype
-            ]) {
-                if (proto) Object.freeze(proto);
-            }
-        ";
-        if let Ok(script) =
-            boa_engine::Script::parse(Source::from_bytes(freeze_code), None, &mut boa)
-        {
-            let _ = script.evaluate(&mut boa);
-        }
-
-        let mut clean_globals = HashSet::new();
-        if let Ok(keys) = boa.global_object().own_property_keys(&mut boa) {
-            for k in keys {
-                if let PropertyKey::String(s) = k {
-                    clean_globals.insert(s);
-                }
-            }
-        }
-
-        Ok(Self {
-            boa,
-            job_queue,
-            factories: HashMap::new(),
-            clean_globals,
-            invocations: 0,
-            tainted: false,
-        })
-    }
-
-    /// Resets job queue budget and active slot ID before an invocation.
-    fn prepare(&mut self, slot_id: u64, cpu_limit: Duration) {
-        self.job_queue.reset(cpu_limit);
-        self.boa.insert_data(slot_id);
-    }
-
-    /// Compiles (on cache miss) and instantiates `__linguist_module()` for `compile_id`.
-    fn instantiate_module(&mut self, compile_id: u64, js_code: &str) -> Result<JsObject> {
-        if compile_id != 0
-            && let Some(cached) = self.factories.get(&compile_id)
-        {
-            let factory = cached.factory.clone();
-            let res = factory
-                .call(&JsValue::undefined(), &[], &mut self.boa)
-                .map_err(|err| anyhow!("script module instantiation error: {err}"))?;
-            return res
-                .as_object()
-                .cloned()
-                .ok_or_else(|| anyhow!("__linguist_module did not return an object"));
-        }
-
-        let src = format!("{js_code}\n__linguist_module;");
-        let script =
-            boa_engine::Script::parse(Source::from_bytes(src.as_bytes()), None, &mut self.boa)
-                .map_err(|err| anyhow!("script syntax error: {err}"))?;
-        let factory_val = script
-            .evaluate(&mut self.boa)
-            .map_err(|err| anyhow!("script runtime error: {err}"))?;
-        let factory = factory_val
-            .as_object()
-            .cloned()
-            .ok_or_else(|| anyhow!("missing __linguist_module factory"))?;
-
-        if compile_id != 0 {
-            if self.factories.len() > 512 {
-                self.factories.clear();
-            }
-            self.factories.insert(
-                compile_id,
-                CachedJsFactory {
-                    factory: factory.clone(),
-                },
-            );
-        }
-
-        let res = factory
-            .call(&JsValue::undefined(), &[], &mut self.boa)
-            .map_err(|err| anyhow!("script module instantiation error: {err}"))?;
-        res.as_object()
-            .cloned()
-            .ok_or_else(|| anyhow!("__linguist_module did not return an object"))
-    }
-
-    /// Cleans any user-added global properties after an invocation.
-    fn cleanup_globals(&mut self) {
-        let Ok(keys) = self.boa.global_object().own_property_keys(&mut self.boa) else {
-            self.tainted = true;
-            return;
-        };
-        let global = self.boa.global_object();
-        for key in keys {
-            if let PropertyKey::String(ref s) = key
-                && !self.clean_globals.contains(s)
-                && global.delete_property_or_throw(key, &mut self.boa).is_err()
-            {
-                self.tainted = true;
-                return;
-            }
-        }
-    }
-}
-
-/// Acquires a warm Boa VM from the current worker thread's pool or constructs a new one.
-fn acquire_warm_vm(config: &ScriptEngineConfig) -> Result<WarmBoaVm> {
-    let pooled = WARM_VM_POOL.with(|pool| pool.borrow_mut().pop());
-    match pooled {
-        Some(vm) => Ok(vm),
-        None => WarmBoaVm::new(config),
-    }
-}
-
-/// Returns a clean `WarmBoaVm` to the current worker thread's pool (max 4 cached VMs).
-fn release_warm_vm(mut vm: WarmBoaVm) {
-    vm.invocations = vm.invocations.saturating_add(1);
-    if vm.tainted || vm.invocations >= 1000 {
-        return;
-    }
-    vm.cleanup_globals();
-    if vm.tainted {
-        return;
-    }
-    WARM_VM_POOL.with(|pool| {
-        let mut guard = pool.borrow_mut();
-        if guard.len() < 4 {
-            guard.push(vm);
-        }
-    });
-}
-
-/// Next monotonic slot ID.
-static NEXT_SLOT_ID: AtomicU64 = AtomicU64::new(1);
-
-/// RAII guard removing a thread-local `HostInvocationSlot` on drop.
-struct SlotGuard(u64);
-
-impl Drop for SlotGuard {
-    fn drop(&mut self) {
-        HOST_SLOTS.with(|map| {
-            map.borrow_mut().remove(&self.0);
-        });
-    }
-}
-
-/// Non-blocking `JobQueue` driving Boa Promises on a `tokio::task::LocalSet` while
-/// tracking pure JS CPU execution time separately from awaited network IO.
-struct TokioJobQueue {
-    /// Queued synchronous microtasks / promise reactions.
-    jobs: RefCell<VecDeque<NativeJob>>,
-    /// Count of inflight `FutureJob`s spawned onto `LocalSet`.
-    pending_futures: Cell<usize>,
-    /// Sender for completed `FutureJob`s.
-    tx: mpsc::UnboundedSender<NativeJob>,
-    /// Receiver for completed `FutureJob`s.
-    rx: tokio::sync::Mutex<mpsc::UnboundedReceiver<NativeJob>>,
-    /// Accumulated JS CPU time.
-    cpu_elapsed: Cell<Duration>,
-    /// CPU time budget.
-    cpu_limit: Cell<Duration>,
-    /// Flag set if CPU budget was exceeded.
-    cpu_timed_out: Cell<bool>,
-}
-
-impl TokioJobQueue {
-    /// Creates a new `TokioJobQueue` with the given CPU execution budget.
-    fn new(cpu_limit: Duration) -> Self {
-        let (tx, rx) = mpsc::unbounded_channel();
-        Self {
-            jobs: RefCell::new(VecDeque::new()),
-            pending_futures: Cell::new(0),
-            tx,
-            rx: tokio::sync::Mutex::new(rx),
-            cpu_elapsed: Cell::new(Duration::ZERO),
-            cpu_limit: Cell::new(cpu_limit),
-            cpu_timed_out: Cell::new(false),
-        }
-    }
-
-    /// Resets the job queue state for reuse across warm VM invocations.
-    fn reset(&self, cpu_limit: Duration) {
-        self.jobs.borrow_mut().clear();
-        self.pending_futures.set(0);
-        self.cpu_elapsed.set(Duration::ZERO);
-        self.cpu_limit.set(cpu_limit);
-        self.cpu_timed_out.set(false);
-        if let Ok(mut rx) = self.rx.try_lock() {
-            while rx.try_recv().is_ok() {}
-        }
-    }
-
-    /// Adds synchronous CPU elapsed time and checks whether the budget was exceeded.
-    fn record_cpu(&self, delta: Duration) -> bool {
-        let total = self.cpu_elapsed.get().saturating_add(delta);
-        self.cpu_elapsed.set(total);
-        if total > self.cpu_limit.get() {
-            self.cpu_timed_out.set(true);
-            true
-        } else {
-            false
-        }
-    }
-}
-
-impl JobQueue for TokioJobQueue {
-    fn enqueue_promise_job(&self, job: NativeJob, _: &mut Context) {
-        self.jobs.borrow_mut().push_back(job);
-    }
-
-    fn run_jobs(&self, context: &mut Context) {
-        loop {
-            let next = self.jobs.borrow_mut().pop_front();
-            let Some(job) = next else {
-                break;
-            };
-            let t0 = Instant::now();
-            let res = job.call(context);
-            if self.record_cpu(t0.elapsed()) || res.is_err() {
-                self.jobs.borrow_mut().clear();
-                return;
-            }
-        }
-    }
-
-    fn enqueue_future_job(&self, future: FutureJob, _: &mut Context) {
-        self.pending_futures
-            .set(self.pending_futures.get().saturating_add(1));
-        let tx = self.tx.clone();
-        tokio::task::spawn_local(async move {
-            let job = future.await;
-            let _ = tx.send(job);
-        });
-    }
-
-    fn run_jobs_async<'a, 'ctx, 'fut>(
-        &'a self,
-        context: &'ctx mut Context,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + 'fut>>
-    where
-        'a: 'fut,
-        'ctx: 'fut,
-    {
-        Box::pin(async move {
-            loop {
-                self.run_jobs(context);
-                if self.cpu_timed_out.get() || self.pending_futures.get() == 0 {
-                    break;
-                }
-                let next_job = {
-                    let mut rx = self.rx.lock().await;
-                    rx.recv().await
-                };
-                let Some(job) = next_job else {
-                    break;
-                };
-                self.pending_futures
-                    .set(self.pending_futures.get().saturating_sub(1));
-                self.jobs.borrow_mut().push_back(job);
-            }
-        })
-    }
-}
-
-/// Request sent to a `LocalSet` worker thread.
-enum RuntimeJob {
-    /// Execute one `CompiledScriptUnit` lifecycle hook against a JSON context.
-    Lifecycle {
-        /// Monotonic compile ID for module factory caching.
-        compile_id: u64,
-        /// Pre-compiled JS factory source.
-        js_code: String,
-        /// Registered lifecycle hook name.
-        hook: String,
-        /// JSON context passed as the hook's sole argument.
-        input: Box<Value>,
-        /// Completion channel.
-        reply: oneshot::Sender<Result<Option<Value>>>,
-    },
-    /// Execute an ordered list of `onBilling` units against `BillingInput`.
-    Billing {
-        /// Compiled units exporting `onBilling` (in `Provider` -> `Model` order).
-        units: Vec<CompiledScriptUnit>,
-        /// Billing context input.
-        input: Box<BillingInput>,
-        /// Completion channel.
-        reply: oneshot::Sender<Result<BillingExecutionOutput>>,
-    },
-}
-
-/// Spawns one single-threaded `LocalSet` Boa worker thread and returns its bounded sender.
-fn spawn_worker_thread(idx: usize, http_ctx: HttpContext) -> mpsc::Sender<RuntimeJob> {
-    let (tx, mut rx) = mpsc::channel::<RuntimeJob>(4096);
-    let _ = std::thread::Builder::new()
-        .name(format!("linguist-js-{idx}"))
-        .spawn(move || {
-            let Ok(rt) = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            else {
-                return;
-            };
-            let local = tokio::task::LocalSet::new();
-            local.block_on(&rt, async move {
-                while let Some(job) = rx.recv().await {
-                    let hc = http_ctx.clone();
-                    tokio::task::spawn_local(async move {
-                        dispatch_runtime_job(job, hc).await;
-                    });
-                }
-            });
-        });
-    tx
-}
-
-/// Dispatches a single `RuntimeJob` inside the worker thread's `LocalSet`.
-async fn dispatch_runtime_job(job: RuntimeJob, hc: HttpContext) {
-    match job {
-        RuntimeJob::Lifecycle {
-            compile_id,
-            js_code,
-            hook,
-            input,
-            reply,
-        } => {
-            let res = run_lifecycle_hook_local(compile_id, &js_code, &hook, &input, hc).await;
-            let _ = reply.send(res);
-        }
-        RuntimeJob::Billing {
-            units,
-            input,
-            reply,
-        } => {
-            let res = run_billing_chain_local(&units, &input, hc).await;
-            let _ = reply.send(res);
-        }
-    }
 }
 
 /// Pool of dedicated single-threaded `LocalSet` workers running `!Send` Boa VMs.
@@ -683,6 +105,8 @@ pub struct ScriptRuntimePool {
     http_cache: Arc<HttpCache>,
     /// Shared execution and HTTP telemetry counters.
     counters: Arc<ScriptRuntimeCounters>,
+    /// Shared count-bounded admission retained through worker completion.
+    admission: Arc<RuntimeAdmission>,
 }
 
 impl ScriptRuntimePool {
@@ -701,6 +125,7 @@ impl ScriptRuntimePool {
 
         let http_cache = Arc::new(HttpCache::default());
         let counters = Arc::new(ScriptRuntimeCounters::default());
+        let admission = Arc::new(RuntimeAdmission::new());
         let http_ctx = HttpContext {
             client,
             cache: Arc::clone(&http_cache),
@@ -718,6 +143,7 @@ impl ScriptRuntimePool {
             rr: Arc::new(AtomicUsize::new(0)),
             http_cache,
             counters,
+            admission,
         }
     }
 
@@ -725,6 +151,7 @@ impl ScriptRuntimePool {
     #[must_use]
     pub fn stats(&self) -> ScriptRuntimeStats {
         let entries = self.http_cache.entry_count();
+        let admission = self.admission.stats();
         ScriptRuntimeStats {
             lifecycle_calls: self.counters.lifecycle_calls.load(Ordering::Relaxed),
             lifecycle_errors: self.counters.lifecycle_errors.load(Ordering::Relaxed),
@@ -739,6 +166,17 @@ impl ScriptRuntimePool {
             http_ssrf_blocked: self.counters.http_ssrf_blocked.load(Ordering::Relaxed),
             http_errors: self.counters.http_errors.load(Ordering::Relaxed),
             http_cache_entries: entries,
+            admission_total_capacity: admission.total_capacity,
+            admission_foreground_capacity: admission.foreground_capacity,
+            admission_billing_capacity: admission.billing_capacity,
+            admission_admitted: admission.admitted,
+            admission_active_foreground: admission.active_foreground,
+            admission_active_billing: admission.active_billing,
+            admission_active_total: admission.active_total,
+            admission_active_estimated_bytes: admission.active_estimated_bytes,
+            admission_estimated_byte_capacity: admission.byte_capacity,
+            admission_rejected: admission.rejected,
+            admission_last_wait_us: admission.last_wait_us,
         }
     }
 
@@ -761,6 +199,11 @@ impl ScriptRuntimePool {
         if !hooks.iter().any(|registered| registered == hook) {
             bail!("compiled script does not export lifecycle hook '{hook}'");
         }
+        let estimated_bytes = estimate_json_bytes(context)
+            .saturating_add(js_code.len().saturating_mul(2))
+            .saturating_add(hook.len())
+            .saturating_add(256);
+        let admission_permit = self.admission.foreground(estimated_bytes).await?;
         let idx = self.rr.fetch_add(1, Ordering::Relaxed) % self.workers.len();
         let (tx, rx) = oneshot::channel();
         self.workers[idx]
@@ -770,6 +213,7 @@ impl ScriptRuntimePool {
                 hook: hook.to_string(),
                 input: Box::new(context.clone()),
                 reply: tx,
+                admission_permit,
             })
             .await
             .map_err(|_| anyhow!("script worker pool channel closed"))?;
@@ -831,6 +275,8 @@ impl ScriptRuntimePool {
         units: &[CompiledScriptUnit],
         input: &BillingInput,
     ) -> Result<BillingExecutionOutput> {
+        let estimated_bytes = estimate_billing_job_bytes(units, input);
+        let admission_permit = self.admission.billing(estimated_bytes).await?;
         let idx = self.rr.fetch_add(1, Ordering::Relaxed) % self.workers.len();
         let (tx, rx) = oneshot::channel();
         self.workers[idx]
@@ -838,6 +284,7 @@ impl ScriptRuntimePool {
                 units: units.to_vec(),
                 input: Box::new(input.clone()),
                 reply: tx,
+                admission_permit,
             })
             .await
             .map_err(|_| anyhow!("script worker pool channel closed"))?;
@@ -854,335 +301,6 @@ impl ScriptRuntimePool {
         }
         res
     }
-}
-
-/// Registers an `HostInvocationSlot` in `HOST_SLOTS` and returns `(slot_id, SlotGuard)`.
-fn register_slot(
-    http: HttpContext,
-    draft: Rc<RefCell<DraftBuffer>>,
-    max_http_calls: usize,
-    default_net_timeout_ms: u64,
-    allow_network: bool,
-) -> (u64, SlotGuard) {
-    let slot_id = NEXT_SLOT_ID.fetch_add(1, Ordering::Relaxed);
-    let guard = SlotGuard(slot_id);
-    let slot = HostInvocationSlot {
-        draft,
-        http,
-        http_calls_used: Rc::new(AtomicUsize::new(0)),
-        max_http_calls,
-        default_net_timeout_ms,
-        allow_network,
-    };
-    HOST_SLOTS.with(|map| {
-        map.borrow_mut().insert(slot_id, slot);
-    });
-    (slot_id, guard)
-}
-
-/// Executes a single registered v2 lifecycle hook inside a warm Boa VM.
-async fn run_lifecycle_hook_local(
-    compile_id: u64,
-    js_code: &str,
-    hook: &str,
-    input: &Value,
-    http: HttpContext,
-) -> Result<Option<Value>> {
-    let spec = HOOK_SPECS
-        .iter()
-        .find(|spec| spec.name == hook)
-        .ok_or_else(|| anyhow!("unregistered lifecycle hook '{hook}'"))?;
-    let cpu_limit = Duration::from_millis(http.config.timeout_ms.max(1));
-    let (slot_id, _guard) = register_slot(
-        http.clone(),
-        Rc::new(RefCell::new(DraftBuffer::default())),
-        http.config.max_http_calls_per_stage,
-        http.config.net_timeout_ms.max(100),
-        spec.phase != HookPhase::ResponseHeaders
-            && spec.phase != HookPhase::Response
-            && spec.phase != HookPhase::StreamEvent,
-    );
-
-    let mut vm = acquire_warm_vm(&http.config)?;
-    vm.prepare(slot_id, cpu_limit);
-    let module_obj = vm.instantiate_module(compile_id, js_code)?;
-    let hook_fn = module_obj
-        .get(js_string!(hook), &mut vm.boa)
-        .map_err(|err| anyhow!("failed reading lifecycle hook '{hook}': {err}"))?;
-    let Some(callable) = hook_fn.as_callable() else {
-        vm.tainted = true;
-        bail!("registered lifecycle hook '{hook}' is not callable");
-    };
-    let input_value = JsValue::from_json(input, &mut vm.boa)
-        .map_err(|err| anyhow!("failed converting lifecycle context: {err}"))?;
-    let started = Instant::now();
-    let returned = callable
-        .call(
-            &JsValue::undefined(),
-            std::slice::from_ref(&input_value),
-            &mut vm.boa,
-        )
-        .map_err(|err| anyhow!("lifecycle hook '{hook}' runtime error: {err}"))?;
-    if vm.job_queue.record_cpu(started.elapsed()) {
-        vm.tainted = true;
-        bail!(
-            "lifecycle hook '{hook}' exceeded {}ms CPU budget",
-            cpu_limit.as_millis()
-        );
-    }
-    let resolved = if returned
-        .as_object()
-        .is_some_and(|obj| JsPromise::from_object(obj.clone()).is_ok())
-    {
-        if !spec.is_async {
-            vm.tainted = true;
-            bail!("synchronous lifecycle hook '{hook}' returned a Promise");
-        }
-        resolve_js_promise(&mut vm.boa, &vm.job_queue, returned, cpu_limit).await?
-    } else {
-        if spec.is_async {
-            // Async functions always return a Promise, so a non-Promise result signals invalid runtime behavior.
-            vm.tainted = true;
-            bail!("asynchronous lifecycle hook '{hook}' did not return a Promise");
-        }
-        returned
-    };
-    let output = if resolved.is_null_or_undefined() {
-        None
-    } else {
-        Some(
-            resolved
-                .to_json(&mut vm.boa)
-                .map_err(|err| anyhow!("hook '{hook}' result is not JSON-serializable: {err}"))?,
-        )
-    };
-    release_warm_vm(vm);
-    Ok(output)
-}
-
-/// Runs an ordered chain of `onBilling` modules (`Provider` -> `Model`) sharing one `b.draft`
-/// on a warm Boa VM.
-async fn run_billing_chain_local(
-    units: &[CompiledScriptUnit],
-    input: &BillingInput,
-    http: HttpContext,
-) -> Result<BillingExecutionOutput> {
-    let cpu_limit = Duration::from_millis(http.config.timeout_ms.max(1));
-    let draft_rc = Rc::new(RefCell::new(DraftBuffer::default()));
-    let (slot_id, _guard) = register_slot(
-        http.clone(),
-        Rc::clone(&draft_rc),
-        http.config.max_http_calls_billing,
-        http.config.billing_net_timeout_ms.max(100),
-        true,
-    );
-
-    let mut vm = acquire_warm_vm(&http.config)?;
-    vm.prepare(slot_id, cpu_limit);
-
-    let input_json = serde_json::to_value(input).context("failed to serialize BillingInput")?;
-    let b_val = JsValue::from_json(&input_json, &mut vm.boa)
-        .map_err(|err| anyhow!("failed to convert BillingInput into JS VM: {err}"))?;
-    if let Some(obj) = b_val.as_object() {
-        let draft_obj = build_draft_js_object(&mut vm.boa, slot_id);
-        obj.set(js_string!("draft"), draft_obj, false, &mut vm.boa)
-            .map_err(|err| anyhow!("failed to attach b.draft: {err}"))?;
-    }
-
-    for unit in units {
-        if !unit.has_on_billing {
-            continue;
-        }
-        if draft_rc.borrow().frozen {
-            break;
-        }
-
-        vm.job_queue.reset(cpu_limit);
-        let t0 = Instant::now();
-        let module_obj = match vm.instantiate_module(unit.compile_id, &unit.js_code) {
-            Ok(m) => m,
-            Err(e) => {
-                vm.tainted = true;
-                return Err(e);
-            }
-        };
-        let on_bill = module_obj
-            .get(js_string!("onBilling"), &mut vm.boa)
-            .map_err(|err| anyhow!("billing script '{}' error: {err}", unit.id))?;
-        let promise_val = if let Some(callable) = on_bill.as_callable() {
-            match callable.call(
-                &JsValue::undefined(),
-                std::slice::from_ref(&b_val),
-                &mut vm.boa,
-            ) {
-                Ok(v) => v,
-                Err(err) => {
-                    vm.tainted = true;
-                    bail!("billing script '{}' runtime error: {err}", unit.id);
-                }
-            }
-        } else {
-            JsValue::undefined()
-        };
-
-        if vm.job_queue.record_cpu(t0.elapsed()) {
-            vm.tainted = true;
-            bail!(
-                "billing script '{}' exceeded {}ms CPU budget",
-                unit.id,
-                cpu_limit.as_millis()
-            );
-        }
-
-        let is_promise = promise_val
-            .as_object()
-            .is_some_and(|obj| JsPromise::from_object(obj.clone()).is_ok());
-        if is_promise
-            && let Err(e) =
-                resolve_js_promise(&mut vm.boa, &vm.job_queue, promise_val, cpu_limit).await
-        {
-            vm.tainted = true;
-            return Err(e);
-        }
-    }
-
-    release_warm_vm(vm);
-    let draft = draft_rc.borrow().clone();
-    finalize_billing_draft(draft, input)
-}
-
-/// Awaits a `JsPromise` using `TokioJobQueue::run_jobs_async` and returns the fulfilled value.
-async fn resolve_js_promise(
-    boa: &mut Context,
-    job_queue: &TokioJobQueue,
-    promise_val: JsValue,
-    cpu_limit: Duration,
-) -> Result<JsValue> {
-    boa.run_jobs_async().await;
-    if job_queue.cpu_timed_out.get() {
-        bail!(
-            "script CPU execution exceeded {}ms budget",
-            cpu_limit.as_millis()
-        );
-    }
-
-    if let Some(obj) = promise_val.as_object()
-        && let Ok(promise) = JsPromise::from_object(obj.clone())
-    {
-        return match promise.state() {
-            PromiseState::Fulfilled(val) => Ok(val),
-            PromiseState::Rejected(err_val) => {
-                let msg = err_val.to_string(boa).map_or_else(
-                    |_| "unknown JS rejection".to_string(),
-                    |s| s.to_std_string_escaped(),
-                );
-                bail!("script rejected: {msg}")
-            }
-            PromiseState::Pending => bail!("script returned an unresolved Promise"),
-        };
-    }
-
-    Ok(promise_val)
-}
-
-/// Finalizes the accumulated `DraftBuffer` into exact `Decimal` totals and 5-bucket details.
-fn finalize_billing_draft(
-    draft: DraftBuffer,
-    input: &BillingInput,
-) -> Result<BillingExecutionOutput> {
-    let mut input_amt = Decimal::ZERO;
-    let mut output_amt = Decimal::ZERO;
-    let mut cache_read_amt = Decimal::ZERO;
-    let mut cache_write_amt = Decimal::ZERO;
-    let mut other_amt = Decimal::ZERO;
-    let mut total_amt = Decimal::ZERO;
-
-    for item in &draft.items {
-        let amt = parse_non_negative_decimal(&item.amount).with_context(|| {
-            format!(
-                "invalid billing item '{}' amount '{}'",
-                item.label, item.amount
-            )
-        })?;
-        total_amt = total_amt
-            .checked_add(amt)
-            .ok_or_else(|| anyhow!("billing total overflow"))?;
-        match item.kind {
-            CostItemKind::Input => {
-                input_amt = input_amt
-                    .checked_add(amt)
-                    .ok_or_else(|| anyhow!("input amount overflow"))?;
-            }
-            CostItemKind::Output => {
-                output_amt = output_amt
-                    .checked_add(amt)
-                    .ok_or_else(|| anyhow!("output amount overflow"))?;
-            }
-            CostItemKind::CacheRead => {
-                cache_read_amt = cache_read_amt
-                    .checked_add(amt)
-                    .ok_or_else(|| anyhow!("cache read amount overflow"))?;
-            }
-            CostItemKind::CacheWrite => {
-                cache_write_amt = cache_write_amt
-                    .checked_add(amt)
-                    .ok_or_else(|| anyhow!("cache write amount overflow"))?;
-            }
-            CostItemKind::Other => {
-                other_amt = other_amt
-                    .checked_add(amt)
-                    .ok_or_else(|| anyhow!("other amount overflow"))?;
-            }
-        }
-    }
-
-    let has_items = !draft.items.is_empty();
-    let status = if let Some(explicit) = draft.status {
-        explicit
-    } else if !has_items {
-        "unpriced".to_string()
-    } else if input.tokens.source == "fallback_estimated" || input.interrupted {
-        "estimated".to_string()
-    } else {
-        "priced".to_string()
-    };
-
-    let currency = draft.currency.map(|c| c.trim().to_ascii_uppercase());
-    if let Some(curr) = &currency
-        && (curr.len() != 3 || !curr.bytes().all(|b| b.is_ascii_uppercase()))
-    {
-        bail!("invalid billing currency '{curr}' (must be 3-letter ISO code)");
-    }
-
-    let amount = match status.as_str() {
-        "unpriced" => None,
-        "free" => Some(Decimal::ZERO),
-        _ if has_items => {
-            if currency.is_none() {
-                bail!("billing items were added without calling b.draft.setCurrency(...)");
-            }
-            Some(total_amt)
-        }
-        _ => None,
-    };
-
-    let details = json!({
-        "items": draft.items,
-        "meta": draft.meta,
-        "inputAmount": input_amt.normalize().to_string(),
-        "outputAmount": output_amt.normalize().to_string(),
-        "cacheReadAmount": cache_read_amt.normalize().to_string(),
-        "cacheWriteAmount": cache_write_amt.normalize().to_string(),
-        "otherAmount": other_amt.normalize().to_string(),
-    });
-
-    Ok(BillingExecutionOutput {
-        amount,
-        currency,
-        status,
-        details,
-        usage_override: draft.usage_override,
-    })
 }
 
 /// Parsed options for `linguist.http.fetchJson` / `fetchText`.
