@@ -164,6 +164,59 @@ def command_validate(args: argparse.Namespace) -> int:
     return 0
 
 
+def compare_cohorts(baseline: list[dict[str, Any]], candidate: list[dict[str, Any]]) -> dict[str, Any]:
+    """Compare identical recorded tasks/repetitions; never pick among duplicate rows."""
+    old_rows = {(row["taskId"], row["repetition"]): row for row in baseline}
+    new_rows = {(row["taskId"], row["repetition"]): row for row in candidate}
+    shared = sorted(old_rows.keys() & new_rows.keys())
+    report: dict[str, Any] = {
+        "matchedTrials": len(shared),
+        "matchedTasks": len({task for task, _ in shared}),
+        "baselineOnlyTrials": len(old_rows.keys() - new_rows.keys()),
+        "candidateOnlyTrials": len(new_rows.keys() - old_rows.keys()),
+        "baselineDuplicateRows": len(baseline) - len(old_rows),
+        "candidateDuplicateRows": len(candidate) - len(new_rows),
+    }
+    if report["baselineDuplicateRows"] or report["candidateDuplicateRows"]:
+        return {**report, "comparisonStatus": "duplicate_trials"}
+    if not shared:
+        return {**report, "comparisonStatus": "no_matching_trials"}
+
+    pairs = [(old_rows[key], new_rows[key]) for key in shared]
+    old_correct_only = sum(a["correctnessScore"] == 1 and b["correctnessScore"] != 1 for a, b in pairs)
+    new_correct_only = sum(b["correctnessScore"] == 1 and a["correctnessScore"] != 1 for a, b in pairs)
+    unmatched = report["baselineOnlyTrials"] or report["candidateOnlyTrials"]
+    report.update(
+        comparisonStatus="matched_subset" if unmatched else "matched_observations",
+        baselineOnlyCorrect=old_correct_only,
+        candidateOnlyCorrect=new_correct_only,
+        bothCorrect=sum(a["correctnessScore"] == b["correctnessScore"] == 1 for a, b in pairs),
+    )
+
+    # Include failures in cost comparisons. Missing measurements are not zero and
+    # neither side may contribute to a percentile without the other side's counterpart.
+    def compare_values(values: list[tuple[int | float, int | float]]) -> dict[str, Any]:
+        old = [a for a, _ in values]
+        new = [b for _, b in values]
+        return {
+            "measuredPairs": len(values),
+            "baselineMedian": statistics.median(old) if old else None,
+            "candidateMedian": statistics.median(new) if new else None,
+            "baselineP95": percentile(old, 95) if old else None,
+            "candidateP95": percentile(new, 95) if new else None,
+            "medianPairedDelta": statistics.median(b - a for a, b in values) if values else None,
+        }
+
+    report["modelToolCalls"] = compare_values(
+        [(sum(a["toolCallsByName"].values()), sum(b["toolCallsByName"].values())) for a, b in pairs]
+    )
+    for field in ("mcpContextInputTokens", "endToEndMs", "serverDurationMs"):
+        report[field] = compare_values(
+            [(a[field], b[field]) for a, b in pairs if a[field] is not None and b[field] is not None]
+        )
+    return report
+
+
 def command_summary(args: argparse.Namespace) -> int:
     records, issues = load_records(args.records)
     for issue in issues:
@@ -229,10 +282,17 @@ def command_summary(args: argparse.Namespace) -> int:
         "schemaVersion": 1,
         "fixtureSha256": fixture_hash(),
         "fixtureTaskCount": len(expected_tasks),
-        "methodology": "Summary of recorded observations only. It does not grade facts or prove authorization equivalence; inspect and retain the input JSONL and scored assertions.",
+        "methodology": "Summary of recorded observations only. Matching by task/repetition within host/model and session does not prove equal permissions, supported tasks, or generation settings. Inspect and retain the input JSONL and scored assertions.",
         "cohorts": {
             f"{condition}/{session}/{host_and_model}": summarize_cohort(cohort)
             for (condition, session, host_and_model), cohort in sorted(grouped.items())
+        },
+        "comparisonsAgainstA": {
+            f"{condition}/{session}/{host_and_model}": compare_cohorts(
+                grouped[("A", session, host_and_model)], cohort
+            )
+            for (condition, session, host_and_model), cohort in sorted(grouped.items())
+            if condition != "A" and ("A", session, host_and_model) in grouped
         },
     }
     output = json.dumps(summary, indent=2, sort_keys=True) + "\n"

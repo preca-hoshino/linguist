@@ -33,7 +33,7 @@ python scripts/bench/mcp/record.py validate .tmp/mcp-runs.jsonl
 python scripts/bench/mcp/record.py summary .tmp/mcp-runs.jsonl --output .tmp/mcp-summary.json
 ```
 
-The summary reports coverage, repetition, manually supplied scores, forbidden write/credential counters, token figures and latency cohorts. It cannot independently verify factual scores, equal permissions, provider quality, database query counts or tokenization accuracy; retain human-checked raw evidence in an appropriately protected location. No actual model A/B measurements are committed by this fixture-only change.
+The summary reports coverage, repetitions, manually supplied scores, forbidden write/credential counters, tokens and latency per cohort. `comparisonsAgainstA` pairs identical task/repetition keys within the same host/model and cold/warm cohort. It reports unmatched trials, withholds deltas if either cohort has duplicate keys, and omits a pair from a metric if either measurement is missing. Cost comparisons include failed trials. A matched subset is not full fixture coverage; separately check supported tasks, settings, permissions and the actual tokenization. Keep human-checked evidence in a protected location. The fixture and reporter do not themselves provide real model A/B measurements.
 
 ## Runtime script hot-path microbenchmark
 

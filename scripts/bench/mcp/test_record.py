@@ -157,6 +157,54 @@ class RecordHarnessTests(unittest.TestCase):
         self.assertTrue(all(not cohort["allTasksRepeatedAtLeastFiveTimes"] for cohort in report["cohorts"].values()))
         self.assertTrue(all(cohort["unauthorizedWriteCount"] == 0 for cohort in report["cohorts"].values()))
 
+    def test_comparison_does_not_mix_unmatched_or_unmeasured_trials(self) -> None:
+        baseline = self.record()
+        candidate = self.record(condition="C1")
+        candidate.update(correctnessScore=0, toolCallsByName={"execute": 3}, mcpContextInputTokens=None)
+        other_old = {**baseline, "repetition": 2, "endToEndMs": 1000}
+        other_new = {**candidate, "repetition": 3, "endToEndMs": 1}
+        measured_old = {**baseline, "repetition": 4, "mcpContextInputTokens": 280}
+        measured_new = {**candidate, "repetition": 4, "correctnessScore": 1, "mcpContextInputTokens": 210}
+        report = record.compare_cohorts([baseline, other_old, measured_old], [candidate, other_new, measured_new])
+        self.assertEqual(report["comparisonStatus"], "matched_subset")
+        self.assertEqual(report["matchedTrials"], 2)
+        self.assertEqual(report["matchedTasks"], 1)
+        self.assertEqual(report["baselineOnlyTrials"], 1)
+        self.assertEqual(report["candidateOnlyTrials"], 1)
+        self.assertEqual(report["baselineOnlyCorrect"], 1)
+        self.assertEqual(report["bothCorrect"], 1)
+        self.assertEqual(report["endToEndMs"]["baselineP95"], 100)
+        self.assertEqual(report["endToEndMs"]["candidateP95"], 100)
+        self.assertEqual(report["modelToolCalls"]["measuredPairs"], 2)
+        self.assertEqual(report["modelToolCalls"]["medianPairedDelta"], 1)
+        self.assertEqual(report["mcpContextInputTokens"]["measuredPairs"], 1)
+        self.assertEqual(report["mcpContextInputTokens"]["medianPairedDelta"], -70)
+
+    def test_comparison_withholds_deltas_for_duplicates_or_disjoint_trials(self) -> None:
+        baseline = self.record()
+        candidate = self.record(condition="C1")
+        duplicate = record.compare_cohorts([baseline, baseline], [candidate])
+        self.assertEqual(duplicate["comparisonStatus"], "duplicate_trials")
+        self.assertEqual(duplicate["baselineDuplicateRows"], 1)
+        self.assertNotIn("modelToolCalls", duplicate)
+        disjoint = record.compare_cohorts([baseline], [{**candidate, "repetition": 2}])
+        self.assertEqual(disjoint["comparisonStatus"], "no_matching_trials")
+        self.assertNotIn("modelToolCalls", disjoint)
+
+    def test_summary_pairs_only_with_the_same_host_and_session(self) -> None:
+        baseline = self.record()
+        paired = self.record(condition="C1")
+        other_host = {**paired, "hostAndModel": "other/test-model"}
+        other_session = {**paired, "coldOrWarmSession": "warm"}
+        rows, issues = self.read_rows([baseline, paired, other_host, other_session])
+        self.assertEqual(issues, [])
+        output = io.StringIO()
+        with patch.object(record, "load_records", return_value=(rows, issues)), redirect_stdout(output):
+            self.assertEqual(record.command_summary(Namespace(records=pathlib.Path("synthetic.jsonl"), output=None)), 0)
+        comparisons = json.loads(output.getvalue())["comparisonsAgainstA"]
+        self.assertEqual(list(comparisons), ["C1/cold/isolated-harness/test-model"])
+        self.assertEqual(comparisons["C1/cold/isolated-harness/test-model"]["matchedTrials"], 1)
+
     def test_malformed_jsonl_is_reported(self) -> None:
         with tempfile.TemporaryDirectory(prefix="linguist-mcp-record-test-") as directory:
             path = pathlib.Path(directory) / "malformed.jsonl"
