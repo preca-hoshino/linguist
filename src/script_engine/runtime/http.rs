@@ -3,6 +3,7 @@
 use std::error::Error as StdError;
 use std::net::{IpAddr, SocketAddr};
 use std::str::FromStr;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -23,7 +24,7 @@ pub(super) async fn execute_http_fetch(
     url: String,
     opts: JsHttpOptions,
     default_timeout_ms: u64,
-) -> Result<String> {
+) -> Result<Arc<str>> {
     http.counters.http_calls.fetch_add(1, Ordering::Relaxed);
     if let Some(cache_key) = &opts.cache_key
         && let Some(cached) = http.cache.get(cache_key)
@@ -64,12 +65,13 @@ pub(super) async fn execute_http_fetch(
                 let res = perform_raw_http(&http, &url, &opts, default_timeout_ms).await;
                 match res {
                     Ok(payload) => {
+                        let payload: Arc<str> = Arc::from(payload);
                         http.cache.insert(
                             cache_key,
-                            payload.clone(),
+                            Arc::clone(&payload),
                             opts.cache_ttl_secs.unwrap_or(60),
                         );
-                        leader.finish(Ok(payload.clone()));
+                        leader.finish(Ok(Arc::clone(&payload)));
                         Ok(payload)
                     }
                     Err(err) => {
@@ -82,7 +84,9 @@ pub(super) async fn execute_http_fetch(
             }
             None => {
                 // If the bounded registry is unavailable, preserve the direct-fetch behavior.
-                let res = perform_raw_http(&http, &url, &opts, default_timeout_ms).await;
+                let res = perform_raw_http(&http, &url, &opts, default_timeout_ms)
+                    .await
+                    .map(Arc::from);
                 if res.is_err() {
                     http.counters.http_errors.fetch_add(1, Ordering::Relaxed);
                 }
@@ -90,7 +94,9 @@ pub(super) async fn execute_http_fetch(
             }
         }
     } else {
-        let res = perform_raw_http(&http, &url, &opts, default_timeout_ms).await;
+        let res = perform_raw_http(&http, &url, &opts, default_timeout_ms)
+            .await
+            .map(Arc::from);
         if res.is_err() {
             http.counters.http_errors.fetch_add(1, Ordering::Relaxed);
         }

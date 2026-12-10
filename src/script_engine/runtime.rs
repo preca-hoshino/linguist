@@ -724,7 +724,7 @@ impl ScriptRuntimePool {
     /// Returns a snapshot of script execution and `linguist.http` counters.
     #[must_use]
     pub fn stats(&self) -> ScriptRuntimeStats {
-        let entries = self.http_cache.entries.lock().map_or(0, |g| g.len());
+        let entries = self.http_cache.entry_count();
         ScriptRuntimeStats {
             lifecycle_calls: self.counters.lifecycle_calls.load(Ordering::Relaxed),
             lifecycle_errors: self.counters.lifecycle_errors.load(Ordering::Relaxed),
@@ -1279,7 +1279,7 @@ pub(super) fn js_http_fetch(
                     let encoded = serde_json::to_string(&body_val).unwrap_or_default();
                     JsValue::new(js_string!(encoded))
                 } else {
-                    JsValue::new(js_string!(raw_json))
+                    JsValue::new(js_string!(raw_json.as_ref()))
                 }),
                 Err(err) => Err(JsNativeError::typ()
                     .with_message(format!("linguist.http error: {err}"))
