@@ -14,33 +14,63 @@ on:
 jobs:
   deploy:
     name: Deploy Release to Server
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request' && github.event.workflow_run.head_branch == 'main' && vars.ENABLE_AUTO_DEPLOY == 'true') }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && vars.ENABLE_AUTO_DEPLOY == 'true') }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 1
-
-      - name: Prepare deployment payload
+      - name: Resolve published release
+        id: release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_TAG: ${{ inputs.release_tag }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+          SOURCE_RUN_NUMBER: ${{ github.event.workflow_run.run_number }}
         run: |
-          mkdir -p deploy_pkg/examples
-          if [ -n "${INPUT_TAG}" ]; then
-            TAG="${INPUT_TAG}"
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+            [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ && "$SOURCE_RUN_NUMBER" =~ ^[0-9]+$ ]]
+            CARGO_VERSION=$(gh api -X GET "repos/${GITHUB_REPOSITORY}/contents/Cargo.toml" \
+              -f "ref=${SOURCE_SHA}" --jq '.content' | base64 --decode | sed -n 's/^version = "\(.*\)"/\1/p' | head -n 1)
+            [[ -n "$CARGO_VERSION" ]]
+            TAG="v${CARGO_VERSION}-b${SOURCE_RUN_NUMBER}-${SOURCE_SHA:0:6}"
+          elif [[ -n "$INPUT_TAG" ]]; then
+            TAG="$INPUT_TAG"
           else
-            TAG=$(gh release list --repo "${{ github.repository }}" --limit 1 --json tagName --jq '.[0].tagName')
+            TAG=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --json tagName --jq '.[0].tagName // ""')
           fi
-          if [ -z "${TAG}" ]; then
-            echo "No release found to deploy; defaulting to latest"
-            TAG="latest"
+          # Refuse missing or invalid tags rather than deploying the floating image tag.
+          if [[ ! "$TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+            echo 'No valid release tag selected.' >&2
+            exit 1
           fi
-          echo "DEPLOY_TAG=${TAG}" >> "$GITHUB_ENV"
-          echo "Deploying release tag: ${TAG}"
+          PUBLISHED=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft')
+          [[ "$PUBLISHED" == false ]]
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
-          # 同步最新参考模板与示范 compose（不覆盖服务器实际的 docker-compose.yml 与 config/）
+      - name: Checkout published release
+        uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ steps.release.outputs.tag }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Prepare deployment payload
+        env:
+          DEPLOY_TAG: ${{ steps.release.outputs.tag }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          RELEASE_SHA=$(git rev-parse HEAD)
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run && "$RELEASE_SHA" != "$SOURCE_SHA" ]]; then
+            echo "Release tag $DEPLOY_TAG points to $RELEASE_SHA, expected $SOURCE_SHA." >&2
+            exit 1
+          fi
+          echo "DEPLOY_TAG=$DEPLOY_TAG" >> "$GITHUB_ENV"
+          echo "Deploying release tag: $DEPLOY_TAG (commit $RELEASE_SHA)"
+
+          # 同步此次发布版本的参考模板（不覆盖服务器实际的 docker-compose.yml 与 config/）
+          mkdir -p deploy_pkg/examples
           cp compose.yaml deploy_pkg/examples/compose.example.yaml
           cp linguist.d.ts deploy_pkg/examples/linguist.d.ts
           cp config.docker.example.toml deploy_pkg/examples/config.docker.example.toml
