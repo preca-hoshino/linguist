@@ -163,7 +163,7 @@ fn format_output(output: SandboxOutput, max_chars: usize) -> (String, bool) {
     truncate_text(&raw, max_chars)
 }
 
-/// Truncates `text` to at most `max_chars` Unicode scalar values, appending a filter hint.
+/// Truncates oversized text into a valid JSON envelope with a bounded preview.
 fn truncate_text(text: &str, max_chars: usize) -> (String, bool) {
     let limit = max_chars.max(500);
     let total_chars = text.chars().count();
@@ -171,13 +171,76 @@ fn truncate_text(text: &str, max_chars: usize) -> (String, bool) {
         return (text.to_string(), false);
     }
 
-    let cutoff_byte = text
-        .char_indices()
-        .nth(limit)
-        .map_or(text.len(), |(idx, _)| idx);
-    let head = &text[..cutoff_byte];
-    let formatted = format!(
-        "{head}\n...\n[Truncated: output was {total_chars} chars (limit {limit}). Project/filter fields or paginate inside your JS code before returning.]"
-    );
-    (formatted, true)
+    let mut boundaries = text.char_indices().map(|(idx, _)| idx).collect::<Vec<_>>();
+    boundaries.push(text.len());
+    let mut low = 0;
+    let mut high = total_chars;
+    let mut best = json!({
+        "truncated": true,
+        "originalChars": total_chars,
+        "preview": "",
+        "hint": "Filter fields or paginate before returning large results.",
+    });
+    while low <= high {
+        let middle = low + (high - low) / 2;
+        let preview = text[..boundaries[middle]].to_string();
+        let candidate = json!({
+            "truncated": true,
+            "originalChars": total_chars,
+            "preview": preview,
+            "hint": "Filter fields or paginate before returning large results.",
+        });
+        let encoded = serde_json::to_string(&candidate).unwrap_or_else(|_| "{}".to_string());
+        if encoded.chars().count() <= limit {
+            best = candidate;
+            low = middle.saturating_add(1);
+        } else if middle == 0 {
+            break;
+        } else {
+            high = middle - 1;
+        }
+    }
+
+    (
+        serde_json::to_string(&best).unwrap_or_else(|_| "{}".to_string()),
+        true,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::truncate_text;
+    use serde_json::Value;
+
+    #[test]
+    fn output_below_limit_is_unchanged() {
+        let (output, truncated) = truncate_text("{\"ok\":true}", 500);
+        assert!(!truncated);
+        assert_eq!(output, "{\"ok\":true}");
+    }
+
+    #[test]
+    fn tiny_configured_limit_keeps_the_existing_minimum_envelope_budget() {
+        let source = "x".repeat(1000);
+        let (output, truncated) = truncate_text(&source, 1);
+        assert!(truncated);
+        assert!(output.chars().count() <= 500);
+        assert!(serde_json::from_str::<Value>(&output).is_ok());
+    }
+
+    #[test]
+    fn oversized_output_is_a_bounded_valid_json_envelope() {
+        let source = format!("{{\"message\":\"{}\"}}", "line\nbreak 🗺️ ".repeat(200));
+        let (output, truncated) = truncate_text(&source, 500);
+        assert!(truncated);
+        assert!(output.chars().count() <= 500);
+        let parsed = serde_json::from_str::<Value>(&output);
+        assert!(parsed.is_ok());
+        if let Ok(envelope) = parsed {
+            assert_eq!(envelope["truncated"], true);
+            assert_eq!(envelope["originalChars"], source.chars().count());
+            assert!(envelope["preview"].as_str().is_some());
+            assert!(envelope["hint"].as_str().is_some());
+        }
+    }
 }
