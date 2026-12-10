@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::catalog::RuntimeCatalog;
 use crate::models::ScriptContext;
-use crate::script_engine::pipeline::{RoutingPlan, StageOutcome, prepare_attempt_context};
+use crate::proxy::routing::stages::{RoutingPlan, StageOutcome, prepare_attempt_context};
 use crate::state::AppState;
 
 use super::finalize::finalize_response_body;

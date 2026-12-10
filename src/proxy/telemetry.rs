@@ -12,8 +12,8 @@ use crate::catalog::RuntimeCatalog;
 use crate::metrics_cache::MetricSample;
 use crate::models::{RequestLogRecord, ScriptContext};
 use crate::proxy::headers::redact_headers_json;
+use crate::proxy::routing::stages::RoutingPlan;
 use crate::proxy::stream_inspector::{InspectionMetadata, StreamTelemetryTracker};
-use crate::script_engine::pipeline::RoutingPlan;
 use crate::state::AppState;
 
 use super::AttemptTimings;

@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::catalog::RuntimeCatalog;
 use crate::models::ScriptContext;
-use crate::script_engine::pipeline::RoutingPlan;
+use crate::proxy::routing::stages::RoutingPlan;
 use crate::state::AppState;
 
 use super::buffered_response::buffer_json_response;

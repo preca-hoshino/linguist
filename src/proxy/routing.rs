@@ -1,5 +1,7 @@
 //! Stages ①–③: authenticated request routing and realtime request lifecycle.
 
+pub(crate) mod stages;
+
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -11,12 +13,12 @@ use tracing::warn;
 use uuid::Uuid;
 
 use crate::catalog::RuntimeCatalog;
-use crate::script_engine::pipeline::{StageOutcome, run_routing_stages};
 use crate::state::AppState;
 
 use super::dispatch::dispatch_plan;
 use super::headers::script_visible_headers;
 use super::openai_error;
+use stages::{StageOutcome, run_routing_stages};
 
 /// Marks a request failed if its handler is cancelled before the response body takes over.
 struct PendingRequestGuard {

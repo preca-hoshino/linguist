@@ -1,9 +1,15 @@
-//! TypeScript/JavaScript multi-script compiler, `LocalSet` async sandbox pool,
-//! and 5-stage ordered outbound routing pipeline.
+//! TypeScript/JavaScript multi-script compiler and `LocalSet` async sandbox pool.
 
 pub mod compiler;
-pub mod pipeline;
 pub mod runtime;
+
+/// Compatibility exports for the gateway routing and attempt preparation stages.
+pub mod pipeline {
+    pub use crate::proxy::routing::stages::{
+        IngressExit, LocalResponse, RoutingPlan, StageOutcome, prepare_attempt_context,
+        run_routing_stages,
+    };
+}
 
 use std::sync::Arc;
 

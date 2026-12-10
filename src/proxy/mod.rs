@@ -8,7 +8,7 @@ mod dispatch;
 mod finalize;
 mod headers;
 mod response_hooks;
-mod routing;
+pub(crate) mod routing;
 mod sse_response;
 mod telemetry;
 mod upstream;
