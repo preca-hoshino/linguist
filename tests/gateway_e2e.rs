@@ -31,6 +31,9 @@ use linguist::script_engine::compiler::ScriptScope;
 use linguist::state::AppState;
 use linguist::web;
 
+#[path = "gateway/sse_timing.rs"]
+mod sse_timing;
+
 /// Captured upstream HTTP request inspected by tests.
 #[derive(Debug, Clone)]
 struct RecordedUpstreamCall {
