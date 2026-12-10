@@ -13,8 +13,8 @@ const MAX_CACHE_ENTRIES: usize = 4096;
 const MAX_CACHE_BYTES: usize = 16 * 1024 * 1024;
 /// Maximum bytes retained for one cache key and payload (8 MiB).
 const MAX_CACHE_ENTRY_BYTES: usize = 8 * 1024 * 1024;
-/// Maximum cache-key length; longer keys bypass caching and coalescing.
-const MAX_CACHE_KEY_BYTES: usize = 512;
+/// Maximum cache-key length in bytes for caller-provided and stored keys.
+pub(super) const MAX_CACHE_KEY_BYTES: usize = 512;
 /// Maximum number of distinct requests retained for singleflight.
 const MAX_INFLIGHT_ENTRIES: usize = 256;
 

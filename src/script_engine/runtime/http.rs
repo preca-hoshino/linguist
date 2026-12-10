@@ -1,6 +1,7 @@
 //! SSRF-checked `linguist.http` execution and singleflight cache integration.
 
 use std::error::Error as StdError;
+use std::io::{self, Write};
 use std::net::{IpAddr, SocketAddr};
 use std::str::FromStr;
 use std::sync::Arc;
@@ -12,7 +13,7 @@ use bytes::{Bytes, BytesMut};
 use futures::{Stream, StreamExt};
 use serde_json::{Value, json};
 
-use super::http_cache::InflightRequest;
+use super::http_cache::{InflightRequest, MAX_CACHE_KEY_BYTES};
 use super::{HttpContext, JsHttpOptions};
 
 /// Maximum response body size accepted by `linguist.http` (1 MiB).
@@ -111,34 +112,58 @@ pub(super) async fn execute_http_fetch(
     }
 }
 
-/// Builds a non-reversible cache namespace bound to the script chain and full request semantics.
+/// Builds a cache key from the script namespace and request identity.
 fn cache_identity(
     scope: &[u64],
     caller_key: &str,
     url: &str,
-    options: &super::JsHttpOptions,
+    options: &JsHttpOptions,
 ) -> Option<String> {
-    let mut headers = options
-        .headers
-        .iter()
-        .map(|(name, value)| (name.to_ascii_lowercase(), value.as_str()))
-        .collect::<Vec<_>>();
-    headers.sort_unstable();
+    if caller_key.len() > MAX_CACHE_KEY_BYTES {
+        return None;
+    }
     let method = options
         .method
         .as_deref()
         .unwrap_or("GET")
         .trim()
         .to_ascii_uppercase();
-    let identity =
-        serde_json::to_vec(&(scope, caller_key, url, method, headers, &options.body)).ok()?;
-    let digest = ring::digest::digest(&ring::digest::SHA256, &identity);
+    let mut digest = CacheDigest(ring::digest::Context::new(&ring::digest::SHA256));
+    // Preserve header spelling and iteration order so repeated names with different
+    // casing cannot be merged into a request that sends their values in another order.
+    serde_json::to_writer(
+        &mut digest,
+        &(
+            scope,
+            caller_key,
+            url,
+            method,
+            &options.headers,
+            &options.body,
+        ),
+    )
+    .ok()?;
+    let digest = digest.0.finish();
     let mut key = String::with_capacity(64);
     for byte in digest.as_ref() {
         key.push(char::from(CACHE_DIGEST_HEX[usize::from(byte >> 4)]));
         key.push(char::from(CACHE_DIGEST_HEX[usize::from(byte & 0x0f)]));
     }
     Some(key)
+}
+
+/// Streams the serialized request identity into SHA-256 without buffering it.
+struct CacheDigest(ring::digest::Context);
+
+impl Write for CacheDigest {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.update(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// Validates target URL against SSRF rules and performs the bounded HTTP request.
@@ -280,7 +305,7 @@ pub(super) fn is_private_or_reserved_ip(ip: IpAddr) -> bool {
 mod tests {
     use std::collections::BTreeMap;
 
-    use super::{MAX_HTTP_BODY_BYTES, cache_identity, read_bounded_body};
+    use super::{MAX_CACHE_KEY_BYTES, MAX_HTTP_BODY_BYTES, cache_identity, read_bounded_body};
     use crate::script_engine::runtime::JsHttpOptions;
     use bytes::Bytes;
     use futures::stream;
@@ -315,6 +340,15 @@ mod tests {
             cache_identity(&[10, 20], "catalog", "http://127.0.0.1/data", &options),
             Some(identity)
         );
+    }
+
+    #[test]
+    fn cache_identity_preserves_caller_key_size_limit() {
+        let url = "http://127.0.0.1/data";
+        let options = JsHttpOptions::default();
+        let limit = "k".repeat(MAX_CACHE_KEY_BYTES);
+        assert!(cache_identity(&[10], &limit, url, &options).is_some());
+        assert!(cache_identity(&[10], &(limit + "k"), url, &options).is_none());
     }
 
     #[tokio::test]
