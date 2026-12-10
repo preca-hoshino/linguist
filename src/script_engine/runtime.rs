@@ -4,8 +4,8 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use anyhow::{Result, anyhow, bail};
@@ -99,10 +99,8 @@ thread_local! {
 /// Pool of dedicated single-threaded `LocalSet` workers running `!Send` Boa VMs.
 #[derive(Debug, Clone)]
 pub struct ScriptRuntimePool {
-    /// Round-robin bounded worker senders, initialized on first admitted invocation.
-    workers: Arc<OnceLock<Vec<mpsc::Sender<RuntimeJob>>>>,
-    /// Worker and host configuration retained until initialization.
-    config: Arc<ScriptEngineConfig>,
+    /// Round-robin bounded worker senders.
+    workers: Arc<Vec<mpsc::Sender<RuntimeJob>>>,
     /// Round-robin index.
     rr: Arc<AtomicUsize>,
     /// Shared HTTP cache for stats inspection.
@@ -114,48 +112,41 @@ pub struct ScriptRuntimePool {
 }
 
 impl ScriptRuntimePool {
-    /// Creates shared admission and telemetry without starting worker threads or an HTTP client.
+    /// Spawns a pool of `LocalSet` Boa worker threads.
     #[must_use]
     pub fn new(config: Arc<ScriptEngineConfig>) -> Self {
-        Self {
-            workers: Arc::new(OnceLock::new()),
+        let count = std::thread::available_parallelism()
+            .map_or(2, std::num::NonZeroUsize::get)
+            .clamp(2, 4);
+
+        let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_millis(2500))
+            .pool_max_idle_per_host(16)
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+
+        let http_cache = Arc::new(HttpCache::default());
+        let counters = Arc::new(ScriptRuntimeCounters::default());
+        let admission = Arc::new(RuntimeAdmission::new());
+        let http_ctx = HttpContext {
+            client,
+            cache: Arc::clone(&http_cache),
             config,
-            rr: Arc::new(AtomicUsize::new(0)),
-            http_cache: Arc::new(HttpCache::default()),
-            counters: Arc::new(ScriptRuntimeCounters::default()),
-            admission: Arc::new(RuntimeAdmission::new()),
+            counters: Arc::clone(&counters),
+        };
+
+        let mut workers = Vec::with_capacity(count);
+        for idx in 0..count {
+            workers.push(spawn_worker_thread(idx, http_ctx.clone()));
         }
-    }
 
-    /// Starts a single shared worker pool, then selects a sender in round-robin order.
-    fn next_worker(&self) -> &mpsc::Sender<RuntimeJob> {
-        let workers = self.workers.get_or_init(|| {
-            let count = std::thread::available_parallelism()
-                .map_or(2, std::num::NonZeroUsize::get)
-                .clamp(2, 4);
-            let client = reqwest::Client::builder()
-                .connect_timeout(Duration::from_millis(2500))
-                .pool_max_idle_per_host(16)
-                .build()
-                .unwrap_or_else(|_| reqwest::Client::new());
-            let http_ctx = HttpContext {
-                client,
-                cache: Arc::clone(&self.http_cache),
-                config: Arc::clone(&self.config),
-                counters: Arc::clone(&self.counters),
-            };
-            (0..count)
-                .map(|idx| spawn_worker_thread(idx, http_ctx.clone()))
-                .collect()
-        });
-        let idx = self.rr.fetch_add(1, Ordering::Relaxed) % workers.len();
-        &workers[idx]
-    }
-
-    /// Reports whether worker initialization has completed without starting the pool.
-    #[cfg(test)]
-    pub(super) fn has_started_workers(&self) -> bool {
-        self.workers.get().is_some()
+        Self {
+            workers: Arc::new(workers),
+            rr: Arc::new(AtomicUsize::new(0)),
+            http_cache,
+            counters,
+            admission,
+        }
     }
 
     /// Returns a snapshot of script execution and `linguist.http` counters.
@@ -215,8 +206,9 @@ impl ScriptRuntimePool {
             .saturating_add(hook.len())
             .saturating_add(256);
         let admission_permit = self.admission.foreground(estimated_bytes).await?;
+        let idx = self.rr.fetch_add(1, Ordering::Relaxed) % self.workers.len();
         let (tx, rx) = oneshot::channel();
-        self.next_worker()
+        self.workers[idx]
             .send(RuntimeJob::Lifecycle {
                 compile_id,
                 js_code: js_code.to_string(),
@@ -287,8 +279,9 @@ impl ScriptRuntimePool {
     ) -> Result<BillingExecutionOutput> {
         let estimated_bytes = estimate_billing_job_bytes(units, input);
         let admission_permit = self.admission.billing(estimated_bytes).await?;
+        let idx = self.rr.fetch_add(1, Ordering::Relaxed) % self.workers.len();
         let (tx, rx) = oneshot::channel();
-        self.next_worker()
+        self.workers[idx]
             .send(RuntimeJob::Billing {
                 units: units.to_vec(),
                 input: Box::new(input.clone()),

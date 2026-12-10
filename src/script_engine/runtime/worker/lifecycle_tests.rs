@@ -1,7 +1,7 @@
 //! Admission and cancellation checks using the real Boa dispatcher.
 
+use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
-use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -59,13 +59,12 @@ fn fixture(
     let http = HttpContext {
         client: reqwest::Client::builder().no_proxy().build()?,
         cache: Arc::clone(&cache),
-        config: Arc::clone(&config),
+        config,
         counters: Arc::clone(&counters),
     };
     Ok((
         ScriptRuntimePool {
-            workers: Arc::new(OnceLock::from(workers(http))),
-            config,
+            workers: Arc::new(workers(http)),
             rr: Arc::new(AtomicUsize::new(0)),
             http_cache: cache,
             counters,
