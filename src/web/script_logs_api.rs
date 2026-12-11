@@ -172,8 +172,7 @@ pub(crate) async fn query_value(state: &AppState, q: &QueryParams) -> Result<Val
     let live = state
         .engine
         .script_logs()
-        .map(crate::script_logs::ScriptLogSink::snapshot)
-        .unwrap_or_default();
+        .map_or_else(Vec::new, crate::script_logs::ScriptLogSink::snapshot);
     let dropped = state
         .engine
         .script_logs()

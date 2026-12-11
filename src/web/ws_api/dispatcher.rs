@@ -319,8 +319,7 @@ pub(super) async fn evaluate_topic_push(
         let items = state
             .engine
             .script_logs()
-            .map(crate::script_logs::ScriptLogSink::snapshot)
-            .unwrap_or_default();
+            .map_or_else(Vec::new, crate::script_logs::ScriptLogSink::snapshot);
         let dropped = state
             .engine
             .script_logs()
