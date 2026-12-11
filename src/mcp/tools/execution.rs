@@ -1,5 +1,6 @@
 //! MCP tool input dispatch, typed operations, and legacy Code Mode execution.
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use serde_json::{Value, json};
@@ -7,8 +8,10 @@ use tracing::info;
 
 use crate::mcp::McpRuntime;
 use crate::mcp::auth::McpAccessPolicy;
+use crate::mcp::operations::catalog_api::catalog_operations;
 use crate::mcp::operations::discover::{discover_operations, parse_search_limit};
 use crate::mcp::operations::execute::execute_operation;
+use crate::mcp::sandbox::receipts::Receipts;
 
 use super::ToolParamError;
 use super::output::{
@@ -126,12 +129,16 @@ async fn run_code_tool(
             message: "Missing required string argument 'code'".to_string(),
         })?
         .to_string();
+    let receipts = Arc::<Receipts>::default();
     let output = if name == "search" {
         mcp.sandbox().run_search(code, policy).await
     } else {
-        mcp.sandbox().run_execute(code, policy).await
+        mcp.sandbox()
+            .run_execute(code, policy, Arc::clone(&receipts))
+            .await
     };
     let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let (completed_calls, receipts) = receipts.close();
     match output {
         Ok(output) => {
             let api_calls = output.api_calls;
@@ -148,7 +155,10 @@ async fn run_code_tool(
         }
         Err(error) => {
             let (code, retryable) = stable_sandbox_error(&error);
-            let envelope = json!({ "ok": false, "error": { "code": code, "message": "Sandbox execution failed; verify the code and use a supported operation if available.", "retryable": retryable } });
+            let mut envelope = json!({ "ok": false, "error": { "code": code, "message": "Sandbox execution failed; inspect any request receipts before retrying.", "retryable": retryable && completed_calls == 0 } });
+            if let Some(receipts) = receipts {
+                envelope["receipts"] = receipts;
+            }
             let serialized =
                 bounded_json_text(&envelope, 64 * 1024).unwrap_or_else(result_too_large_envelope);
             let (text, truncated) =
@@ -156,7 +166,7 @@ async fn run_code_tool(
             info!(
                 tool = name,
                 duration_ms,
-                api_calls = 0,
+                api_calls = completed_calls,
                 truncated,
                 is_error = true,
                 "MCP tool call failed"
@@ -201,7 +211,8 @@ async fn execute_typed_tool(
     let remaining = wall_limit.saturating_sub(started.elapsed());
     let result =
         tokio::time::timeout(remaining, run_typed_operation(mcp, policy, operation, args)).await;
-    let (envelope, is_error) = typed_operation_envelope(result);
+    let catalog = catalog_operations().any(|route| route.id == operation);
+    let (envelope, is_error) = typed_operation_envelope(result, catalog);
     let full_text = bounded_json_text(&envelope, MAX_TYPED_RESULT_BYTES)
         .unwrap_or_else(result_too_large_envelope);
     let (text, truncated) = truncate_text_with_budget(
@@ -296,11 +307,18 @@ fn typed_operation_envelope(
         Result<crate::mcp::dispatcher::McpApiResponse, TypedOperationFailure>,
         tokio::time::error::Elapsed,
     >,
+    catalog: bool,
 ) -> (Value, bool) {
     match result {
         Ok(Ok(response)) if response.is_ok() => {
             (json!({ "ok": true, "data": response.body }), false)
         }
+        Ok(Ok(response)) if catalog => (
+            json!({ "ok": false, "error": {
+                "code": response.body["error"], "status": response.status, "body": response.body, "retryable": false
+            }}),
+            true,
+        ),
         Ok(Ok(response)) => (
             json!({ "ok": false, "error": {
                 "code": stable_operation_error_code(&response.body),
@@ -318,7 +336,7 @@ fn typed_operation_envelope(
             true,
         ),
         Err(_) => (
-            json!({ "ok": false, "error": { "code": "operation_timeout", "message": "Operation exceeded the configured wall-clock limit", "retryable": true } }),
+            json!({ "ok": false, "error": { "code": "operation_timeout", "message": "Operation exceeded the configured wall-clock limit", "retryable": !catalog } }),
             true,
         ),
     }

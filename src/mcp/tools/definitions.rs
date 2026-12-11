@@ -8,7 +8,7 @@ pub fn list_tools_value(read_only: bool) -> Value {
     let execute_desc = if read_only {
         "Execute one typed read with {op, args?, view?, fields?}, or use {code} for long-tail queries through linguist.request. Common operations: system.health(); logs.recent(startTime?, endTime?, status?, page=1, limit=5, max 20); billing.attempts(requestUid, page?, limit=5, max 20); catalog.resolve(id | kind+slug, owner?, limit=5, max 5). This MCP token is READ-ONLY; typed operation results use {ok,data} or {ok:false,error}."
     } else {
-        "Execute one typed read with {op, args?, view?, fields?}, or use {code} for long-tail queries through linguist.request. Common operations: system.health(); logs.recent(startTime?, endTime?, status?, page=1, limit=5, max 20); billing.attempts(requestUid, page?, limit=5, max 20); catalog.resolve(id | kind+slug, owner?, limit=5, max 5). Code Mode supports reads and writes on the exposed API; typed operation results use {ok,data} or {ok:false,error}."
+        "Execute one typed read with {op, args?, view?, fields?}, or use {code} for long-tail queries through linguist.request. Common operations: system.health(); logs.recent(startTime?, endTime?, status?, page=1, limit=5, max 20); billing.attempts(requestUid, page?, limit=5, max 20); catalog.resolve(id | kind+slug, owner?, limit=5, max 5). Catalog CRUD and batch are available by operation ID via search; operation results use {ok,data} or {ok:false,error}."
     };
 
     json!({
@@ -47,7 +47,7 @@ pub fn list_tools_value(read_only: bool) -> Value {
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "op": { "type": "string", "description": "Typed read operation ID, e.g. system.health, logs.recent, billing.attempts" },
+                        "op": { "type": "string", "description": "Operation ID from search, e.g. system.health or updateProviderModels" },
                         "args": { "type": "object", "description": "Operation-specific arguments; unknown fields are rejected", "additionalProperties": true },
                         "view": { "type": "string", "enum": ["summary"] },
                         "fields": { "type": "array", "items": { "type": "string" }, "description": "Optional allowlisted top-level result fields" },

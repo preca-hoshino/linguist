@@ -5,6 +5,9 @@
 //! - Never registers `linguist.http` or any outbound network capability.
 //! - Bridges `linguist.request()` onto the main Tokio runtime handle.
 
+pub(super) mod receipts;
+
+use self::receipts::Receipts;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
@@ -69,6 +72,8 @@ struct SandboxJob {
     kind: SandboxTaskKind,
     /// Raw JS/TS source code.
     code: String,
+    /// Shared request outcomes for the enclosing invocation.
+    receipts: Arc<Receipts>,
     /// Reply channel for sandbox output.
     reply: oneshot::Sender<Result<SandboxOutput>>,
     /// Keeps shared concurrency capacity until this job exits or is discarded.
@@ -128,6 +133,7 @@ impl McpSandboxPool {
                                 kind,
                                 code,
                                 reply,
+                                receipts,
                                 _permit: permit,
                             } = job;
                             let res = execute_sandbox_job(
@@ -136,6 +142,7 @@ impl McpSandboxPool {
                                 &worker_handle,
                                 kind,
                                 &code,
+                                receipts,
                             )
                             .await;
                             let _ = reply.send(res);
@@ -163,7 +170,7 @@ impl McpSandboxPool {
     /// # Errors
     /// Returns an error if concurrency limit, code size, syntax, or CPU/wall limits are exceeded.
     pub async fn run_search(&self, code: String, policy: McpAccessPolicy) -> Result<SandboxOutput> {
-        self.dispatch(SandboxTaskKind::Search { policy }, code)
+        self.dispatch(SandboxTaskKind::Search { policy }, code, Arc::default())
             .await
     }
 
@@ -171,17 +178,23 @@ impl McpSandboxPool {
     ///
     /// # Errors
     /// Returns an error if concurrency limit, code size, syntax, API limit, or CPU/wall limits fail.
-    pub async fn run_execute(
+    pub(super) async fn run_execute(
         &self,
         code: String,
         policy: McpAccessPolicy,
+        receipts: Arc<Receipts>,
     ) -> Result<SandboxOutput> {
-        self.dispatch(SandboxTaskKind::Execute { policy }, code)
+        self.dispatch(SandboxTaskKind::Execute { policy }, code, receipts)
             .await
     }
 
     /// Enforces code size, concurrency semaphore, and wall-clock timeout around worker dispatch.
-    async fn dispatch(&self, kind: SandboxTaskKind, code: String) -> Result<SandboxOutput> {
+    async fn dispatch(
+        &self,
+        kind: SandboxTaskKind,
+        code: String,
+        receipts: Arc<Receipts>,
+    ) -> Result<SandboxOutput> {
         let started = std::time::Instant::now();
         let wall_limit = Duration::from_millis(self.config.wall_timeout_ms.max(100));
         if code.len() > self.config.max_code_bytes {
@@ -220,6 +233,7 @@ impl McpSandboxPool {
                     kind,
                     code,
                     reply: tx,
+                    receipts,
                     _permit: permit,
                 })
                 .await
@@ -383,6 +397,8 @@ struct McpHostSlot {
     max_api_calls: usize,
     /// Number of `linguist.request()` calls made so far.
     api_calls_used: Rc<Cell<usize>>,
+    /// Shared request outcomes for the enclosing invocation.
+    receipts: Arc<Receipts>,
 }
 
 /// Monotonic slot ID generator for MCP Boa invocations.
@@ -412,6 +428,7 @@ async fn execute_sandbox_job(
     main_handle: &tokio::runtime::Handle,
     kind: SandboxTaskKind,
     raw_code: &str,
+    receipts: Arc<Receipts>,
 ) -> Result<SandboxOutput> {
     let cpu_limit = Duration::from_millis(config.cpu_timeout_ms.max(10));
     let job_queue = Rc::new(McpJobQueue::new(cpu_limit));
@@ -444,6 +461,7 @@ async fn execute_sandbox_job(
                 policy,
                 max_api_calls: config.max_api_calls.max(1),
                 api_calls_used: Rc::clone(&api_calls_used),
+                receipts,
             },
         );
     });
@@ -474,8 +492,15 @@ async fn execute_sandbox_job(
         }
     }
 
-    let stripped = strip_typescript_annotations(raw_code);
-    let script = parse_wrapped_script(&stripped, &mut boa)?;
+    // Preserve valid JavaScript, including nested script source in write payloads.
+    let script = parse_wrapped_script(raw_code, &mut boa).or_else(|original| {
+        let stripped = strip_typescript_annotations(raw_code);
+        if stripped == raw_code {
+            Err(original)
+        } else {
+            parse_wrapped_script(&stripped, &mut boa)
+        }
+    })?;
 
     let t0 = Instant::now();
     let eval_val = script
@@ -637,7 +662,7 @@ fn js_linguist_request(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue>
         .copied()
         .ok_or_else(|| JsNativeError::typ().with_message("missing MCP host slot"))?;
 
-    let (state, main_handle, policy) = MCP_SLOTS.with(|map| {
+    let (state, main_handle, policy, receipts, index, write) = MCP_SLOTS.with(|map| {
         let borrow = map.borrow();
         let Some(slot) = borrow.get(&slot_id) else {
             return Err(JsNativeError::typ().with_message("inactive MCP host slot"));
@@ -649,8 +674,19 @@ fn js_linguist_request(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue>
                 slot.max_api_calls
             )));
         }
+        let (index, write) = slot
+            .receipts
+            .start(&req)
+            .ok_or_else(|| JsNativeError::typ().with_message("MCP invocation already ended"))?;
         slot.api_calls_used.set(used + 1);
-        Ok((slot.state.clone(), slot.main_handle.clone(), slot.policy))
+        Ok((
+            slot.state.clone(),
+            slot.main_handle.clone(),
+            slot.policy,
+            Arc::clone(&slot.receipts),
+            index,
+            write,
+        ))
     })?;
 
     let promise = JsPromise::from_future(
@@ -662,6 +698,7 @@ fn js_linguist_request(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue>
                     JsNativeError::typ().with_message(format!("internal task join error: {err}"))
                 })?;
 
+            receipts.finish(index, write, &resp);
             if resp.is_ok() {
                 let encoded = serde_json::to_string(&resp.body).map_err(|err| {
                     JsNativeError::typ().with_message(format!("JSON encode error: {err}"))

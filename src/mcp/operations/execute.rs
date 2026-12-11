@@ -1,4 +1,4 @@
-//! Typed read-only MCP operation execution without entering the Boa sandbox.
+//! Direct MCP operation execution without entering the Boa sandbox.
 
 mod billing;
 mod catalog;
@@ -11,7 +11,8 @@ use anyhow::{Result, bail};
 use serde_json::{Map, Value};
 
 use crate::mcp::auth::McpAccessPolicy;
-use crate::mcp::dispatcher::McpApiResponse;
+use crate::mcp::dispatcher::{McpApiResponse, dispatch_api_request};
+use crate::mcp::operations::catalog_api::catalog_operations;
 use crate::mcp::operations::lookup_id;
 use crate::state::AppState;
 
@@ -21,7 +22,7 @@ use self::health::execute_health;
 use self::logs::execute_recent_logs;
 use self::projection::{project_fields, validate_fields};
 
-/// Runs one typed, allowlisted read operation with strict outer argument validation.
+/// Runs one allowlisted operation with strict outer argument validation.
 ///
 /// # Errors
 /// Returns an error for an unknown, disallowed, or malformed operation request.
@@ -33,6 +34,21 @@ pub async fn execute_operation(
     view: Option<&str>,
     fields: Option<&Value>,
 ) -> Result<McpApiResponse> {
+    if let Some(route) = catalog_operations().find(|route| route.id == operation) {
+        if !route.descriptor.side_effect.allowed(policy.read_only) {
+            bail!("operation not permitted by the current MCP policy");
+        }
+        if view.is_some() || fields.is_some() {
+            bail!("catalog API operations do not support view or fields");
+        }
+        let empty = Map::new();
+        let args = match args {
+            None => &empty,
+            Some(Value::Object(args)) => args,
+            Some(_) => bail!("operation args must be an object"),
+        };
+        return Ok(dispatch_api_request(state, policy, route.request(args)?).await);
+    }
     let Some(descriptor) = lookup_id(operation) else {
         bail!("unknown MCP operation '{operation}'; use search to discover supported operations")
     };

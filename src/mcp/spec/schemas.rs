@@ -10,7 +10,7 @@ pub(super) fn build_schemas() -> Value {
             "type": "object",
             "required": ["id", "slug", "name", "enabled", "code"],
             "properties": {
-                "id": { "type": "string", "description": "Short-hash or client script ID (e.g. scr_00000001)" },
+                "id": { "type": "string", "description": "Use an empty string for a new script; preserve the existing scr_ ID when editing" },
                 "slug": { "type": "string" },
                 "name": { "type": "string" },
                 "enabled": { "type": "boolean" },

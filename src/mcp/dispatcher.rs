@@ -492,7 +492,7 @@ fn parse_query_map<T: DeserializeOwned>(query: Map<String, Value>) -> Result<T, 
 
 /// Deserializes a JSON body into `T`.
 fn parse_value<T: DeserializeOwned>(value: Value, code: &str) -> Result<T, ApiError> {
-    serde_json::from_value(value)
+    serde_path_to_error::deserialize(value)
         .map_err(|err| ApiError::with_message(StatusCode::BAD_REQUEST, code, err.to_string()))
 }
 

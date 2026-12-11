@@ -739,3 +739,54 @@ async fn mcp_legacy_config_allows_catalog_mutations_and_typed_reads() {
     assert_eq!(execute_tool["annotations"]["readOnlyHint"], false);
     assert_eq!(execute_tool["annotations"]["destructiveHint"], true);
 }
+
+#[tokio::test]
+async fn mcp_catalog_discovery_and_failure_receipts() {
+    let app = build_mcp_router(McpConfig::default());
+    let (_, search) = post_mcp(
+        &app,
+        "/mcp",
+        Some(TEST_TOKEN),
+        json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search","arguments":{"q":"updateProviderModels","detail":true}}}),
+    ).await;
+    let operation = &search["result"]["structuredContent"]["data"]["operations"][0];
+    assert_eq!(operation["op"], "updateProviderModels");
+    assert_eq!(operation["method"], "PUT");
+    assert_eq!(
+        operation["bodySchema"]["properties"]["scripts"]["type"],
+        "array"
+    );
+
+    let (_, direct) = post_mcp(
+        &app,
+        "/mcp",
+        Some(TEST_TOKEN),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"execute","arguments":{"op":"updateProviderModels","args":{"body":{"id":"mdl_01234567","providerId":"prv_01234567","slug":"test","name":"Test","scripts":[]}}}}}),
+    ).await;
+    let error = &direct["result"]["structuredContent"]["error"];
+    assert_eq!(error["status"], 503);
+    assert_eq!(error["body"]["error"], "catalog_unavailable");
+
+    let (_, code) = post_mcp(
+        &app,
+        "/mcp",
+        Some(TEST_TOKEN),
+        json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"execute","arguments":{"code":r"async () => {
+            await linguist.request({method: 'GET', path: '/healthz'});
+            await linguist.request({method: 'POST', path: '/api/v1/catalog/scripts/validate', body: {
+                scope: 'model', scripts: [{id: '', slug: 'test', name: 'Test', enabled: true, code: 123}]
+            }});
+        }"}}}),
+    ).await;
+    assert_eq!(code["result"]["isError"], true);
+    let items = &code["result"]["structuredContent"]["receipts"]["items"];
+    assert_eq!(items[0]["outcome"], "succeeded");
+    assert_eq!(items[1]["status"], 400);
+    assert_eq!(items[1]["error"]["error"], "invalid_payload");
+    assert!(
+        items[1]["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("scripts[0].code")
+    );
+}

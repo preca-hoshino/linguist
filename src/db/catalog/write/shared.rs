@@ -21,11 +21,18 @@ impl PgCatalogProvider {
         let engine = self.engine.clone();
         let list = scripts.to_vec();
         tokio::task::spawn_blocking(move || {
-            let chain = engine.compile_chain(&list, scope)?;
             let mut per_unit = Vec::with_capacity(list.len());
-            for item in &list {
-                per_unit.push(engine.compile_chain(std::slice::from_ref(item), scope)?);
+            for (index, item) in list.iter().enumerate() {
+                let unit = engine
+                    .compile_chain(std::slice::from_ref(item), scope)
+                    .map_err(|err| {
+                        anyhow::anyhow!("script_compile_failed: scripts[{index}].code: {err:#}")
+                    })?;
+                per_unit.push(unit);
             }
+            let chain = engine
+                .compile_chain(&list, scope)
+                .map_err(|err| anyhow::anyhow!("script_compile_failed: scripts: {err:#}"))?;
             Ok((chain, per_unit))
         })
         .await
@@ -148,7 +155,7 @@ pub(super) async fn sync_entity_scripts(
     .fetch_all(&mut **tx)
     .await?;
 
-    for item in scripts {
+    for (index, item) in scripts.iter().enumerate() {
         let trimmed_id = item.id.trim();
         if trimmed_id.is_empty() {
             let new_id = allocate_short_id(tx, "catalog_scripts", EntityKind::Script).await?;
@@ -157,11 +164,11 @@ pub(super) async fn sync_entity_scripts(
         } else {
             ensure!(
                 short_id::is_valid_for_kind(trimmed_id, EntityKind::Script),
-                "invalid script short-hash id '{trimmed_id}'"
+                "scripts[{index}].id must be an existing scr_<8hex> ID or blank for a new script"
             );
             ensure!(
                 existing_active.iter().any(|eid| eid == trimmed_id),
-                "script '{trimmed_id}' does not belong to active {owner_type} '{owner_id}'"
+                "scripts[{index}].id '{trimmed_id}' does not belong to active {owner_type} '{owner_id}'"
             );
             resolved_ids.push(trimmed_id.to_string());
             is_existing.push(true);

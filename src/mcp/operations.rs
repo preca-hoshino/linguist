@@ -4,6 +4,7 @@
 //! registry makes its exposed route set and read-only policy explicit before typed `op` calls
 //! are layered on top.
 
+pub(super) mod catalog_api;
 pub mod discover;
 pub mod execute;
 

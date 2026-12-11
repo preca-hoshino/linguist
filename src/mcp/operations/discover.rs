@@ -1,15 +1,17 @@
-//! Query-based discovery for the small set of typed MCP operations.
+//! Query-based discovery for common operations and exposed catalog routes.
 
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};
 
 use crate::mcp::auth::McpAccessPolicy;
 use crate::mcp::operations::TYPED_OPERATIONS;
+use crate::mcp::operations::catalog_api::catalog_operations;
 
-/// Searches only typed operations allowed by the active MCP policy.
+/// Searches operations allowed by the active MCP policy.
 ///
 /// # Errors
 /// Returns an error for an empty/oversized query or an invalid result limit.
+#[allow(clippy::too_many_lines)]
 pub fn discover_operations(
     policy: McpAccessPolicy,
     query: &str,
@@ -60,32 +62,58 @@ pub fn discover_operations(
             };
             Some((score, operation))
         })
+        .map(|(score, operation)| {
+            let value = {
+                if detail {
+                    json!({
+                        "op": operation.id,
+                        "summary": operation.summary,
+                        "arguments": operation.arguments,
+                        "example": operation.example,
+                    })
+                } else {
+                    json!({
+                        "op": operation.id,
+                        "summary": operation.summary,
+                        "arguments": operation.arguments,
+                    })
+                }
+            };
+            (score, value)
+        })
         .collect::<Vec<_>>();
+    for route in
+        catalog_operations().filter(|route| route.descriptor.side_effect.allowed(policy.read_only))
+    {
+        let haystack = format!(
+            "{} {} {} {} {}",
+            route.id,
+            route.path,
+            route.descriptor.id,
+            route.descriptor.method,
+            route.spec["summary"]
+        )
+        .to_ascii_lowercase();
+        let score = if route.id.eq_ignore_ascii_case(query) {
+            0
+        } else if terms.iter().all(|term| haystack.contains(term)) {
+            3
+        } else {
+            continue;
+        };
+        matches.push((score, route.discovery(detail && score == 0)));
+    }
     matches.sort_by(|(left_score, left), (right_score, right)| {
         left_score
             .cmp(right_score)
-            .then_with(|| left.id.cmp(right.id))
+            .then_with(|| left["op"].as_str().cmp(&right["op"].as_str()))
     });
-    let has_more = matches.len() > usize::try_from(limit).unwrap_or(5);
-    matches.truncate(usize::try_from(limit).unwrap_or(5));
+    let limit = usize::try_from(limit).unwrap_or(5);
+    let has_more = matches.len() > limit;
     let operations = matches
         .into_iter()
-        .map(|(_, operation)| {
-            if detail {
-                json!({
-                    "op": operation.id,
-                    "summary": operation.summary,
-                    "arguments": operation.arguments,
-                    "example": operation.example,
-                })
-            } else {
-                json!({
-                    "op": operation.id,
-                    "summary": operation.summary,
-                    "arguments": operation.arguments,
-                })
-            }
-        })
+        .take(limit)
+        .map(|(_, value)| value)
         .collect::<Vec<_>>();
     let suggestions = if operations.is_empty() {
         json!(["health", "logs", "billing", "catalog"])

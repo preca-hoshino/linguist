@@ -354,7 +354,7 @@ pub(crate) fn validate_scripts_value(
         Err(err) => Err(ApiError::with_message(
             StatusCode::BAD_REQUEST,
             "script_compile_failed",
-            err.to_string(),
+            format!("{err:#}"),
         )),
     }
 }
@@ -394,7 +394,7 @@ async fn refresh_runtime_after_write(
 
 /// Deserializes a JSON value into a typed write payload or returns 400.
 fn parse_json<T: serde::de::DeserializeOwned>(payload: Value) -> Result<T, ApiError> {
-    serde_json::from_value(payload).map_err(|err| {
+    serde_path_to_error::deserialize(payload).map_err(|err| {
         ApiError::with_message(StatusCode::BAD_REQUEST, "invalid_payload", err.to_string())
     })
 }
@@ -439,8 +439,13 @@ fn nonempty(value: Option<&str>) -> bool {
 
 /// Maps write/validation errors to `ApiError`.
 fn write_api_error(err: &anyhow::Error) -> ApiError {
+    if let Some(error) = err.downcast_ref::<sqlx::Error>() {
+        return database_api_error(error);
+    }
     let msg = err.to_string();
-    if msg.contains("revision_conflict") {
+    if let Some(diagnostic) = msg.strip_prefix("script_compile_failed: ") {
+        ApiError::with_message(StatusCode::BAD_REQUEST, "script_compile_failed", diagnostic)
+    } else if msg.contains("revision_conflict") {
         ApiError::with_message(StatusCode::CONFLICT, "revision_conflict", msg)
     } else if msg.contains("not_found") {
         ApiError::with_message(StatusCode::NOT_FOUND, "not_found", msg)

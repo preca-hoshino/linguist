@@ -6,7 +6,13 @@ This release keeps the configured MCP endpoint, Streamable HTTP transport, JSON-
 
 - `search({ q, detail?, limit? })` discovers the typed operation IDs available under the caller's MCP policy. `limit` is 1–5 (default 3). `search({ code })` remains available for OpenAPI-spec queries.
 - `execute({ op, args?, view?, fields? })` executes a typed, allowlisted read without entering Boa. The initial operations are `system.health`, `logs.recent`, `billing.attempts`, and `catalog.resolve`. Operation arguments are validated strictly; unknown fields and unsupported views are rejected. `execute({ code })` remains available for Code Mode.
-- The `op` and `code` forms are mutually exclusive. A valid MCP token grants read and write access to the exposed API through Code Mode. Use `search({ code })` to inspect the OpenAPI spec and `execute({ code })` with `linguist.request(...)` for writes. The old `[mcp].read_only` setting is ignored. Typed operations remain reads only, and token authentication and configured secret redaction still apply.
+- The `op` and `code` forms are mutually exclusive. A valid MCP token grants read and write access to the exposed API through Code Mode. Use `search({ code })` to inspect the OpenAPI spec and `execute({ code })` with `linguist.request(...)` for writes. The old `[mcp].read_only` setting is ignored. Existing typed reads still work; catalog routes can also be called directly by operation ID. Token authentication and configured secret redaction still apply.
+
+## Catalog calls and receipts
+
+- Find operations with `search({q:"update provider-models"})`. Use the exact returned ID with `detail:true` to get the request schema. Call `execute({op:"updateProviderModels",args:{body:{...}}})` or pass `args.query` for routes taking query parameters.
+- Use an empty `scripts[].id` for a new script and retain the server-assigned ID when editing. Catalog errors in direct calls include `error.status` and `error.body`.
+- A failed Code Mode invocation can include `receipts.items` in request order. `committed` means the write returned success; `unknown` means the result could not be confirmed. Sequential requests are not one transaction: read back unknown writes before retrying. Receipts are bounded and report omitted items. Use `expectedRevision` to guard against overwriting concurrent edits. The existing `batch*` routes atomically enable, disable, or delete, not batch upsert.
 
 ## Result shape change
 
