@@ -36,6 +36,7 @@ import {
   updateCatalogItem,
   validateScripts,
 } from "../api";
+import { generateProjectKey } from "../project-key";
 import {
   createClientKey,
   createScriptTemplate,
@@ -102,13 +103,6 @@ interface FullFormState extends CatalogFormState {
   position: number | null;
   derivedHooks: string[];
   derivedTags: string[];
-}
-
-function generateProjectKey(): string {
-  const bytes = new Uint8Array(24);
-  crypto.getRandomValues(bytes);
-  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-  return `lg_${hex}`;
 }
 
 function defaultForm(

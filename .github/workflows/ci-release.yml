@@ -47,12 +47,13 @@ jobs:
       - name: Install cargo-machete
         uses: taiki-e/install-action@cargo-machete
 
-      - name: Frontend install, typecheck, lint & build
+      - name: Frontend install, typecheck, lint, test & build
         working-directory: frontend
         run: |
           npm ci
           npm run typecheck
           npm run lint
+          npm test
           npm run build
 
       - name: Rust check-format, check-lint, check-deps & check-test

@@ -341,11 +341,14 @@ mod tests {
     #[test]
     fn rotated_project_key_remains_valid_within_ten_minute_grace_window() {
         let catalog = catalog_with_project(
-            "lg_new_key",
+            "lin-model-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
             Some("lg_old_key"),
             Some(Utc::now() + Duration::minutes(10)),
         );
-        assert!(catalog.verify_project_key("coding", "lg_new_key"));
+        assert!(catalog.verify_project_key(
+            "coding",
+            "lin-model-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        ));
         assert!(catalog.verify_project_key("coding", "lg_old_key"));
         assert!(!catalog.verify_project_key("coding", "lg_wrong_key"));
     }
