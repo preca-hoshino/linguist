@@ -132,6 +132,7 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
   const editId = parameters.get("edit");
   const isNew = parameters.get("new") === "1";
   const dialogTabParam = parameters.get("tab");
+  const initialScriptId = parameters.get("script") ?? undefined;
   const initialDialogTab = dialogTabParam === "scripts" ? "scripts" : "properties";
 
   const [searchInput, setSearchInput] = useState(urlQ);
@@ -602,12 +603,13 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
 
       {(editId || isNew) && pageData ? (
         <CatalogDialog
-          key={isNew ? `new:${resource}` : `${detailQuery}:${initialDialogTab}`}
+          key={isNew ? `new:${resource}` : `${detailQuery}:${initialDialogTab}:${initialScriptId ?? ""}`}
           resource={resource}
           mode={isNew ? "create" : "edit"}
           query={detailQuery}
           defaultParentId={scopedParentId}
           initialTab={initialDialogTab}
+          initialScriptId={initialScriptId}
           currentRevision={pageData.revision}
           onSaved={refresh}
           onClose={() => {

@@ -59,7 +59,8 @@ export const zhCN = {
       errors: "异常",
       cost: "成本",
       runtime: "运行时",
-      logs: "请求日志",
+      logs: "模型日志",
+      scriptLogs: "脚本日志",
       providers: "提供商",
       providerModels: "提供商模型",
       projects: "项目",
@@ -237,8 +238,11 @@ export const zhCN = {
       delete: "删除",
     },
   },
+  scriptLogs: {
+    title: "脚本日志", subtitle: "追踪每一次脚本执行。", status: "状态", script: "脚本", owner: "归属", path: "调用路径", entry: "执行入口", duration: "运行时长", search: "筛选脚本名称或文件名…", empty: "暂无匹配脚本日志", errorTitle: "脚本执行失败", errorCode: "错误类型", errorSafe: "为避免泄露敏感数据，未展示脚本抛出的原始内容。", copied: "已复制错误信息", copyFailed: "复制失败", omitted: "部分日志未保留", omittedDetail: "本实例已省略 {{count}} 条实时或历史记录。",
+  },
   logs: {
-    title: "请求日志",
+    title: "模型日志",
     subtitle: "追踪请求流转、重试与开销。",
     loadFailed: "日志加载失败",
     empty: "暂无匹配请求日志",

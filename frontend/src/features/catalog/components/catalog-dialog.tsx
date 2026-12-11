@@ -226,6 +226,7 @@ interface CatalogDialogProps<K extends CatalogResource> {
   query: string;
   defaultParentId?: string;
   initialTab?: CatalogDialogTab;
+  initialScriptId?: string;
   currentRevision: number;
   onSaved: () => void;
   onClose: () => void;
@@ -237,6 +238,7 @@ export function CatalogDialog<K extends CatalogResource>({
   query,
   defaultParentId,
   initialTab = "properties",
+  initialScriptId,
   currentRevision,
   onSaved,
   onClose,
@@ -313,13 +315,15 @@ export function CatalogDialog<K extends CatalogResource>({
       const next = detailToForm(resource, result.data.item, result.data.revision);
       setInitialForm(next);
       setForm(next);
-      setActiveScriptIdx(0);
+      const requestedIndex = initialScriptId ? next.scripts.findIndex((script) => script.id === initialScriptId) : 0;
+      setActiveScriptIdx(Math.max(0, requestedIndex));
+      if (initialScriptId && requestedIndex < 0) toast.error("该脚本已不存在或不属于此对象");
       setValidation(null);
       setPropertyErrors({});
       setScriptErrors({});
       setErrorMsg("");
     }
-  }, [mode, resource, result?.data]);
+  }, [mode, resource, result?.data, initialScriptId]);
 
   const isDirty = useMemo(
     () => toEditableSnapshot(form) !== toEditableSnapshot(initialForm),

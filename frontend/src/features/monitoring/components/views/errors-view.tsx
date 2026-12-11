@@ -142,7 +142,7 @@ export function ErrorsView({ data, loading }: ErrorsViewProps) {
           rows={details}
           rowKey={(r, idx) => `${r.providerId}-${r.modelId}-${r.statusCode}-${idx}`}
           onRowClick={() => {
-            void navigate("/logs");
+            void navigate("/model-logs");
           }}
         />
       </ChartCard>

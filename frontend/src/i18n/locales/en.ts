@@ -59,7 +59,8 @@ export const en = {
       errors: "Errors",
       cost: "Cost",
       runtime: "Runtime",
-      logs: "Request Logs",
+      logs: "Model Logs",
+      scriptLogs: "Script Logs",
       providers: "Providers",
       providerModels: "Provider Models",
       projects: "Projects",
@@ -237,8 +238,11 @@ export const en = {
       delete: "Delete",
     },
   },
+  scriptLogs: {
+    title: "Script Logs", subtitle: "Track each script invocation.", status: "Status", script: "Script", owner: "Scope", path: "Invocation path", entry: "Entry point", duration: "Duration", search: "Filter scripts or filenames…", empty: "No matching script logs", errorTitle: "Script execution failed", errorCode: "Error type", errorSafe: "Raw exception text is hidden to protect sensitive data.", copied: "Error copied", copyFailed: "Copy failed", omitted: "Some logs were omitted", omittedDetail: "{{count}} live or historical records were omitted on this instance.",
+  },
   logs: {
-    title: "Request Logs",
+    title: "Model Logs",
     subtitle: "Track request progress, retries, and costs.",
     loadFailed: "Failed to load request logs",
     empty: "No matching request logs",

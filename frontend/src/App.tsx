@@ -13,6 +13,7 @@ import { CatalogPage } from "@/features/catalog";
 import { catalogPath, catalogTitles, type CatalogResource } from "@/features/catalog/types";
 import { DashboardPage } from "@/features/dashboard";
 import { RequestLogsPage } from "@/features/logs";
+import { ScriptLogsPage } from "@/features/script-logs";
 import { DataMonitoringPage } from "@/features/monitoring";
 import { SettingsPage } from "@/features/settings";
 import { AccountSettings } from "@/features/settings/account";
@@ -107,7 +108,8 @@ export function App() {
                   <Routes>
                     <Route path="/" element={<DashboardPage />} />
                     <Route path="/data" element={<DataMonitoringPage />} />
-                    <Route path="/logs" element={<RequestLogsPage />} />
+                    <Route path="/model-logs" element={<RequestLogsPage />} />
+                    <Route path="/script-logs" element={<ScriptLogsPage />} />
                     {resources.map((resource) => (
                       <Route
                         key={resource}

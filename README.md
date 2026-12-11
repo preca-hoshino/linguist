@@ -24,7 +24,7 @@ $env:LINGUIST_OIDC_ADMIN_SUB = "your-oidc-admin-sub"
 cargo run -- serve
 ```
 
-Open `http://127.0.0.1:9527/`. The sidebar keeps telemetry overview (`/`), multi-dimensional monitoring (`/data`), and paginated request logs (`/logs`) separate from the five configuration tables (`providers`, `provider-models`, `projects`, `project-models`, `routes`). Each catalog item uses ordered TypeScript/JavaScript script units (`scripts[]`) edited in a locally bundled Monaco editor with `linguist.d.ts` IntelliSense. The embedded UI serves dependency licenses at `/third-party-notices.txt`.
+Open `http://127.0.0.1:9527/`. The sidebar keeps telemetry overview (`/`), multi-dimensional monitoring (`/data`), and paginated model logs (`/model-logs`) and script logs (`/script-logs`) separate from the five configuration tables (`providers`, `provider-models`, `projects`, `project-models`, `routes`). Each catalog item uses ordered TypeScript/JavaScript script units (`scripts[]`) edited in a locally bundled Monaco editor with `linguist.d.ts` IntelliSense. The embedded UI serves dependency licenses at `/third-party-notices.txt`.
 
 The chat-completions endpoint does not impose a request-body size limit, so long Pi/Codex contexts are accepted. Consider applying an appropriate body-size limit at your reverse proxy if the gateway is exposed to untrusted clients. `[server].upstream_timeout_secs` (minimum 5 seconds) limits connection establishment and upstream read inactivity. Streaming responses can continue beyond this duration while data arrives; non-streaming requests also retain a total deadline. Reverse proxies in front of Linguist must allow sufficient idle time for SSE responses.
 

@@ -2,21 +2,17 @@ import { lazy, Suspense, useRef, useState } from "react";
 import {
   ChevronDown,
   Code2,
-  Coins,
   Download,
-  FileCode2,
-  GitBranch,
   GripVertical,
   Play,
   Plus,
-  ShieldCheck,
   Trash2,
   Upload,
-  Waves,
-  Wrench,
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { ScriptLangIcon } from "@/components/script-lang-icon";
+import { scriptHookIcon } from "../script-hook-icon";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -64,55 +60,10 @@ const CodeEditor = lazy(() =>
   import("./code-editor").catch(() => ({ default: PlainCode })),
 );
 
-function ScriptLangIcon({ ext, size = 16 }: { ext: ".ts" | ".js"; size?: number }) {
-  if (ext === ".js") {
-    return (
-      <svg
-        width={size}
-        height={size}
-        viewBox="0 0 24 24"
-        aria-hidden="true"
-        className="shrink-0 rounded-[4px]"
-      >
-        <rect width="24" height="24" rx="4" fill="#F7DF1E" />
-        <path
-          d="M13.6 17.7c.4.7.9 1.2 1.9 1.2.8 0 1.3-.4 1.3-.9 0-.7-.5-.9-1.4-1.3l-.5-.2c-1.4-.6-2.3-1.3-2.3-2.9 0-1.4 1.1-2.5 2.8-2.5 1.2 0 2.1.4 2.7 1.6l-1.5.9c-.3-.6-.7-.8-1.2-.8-.5 0-.9.3-.9.8 0 .6.3.8 1.2 1.2l.5.2c1.6.7 2.5 1.4 2.5 3 0 1.7-1.4 2.7-3.2 2.7-1.8 0-2.9-.8-3.5-2l1.6-.9Zm-5.4.1c.3.5.6.9 1.2.9.6 0 1-.2 1-1.2V11h1.9v6.6c0 2-1.2 2.9-2.9 2.9-1.5 0-2.4-.8-2.9-1.8l1.7-.9Z"
-          fill="#1A1A1A"
-        />
-      </svg>
-    );
-  }
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      aria-hidden="true"
-      className="shrink-0 rounded-[4px]"
-    >
-      <rect width="24" height="24" rx="4" fill="#3178C6" />
-      <path
-        d="M14.3 17.8c.4.7 1 1.2 2 1.2.8 0 1.4-.4 1.4-1 0-.7-.5-.9-1.5-1.3l-.5-.2c-1.5-.6-2.4-1.4-2.4-3 0-1.5 1.1-2.6 2.9-2.6 1.3 0 2.2.4 2.8 1.6l-1.5 1c-.3-.6-.7-.8-1.3-.8-.6 0-1 .4-1 .8 0 .6.4.8 1.3 1.2l.5.2c1.7.7 2.6 1.4 2.6 3.1 0 1.8-1.4 2.8-3.3 2.8-1.9 0-3.1-.9-3.7-2.1l1.7-.9ZM5.3 12.6H3v-1.7h6.6v1.7H7.3v7.7H5.3v-7.7Z"
-        fill="#FFFFFF"
-      />
-    </svg>
-  );
-}
 
 function ScriptSemanticIcon({ code, enabled }: { code: string; enabled: boolean }) {
   const hook = detectPrimaryScriptHook(code);
-  const Icon =
-    hook === "onBilling"
-      ? Coins
-      : hook === "onRoute"
-        ? GitBranch
-        : hook === "onIngress"
-          ? ShieldCheck
-          : hook === "onPrepareAttempt"
-            ? Wrench
-            : hook === "onStreamEvent" || hook === "onResponse" || hook === "onResponseHeaders"
-              ? Waves
-              : FileCode2;
+  const Icon = scriptHookIcon(hook);
 
   return (
     <span className="relative flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-background/80 text-muted-foreground">

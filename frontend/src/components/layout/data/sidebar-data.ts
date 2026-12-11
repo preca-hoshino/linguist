@@ -10,6 +10,7 @@ import {
   ScrollText,
   Server,
   ServerCog,
+  FileCode2,
   Settings,
   ShieldCheck,
   SlidersHorizontal,
@@ -84,8 +85,13 @@ export function getSidebarData(t: TFunction): { navGroups: NavGroupData[] } {
           },
           {
             title: t("nav.items.logs"),
-            url: "/logs",
+            url: "/model-logs",
             icon: ScrollText,
+          },
+          {
+            title: t("nav.items.scriptLogs"),
+            url: "/script-logs",
+            icon: FileCode2,
           },
           {
             title: t("nav.items.settings"),

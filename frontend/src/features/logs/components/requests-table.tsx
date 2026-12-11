@@ -1,7 +1,7 @@
 import { memo, useMemo } from "react";
 import { Link } from "react-router";
 import type { ColumnDef, Row } from "@tanstack/react-table";
-import { ArrowDownLeft, CircleCheck, CircleX, LoaderCircle, MoreVertical, Radio, Receipt, Send } from "lucide-react";
+import { MoreVertical, Receipt } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { formatShortDateTime } from "@/lib/utils";
 import { currencyFlag, formatCompactCurrencyAmount } from "@/lib/currency";
@@ -21,6 +21,7 @@ import { billingStatus, money } from "../api";
 import { REQUEST_PHASES, getLoggedRequestPhase, isActivePhase, parseRequestPhase, type LiveRequest, type RequestPhase } from "../lifecycle";
 import { DateRangeFilter } from "./date-range-filter";
 import { RequestRowDecoration } from "./request-row-decoration";
+import { PHASE_ICONS } from "./phase-icons";
 import "./requests-table.css";
 
 type RequestRow = RecentRequestItem & { livePhase?: RequestPhase; live?: boolean; errorCategory?: string | null };
@@ -55,14 +56,7 @@ function renderRequestRowDecoration({ original: item }: Row<RequestRow>) {
   return <RequestRowDecoration rowVersion={item} active={isActivePhase(item.livePhase)} />;
 }
 
-const PHASE_ICONS = {
-  received: { Icon: ArrowDownLeft, className: "text-sky-500 animate-pulse" },
-  sending: { Icon: Send, className: "text-violet-500 animate-pulse" },
-  waiting: { Icon: LoaderCircle, className: "text-amber-500 animate-spin" },
-  transferring: { Icon: Radio, className: "text-blue-500 animate-pulse" },
-  completed: { Icon: CircleCheck, className: "text-emerald-500" },
-  failed: { Icon: CircleX, className: "text-destructive" },
-};
+
 
 function StatusIcon({ item }: { item: RequestRow }) {
   const { t } = useTranslation();
