@@ -298,6 +298,8 @@ pub fn compile_script_chain(
                 compile_id: NEXT_COMPILE_ID.fetch_add(1, Ordering::Relaxed),
                 id: item.id.clone(),
                 name: item.name.clone(),
+                slug: item.slug.clone(),
+                owner: None,
                 js_code: unit.js_code,
                 hooks: unit.hooks,
                 has_on_billing: unit.has_on_billing,

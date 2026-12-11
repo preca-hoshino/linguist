@@ -546,6 +546,7 @@ fn forward_global_event(signal: &RealtimeSignal, out_tx: &mpsc::Sender<ServerFra
             });
         }
         RealtimeSignal::LogsPersisted { .. }
+        | RealtimeSignal::ScriptLogsChanged
         | RealtimeSignal::RequestLifecycle { .. }
         | RealtimeSignal::RuntimeSampled
         | RealtimeSignal::SessionRevoked { .. } => {}
@@ -645,7 +646,9 @@ fn topic_min_interval(state: &AppState, topic: &str) -> Duration {
         | "catalog.status"
         | "catalog.list"
         | "catalog.detail" => Duration::ZERO,
-        "stats.recentRequests" => Duration::from_millis(state.config.ws.logs_push_min_interval_ms),
+        "stats.recentRequests" | "stats.scriptLogLifecycle" => {
+            Duration::from_millis(state.config.ws.logs_push_min_interval_ms.max(500))
+        }
         _ => Duration::from_millis(state.config.ws.stats_push_min_interval_ms),
     }
 }
@@ -666,6 +669,7 @@ fn topic_matches_signal(topic: &str, signal: &RealtimeSignal) -> bool {
                 | "monitoring.cost"
                 | "billing.dashboard"
         ),
+        RealtimeSignal::ScriptLogsChanged => topic == "stats.scriptLogLifecycle",
         RealtimeSignal::RequestLifecycle { .. } | RealtimeSignal::SessionRevoked { .. } => false,
         RealtimeSignal::RuntimeSampled => topic == "monitoring.runtime",
         RealtimeSignal::CatalogChanged { .. } => matches!(

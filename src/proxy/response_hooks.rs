@@ -21,7 +21,7 @@ use serde_json::{Map, Value, json};
     rename_all_fields = "camelCase",
     deny_unknown_fields
 )]
-pub(super) enum UpstreamErrorDecision {
+pub(crate) enum UpstreamErrorDecision {
     /// Proceed with default gateway error handling / configured retry codes.
     Continue,
     /// Pass the upstream error through without retrying fallback candidates.
@@ -125,7 +125,7 @@ pub(super) fn empty_completion_response(ctx: &ScriptContext) -> Response {
     rename_all_fields = "camelCase",
     deny_unknown_fields
 )]
-enum ResponseHeadersDecision {
+pub(crate) enum ResponseHeadersDecision {
     /// Continue with default pass-through buffering.
     Continue {
         /// Optional per-attempt response state patch.
@@ -247,7 +247,7 @@ pub(super) async fn apply_response_headers(
     rename_all_fields = "camelCase",
     deny_unknown_fields
 )]
-enum ResponseDecision {
+pub(crate) enum ResponseDecision {
     /// Keep the JSON response unchanged, optionally updating response state.
     Continue {
         /// Optional per-attempt response state patch.

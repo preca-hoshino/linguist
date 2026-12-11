@@ -136,6 +136,7 @@ async fn load_for_cli(cfg: &AppConfig, pool: Option<sqlx::PgPool>) -> Result<Run
 }
 
 /// Starts PostgreSQL-backed configuration, telemetry, and the HTTP gateway.
+#[allow(clippy::too_many_lines)]
 async fn run_serve(cfg: AppConfig) -> Result<()> {
     let secrets = CatalogSecrets::from_env()?;
     let admin_sub = std::env::var("LINGUIST_OIDC_ADMIN_SUB").ok();
@@ -145,7 +146,10 @@ async fn run_serve(cfg: AppConfig) -> Result<()> {
     let redis_store = RedisStore::connect(&cfg.redis).await?;
     let realtime = RealtimeHub::new();
     realtime.attach_redis(redis_store.clone()).await;
-    let engine = ScriptEngine::new(cfg.script_engine.clone());
+    let script_logs =
+        crate::script_logs::ScriptLogSink::spawn(pool.clone(), std::sync::Arc::clone(&realtime));
+    let script_logs_shutdown = script_logs.clone();
+    let engine = ScriptEngine::new(cfg.script_engine.clone()).with_script_logs(script_logs);
     let catalog_swap = sync::start_with_realtime(
         PgCatalogProvider::new(pool.clone(), secrets.clone(), engine.clone()),
         redis_store.clone(),
@@ -237,6 +241,9 @@ async fn run_serve(cfg: AppConfig) -> Result<()> {
         "HTTP server drained; flushing telemetry log writer"
     );
     log_writer_shutdown
+        .flush_and_shutdown(Duration::from_secs(graceful_secs.min(15)))
+        .await;
+    script_logs_shutdown
         .flush_and_shutdown(Duration::from_secs(graceful_secs.min(15)))
         .await;
 

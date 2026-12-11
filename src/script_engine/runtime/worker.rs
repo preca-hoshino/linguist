@@ -80,6 +80,8 @@ pub(super) enum RuntimeJob {
         js_code: String,
         /// Registered lifecycle hook name.
         hook: String,
+        /// Worker-start marker for invocation timing.
+        marker: Option<crate::script_logs::ExecutionMarker>,
         /// JSON context passed as the hook's sole argument.
         input: Box<Value>,
         /// Completion channel.
@@ -146,11 +148,15 @@ async fn dispatch_runtime_job(job: RuntimeJob, hc: HttpContext) {
             compile_id,
             js_code,
             hook,
+            marker,
             input,
             reply,
             admission_permit,
         } => {
             execute_admitted(reply, admission_permit, async move {
+                if let Some(marker) = marker {
+                    marker.running();
+                }
                 run_lifecycle_hook_local(compile_id, &js_code, &hook, &input, hc).await
             })
             .await;
@@ -259,6 +265,8 @@ mod tests {
             compile_id: 1,
             id: "script-id".to_string(),
             name: "Script".to_string(),
+            slug: "script.ts".to_string(),
+            owner: None,
             js_code,
             hooks: vec!["onBilling".to_string()],
             has_on_billing: true,

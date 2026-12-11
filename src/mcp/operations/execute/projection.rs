@@ -31,6 +31,14 @@ pub(super) fn validate_fields(operation: &str, fields: &Value) -> Result<()> {
     }
     let allowed: &[&str] = match operation {
         "system.health" => &["status", "service", "database", "redis"],
+        "scripts.logs" => &[
+            "items",
+            "page",
+            "pageSize",
+            "total",
+            "totalPages",
+            "dropped",
+        ],
         "logs.recent" => &[
             "items",
             "page",

@@ -27,6 +27,8 @@ pub struct ScriptEngine {
     config: Arc<ScriptEngineConfig>,
     /// Dedicated `LocalSet` worker pool for async request and billing hooks.
     pool: ScriptRuntimePool,
+    /// Optional metadata-only invocation observer.
+    logs: Option<crate::script_logs::ScriptLogSink>,
 }
 
 impl ScriptEngine {
@@ -35,7 +37,25 @@ impl ScriptEngine {
     pub fn new(config: ScriptEngineConfig) -> Self {
         let cfg = Arc::new(config);
         let pool = ScriptRuntimePool::new(Arc::clone(&cfg));
-        Self { config: cfg, pool }
+        Self {
+            config: cfg,
+            pool,
+            logs: None,
+        }
+    }
+
+    /// Attaches the bounded invocation observer to this runtime and its workers.
+    #[must_use]
+    pub fn with_script_logs(mut self, logs: crate::script_logs::ScriptLogSink) -> Self {
+        self.pool.set_script_logs(logs.clone());
+        self.logs = Some(logs);
+        self
+    }
+
+    /// Returns this engine's optional invocation observer.
+    #[must_use]
+    pub fn script_logs(&self) -> Option<&crate::script_logs::ScriptLogSink> {
+        self.logs.as_ref()
     }
 
     /// Compiles a script chain for its catalog owner, validating every hook against the scope.
@@ -65,9 +85,45 @@ impl ScriptEngine {
         hook: &str,
         context: &serde_json::Value,
     ) -> Result<Option<serde_json::Value>> {
-        self.pool
-            .execute_lifecycle_hook(unit.compile_id, &unit.js_code, &unit.hooks, hook, context)
-            .await
+        let request_uid = context
+            .pointer("/request/requestId")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|s| uuid::Uuid::parse_str(s).ok());
+        let mut invocation = self
+            .logs
+            .as_ref()
+            .and_then(|logs| logs.start(unit, hook, request_uid));
+        if let Some(item) = &mut invocation {
+            item.phase("sending");
+        }
+        let result = self
+            .pool
+            .execute_lifecycle_hook_tracked(
+                unit.compile_id,
+                &unit.js_code,
+                &unit.hooks,
+                hook,
+                context,
+                invocation.as_mut(),
+            )
+            .await;
+        if let Some(item) = &mut invocation {
+            let invalid_result = result
+                .as_ref()
+                .ok()
+                .and_then(Option::as_ref)
+                .is_some_and(|value| !hook_result_has_valid_shape(hook, value));
+            let category = if invalid_result {
+                Some("invalid_result")
+            } else {
+                result
+                    .as_ref()
+                    .err()
+                    .map(crate::script_logs::classify_error)
+            };
+            item.finish(result.is_ok() && !invalid_result, category);
+        }
+        result
     }
 
     /// Executes an ordered list of `onBilling` units (`Provider` -> `Model`) asynchronously.
@@ -86,6 +142,31 @@ impl ScriptEngine {
     #[must_use]
     pub fn runtime_stats(&self) -> crate::script_engine::runtime::ScriptRuntimeStats {
         self.pool.stats()
+    }
+}
+
+/// Checks gateway DTO shapes without changing the hook's execution result.
+fn hook_result_has_valid_shape(hook: &str, value: &serde_json::Value) -> bool {
+    use crate::proxy::{
+        finalize::FinalizeDecision,
+        response_hooks::{ResponseDecision, ResponseHeadersDecision, UpstreamErrorDecision},
+        routing::stages::{IngressDecision, RouteDecision, attempt::PrepareAttemptDecision},
+        sse_response::StreamEventDecision,
+    };
+    match hook {
+        "onIngress" => serde_json::from_value::<IngressDecision>(value.clone()).is_ok(),
+        "onRoute" => serde_json::from_value::<RouteDecision>(value.clone()).is_ok(),
+        "onPrepareAttempt" => {
+            serde_json::from_value::<PrepareAttemptDecision>(value.clone()).is_ok()
+        }
+        "onResponseHeaders" => {
+            serde_json::from_value::<ResponseHeadersDecision>(value.clone()).is_ok()
+        }
+        "onResponse" => serde_json::from_value::<ResponseDecision>(value.clone()).is_ok(),
+        "onStreamEvent" => serde_json::from_value::<StreamEventDecision>(value.clone()).is_ok(),
+        "onUpstreamError" => serde_json::from_value::<UpstreamErrorDecision>(value.clone()).is_ok(),
+        "onFinalize" => serde_json::from_value::<FinalizeDecision>(value.clone()).is_ok(),
+        _ => true,
     }
 }
 

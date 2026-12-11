@@ -5,12 +5,12 @@ pub mod stream_inspector;
 
 mod buffered_response;
 mod dispatch;
-mod finalize;
+pub(crate) mod finalize;
 mod headers;
-mod response_hooks;
+pub(crate) mod response_hooks;
 pub(crate) mod routing;
 mod sse_framing;
-mod sse_response;
+pub(crate) mod sse_response;
 mod telemetry;
 mod upstream;
 

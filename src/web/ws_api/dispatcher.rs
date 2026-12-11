@@ -292,7 +292,7 @@ pub(super) fn validate_subscription(topic: &str, params: &Value) -> Result<(), A
             let _: DashboardQuery = parse_params(params.clone())?;
             Ok(())
         }
-        "stats.requestLifecycle" | "catalog.status" => Ok(()),
+        "stats.requestLifecycle" | "stats.scriptLogLifecycle" | "catalog.status" => Ok(()),
         "catalog.list" | "catalog.detail" => {
             let _: CatalogResourceParams = parse_params(params.clone())?;
             Ok(())
@@ -314,6 +314,21 @@ pub(super) async fn evaluate_topic_push(
 ) -> Result<(PushMode, Value), ApiError> {
     if topic == "monitoring.runtime" {
         return evaluate_runtime_topic(state, params, is_initial);
+    }
+    if topic == "stats.scriptLogLifecycle" {
+        let items = state
+            .engine
+            .script_logs()
+            .map(crate::script_logs::ScriptLogSink::snapshot)
+            .unwrap_or_default();
+        let dropped = state
+            .engine
+            .script_logs()
+            .map_or(0, crate::script_logs::ScriptLogSink::dropped);
+        return Ok((
+            PushMode::Snapshot,
+            json!({"items": items, "dropped": dropped}),
+        ));
     }
     if topic == "stats.requestLifecycle" {
         return Ok((

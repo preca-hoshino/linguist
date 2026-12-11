@@ -95,6 +95,16 @@ pub const TYPED_OPERATIONS: &[TypedOperation] = &[
         side_effect: READ,
     },
     TypedOperation {
+        id: "scripts.logs",
+        method: "OP",
+        path: "scripts.logs",
+        summary: "Read recent script invocation logs with safe error diagnostics.",
+        keywords: "script logs errors failures hook execution 脚本 日志 失败 错误 钩子",
+        arguments: "status?, hook?, owner?, q?, startTime?, endTime?, page? (default 1), limit? (1..20; default 5)",
+        example: "{\"op\":\"scripts.logs\",\"args\":{\"status\":\"failed\"}}",
+        side_effect: READ,
+    },
+    TypedOperation {
         id: "billing.attempts",
         method: "GET",
         path: "/api/v1/billing/attempts",

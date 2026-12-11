@@ -17,6 +17,7 @@ pub mod realtime;
 pub mod redis_store;
 pub mod runtime_metrics;
 pub mod script_engine;
+pub mod script_logs;
 pub(crate) mod service;
 pub mod state;
 pub mod web;

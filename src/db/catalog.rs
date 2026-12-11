@@ -86,14 +86,16 @@ impl CatalogProvider for PgCatalogProvider {
         tokio::task::spawn_blocking(move || {
             let mut providers = Vec::with_capacity(raw.providers.len());
             for p in raw.providers {
-                let compiled = engine
+                let mut compiled = engine
                     .compile_chain(&p.scripts, ScriptScope::Provider)
                     .with_context(|| {
                         format!("invalid scripts on provider '{}' ({})", p.slug, p.id)
                     })?;
+                let parent = script_entity(&p.id, &p.name, &p.slug, &p.icon);
+                set_script_owner(&mut compiled, "provider", &parent, None);
                 let mut models = Vec::with_capacity(p.models.len());
                 for m in p.models {
-                    let m_comp = engine
+                    let mut m_comp = engine
                         .compile_chain(&m.scripts, ScriptScope::Model)
                         .with_context(|| {
                             format!(
@@ -101,6 +103,12 @@ impl CatalogProvider for PgCatalogProvider {
                                 p.slug, m.slug, m.id
                             )
                         })?;
+                    set_script_owner(
+                        &mut m_comp,
+                        "model",
+                        &script_entity(&m.id, &m.name, &m.slug, &m.icon),
+                        Some(&parent),
+                    );
                     models.push(ModelConfig {
                         id: m.id,
                         provider_id: m.provider_id,
@@ -127,14 +135,16 @@ impl CatalogProvider for PgCatalogProvider {
 
             let mut projects = Vec::with_capacity(raw.projects.len());
             for proj in raw.projects {
-                let compiled = engine
+                let mut compiled = engine
                     .compile_chain(&proj.scripts, ScriptScope::Project)
                     .with_context(|| {
                         format!("invalid scripts on project '{}' ({})", proj.slug, proj.id)
                     })?;
+                let parent = script_entity(&proj.id, &proj.name, &proj.slug, &proj.icon);
+                set_script_owner(&mut compiled, "project", &parent, None);
                 let mut call_models = Vec::with_capacity(proj.call_models.len());
                 for cm in proj.call_models {
-                    let cm_comp = engine
+                    let mut cm_comp = engine
                         .compile_chain(&cm.scripts, ScriptScope::CallModel)
                         .with_context(|| {
                             format!(
@@ -142,6 +152,12 @@ impl CatalogProvider for PgCatalogProvider {
                                 proj.slug, cm.slug, cm.id
                             )
                         })?;
+                    set_script_owner(
+                        &mut cm_comp,
+                        "callModel",
+                        &script_entity(&cm.id, &cm.name, &cm.slug, &cm.icon),
+                        Some(&parent),
+                    );
                     call_models.push(CallModelConfig {
                         id: cm.id,
                         project_id: cm.project_id,
@@ -170,9 +186,15 @@ impl CatalogProvider for PgCatalogProvider {
 
             let mut routes = Vec::with_capacity(raw.routes.len());
             for r in raw.routes {
-                let compiled = engine
+                let mut compiled = engine
                     .compile_chain(&r.scripts, ScriptScope::Route)
                     .with_context(|| format!("invalid scripts on route '{}' ({})", r.slug, r.id))?;
+                set_script_owner(
+                    &mut compiled,
+                    "route",
+                    &script_entity(&r.id, &r.name, &r.slug, &r.icon),
+                    None,
+                );
                 routes.push(RouteRuleConfig {
                     id: r.id,
                     slug: r.slug,
@@ -193,6 +215,32 @@ impl CatalogProvider for PgCatalogProvider {
         })
         .await
         .context("PostgreSQL catalog compilation task failed")?
+    }
+}
+
+/// Copies non-sensitive display metadata into each immutable compiled catalog snapshot.
+fn script_entity(id: &str, name: &str, slug: &str, icon: &str) -> crate::models::ScriptOwnerEntity {
+    crate::models::ScriptOwnerEntity {
+        id: id.to_string(),
+        name: name.to_string(),
+        slug: slug.to_string(),
+        icon: icon.to_string(),
+    }
+}
+
+/// Associates compiled units with the catalog object that owns them.
+fn set_script_owner(
+    chain: &mut crate::models::CompiledScriptChain,
+    kind: &str,
+    entity: &crate::models::ScriptOwnerEntity,
+    parent: Option<&crate::models::ScriptOwnerEntity>,
+) {
+    for unit in &mut chain.units {
+        unit.owner = Some(crate::models::ScriptOwner {
+            kind: kind.to_string(),
+            entity: entity.clone(),
+            parent: parent.cloned(),
+        });
     }
 }
 

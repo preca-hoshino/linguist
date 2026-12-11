@@ -187,7 +187,7 @@ pub(super) fn finalize_response_body(
     rename_all_fields = "camelCase",
     deny_unknown_fields
 )]
-enum FinalizeDecision {
+pub(crate) enum FinalizeDecision {
     /// Continue without extra audit fields or with an optional audit map.
     Continue {
         /// Optional audit fields.

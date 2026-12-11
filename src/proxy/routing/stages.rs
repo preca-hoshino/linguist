@@ -1,6 +1,6 @@
 //! Ingress and route selection stages and their frozen routing plan.
 
-mod attempt;
+pub(crate) mod attempt;
 pub use attempt::prepare_attempt_context;
 
 use std::collections::BTreeMap;
@@ -56,7 +56,7 @@ struct IngressConstraints {
 /// Optional constraint narrowing returned by `onIngress`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct IngressConstraintPatch {
+pub(crate) struct IngressConstraintPatch {
     /// Allowed provider IDs subset.
     #[serde(default)]
     allowed_provider_ids: Option<Vec<String>>,
@@ -68,7 +68,7 @@ struct IngressConstraintPatch {
 /// Outbound request mutation patch returned by `onIngress` or `onPrepareAttempt`.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct RequestPatch {
+pub(crate) struct RequestPatch {
     /// Header additions/removals (`null` removes a header).
     #[serde(default)]
     headers: Option<BTreeMap<String, Option<String>>>,
@@ -88,7 +88,7 @@ struct RequestPatch {
     rename_all_fields = "camelCase",
     deny_unknown_fields
 )]
-enum IngressDecision {
+pub(crate) enum IngressDecision {
     /// Continue with optional request and policy patches.
     Continue {
         /// Optional request mutation patch.
@@ -128,7 +128,7 @@ enum IngressDecision {
     rename_all_fields = "camelCase",
     deny_unknown_fields
 )]
-enum RouteDecision {
+pub(crate) enum RouteDecision {
     /// Continue to another script in this route rule.
     Continue {
         /// Optional route state patch.

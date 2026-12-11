@@ -61,6 +61,7 @@ fn fixture(
         cache: Arc::clone(&cache),
         config,
         counters: Arc::clone(&counters),
+        script_logs: Arc::new(std::sync::OnceLock::new()),
     };
     Ok((
         ScriptRuntimePool {
@@ -68,6 +69,7 @@ fn fixture(
             rr: Arc::new(AtomicUsize::new(0)),
             http_cache: cache,
             counters,
+            script_logs: Arc::new(std::sync::OnceLock::new()),
             admission: Arc::new(RuntimeAdmission::with_capacities(
                 2,
                 1,

@@ -38,12 +38,42 @@ pub struct CompiledScriptUnit {
     pub id: String,
     /// Script display name.
     pub name: String,
+    /// Original filename slug used by the editor.
+    pub slug: String,
+    /// Immutable owner display metadata captured with the catalog snapshot.
+    pub owner: Option<ScriptOwner>,
     /// Transpiled JavaScript source ready for lifecycle hook execution.
     pub js_code: String,
     /// Names of lifecycle hooks exported by this unit.
     pub hooks: Vec<String>,
     /// Whether the `onBilling` hook is exported.
     pub has_on_billing: bool,
+}
+
+/// Non-sensitive owner metadata retained alongside a compiled script.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptOwner {
+    /// Catalog owner type.
+    pub kind: String,
+    /// Owner identity and display snapshot.
+    pub entity: ScriptOwnerEntity,
+    /// Parent display snapshot for a model.
+    pub parent: Option<ScriptOwnerEntity>,
+}
+
+/// Non-sensitive catalog entity display snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptOwnerEntity {
+    /// Stable identity.
+    pub id: String,
+    /// Display name.
+    pub name: String,
+    /// URL slug.
+    pub slug: String,
+    /// Catalog icon.
+    pub icon: String,
 }
 
 /// Aggregated compile-time metadata extracted from an entity's ordered `scripts[]`.

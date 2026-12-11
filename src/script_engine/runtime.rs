@@ -71,6 +71,8 @@ struct HttpContext {
     config: Arc<ScriptEngineConfig>,
     /// Shared execution and HTTP telemetry counters.
     counters: Arc<ScriptRuntimeCounters>,
+    /// Optional shared invocation observer for billing units.
+    script_logs: Arc<std::sync::OnceLock<crate::script_logs::ScriptLogSink>>,
 }
 
 /// Per-invocation mutable slot stored in thread-local map for native host callbacks.
@@ -109,6 +111,8 @@ pub struct ScriptRuntimePool {
     counters: Arc<ScriptRuntimeCounters>,
     /// Shared count-bounded admission retained through worker completion.
     admission: Arc<RuntimeAdmission>,
+    /// Shared observer slot also held by workers.
+    script_logs: Arc<std::sync::OnceLock<crate::script_logs::ScriptLogSink>>,
 }
 
 impl ScriptRuntimePool {
@@ -128,11 +132,13 @@ impl ScriptRuntimePool {
         let http_cache = Arc::new(HttpCache::default());
         let counters = Arc::new(ScriptRuntimeCounters::default());
         let admission = Arc::new(RuntimeAdmission::new());
+        let script_logs = Arc::new(std::sync::OnceLock::new());
         let http_ctx = HttpContext {
             client,
             cache: Arc::clone(&http_cache),
             config,
             counters: Arc::clone(&counters),
+            script_logs: Arc::clone(&script_logs),
         };
 
         let mut workers = Vec::with_capacity(count);
@@ -146,7 +152,13 @@ impl ScriptRuntimePool {
             http_cache,
             counters,
             admission,
+            script_logs,
         }
+    }
+
+    /// Attaches an observer to this pool and its workers once.
+    pub fn set_script_logs(&self, sink: crate::script_logs::ScriptLogSink) {
+        let _ = self.script_logs.set(sink);
     }
 
     /// Returns a snapshot of script execution and `linguist.http` counters.
@@ -194,6 +206,20 @@ impl ScriptRuntimePool {
         hook: &str,
         context: &Value,
     ) -> Result<Option<Value>> {
+        self.execute_lifecycle_hook_tracked(compile_id, js_code, hooks, hook, context, None)
+            .await
+    }
+
+    /// Executes a lifecycle hook while reporting queued and worker-start stages.
+    pub(crate) async fn execute_lifecycle_hook_tracked(
+        &self,
+        compile_id: u64,
+        js_code: &str,
+        hooks: &[String],
+        hook: &str,
+        context: &Value,
+        mut invocation: Option<&mut crate::script_logs::Invocation>,
+    ) -> Result<Option<Value>> {
         let spec = HOOK_SPECS
             .iter()
             .find(|spec| spec.name == hook)
@@ -206,6 +232,10 @@ impl ScriptRuntimePool {
             .saturating_add(hook.len())
             .saturating_add(256);
         let admission_permit = self.admission.foreground(estimated_bytes).await?;
+        if let Some(item) = &mut invocation {
+            item.phase("waiting");
+        }
+        let marker = invocation.as_ref().map(|item| item.marker());
         let idx = self.rr.fetch_add(1, Ordering::Relaxed) % self.workers.len();
         let (tx, rx) = oneshot::channel();
         self.workers[idx]
@@ -213,6 +243,7 @@ impl ScriptRuntimePool {
                 compile_id,
                 js_code: js_code.to_string(),
                 hook: hook.to_string(),
+                marker,
                 input: Box::new(context.clone()),
                 reply: tx,
                 admission_permit,

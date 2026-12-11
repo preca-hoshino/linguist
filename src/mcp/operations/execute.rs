@@ -19,7 +19,7 @@ use crate::state::AppState;
 use self::billing::execute_billing_attempts;
 use self::catalog::execute_catalog_resolve;
 use self::health::execute_health;
-use self::logs::execute_recent_logs;
+use self::logs::{execute_recent_logs, execute_script_logs};
 use self::projection::{project_fields, validate_fields};
 
 /// Runs one allowlisted operation with strict outer argument validation.
@@ -71,6 +71,7 @@ pub async fn execute_operation(
     let mut response = match operation {
         "system.health" => execute_health(state, args).await?,
         "logs.recent" => execute_recent_logs(state, args).await?,
+        "scripts.logs" => execute_script_logs(state, args).await?,
         "catalog.resolve" => execute_catalog_resolve(state, args)?,
         "billing.attempts" => execute_billing_attempts(state, args).await?,
         _ => bail!("operation '{operation}' has no typed handler"),

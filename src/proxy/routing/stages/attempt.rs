@@ -23,7 +23,7 @@ use super::{RequestPatch, StageOutcome, apply_request_patch, validate_error_stat
     rename_all_fields = "camelCase",
     deny_unknown_fields
 )]
-enum PrepareAttemptDecision {
+pub(crate) enum PrepareAttemptDecision {
     /// Continue with an optional outbound patch.
     Continue {
         /// Optional request mutation patch.

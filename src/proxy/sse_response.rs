@@ -251,7 +251,7 @@ pub(super) async fn collect_bounded_sse(
     rename_all_fields = "camelCase",
     deny_unknown_fields
 )]
-enum StreamEventDecision {
+pub(crate) enum StreamEventDecision {
     /// Forward the event unchanged, optionally updating response state.
     Continue {
         /// Optional per-attempt response state patch.

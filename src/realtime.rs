@@ -89,6 +89,8 @@ pub enum RealtimeSignal {
         /// Latest version of the request snapshot.
         item: Box<LiveRequest>,
     },
+    /// Coalesced script invocation metadata update.
+    ScriptLogsChanged,
     /// A new 5-second runtime metrics sample was collected.
     RuntimeSampled,
     /// The active configuration catalog revision changed.

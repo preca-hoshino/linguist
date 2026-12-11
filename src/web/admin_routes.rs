@@ -10,6 +10,7 @@ use crate::web::{auth_api, billing_api, catalog_api, stats_api, ws_api};
 pub(super) fn router(state: &AppState) -> Router<AppState> {
     stats_api::router()
         .merge(billing_api::stats_router())
+        .merge(super::script_logs_api::router())
         .merge(catalog_api::router())
         .merge(billing_api::router())
         .merge(crate::mcp::admin_router())

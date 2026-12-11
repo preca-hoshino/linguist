@@ -70,6 +70,52 @@ pub(super) async fn execute_recent_logs(
     }
 }
 
+/// Reads bounded script execution history with safe failure diagnostics.
+pub(super) async fn execute_script_logs(
+    state: &AppState,
+    args: &Map<String, Value>,
+) -> Result<McpApiResponse> {
+    reject_unknown_keys(
+        args,
+        &[
+            "q",
+            "status",
+            "hook",
+            "owner",
+            "startTime",
+            "endTime",
+            "page",
+            "limit",
+        ],
+    )?;
+    validate_argument_string_lengths(
+        args,
+        &["q", "status", "hook", "owner", "startTime", "endTime"],
+        120,
+    )?;
+    let limit = positive_integer(args.get("limit"), 5, 20, "limit")?;
+    let page = positive_integer(args.get("page"), 1, 100_000, "page")?;
+    let mut params = args.clone();
+    params.remove("limit");
+    params.insert("pageSize".to_string(), json!(limit));
+    params.insert("page".to_string(), json!(page));
+    let query: crate::web::script_logs_api::QueryParams =
+        serde_json::from_value(Value::Object(params))?;
+    match crate::web::script_logs_api::query_value(state, &query).await {
+        Ok(mut body) => {
+            if let Some(obj) = body.as_object_mut() {
+                obj.remove("available");
+                obj.remove("liveItems");
+            }
+            Ok(McpApiResponse { status: 200, body })
+        }
+        Err(error) => {
+            let (status, body) = api_error(error);
+            Ok(McpApiResponse { status, body })
+        }
+    }
+}
+
 /// Rejects statuses that the shared query layer would otherwise silently ignore.
 pub(super) fn validate_recent_status(args: &Map<String, Value>) -> Result<()> {
     if let Some(status) = args.get("status") {

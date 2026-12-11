@@ -5,6 +5,7 @@ pub(crate) mod api_error;
 pub(crate) mod auth_api;
 pub(crate) mod billing_api;
 pub(crate) mod catalog_api;
+pub(crate) mod script_logs_api;
 mod static_files;
 pub mod stats_api;
 mod ws_api;

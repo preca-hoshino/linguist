@@ -59,53 +59,74 @@ pub(crate) async fn run_billing_chain_local(
             break;
         }
 
-        vm.job_queue.reset(cpu_limit);
-        let t0 = Instant::now();
-        let module_obj = match vm.instantiate_module(unit.compile_id, &unit.js_code) {
-            Ok(m) => m,
-            Err(e) => {
+        let mut invocation = http
+            .script_logs
+            .get()
+            .and_then(|sink| sink.start(unit, "onBilling", None));
+        if let Some(item) = &mut invocation {
+            item.running();
+        }
+        let outcome: Result<()> = async {
+            vm.job_queue.reset(cpu_limit);
+            let t0 = Instant::now();
+            let module_obj = match vm.instantiate_module(unit.compile_id, &unit.js_code) {
+                Ok(m) => m,
+                Err(e) => {
+                    vm.tainted = true;
+                    return Err(e);
+                }
+            };
+            let on_bill = module_obj
+                .get(js_string!("onBilling"), &mut vm.boa)
+                .map_err(|err| anyhow!("billing script '{}' error: {err}", unit.id))?;
+            let promise_val = if let Some(callable) = on_bill.as_callable() {
+                match callable.call(
+                    &JsValue::undefined(),
+                    std::slice::from_ref(&b_val),
+                    &mut vm.boa,
+                ) {
+                    Ok(v) => v,
+                    Err(err) => {
+                        vm.tainted = true;
+                        bail!("billing script '{}' runtime error: {err}", unit.id);
+                    }
+                }
+            } else {
+                JsValue::undefined()
+            };
+
+            if vm.job_queue.record_cpu(t0.elapsed()) {
+                vm.tainted = true;
+                bail!(
+                    "billing script '{}' exceeded {}ms CPU budget",
+                    unit.id,
+                    cpu_limit.as_millis()
+                );
+            }
+
+            let is_promise = promise_val
+                .as_object()
+                .is_some_and(|obj| JsPromise::from_object(obj.clone()).is_ok());
+            if is_promise
+                && let Err(e) =
+                    resolve_js_promise(&mut vm.boa, &vm.job_queue, promise_val, cpu_limit).await
+            {
                 vm.tainted = true;
                 return Err(e);
             }
-        };
-        let on_bill = module_obj
-            .get(js_string!("onBilling"), &mut vm.boa)
-            .map_err(|err| anyhow!("billing script '{}' error: {err}", unit.id))?;
-        let promise_val = if let Some(callable) = on_bill.as_callable() {
-            match callable.call(
-                &JsValue::undefined(),
-                std::slice::from_ref(&b_val),
-                &mut vm.boa,
-            ) {
-                Ok(v) => v,
-                Err(err) => {
-                    vm.tainted = true;
-                    bail!("billing script '{}' runtime error: {err}", unit.id);
-                }
-            }
-        } else {
-            JsValue::undefined()
-        };
-
-        if vm.job_queue.record_cpu(t0.elapsed()) {
-            vm.tainted = true;
-            bail!(
-                "billing script '{}' exceeded {}ms CPU budget",
-                unit.id,
-                cpu_limit.as_millis()
+            Ok(())
+        }
+        .await;
+        if let Some(item) = &mut invocation {
+            item.finish(
+                outcome.is_ok(),
+                outcome
+                    .as_ref()
+                    .err()
+                    .map(crate::script_logs::classify_error),
             );
         }
-
-        let is_promise = promise_val
-            .as_object()
-            .is_some_and(|obj| JsPromise::from_object(obj.clone()).is_ok());
-        if is_promise
-            && let Err(e) =
-                resolve_js_promise(&mut vm.boa, &vm.job_queue, promise_val, cpu_limit).await
-        {
-            vm.tainted = true;
-            return Err(e);
-        }
+        outcome?;
     }
 
     drop(slot_guard);
