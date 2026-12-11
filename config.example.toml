@@ -79,7 +79,6 @@ enabled = true
 path = "/mcp"
 # 可选：手动固定临时 MCP Token（留空时自动生成并加密存储在 PostgreSQL，也可通过 LINGUIST_MCP_TOKEN 覆盖）
 # token = ""
-read_only = false
 redact_secrets = true
 workers = 2
 max_concurrency = 8

@@ -8,7 +8,7 @@ pub fn list_tools_value(read_only: bool) -> Value {
     let execute_desc = if read_only {
         "Execute one typed read with {op, args?, view?, fields?}, or use {code} for long-tail queries through linguist.request. Common operations: system.health(); logs.recent(startTime?, endTime?, status?, page=1, limit=5, max 20); billing.attempts(requestUid, page?, limit=5, max 20); catalog.resolve(id | kind+slug, owner?, limit=5, max 5). This MCP token is READ-ONLY; typed operation results use {ok,data} or {ok:false,error}."
     } else {
-        "Execute one typed read with {op, args?, view?, fields?}, or use {code} for long-tail queries through linguist.request. Common operations: system.health(); logs.recent(startTime?, endTime?, status?, page=1, limit=5, max 20); billing.attempts(requestUid, page?, limit=5, max 20); catalog.resolve(id | kind+slug, owner?, limit=5, max 5). Code Mode uses the configured access policy; typed operation results use {ok,data} or {ok:false,error}."
+        "Execute one typed read with {op, args?, view?, fields?}, or use {code} for long-tail queries through linguist.request. Common operations: system.health(); logs.recent(startTime?, endTime?, status?, page=1, limit=5, max 20); billing.attempts(requestUid, page?, limit=5, max 20); catalog.resolve(id | kind+slug, owner?, limit=5, max 5). Code Mode supports reads and writes on the exposed API; typed operation results use {ok,data} or {ok:false,error}."
     };
 
     json!({

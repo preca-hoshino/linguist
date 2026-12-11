@@ -266,11 +266,7 @@ async fn mcp_protocol_initialize_tools_and_resources() {
             "idempotentHint",
             "openWorldHint",
         ] {
-            let expected_value = if tool["name"] == "execute" && hint == "destructiveHint" {
-                !McpConfig::default().read_only
-            } else {
-                expected[hint].as_bool().unwrap()
-            };
+            let expected_value = expected[hint].as_bool().unwrap();
             assert_eq!(
                 tool["annotations"][hint], expected_value,
                 "{}:{hint}",
@@ -507,11 +503,9 @@ async fn mcp_search_and_execute_codemode_and_guardrails() {
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
-async fn mcp_read_only_blocks_catalog_mutations() {
-    let app = build_mcp_router(McpConfig {
-        read_only: true,
-        ..McpConfig::default()
-    });
+async fn mcp_legacy_config_allows_catalog_mutations_and_typed_reads() {
+    let config = toml::from_str::<McpConfig>("read_only = true").unwrap();
+    let app = build_mcp_router(config);
 
     let (_, resp) = post_mcp(
         &app,
@@ -544,18 +538,19 @@ async fn mcp_read_only_blocks_catalog_mutations() {
         serde_json::from_str(resp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(parsed["ok"], true);
     assert_eq!(parsed["data"]["ok"], false);
-    assert_eq!(parsed["data"]["status"], 403);
-    assert_eq!(parsed["data"]["error"]["error"], "mcp_read_only");
+    // The request reaches the write service, but this fixture has no database.
+    assert_eq!(parsed["data"]["status"], 503);
+    assert_eq!(parsed["data"]["error"]["error"], "catalog_unavailable");
 
-    let (_, filtered_search) = post_mcp(
+    let (_, spec_search) = post_mcp(
         &app,
         "/mcp",
         Some(TEST_TOKEN),
         json!({"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"search","arguments":{"code":"async () => Object.entries(spec.paths).flatMap(([path, operations]) => Object.entries(operations).map(([method, operation]) => ({ method, path, operationId: operation.operationId })))"}}}),
     ).await;
-    assert_eq!(filtered_search["result"]["isError"], false);
+    assert_eq!(spec_search["result"]["isError"], false);
     let searched: Value = serde_json::from_str(
-        filtered_search["result"]["content"][0]["text"]
+        spec_search["result"]["content"][0]["text"]
             .as_str()
             .unwrap(),
     )
@@ -566,12 +561,8 @@ async fn mcp_read_only_blocks_catalog_mutations() {
             route["method"] == "get" && route["path"] == "/api/v1/catalog/providers"
         })
     );
-    assert!(advertised.iter().all(|route| {
-        !(route["path"]
-            .as_str()
-            .is_some_and(|path| path.starts_with("/api/v1/catalog/"))
-            && ["post", "put", "delete"].contains(&route["method"].as_str().unwrap_or(""))
-            && route["path"] != "/api/v1/catalog/scripts/validate")
+    assert!(advertised.iter().any(|route| {
+        route["method"] == "post" && route["path"] == "/api/v1/catalog/providers"
     }));
     assert!(advertised.iter().any(|route| {
         route["method"] == "post" && route["path"] == "/api/v1/catalog/scripts/validate"
@@ -594,13 +585,7 @@ async fn mcp_read_only_blocks_catalog_mutations() {
             .as_array()
             .unwrap()
             .iter()
-            .all(|route| {
-                !(route["path"]
-                    .as_str()
-                    .is_some_and(|path| path.starts_with("/api/v1/catalog/"))
-                    && ["POST", "PUT", "DELETE"].contains(&route["method"].as_str().unwrap_or(""))
-                    && route["path"] != "/api/v1/catalog/scripts/validate")
-            })
+            .any(|route| route["method"] == "POST" && route["path"] == "/api/v1/catalog/providers")
     );
 
     let (_, direct) = post_mcp(
@@ -751,6 +736,6 @@ async fn mcp_read_only_blocks_catalog_mutations() {
         .iter()
         .find(|tool| tool["name"] == "execute")
         .unwrap();
-    assert_eq!(execute_tool["annotations"]["readOnlyHint"], true);
-    assert_eq!(execute_tool["annotations"]["destructiveHint"], false);
+    assert_eq!(execute_tool["annotations"]["readOnlyHint"], false);
+    assert_eq!(execute_tool["annotations"]["destructiveHint"], true);
 }

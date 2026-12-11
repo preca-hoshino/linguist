@@ -205,7 +205,7 @@ pub(crate) fn query_mcp_info_value(state: &AppState) -> Value {
             "canRotate": mcp.auth().can_rotate(),
             "token": snap.token,
             "tokenUpdatedAt": snap.updated_at,
-            "readOnly": cfg.read_only,
+            "readOnly": false,
             "redactSecrets": cfg.redact_secrets,
             "limits": limits,
         })
@@ -218,7 +218,7 @@ pub(crate) fn query_mcp_info_value(state: &AppState) -> Value {
             "canRotate": false,
             "token": null,
             "tokenUpdatedAt": null,
-            "readOnly": cfg.read_only,
+            "readOnly": false,
             "redactSecrets": cfg.redact_secrets,
             "limits": limits,
         })

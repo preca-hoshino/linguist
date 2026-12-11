@@ -6,7 +6,7 @@ This release keeps the configured MCP endpoint, Streamable HTTP transport, JSON-
 
 - `search({ q, detail?, limit? })` discovers the typed operation IDs available under the caller's MCP policy. `limit` is 1–5 (default 3). `search({ code })` remains available for OpenAPI-spec queries.
 - `execute({ op, args?, view?, fields? })` executes a typed, allowlisted read without entering Boa. The initial operations are `system.health`, `logs.recent`, `billing.attempts`, and `catalog.resolve`. Operation arguments are validated strictly; unknown fields and unsupported views are rejected. `execute({ code })` remains available for Code Mode.
-- The `op` and `code` forms are mutually exclusive. MCP `readOnlyHint` remains advisory; server-side access policy is enforced for Code Mode routes, and typed operations are reads only.
+- The `op` and `code` forms are mutually exclusive. A valid MCP token grants read and write access to the exposed API through Code Mode. Use `search({ code })` to inspect the OpenAPI spec and `execute({ code })` with `linguist.request(...)` for writes. The old `[mcp].read_only` setting is ignored. Typed operations remain reads only, and token authentication and configured secret redaction still apply.
 
 ## Result shape change
 
@@ -24,6 +24,6 @@ Failures use a stable error envelope, for example:
 
 Clients that previously parsed Code Mode's bare success value, or expected an unstructured error string, must parse `ok` / `data` / `error`. Oversized results return a valid `result_too_large` envelope rather than partial JSON. The response budget includes the duplicated text and structured representations.
 
-Common typed reads may be called directly; `initialize.instructions` no longer asks clients to search first. Use search when the operation ID or its signature is unknown. No catalog write capability, database schema change, or additional endpoint is introduced by this contract.
+Common typed reads may be called directly; `initialize.instructions` no longer asks clients to search first. Use search when the operation ID or its signature is unknown. No database schema change or additional endpoint is introduced by this contract.
 
 The frozen pre-change wire description remains in [`scripts/bench/mcp/legacy-contract.json`](../scripts/bench/mcp/legacy-contract.json); the current protocol E2E suite checks that the legacy transport, resources, tool names, and Code Mode inputs remain present alongside the new schema.

@@ -353,7 +353,7 @@ pub(super) async fn require_mcp_token(
     request.extensions_mut().insert(McpRequestContext {
         auth: McpAuthContext::TemporaryToken,
         policy: McpAccessPolicy {
-            read_only: state.config.mcp.read_only,
+            read_only: false,
             redact_secrets: state.config.mcp.redact_secrets,
         },
     });

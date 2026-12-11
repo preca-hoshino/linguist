@@ -203,7 +203,6 @@ async fn run_serve(cfg: AppConfig) -> Result<()> {
         let auth_source = mcp_runtime.auth().snapshot().source;
         info!(
             path = %cfg.mcp.normalized_path(),
-            read_only = cfg.mcp.read_only,
             redact_secrets = cfg.mcp.redact_secrets,
             ?auth_source,
             "API MCP server enabled (temporary token auth)"

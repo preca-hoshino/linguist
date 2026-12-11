@@ -16,8 +16,6 @@ pub struct McpConfig {
     pub path: String,
     /// Optional static temporary MCP token (empty = auto-generated and sealed in PostgreSQL).
     pub token: String,
-    /// Whether MCP API execution is restricted to read-only operations.
-    pub read_only: bool,
     /// Whether sensitive `apiKey` fields are redacted in MCP responses.
     pub redact_secrets: bool,
     /// Number of dedicated Boa sandbox worker threads.
@@ -51,7 +49,6 @@ impl std::fmt::Debug for McpConfig {
             .field("enabled", &self.enabled)
             .field("path", &self.path)
             .field("token", &token_label)
-            .field("read_only", &self.read_only)
             .field("redact_secrets", &self.redact_secrets)
             .field("workers", &self.workers)
             .field("max_concurrency", &self.max_concurrency)
@@ -72,7 +69,6 @@ impl Default for McpConfig {
             enabled: true,
             path: "/mcp".to_string(),
             token: String::new(),
-            read_only: false,
             redact_secrets: true,
             workers: 2,
             max_concurrency: 8,
