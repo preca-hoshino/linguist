@@ -283,7 +283,7 @@ export const en = {
     estimated: "Estimated",
     estimatedPrefix: "Est. ",
     streaming: "Streaming",
-    nonStreaming: "Non-streaming",
+    nonStreaming: "Sync",
     firstTokenLatency: "Time to first token (TTFT)",
     attemptLatency: "End-to-end latency of this upstream attempt, excluding routing and other attempts",
     totalDuration: "E2E {{duration}}",

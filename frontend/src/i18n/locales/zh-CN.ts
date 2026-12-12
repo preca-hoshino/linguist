@@ -283,7 +283,7 @@ export const zhCN = {
     estimated: "估算",
     estimatedPrefix: "估算 ",
     streaming: "流式",
-    nonStreaming: "非流式",
+    nonStreaming: "同步",
     firstTokenLatency: "首 Token 延迟（TTFT）",
     attemptLatency: "单次上游尝试的端到端耗时，不含路由和其他尝试",
     totalDuration: "E2E {{duration}}",
