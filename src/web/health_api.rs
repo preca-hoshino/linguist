@@ -36,14 +36,11 @@ fn db_error(err: impl std::fmt::Display) -> ApiError {
 async fn settings(State(state): State<AppState>) -> Reply {
     let pool = pool(&state)?;
     let config = Settings::get(pool).await.map_err(db_error)?;
-    let (targets, suspended): (i64, i64) =
-        sqlx::query_as("SELECT count(*),count(suspended_at) FROM provider_health")
-            .fetch_one(pool)
-            .await
-            .map_err(db_error)?;
-    Ok(Json(
-        json!({"config":config,"targets":targets,"suspended":suspended}),
-    ))
+    let suspended: i64 = sqlx::query_scalar("SELECT count(suspended_at) FROM provider_health")
+        .fetch_one(pool)
+        .await
+        .map_err(db_error)?;
+    Ok(Json(json!({"config":config,"suspended":suspended})))
 }
 async fn save(
     State(state): State<AppState>,

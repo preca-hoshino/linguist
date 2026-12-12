@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router";
-import { ArrowUpRight, HeartPulse } from "lucide-react";
+import { HeartPulse } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/auth-provider";
 import { Button } from "@/components/ui/button";
@@ -14,7 +13,7 @@ const defaults = {
   enabled: false, intervalSecs: 300, degradedMs: 5000, timeoutMs: 15000,
   prompt: "直接回答1+1是多少，只输出数字，不要解释。", expected: "2",
 };
-type Data = { config: typeof defaults; targets: number; suspended: number };
+type Data = { config: typeof defaults; suspended: number };
 const url = "/api/v1/health/settings";
 
 export function HealthSettings() {
@@ -60,10 +59,7 @@ export function HealthSettings() {
               <Label htmlFor="global-probes"><HeartPulse className="size-4" />启用健康监测</Label>
               <Switch id="global-probes" checked={draft.enabled} onCheckedChange={enabled => change({ enabled })} />
             </div>
-            <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              <Link className="inline-flex items-center gap-0.5 text-foreground hover:underline" to="/providers">{data.targets} 个监测目标<ArrowUpRight className="size-3.5" /></Link>
-              <span>·</span><span>预计每天 {Math.round((draft.enabled ? data.targets : 0) * 86400 / draft.intervalSecs).toLocaleString()} 次请求，按实际用量计费</span>
-            </div>
+  
             {releasing && <p className="mt-2 text-sm text-amber-600">保存后将解除 {data.suspended} 个提供商的熔断。</p>}
           </section>
           <div className="grid gap-4 sm:grid-cols-3">

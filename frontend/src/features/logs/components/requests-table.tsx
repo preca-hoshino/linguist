@@ -294,7 +294,7 @@ export function RequestsTable({
         meta: { label: t("logs.columns.project") },
         header: () => t("logs.columns.project"),
         cell: ({ row: { original: item } }) => item.projectId === "system" ? (
-          <Badge variant="secondary" className="gap-1.5"><Cpu className="size-3.5" />{t("logs.system")}</Badge>
+          <span className="inline-flex items-center gap-1.5 text-sm font-medium"><Cpu className="size-4" />{t("logs.system")}</span>
         ) : (
           <RequestModelCell
             owner={{ id: item.projectId, slug: item.projectSlug, name: item.projectName, icon: item.projectIcon }}
