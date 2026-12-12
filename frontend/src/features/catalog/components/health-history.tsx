@@ -157,7 +157,7 @@ export function HealthBar({ id }: { id: string }) {
     </div>
     <Tooltip><TooltipTrigger asChild>
       <Link to={"/model-logs?" + params.toString()} aria-label={"查看 " + windowLabel + " 的模型日志"}
-        className="flex h-3 w-full rounded-sm focus-visible:ring-2 focus-visible:ring-ring" onPointerDown={e => {
+        className="flex h-3 w-full overflow-hidden rounded-sm focus-visible:ring-2 focus-visible:ring-ring" onPointerDown={e => {
           const rect=e.currentTarget.getBoundingClientRect();
           setIndex(Math.max(0, Math.min(59, Math.floor((e.clientX-rect.left)*60/rect.width))));
         }} onKeyDown={e => {
@@ -165,12 +165,7 @@ export function HealthBar({ id }: { id: string }) {
         }}>
         {colors.map((tone, i) => (
           <span key={i} onPointerEnter={() => setIndex(i)} className="group flex h-full flex-1">
-            <span className={[
-              "w-full transition-transform group-hover:scale-y-125 group-hover:brightness-110",
-              colors[i - 1] !== tone && "rounded-s-sm",
-              colors[i + 1] !== tone && "rounded-e-sm",
-              tone,
-            ].filter(Boolean).join(" ")} />
+            <span className={"w-full transition-[filter] group-hover:brightness-110 " + tone} />
           </span>
         ))}
       </Link>
