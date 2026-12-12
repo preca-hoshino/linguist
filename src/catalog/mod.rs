@@ -253,6 +253,7 @@ impl RuntimeCatalog {
                     continue;
                 }
                 out.push(CandidateItem {
+                    health: crate::health::unknown(),
                     provider: provider.to_entity_info(),
                     model: model.to_entity_info(),
                     metrics: metrics_lookup(&provider.id, &model.id),

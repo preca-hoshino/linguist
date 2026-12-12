@@ -98,6 +98,7 @@ impl Drop for FinalizeBodyState {
                 item.status_code = Some(self.downstream_status);
                 item.error_category = Some("disconnected".into());
             });
+            crate::health::record_outcome(&self.state, id, &self.ctx.project.id, "disconnected");
         }
         let state = self.state.clone();
         let catalog = Arc::clone(&self.catalog);

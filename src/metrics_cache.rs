@@ -36,6 +36,8 @@ type BucketMap = HashMap<String, HashMap<String, BucketEntry>>;
 /// Thread-safe sliding window cache of recent model performance metrics.
 #[derive(Debug, Clone)]
 pub struct MetricsCache {
+    /// Latest shared provider circuit and probe snapshots for route selection.
+    pub(crate) health: Arc<arc_swap::ArcSwap<crate::health::Directory>>,
     /// Sliding window retention duration.
     window: Duration,
     /// Per `(provider_id, model_id)` observation queues and cached aggregates.
@@ -114,6 +116,7 @@ impl MetricsCache {
         Self {
             window: Duration::minutes(mins),
             buckets: Arc::new(RwLock::new(HashMap::new())),
+            health: Arc::new(arc_swap::ArcSwap::from_pointee(HashMap::new())),
         }
     }
 

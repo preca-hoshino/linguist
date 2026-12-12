@@ -137,6 +137,9 @@ where
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CandidateItem {
+    /// Health of the provider's configured probe target.
+    #[serde(default)]
+    pub health: Value,
     /// Supply-side provider descriptor.
     pub provider: EntityInfo,
     /// Supply-side model descriptor.

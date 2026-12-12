@@ -114,6 +114,7 @@ pub(super) async fn handle_routed_chat(
         id: parent_uid,
         handed_off: false,
     };
+    let mut local_outcome = true;
     let response = match run_routing_stages(
         &catalog,
         &state.metrics,
@@ -127,6 +128,7 @@ pub(super) async fn handle_routed_chat(
     .await
     {
         Ok(StageOutcome::Ready(plan)) => {
+            local_outcome = plan.local_response.is_some();
             let routing_ms = t_ingress.elapsed().as_secs_f64() * 1000.0;
             dispatch_plan(&state, &catalog, parent_uid, plan, routing_ms).await
         }
@@ -154,6 +156,18 @@ pub(super) async fn handle_routed_chat(
             )
         }
     };
+    if local_outcome && let Some(project) = project {
+        crate::health::record_outcome(
+            &state,
+            parent_uid,
+            &project.id,
+            if response.status().is_success() {
+                "delivered"
+            } else {
+                "error"
+            },
+        );
+    }
     pending_guard.handed_off = true;
     response
 }

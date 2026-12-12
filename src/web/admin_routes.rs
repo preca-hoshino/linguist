@@ -9,6 +9,7 @@ use crate::web::{auth_api, billing_api, catalog_api, stats_api, ws_api};
 /// Builds the admin route group and applies the existing session middleware uniformly.
 pub(super) fn router(state: &AppState) -> Router<AppState> {
     stats_api::router()
+        .merge(super::health_api::router())
         .merge(billing_api::stats_router())
         .merge(super::script_logs_api::router())
         .merge(catalog_api::router())

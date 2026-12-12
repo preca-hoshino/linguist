@@ -7,6 +7,7 @@ pub mod bootstrap;
 pub mod catalog;
 pub mod config;
 pub mod db;
+mod health;
 pub mod icons;
 pub mod mcp;
 pub mod metrics_cache;

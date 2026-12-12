@@ -353,6 +353,17 @@ pub(super) fn response_hook_units<'a>(
             model.id
         )
     })?;
+    if ctx.project.id == "system" {
+        for chain in [&provider_cfg.compiled, &model_cfg.compiled] {
+            units.extend(
+                chain
+                    .units
+                    .iter()
+                    .filter(|u| u.hooks.iter().any(|h| h == hook_name)),
+            );
+        }
+        return Ok(units);
+    }
     let project = catalog.find_project(&ctx.project.id).ok_or_else(|| {
         anyhow::anyhow!(
             "response project '{}' is missing from catalog",

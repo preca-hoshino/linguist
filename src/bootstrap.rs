@@ -217,7 +217,6 @@ async fn run_serve(cfg: AppConfig) -> Result<()> {
     crate::billing::fx::start(&state);
     crate::runtime_metrics::start_sampler(&state);
 
-    let app = web::build_router(state);
     let addr_str = format!("{}:{}", cfg.server.host, cfg.server.port);
     let addr: SocketAddr = addr_str
         .parse()
@@ -226,11 +225,14 @@ async fn run_serve(cfg: AppConfig) -> Result<()> {
         .await
         .with_context(|| format!("failed to bind TCP listener on {addr}"))?;
 
+    let probes = crate::health::start(&state).await?;
+    let app = web::build_router(state);
     info!(%addr, "Linguist gateway & telemetry dashboard listening");
     let graceful_secs = cfg.server.graceful_shutdown_secs.max(1);
     axum::serve(listener, app)
         .with_graceful_shutdown(async move {
             shutdown_signal().await;
+            probes.abort();
             realtime_shutdown.shutdown();
         })
         .await

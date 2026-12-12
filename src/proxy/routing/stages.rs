@@ -212,7 +212,17 @@ pub async fn run_routing_stages(
         }));
     };
 
-    let candidates = catalog.build_all_candidates(|pid, mid| metrics.get_metrics(pid, mid));
+    let mut candidates = catalog.build_all_candidates(|pid, mid| metrics.get_metrics(pid, mid));
+    let health = metrics.health.load_full();
+    candidates.retain_mut(|candidate| {
+        if let Some(entry) = health.get(&candidate.provider.id) {
+            if entry.suspended {
+                return false;
+            }
+            candidate.health = entry.health.clone();
+        }
+        true
+    });
     let signals = extract_request_signals(&incoming_body);
     let mut headers = BTreeMap::new();
     headers.insert("content-type".to_string(), "application/json".to_string());
@@ -271,14 +281,28 @@ pub async fn run_routing_stages(
         }
     }
 
-    let route_result =
-        run_route_hooks(catalog, engine, project, call_model, ctx, &constraints).await;
+    let route_result = run_route_hooks(
+        catalog,
+        engine,
+        project,
+        call_model,
+        ctx,
+        &constraints,
+        &health,
+    )
+    .await;
     let (ctx, selected_rule) = match route_result {
         Ok(result) => result,
         Err(RouteHookError::Rejected(reject)) => return Ok(StageOutcome::Rejected(reject)),
         Err(RouteHookError::Failed(error)) => return Err(error),
     };
     let Some((rule_id, target, fallbacks)) = selected_rule else {
+        if health.values().any(|p| p.suspended) && ctx.route.candidates.is_empty() {
+            return Ok(StageOutcome::Rejected(RejectDirective {
+                status_code: 503,
+                message: "No available upstream: providers suspended".into(),
+            }));
+        }
         return Ok(StageOutcome::Rejected(RejectDirective {
             status_code: 404,
             message: format!(
@@ -580,6 +604,7 @@ async fn run_route_hooks(
     call_model: &crate::models::CallModelConfig,
     mut ctx: ScriptContext,
     constraints: &IngressConstraints,
+    health: &crate::health::Directory,
 ) -> std::result::Result<
     (
         ScriptContext,
@@ -599,6 +624,7 @@ async fn run_route_hooks(
         })
         .collect();
     let mut selected = None;
+    let mut blocked = false;
     for rule in catalog.routes.iter().filter(|rule| rule.enabled) {
         let mut skip_rule = false;
         for unit in rule
@@ -658,6 +684,16 @@ async fn run_route_hooks(
                     if let Some(patch) = state_patch {
                         ctx.state.extend(patch);
                     }
+                    // Fixed-ID scripts can still return a suspended primary. Promote the next
+                    // eligible target, but never skip normal validation for the remaining plan.
+                    let mut available = std::iter::once(target)
+                        .chain(fallbacks)
+                        .filter(|ep| !health.get(&ep.provider_id).is_some_and(|v| v.suspended));
+                    let Some(target) = available.next() else {
+                        blocked = true;
+                        break;
+                    };
+                    let fallbacks: Vec<_> = available.collect();
                     validate_route_selection(catalog, &candidates, &target, &fallbacks, constraints)
                         .with_context(|| format!("route '{}' ('{}'), script '{}' ('{}'), hook onRoute selected an invalid route", rule.name, rule.id, unit.name, unit.id))
                         .map_err(RouteHookError::Failed)?;
@@ -683,6 +719,12 @@ async fn run_route_hooks(
             break;
         }
         let _ = skip_rule;
+    }
+    if blocked && selected.is_none() {
+        return Err(RouteHookError::Rejected(RejectDirective {
+            status_code: 503,
+            message: "Selected upstream providers are suspended".into(),
+        }));
     }
     if let Some((_, ref target, ref fallbacks)) = selected {
         ctx.route.candidates.retain(|candidate| {

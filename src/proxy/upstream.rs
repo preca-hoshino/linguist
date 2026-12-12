@@ -449,6 +449,19 @@ pub(super) async fn send_upstream_attempt(
         timings,
     );
 
+    if is_sse && state.probe_record.is_some() {
+        let mut tracker = crate::proxy::stream_inspector::StreamTelemetryTracker::new(meta);
+        super::telemetry::finalize_response_error(
+            state,
+            &mut tracker,
+            "unexpected SSE for non-streaming probe".into(),
+        );
+        return AttemptOutcome::Respond(openai_error(
+            StatusCode::BAD_GATEWAY,
+            "Expected JSON",
+            "protocol_error",
+        ));
+    }
     if is_sse {
         let response =
             stream_sse_response(state, catalog, attempt_ctx, upstream_res, status, meta).await;

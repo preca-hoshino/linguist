@@ -47,6 +47,9 @@ pub(super) async fn dispatch_plan(
         |summary| summary.outcome,
     );
     let downstream_status = response.status().as_u16();
+    if upstream.is_none() && downstream_status >= 400 {
+        crate::health::record_outcome(state, parent_uid, &finalize_ctx.project.id, "error");
+    }
     finalize_response_body(
         response,
         state.clone(),
@@ -59,8 +62,7 @@ pub(super) async fn dispatch_plan(
     )
 }
 
-/// Dispatches a frozen plan and reports the number of endpoints actually attempted.
-async fn dispatch_plan_inner(
+pub(super) async fn dispatch_plan_inner(
     state: &AppState,
     catalog: &Arc<RuntimeCatalog>,
     parent_uid: Uuid,
@@ -95,6 +97,16 @@ async fn dispatch_plan_inner(
     let mut last_error_response: Option<(StatusCode, Vec<u8>, Option<String>)> = None;
 
     for (idx, endpoint) in plan.endpoints.iter().enumerate() {
+        if state.probe_record.is_none()
+            && state
+                .metrics
+                .health
+                .load()
+                .get(&endpoint.provider_id)
+                .is_some_and(|p| p.suspended)
+        {
+            continue;
+        }
         let has_more = idx + 1 < total;
         attempts += 1;
         match try_single_endpoint(
@@ -198,6 +210,12 @@ async fn try_single_endpoint(
         }
     };
 
+    if state.probe_record.is_some() {
+        attempt_ctx
+            .request
+            .body
+            .insert("stream".into(), json!(false));
+    }
     let (outbound_headers, outbound_body) =
         prepare_outbound_payload(&mut attempt_ctx, &provider.api_key);
     let attempt_prep_ms = t_attempt.elapsed().as_secs_f64() * 1000.0;

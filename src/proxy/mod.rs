@@ -7,6 +7,7 @@ mod buffered_response;
 mod dispatch;
 pub(crate) mod finalize;
 mod headers;
+pub(crate) mod probe;
 pub(crate) mod response_hooks;
 pub(crate) mod routing;
 mod sse_framing;

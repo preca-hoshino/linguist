@@ -22,6 +22,8 @@ use crate::script_engine::ScriptEngine;
 /// Thread-safe shared state for Linguist HTTP handlers.
 #[derive(Debug, Clone)]
 pub struct AppState {
+    /// Per-probe capture. A verdict is attached before billing and persistence.
+    pub(crate) probe_record: Option<Arc<std::sync::Mutex<Option<RequestLogRecord>>>>,
     /// Loaded TOML configuration.
     pub config: AppConfig,
     /// Lock-free hot-swappable configuration catalog.
@@ -70,6 +72,7 @@ impl AppState {
             .context("failed to build upstream reqwest HTTP client")?;
 
         Ok(Self {
+            probe_record: None,
             config,
             catalog,
             metrics,
@@ -115,6 +118,12 @@ impl AppState {
 
     /// Emits a finalized telemetry record to PostgreSQL if DB logging is active.
     pub fn emit_log(&self, record: RequestLogRecord) {
+        if let Some(slot) = &self.probe_record {
+            if let Ok(mut slot) = slot.lock() {
+                *slot = Some(record);
+            }
+            return;
+        }
         if let Some(writer) = &self.log_writer {
             writer.send(record);
         }
