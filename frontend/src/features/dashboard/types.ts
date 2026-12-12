@@ -119,6 +119,8 @@ export interface RecentRequestItem {
   modelIcon: string;
   routeRuleId: string | null;
   routeRuleName?: string | null;
+  routeRuleIcon?: string | null;
+  routeRuleUnavailable?: boolean;
   attemptIndex: number;
   hasRetries?: boolean;
   statusCode: number;

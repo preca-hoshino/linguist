@@ -49,6 +49,15 @@ pub struct LiveRequest {
     pub call_model_name: String,
     /// Project model icon.
     pub call_model_icon: String,
+    /// Matched rule, available after route selection.
+    #[serde(default)]
+    pub route_rule_id: Option<String>,
+    /// Matched rule name.
+    #[serde(default)]
+    pub route_rule_name: Option<String>,
+    /// Matched rule icon.
+    #[serde(default)]
+    pub route_rule_icon: Option<String>,
     /// Provider ID once selected.
     pub provider_id: String,
     /// Provider slug.

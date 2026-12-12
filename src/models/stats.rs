@@ -275,6 +275,12 @@ pub struct RecentRequestItem {
     /// Matched route rule display name.
     #[serde(default)]
     pub route_rule_name: Option<String>,
+    /// Matched rule icon (including archived rules).
+    #[serde(default)]
+    pub route_rule_icon: Option<String>,
+    /// Missing or deleted rules have no editor destination.
+    #[serde(default)]
+    pub route_rule_unavailable: bool,
     /// Attempt index (1 = primary, >1 = fallback).
     pub attempt_index: i16,
     /// Whether this request has a recorded retry, independent of the current filters.

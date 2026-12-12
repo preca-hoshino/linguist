@@ -214,6 +214,9 @@ async fn ws_full_realtime_lifecycle_and_parallel_http(pool: PgPool) {
         .start_request(linguist::realtime::LiveRequest {
             request_uid: id,
             attempt_uid: None,
+            route_rule_id: None,
+            route_rule_name: None,
+            route_rule_icon: None,
             version: 1,
             phase: "received".into(),
             created_at: now,

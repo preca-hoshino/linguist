@@ -81,6 +81,9 @@ pub(super) async fn handle_routed_chat(
     state.realtime.start_request(crate::realtime::LiveRequest {
         request_uid: parent_uid,
         attempt_uid: None,
+        route_rule_id: None,
+        route_rule_name: None,
+        route_rule_icon: None,
         version: 1,
         phase: "received".into(),
         created_at: now,

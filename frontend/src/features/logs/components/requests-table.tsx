@@ -34,7 +34,7 @@ function liveRow(item: LiveRequest): RequestRow {
   if (cached) return cached;
   const row: RequestRow = {
     ...item, statusCode: item.statusCode ?? 0,
-    routeRuleId: null, upstreamOutcome: null, downstreamOutcome: null, tokenSource: "pending", cacheHitRate: null,
+    routeRuleId: item.routeRuleId ?? null, upstreamOutcome: null, downstreamOutcome: null, tokenSource: "pending", cacheHitRate: null,
     inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, reasoningTokens: 0,
     totalTokens: 0, extraTokens: {}, ttftMs: 0, totalDurationMs: 0, decodeTps: 0, e2eTps: 0,
     billingCurrency: null, billingAmount: null, billingConvertedAmount: null, billingStatus: null,
@@ -294,7 +294,7 @@ export function RequestsTable({
         meta: { label: t("logs.columns.project") },
         header: () => t("logs.columns.project"),
         cell: ({ row: { original: item } }) => item.projectId === "system" ? (
-          <Badge variant="secondary" className="gap-1.5"><Cpu className="size-3.5" />系统</Badge>
+          <Badge variant="secondary" className="gap-1.5"><Cpu className="size-3.5" />{t("logs.system")}</Badge>
         ) : (
           <RequestModelCell
             owner={{ id: item.projectId, slug: item.projectSlug, name: item.projectName, icon: item.projectIcon }}
@@ -304,6 +304,24 @@ export function RequestsTable({
             modelAvailable={projects.some((project) => project.id === item.projectId)}
           />
         ),
+      },
+      {
+        id: "route",
+        accessorKey: "routeRuleName",
+        meta: { label: t("logs.columns.route") },
+        header: () => t("logs.columns.route"),
+        cell: ({ row: { original: item } }) => {
+          const id = item.routeRuleId;
+          if (!id) return <span className="text-muted-foreground">—</span>;
+          return (
+            <div className="max-w-44" title={item.routeRuleName || id}>
+              <RequestEntityLink
+                entity={{ id, name: item.routeRuleName || id, icon: item.routeRuleIcon ?? "" }}
+                to={item.routeRuleUnavailable ? undefined : catalogPath("routes", { edit: id })}
+              />
+            </div>
+          );
+        },
       },
       {
         id: "provider",
@@ -437,7 +455,7 @@ export function RequestsTable({
           return (
             <div
               className="text-end tabular-nums"
-              title={`E2E: ${item.e2eTps.toFixed(1)} tok/s · Rule: ${item.routeRuleName ?? item.routeRuleId ?? "—"} · Attempt #${item.attemptIndex}`}
+              title={`E2E: ${item.e2eTps.toFixed(1)} tok/s · ${t("logs.columns.route")}: ${item.routeRuleName ?? item.routeRuleId ?? "—"} · Attempt #${item.attemptIndex}`}
             >
               <div className="mono text-xs font-semibold">{item.isStream && Number.isFinite(item.decodeTps) && item.decodeTps > 0 ? `${item.decodeTps.toFixed(1)} tok/s` : "—"}</div>
               <div className="mono text-[11px] text-muted-foreground">
@@ -472,7 +490,7 @@ export function RequestsTable({
                 <DropdownMenuContent align="end">
                   <DropdownMenuItem onSelect={() => { onSelectBilling(item.requestUid); }}>
                     <Receipt className="size-4" />
-                    {item.probe ? "查看检测与计价明细" : t("logs.viewBilling")}
+                    {t(item.probe ? "logs.viewProbe" : "logs.viewBilling")}
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -574,6 +592,7 @@ export function RequestsTable({
   return (
     <DataTable
       columns={columns}
+      initialColumnVisibility={{ route: false, ttft: false }}
       data={rows}
       isLoading={isLoading}
       isFetching={isFetching}

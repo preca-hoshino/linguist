@@ -30,6 +30,9 @@ export interface LiveRequest {
   callModelSlug: string;
   callModelName: string;
   callModelIcon: string;
+  routeRuleId?: string | null;
+  routeRuleName?: string | null;
+  routeRuleIcon?: string | null;
   providerId: string;
   providerSlug: string;
   providerName: string;

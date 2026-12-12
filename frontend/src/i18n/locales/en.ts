@@ -247,6 +247,8 @@ export const en = {
     empty: "No matching request logs",
     liveStatusNeedsWs: "In-progress states require live WebSocket updates",
     searchPlaceholder: "Filter model, project, or provider…",
+    system: "System",
+    viewProbe: "Probe and billing details",
     viewBilling: "Billing details",
     columns: {
       time: "Time",
@@ -254,6 +256,7 @@ export const en = {
       retry: "Retry",
       project: "Project",
       provider: "Provider",
+      route: "Route",
       responseMode: "Response mode",
       tokens: "Tokens",
       cacheRate: "Cache Rate",

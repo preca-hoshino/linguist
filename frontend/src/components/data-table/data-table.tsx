@@ -77,6 +77,7 @@ interface DataTableProps<TData, TValue> {
   getRowId?: (originalRow: TData, index: number) => string;
   renderBulkActions?: (table: ReactTable<TData>) => ReactNode;
   renderCard?: (row: Row<TData>, table: ReactTable<TData>) => ReactNode;
+  initialColumnVisibility?: VisibilityState;
   defaultViewMode?: DataTableViewMode;
   viewModeStorageKey?: string;
   cardGridClassName?: string;
@@ -145,6 +146,7 @@ export function DataTable<TData, TValue>({
   getRowId,
   renderBulkActions,
   renderCard,
+  initialColumnVisibility = {},
   defaultViewMode = "table",
   viewModeStorageKey,
   cardGridClassName = "grid gap-4 sm:grid-cols-2 xl:grid-cols-3",
@@ -158,7 +160,7 @@ export function DataTable<TData, TValue>({
   const [internalSorting, setInternalSorting] = useState<SortingState>(initialSorting);
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
   const [globalFilter, setGlobalFilter] = useState("");
-  const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({});
+  const [columnVisibility, setColumnVisibility] = useState<VisibilityState>(initialColumnVisibility);
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
   const [viewMode, setViewMode] = useState<DataTableViewMode>(() =>
     readStoredViewMode(viewModeStorageKey, defaultViewMode),

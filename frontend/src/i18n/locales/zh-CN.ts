@@ -247,6 +247,8 @@ export const zhCN = {
     empty: "暂无匹配请求日志",
     liveStatusNeedsWs: "进行中状态需要 WebSocket 实时同步",
     searchPlaceholder: "筛选模型、项目或提供商…",
+    system: "系统",
+    viewProbe: "查看检测与计价明细",
     viewBilling: "计价明细",
     columns: {
       time: "时间",
@@ -254,6 +256,7 @@ export const zhCN = {
       retry: "重试",
       project: "项目",
       provider: "提供商",
+      route: "路由",
       responseMode: "响应方式",
       tokens: "Token",
       cacheRate: "缓存率",

@@ -194,10 +194,9 @@ fn map_recent_request_row(
         catalog.directory.call_model_display(&call_model_id);
     let (provider_slug, provider_name, provider_icon, _) = catalog.directory.provider_display(&pid);
     let (model_slug, model_name, model_icon, _) = catalog.directory.model_display(&pid, &mid);
-    let route_rule_name = catalog
-        .directory
-        .route_display(route_rule_id.as_deref())
-        .map(|(_, name, _)| name);
+    let route = route_rule_id
+        .as_ref()
+        .and_then(|id| catalog.directory.routes.get(id));
 
     let billing_currency: Option<String> = row.try_get("billing_currency")?;
     let billing_amount: Option<String> = row.try_get("billing_amount")?;
@@ -237,7 +236,9 @@ fn map_recent_request_row(
         model_name,
         model_icon,
         route_rule_id,
-        route_rule_name,
+        route_rule_name: route.map(|r| r.name.clone()),
+        route_rule_icon: route.map(|r| r.icon.clone()),
+        route_rule_unavailable: route.is_none_or(|r| r.is_deleted),
         attempt_index: row.try_get("attempt_index")?,
         has_retries: row.try_get("has_retries")?,
         status_code: row.try_get("status_code")?,

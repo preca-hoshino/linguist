@@ -169,6 +169,13 @@ async fn try_single_endpoint(
 
     let attempt_uid = if idx == 0 { parent_uid } else { Uuid::new_v4() };
     state.realtime.update_request(parent_uid, |item| {
+        if let Some(id) = &plan.snapshot_ctx.route.rule_id {
+            item.route_rule_id = Some(id.clone());
+            if let Some(route) = catalog.directory.routes.get(id) {
+                item.route_rule_name = Some(route.name.clone());
+                item.route_rule_icon = Some(route.icon.clone());
+            }
+        }
         item.attempt_uid = Some(attempt_uid);
         item.attempt_index = attempt_num;
         item.provider_id.clone_from(&provider.id);
