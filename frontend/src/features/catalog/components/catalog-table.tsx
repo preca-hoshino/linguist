@@ -41,7 +41,7 @@ import {
   type CatalogResource,
   type ListItems,
 } from "../types";
-import { CircuitBadge, HealthBar } from "./health-history";
+import { AvailabilityAction, CircuitBadge, HealthBar } from "./health-history";
 import { CatalogCard } from "./catalog-card";
 import {
   CatalogEntityCell,
@@ -335,24 +335,7 @@ function buildColumns<K extends CatalogResource>({
                     <span>{t("catalog.actions.edit")}</span>
                   </Link>
                 </DropdownMenuItem>
-                <DropdownMenuItem
-                  disabled={isBusy}
-                  onClick={() => {
-                    onToggleEnabled(item);
-                  }}
-                >
-                  {item.enabled ? (
-                    <>
-                      <Ban className="size-4 text-amber-600 dark:text-amber-400" />
-                      <span>{t("catalog.actions.disable")}</span>
-                    </>
-                  ) : (
-                    <>
-                      <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400" />
-                      <span>{t("catalog.actions.enable")}</span>
-                    </>
-                  )}
-                </DropdownMenuItem>
+                <AvailabilityAction item={item} busy={isBusy} toggle={() => onToggleEnabled(item)} />
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   variant="destructive"

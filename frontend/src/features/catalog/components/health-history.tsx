@@ -1,6 +1,8 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { Link } from "react-router";
-import { CirclePause, RotateCcw } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { Ban, CheckCircle2, CirclePause, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/auth-provider";
 import { Button } from "@/components/ui/button";
@@ -64,12 +66,10 @@ export function RangeSelect({ history }: { history: ReturnType<typeof useHealthH
   </Select>;
 }
 
-export function CircuitBadge({ id, enabled }: { id: string; enabled: boolean }) {
+function useCircuit(id: string) {
   const history = useContext(HistoryContext);
   const circuit = history?.data?.items[id]?.circuit;
   const { csrfToken } = useAuth();
-  if (enabled && id.startsWith("prv_") && !circuit) return <span className="text-xs text-muted-foreground">{history?.failed ? "状态未知" : "…"}</span>;
-  if (!enabled || !circuit?.suspendedAt) return <CatalogStatusBadge enabled={enabled} />;
   async function resume() {
     if (!window.confirm("解除熔断后将立即恢复业务流量，并重置连续检测次数。确认继续？")) return;
     try {
@@ -79,6 +79,30 @@ export function CircuitBadge({ id, enabled }: { id: string; enabled: boolean }) 
       toast.success("已解除熔断");
     } catch { toast.error("解除熔断失败"); }
   }
+  return { circuit, resume, failed: history?.failed };
+}
+
+export function AvailabilityAction({ item, busy, toggle, footer = false }: {
+  item: { id: string; enabled: boolean }; busy: boolean; toggle: () => void; footer?: boolean;
+}) {
+  const { t } = useTranslation();
+  const { circuit, resume } = useCircuit(item.id);
+  const suspended = item.enabled && Boolean(circuit?.suspendedAt);
+  const disable = item.enabled && !suspended;
+  const disabled = busy || (item.enabled && item.id.startsWith("prv_") && !circuit);
+  const onClick = suspended ? () => void resume() : toggle;
+  const content = <>
+    {disable ? <Ban className="size-4 text-amber-600 dark:text-amber-400" /> : <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400" />}
+    <span>{t(disable ? "catalog.actions.disable" : "catalog.actions.enable")}</span>
+  </>;
+  return footer ? <Button type="button" variant="ghost" size="sm" className="h-7 gap-1.5 px-2 text-xs" disabled={disabled} onClick={onClick}>{content}</Button>
+    : <DropdownMenuItem disabled={disabled} onClick={onClick}>{content}</DropdownMenuItem>;
+}
+
+export function CircuitBadge({ id, enabled }: { id: string; enabled: boolean }) {
+  const { circuit, resume, failed } = useCircuit(id);
+  if (enabled && id.startsWith("prv_") && !circuit) return <span className="text-xs text-muted-foreground">{failed ? "状态未知" : "…"}</span>;
+  if (!enabled || !circuit?.suspendedAt) return <CatalogStatusBadge enabled={enabled} />;
   const info = <div className="space-y-1 text-xs">
     <p className="font-medium">{circuit.scriptName} · {format.format(Date.parse(circuit.suspendedAt))}</p>
     <p className="break-words">{circuit.reason || "脚本暂停业务流量"}</p>

@@ -1,9 +1,7 @@
-import { CircuitBadge, HealthBar } from "./health-history";
+import { AvailabilityAction, CircuitBadge, HealthBar } from "./health-history";
 import { Link } from "react-router";
 import {
-  Ban,
   Boxes,
-  CheckCircle2,
   MoreVertical,
   Pencil,
   Trash2,
@@ -128,19 +126,7 @@ export function CatalogCard<K extends CatalogResource>({
                   <span>{t("catalog.actions.edit")}</span>
                 </Link>
               </DropdownMenuItem>
-              <DropdownMenuItem disabled={isBusy} onClick={onToggleEnabled}>
-                {item.enabled ? (
-                  <>
-                    <Ban className="size-4 text-amber-600 dark:text-amber-400" />
-                    <span>{t("catalog.actions.disable")}</span>
-                  </>
-                ) : (
-                  <>
-                    <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400" />
-                    <span>{t("catalog.actions.enable")}</span>
-                  </>
-                )}
-              </DropdownMenuItem>
+              <AvailabilityAction item={item} busy={isBusy} toggle={onToggleEnabled} />
               <DropdownMenuSeparator />
               <DropdownMenuItem variant="destructive" disabled={isBusy} onClick={onDelete}>
                 <Trash2 className="size-4" />
@@ -216,26 +202,7 @@ export function CatalogCard<K extends CatalogResource>({
       </CardContent>
 
       <CardFooter className="flex items-center justify-between gap-2 border-t px-4 pt-3 pb-0">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="h-7 gap-1.5 px-2 text-xs"
-          disabled={isBusy}
-          onClick={onToggleEnabled}
-        >
-          {item.enabled ? (
-            <>
-              <Ban className="size-3.5 text-amber-600 dark:text-amber-400" />
-              <span>{t("catalog.actions.disable")}</span>
-            </>
-          ) : (
-            <>
-              <CheckCircle2 className="size-3.5 text-emerald-600 dark:text-emerald-400" />
-              <span>{t("catalog.actions.enable")}</span>
-            </>
-          )}
-        </Button>
+        <AvailabilityAction item={item} busy={isBusy} toggle={onToggleEnabled} footer />
 
         <Button variant="outline" size="sm" className="h-7 px-2.5 text-xs" asChild>
           <Link state="catalog-row" to={editTo}>
