@@ -30,6 +30,10 @@ impl PgCatalogProvider {
 
         let mut tx = self.pool.begin().await?;
         let rev = self.bump_revision(&mut tx, input.expected_revision).await?;
+        ensure!(
+            !input.health_check_enabled.unwrap_or(false) && input.health_check_model_id.is_none(),
+            "create a provider model before configuring probes"
+        );
         let id = allocate_short_id(&mut tx, "catalog_providers", EntityKind::Provider).await?;
         let sealed = self
             .secrets
@@ -105,6 +109,25 @@ impl PgCatalogProvider {
             bail!("not_found: active provider '{id}' does not exist");
         };
 
+        if let Some(enabled) = input.health_check_enabled {
+            ensure!(
+                !enabled || input.health_check_model_id.is_some(),
+                "select a health check model"
+            );
+            if let Some(model) = &input.health_check_model_id {
+                let valid: bool = sqlx::query_scalar("SELECT EXISTS(SELECT FROM catalog_provider_models WHERE id=$1 AND provider_id=$2 AND NOT is_deleted AND (enabled OR NOT $3))")
+                    .bind(model).bind(&id).bind(enabled).fetch_one(&mut *tx).await?;
+                ensure!(valid, "invalid or disabled health check model");
+            }
+            sqlx::query(
+                "UPDATE catalog_providers SET health_enabled=$2,health_model_id=$3 WHERE id=$1",
+            )
+            .bind(&id)
+            .bind(enabled)
+            .bind(&input.health_check_model_id)
+            .execute(&mut *tx)
+            .await?;
+        }
         let new_sealed = if input.clear_api_key {
             None
         } else if let Some(raw_key) = input.api_key.as_deref() {
@@ -145,6 +168,8 @@ impl PgCatalogProvider {
         )
         .await?;
 
+        sqlx::query("UPDATE provider_health h SET suspended_at=NULL,reason=NULL,script_name=NULL,script_id=NULL,snapshot='{}',lease=NULL,lease_until=NULL WHERE provider_id=$1 AND script_id IS NOT NULL AND NOT EXISTS (SELECT FROM catalog_scripts s WHERE s.id=h.script_id AND s.enabled AND NOT s.is_deleted AND 'onHealthCheck'=ANY(s.derived_hooks))")
+          .bind(&id).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(rev)
     }

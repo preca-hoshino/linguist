@@ -225,6 +225,9 @@ pub struct DailyModelDay {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecentRequestItem {
+    /// Bounded system probe verdict, never the original response.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub probe: Option<serde_json::Value>,
     /// Unique request UID.
     pub request_uid: Uuid,
     /// Timestamp when logged.

@@ -35,6 +35,8 @@ pub(super) fn build_schemas() -> Value {
                 "icon": { "type": "string" },
                 "enabled": { "type": "boolean", "default": true },
                 "apiKey": { "type": "string", "description": "Omit or leave empty on update to preserve existing sealed key" },
+                "healthCheckEnabled": { "type": "boolean", "description": "Enable scheduled probes. Provider-only onHealthCheck may return continue, suspend or resume." },
+                "healthCheckModelId": { "type": ["string","null"], "description": "This provider's model; send together with healthCheckEnabled" },
                 "clearApiKey": { "type": "boolean", "default": false },
                 "scripts": { "type": "array", "items": { "$ref": "#/components/schemas/ScriptItem" } },
                 "expectedRevision": { "type": "integer" }

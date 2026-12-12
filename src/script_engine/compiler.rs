@@ -58,6 +58,8 @@ pub enum HookPhase {
     Billing,
     /// Request finalization and audit.
     Finalize,
+    /// Completed provider probe policy.
+    HealthCheck,
 }
 
 /// Version of the single script contract understood by this compiler.
@@ -94,7 +96,7 @@ impl ScriptScope {
 }
 
 /// Canonical registry of the lifecycle hooks accepted by the v2 compiler.
-pub const HOOK_SPECS: [HookSpec; 9] = [
+pub const HOOK_SPECS: [HookSpec; 10] = [
     HookSpec {
         name: "onIngress",
         allowed_scope: &["project", "callModel"],
@@ -166,6 +168,14 @@ pub const HOOK_SPECS: [HookSpec; 9] = [
         required_capability: None,
         has_decision: true,
         phase: HookPhase::Finalize,
+    },
+    HookSpec {
+        name: "onHealthCheck",
+        allowed_scope: &["provider"],
+        is_async: true,
+        required_capability: None,
+        has_decision: true,
+        phase: HookPhase::HealthCheck,
     },
 ];
 
@@ -862,6 +872,7 @@ mod v2_contract_tests {
                 "onUpstreamError",
                 "onBilling",
                 "onFinalize",
+                "onHealthCheck",
             ]
         );
     }

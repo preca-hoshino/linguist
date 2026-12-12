@@ -278,6 +278,7 @@ impl ScriptRuntimePool {
                     "emptyCompletion",
                 ],
                 "onFinalize" => &["continue", "audit"],
+                "onHealthCheck" => &["continue", "suspend", "resume"],
                 _ => &[],
             };
             if let Some(output) = output {

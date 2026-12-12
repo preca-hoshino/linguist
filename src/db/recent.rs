@@ -50,7 +50,7 @@ pub async fn query_recent_requests(
         r"
         SELECT COUNT(*)
         FROM request_logs
-        WHERE ($1::TEXT IS NULL OR project_id = $1)
+        WHERE ($1::TEXT IS NULL OR project_id = $1 OR ($1='system' AND project_id IS NULL))
           AND ($2::TEXT IS NULL OR provider_id = $2)
           AND ($3::TEXT IS NULL OR model_id = $3)
           AND (
@@ -75,7 +75,8 @@ pub async fn query_recent_requests(
         r"
         SELECT
             request_uid, created_at,
-            project_id, call_model_id,
+            COALESCE(project_id,'system') AS project_id, COALESCE(call_model_id,'health_probe') AS call_model_id,
+            CASE WHEN project_id IS NULL THEN script_state->'healthProbe' END AS probe,
             provider_id, model_id,
             route_rule_id, attempt_index, status_code, is_stream,
             (attempt_index > 1 OR EXISTS (
@@ -89,7 +90,7 @@ pub async fn query_recent_requests(
             ttft_ms, first_token_observed, total_duration_ms, decode_tps, e2e_tps,
             billing_currency, billing_amount::text AS billing_amount, billing_status
         FROM request_logs AS log
-        WHERE ($1::TEXT IS NULL OR project_id = $1)
+        WHERE ($1::TEXT IS NULL OR project_id = $1 OR ($1='system' AND project_id IS NULL))
           AND ($2::TEXT IS NULL OR provider_id = $2)
           AND ($3::TEXT IS NULL OR model_id = $3)
           AND (
@@ -134,7 +135,17 @@ pub async fn query_recent_requests(
 
     let (page, page_size, total_pages) = normalize_pagination(clamped_page, clamped_size, total);
     let has_next = page < total_pages;
-    let (projects, providers, models) = catalog_filter_options(catalog);
+    let (mut projects, providers, models) = catalog_filter_options(catalog);
+    projects.insert(
+        0,
+        crate::models::FilterEntityItem {
+            id: "system".into(),
+            slug: "system".into(),
+            name: "系统".into(),
+            icon: String::new(),
+            is_deleted: false,
+        },
+    );
 
     Ok(RecentRequestsResponse {
         items,
@@ -206,6 +217,7 @@ fn map_recent_request_row(
     let cache_hit_rate = request_cache_hit_rate(input_tokens, cache_read_tokens, cache_reported);
 
     Ok(RecentRequestItem {
+        probe: row.try_get("probe")?,
         request_uid: row.try_get("request_uid")?,
         created_at: row.try_get("created_at")?,
         project_id,

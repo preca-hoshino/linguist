@@ -34,7 +34,7 @@ pub async fn query_errors_monitoring(
             COUNT(*) FILTER (WHERE attempt_index > 1 AND status_code >= 200 AND status_code < 400)::BIGINT AS retry_recovered,
             COUNT(*) FILTER (WHERE status_code >= 400 OR status_code < 200)::BIGINT AS final_error,
             COUNT(*) FILTER (WHERE is_stream AND (status_code >= 400 OR token_source = 'fallback_estimated'))::BIGINT AS sse_interrupted
-        FROM request_logs
+        FROM business_request_logs
         WHERE created_at >= $3
           AND ($4::TEXT IS NULL OR project_id = $4)
           AND ($5::TEXT IS NULL OR provider_id = $5)
@@ -164,7 +164,7 @@ pub async fn query_errors_monitoring(
             COALESCE(NULLIF(LEFT(TRIM(p.error_message), 160), ''), 'HTTP ' || r.status_code::text) AS error_snippet,
             COUNT(*)::BIGINT AS cnt,
             MAX(r.created_at) AS last_seen
-        FROM request_logs r
+        FROM business_request_logs r
         LEFT JOIN request_payloads p ON p.request_log_id = r.id
         WHERE r.created_at >= $1
           AND (r.status_code >= 400 OR r.status_code < 200)
@@ -267,7 +267,7 @@ async fn query_error_entity_stats(
             {id_col} AS id,
             COUNT(*)::BIGINT AS total_requests,
             COUNT(*) FILTER (WHERE status_code >= 400 OR status_code < 200)::BIGINT AS error_count
-        FROM request_logs
+        FROM business_request_logs
         WHERE created_at >= $1
           AND ($2::TEXT IS NULL OR project_id = $2)
           AND ($3::TEXT IS NULL OR provider_id = $3)

@@ -53,7 +53,7 @@ pub async fn query_performance_monitoring(
             COALESCE(AVG(routing_ms) FILTER (WHERE routing_ms > 0), 0)::DOUBLE PRECISION AS avg_routing_ms,
             COALESCE(AVG(attempt_prep_ms) FILTER (WHERE attempt_prep_ms > 0), 0)::DOUBLE PRECISION AS avg_attempt_prep_ms,
             COALESCE(AVG(upstream_header_ms) FILTER (WHERE upstream_header_ms > 0), 0)::DOUBLE PRECISION AS avg_upstream_header_ms
-        FROM request_logs
+        FROM business_request_logs
         WHERE created_at >= $3
           AND status_code >= 200 AND status_code < 400
           AND ($4::TEXT IS NULL OR project_id = $4)
@@ -158,7 +158,7 @@ pub async fn query_performance_monitoring(
             COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY decode_tps) FILTER (WHERE is_stream AND decode_tps > 0 AND decode_tps <= 1500 AND generation_duration_ms >= 300), 0)::DOUBLE PRECISION AS decode_tps_p50,
             COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY total_duration_ms), 0)::DOUBLE PRECISION AS duration_p50,
             COALESCE(PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY total_duration_ms), 0)::DOUBLE PRECISION AS duration_p90
-        FROM request_logs
+        FROM business_request_logs
         WHERE created_at >= $1
           AND status_code >= 200 AND status_code < 400
           AND ($2::TEXT IS NULL OR project_id = $2)
@@ -195,7 +195,7 @@ pub async fn query_performance_monitoring(
             COALESCE(AVG(decode_tps) FILTER (WHERE is_stream AND decode_tps > 0 AND decode_tps <= 1500 AND generation_duration_ms >= 300), 0)::DOUBLE PRECISION AS avg_decode_tps,
             COUNT(*)::BIGINT AS request_count,
             COALESCE(SUM(total_tokens), 0)::BIGINT AS total_tokens
-        FROM request_logs
+        FROM business_request_logs
         WHERE created_at >= $1
           AND status_code >= 200 AND status_code < 400
           AND ($2::TEXT IS NULL OR project_id = $2)
@@ -242,7 +242,7 @@ pub async fn query_performance_monitoring(
             COUNT(*) FILTER (WHERE ttft_ms >= 1000 AND ttft_ms < 3000)::BIGINT AS b3,
             COUNT(*) FILTER (WHERE ttft_ms >= 3000 AND ttft_ms < 10000)::BIGINT AS b4,
             COUNT(*) FILTER (WHERE ttft_ms >= 10000)::BIGINT AS b5
-        FROM request_logs
+        FROM business_request_logs
         WHERE created_at >= $1
           AND status_code >= 200 AND status_code < 400
           AND ($2::TEXT IS NULL OR project_id = $2)
@@ -294,7 +294,7 @@ pub async fn query_performance_monitoring(
             COALESCE(AVG(decode_tps) FILTER (WHERE is_stream AND decode_tps > 0 AND decode_tps <= 1500 AND generation_duration_ms >= 300), 0)::DOUBLE PRECISION AS avg_decode_tps,
             COALESCE(AVG(generation_duration_ms / output_tokens) FILTER (WHERE is_stream AND output_tokens > 0 AND generation_duration_ms >= 300 AND decode_tps <= 1500), 0)::DOUBLE PRECISION AS avg_tpot_ms,
             COUNT(*)::BIGINT AS request_count
-        FROM request_logs
+        FROM business_request_logs
         WHERE created_at >= $1
           AND status_code >= 200 AND status_code < 400
           AND ($2::TEXT IS NULL OR project_id = $2)
@@ -336,7 +336,7 @@ pub async fn query_performance_monitoring(
             COALESCE(AVG(ttft_ms), 0)::DOUBLE PRECISION AS avg_ttft_ms,
             COALESCE(AVG(total_duration_ms), 0)::DOUBLE PRECISION AS avg_total_duration_ms,
             COALESCE(AVG(decode_tps) FILTER (WHERE decode_tps > 0), 0)::DOUBLE PRECISION AS avg_decode_tps
-        FROM request_logs
+        FROM business_request_logs
         WHERE created_at >= $1
           AND status_code >= 200 AND status_code < 400
           AND ($2::TEXT IS NULL OR project_id = $2)

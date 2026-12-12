@@ -21,7 +21,7 @@ pub async fn warmup_metrics_cache(
     let rows = sqlx::query(
         r"
         SELECT provider_id, model_id, created_at, decode_tps, ttft_ms, status_code
-        FROM request_logs
+        FROM business_request_logs
         WHERE created_at >= $1
         ORDER BY created_at DESC
         LIMIT 5000

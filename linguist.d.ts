@@ -25,7 +25,37 @@ interface RequestSummary {
   readonly callModel: EntityInfo;
 }
 
+type ProbeStatus = "healthy" | "degraded" | "error";
+interface HealthStats {
+  readonly total: number;
+  readonly healthy: number;
+  readonly degraded: number;
+  readonly error: number;
+  readonly healthyRate: number | null;
+  readonly availabilityRate: number | null;
+  readonly avgDurationMs: number | null;
+}
+interface HealthCheckContext {
+  readonly provider: EntityInfo;
+  readonly model: EntityInfo;
+  readonly result: { readonly status: ProbeStatus; readonly reasons: readonly string[]; readonly durationMs: number; readonly statusCode: number | null; readonly checkedAt: string };
+  readonly previousStatus: ProbeStatus | null;
+  readonly streak: Readonly<Record<ProbeStatus | "unhealthy", number>>;
+  readonly stats: { readonly lastHour: HealthStats; readonly last24Hours: HealthStats };
+  readonly availability: { readonly suspended: boolean; readonly suspendedAt: string | null; readonly reason: string | null };
+}
+type HealthCheckDecision = { readonly kind: "continue" | "suspend" | "resume"; readonly reason?: string };
 interface CandidateItem {
+  /** Provider's designated probe model, not this endpoint's business metrics. */
+  readonly health: {
+    readonly status: ProbeStatus | "unknown";
+    readonly durationMs: number | null;
+    readonly checkedAt: string | null;
+    readonly healthyRate1h: number | null;
+    readonly healthyRate24h: number | null;
+    readonly consecutiveErrors: number;
+    readonly probeModelId: string | null;
+  };
   readonly provider: EntityInfo;
   readonly model: EntityInfo;
   readonly metrics: {
@@ -249,6 +279,7 @@ type FinalizeDecision =
 
 /** The only executable exports accepted by the v2 compiler. */
 interface LifecycleHooks {
+  onHealthCheck?: (context: HealthCheckContext) => Promise<HealthCheckDecision | undefined>;
   onIngress?: (context: IngressContext) => Promise<IngressDecision | undefined>;
   onRoute?: (context: RouteContext) => Promise<RouteDecision | undefined>;
   onPrepareAttempt?: (context: PrepareAttemptContext) => Promise<PrepareAttemptDecision | undefined>;
@@ -308,4 +339,5 @@ const onResponse: LifecycleHooks["onResponse"];
 const onStreamEvent: LifecycleHooks["onStreamEvent"];
 const onUpstreamError: LifecycleHooks["onUpstreamError"];
 const onBilling: LifecycleHooks["onBilling"];
+const onHealthCheck: LifecycleHooks["onHealthCheck"];
 const onFinalize: LifecycleHooks["onFinalize"];

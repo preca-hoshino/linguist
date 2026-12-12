@@ -170,7 +170,9 @@ pub async fn query_cost_monitoring(
 
     for row in rows {
         let dt: NaiveDateTime = row.try_get("bucket")?;
-        let project_id: String = row.try_get("project_id")?;
+        let project_id = row
+            .try_get::<Option<String>, _>("project_id")?
+            .unwrap_or_else(|| "system".into());
         let provider_id: String = row.try_get("provider_id")?;
         let model_id: String = row.try_get("model_id")?;
         let project_name = catalog.directory.project_display(&project_id).1;

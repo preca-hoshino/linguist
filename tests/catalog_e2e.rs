@@ -181,6 +181,8 @@ async fn pg_catalog_crud_reorder_and_runtime_reload(pool: PgPool) {
             enabled: true,
             api_key: Some("sk-p1".into()),
             clear_api_key: false,
+            health_check_enabled: None,
+            health_check_model_id: None,
             scripts: vec![],
             expected_revision: None,
         })

@@ -29,6 +29,8 @@ impl PgCatalogProvider {
                 enabled: true,
                 api_key: Some("sk-demo-deepseek-key".to_string()),
                 clear_api_key: false,
+                health_check_enabled: None,
+                health_check_model_id: None,
                 scripts: vec![ScriptItem {
                     id: String::new(),
                     slug: "deepseek-peak".to_string(),

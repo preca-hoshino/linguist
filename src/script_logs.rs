@@ -40,6 +40,9 @@ pub struct ScriptLog {
     pub owner: ScriptOwner,
     /// Actual invoked entry point.
     pub hook: String,
+    /// Validated probe action only, never arbitrary script output.
+    #[serde(default)]
+    pub decision: Option<String>,
     /// Related root request, when known.
     pub request_uid: Option<Uuid>,
     /// Safe failure category, never raw exception text.
@@ -152,6 +155,7 @@ impl ScriptLogSink {
             script_slug: unit.slug.clone(),
             owner,
             hook: hook.to_string(),
+            decision: None,
             request_uid,
             error_category: None,
             error_message: None,
@@ -221,6 +225,10 @@ pub struct Invocation {
 }
 
 impl Invocation {
+    /// Store a validated decision tag.
+    pub fn health_decision(&mut self, action: &str) {
+        self.item.decision = Some(action.into());
+    }
     /// Updates the visible phase without starting the execution clock.
     pub fn phase(&mut self, phase: &str) {
         self.item.status = phase.to_string();
@@ -402,7 +410,7 @@ async fn persist_or_count(pool: &PgPool, batch: &[ScriptLog], inner: &Inner) {
 /// Inserts one terminal batch idempotently.
 async fn persist_batch(pool: &PgPool, batch: &[ScriptLog]) -> Result<(), sqlx::Error> {
     let mut q = QueryBuilder::<Postgres>::new(
-        "INSERT INTO script_execution_logs (invocation_id, started_at, completed_at, status, duration_ms, script_id, script_name, script_slug, owner_type, owner_id, owner_name, owner_slug, owner_icon, parent_id, parent_name, parent_slug, parent_icon, hook, request_uid, error_category, error_message) ",
+        "INSERT INTO script_execution_logs (invocation_id, started_at, completed_at, status, duration_ms, script_id, script_name, script_slug, owner_type, owner_id, owner_name, owner_slug, owner_icon, parent_id, parent_name, parent_slug, parent_icon, hook, request_uid, error_category, error_message, decision) ",
     );
     q.push_values(batch, |mut b, v| {
         let parent = v.owner.parent.as_ref();
@@ -426,7 +434,8 @@ async fn persist_batch(pool: &PgPool, batch: &[ScriptLog]) -> Result<(), sqlx::E
             .push_bind(&v.hook)
             .push_bind(v.request_uid)
             .push_bind(&v.error_category)
-            .push_bind(&v.error_message);
+            .push_bind(&v.error_message)
+            .push_bind(&v.decision);
     });
     q.push(" ON CONFLICT (invocation_id) DO NOTHING");
     q.build().execute(pool).await?;

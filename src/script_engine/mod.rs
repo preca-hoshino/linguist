@@ -121,6 +121,16 @@ impl ScriptEngine {
                     .err()
                     .map(crate::script_logs::classify_error)
             };
+            if hook == "onHealthCheck" && result.is_ok() && !invalid_result {
+                item.health_decision(
+                    result
+                        .as_ref()
+                        .ok()
+                        .and_then(Option::as_ref)
+                        .and_then(|v| v["kind"].as_str())
+                        .unwrap_or("continue"),
+                );
+            }
             item.finish(result.is_ok() && !invalid_result, category);
         }
         result
@@ -165,6 +175,7 @@ fn hook_result_has_valid_shape(hook: &str, value: &serde_json::Value) -> bool {
         "onResponse" => serde_json::from_value::<ResponseDecision>(value.clone()).is_ok(),
         "onStreamEvent" => serde_json::from_value::<StreamEventDecision>(value.clone()).is_ok(),
         "onUpstreamError" => serde_json::from_value::<UpstreamErrorDecision>(value.clone()).is_ok(),
+        "onHealthCheck" => value.get("reason").is_none_or(serde_json::Value::is_string),
         "onFinalize" => serde_json::from_value::<FinalizeDecision>(value.clone()).is_ok(),
         _ => true,
     }

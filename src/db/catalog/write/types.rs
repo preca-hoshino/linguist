@@ -26,6 +26,12 @@ pub struct ProviderWriteInput {
     /// Explicitly clears stored provider API key when updating.
     #[serde(default)]
     pub clear_api_key: bool,
+    /// Omitted by legacy writers to preserve probe configuration.
+    #[serde(default)]
+    pub health_check_enabled: Option<bool>,
+    /// Model selected for scheduled provider checks.
+    #[serde(default)]
+    pub health_check_model_id: Option<String>,
     /// Ordered script chain.
     #[serde(default)]
     pub scripts: Vec<ScriptItem>,

@@ -29,7 +29,7 @@ pub async fn query_routing_monitoring(
             date_trunc($1, created_at AT TIME ZONE 'UTC' + make_interval(secs => $2::int)) AS bucket,
             route_rule_id,
             COUNT(*)::BIGINT AS cnt
-        FROM request_logs
+        FROM business_request_logs
         WHERE created_at >= $3
           AND ($4::TEXT IS NULL OR project_id = $4)
           AND ($5::TEXT IS NULL OR provider_id = $5)
@@ -88,7 +88,7 @@ pub async fn query_routing_monitoring(
             COUNT(*) FILTER (WHERE status_code >= 400 AND status_code < 500)::BIGINT AS status_4xx,
             COUNT(*) FILTER (WHERE status_code >= 500)::BIGINT AS status_5xx,
             COUNT(*) FILTER (WHERE status_code < 200 OR (status_code >= 300 AND status_code < 400))::BIGINT AS status_other
-        FROM request_logs
+        FROM business_request_logs
         WHERE created_at >= $3
           AND ($4::TEXT IS NULL OR project_id = $4)
           AND ($5::TEXT IS NULL OR provider_id = $5)
@@ -161,7 +161,7 @@ pub async fn query_routing_monitoring(
             COUNT(*)::BIGINT AS request_count,
             COUNT(*) FILTER (WHERE status_code >= 200 AND status_code < 400)::BIGINT AS ok_count,
             COUNT(*) FILTER (WHERE status_code >= 400 OR status_code < 200)::BIGINT AS error_count
-        FROM request_logs
+        FROM business_request_logs
         WHERE created_at >= $1
           AND ($2::TEXT IS NULL OR project_id = $2)
           AND ($3::TEXT IS NULL OR provider_id = $3)
@@ -204,7 +204,7 @@ pub async fn query_routing_monitoring(
         SELECT
             COALESCE(NULLIF(LOWER(TRIM(finish_reason)), ''), 'other') AS reason,
             COUNT(*)::BIGINT AS cnt
-        FROM request_logs
+        FROM business_request_logs
         WHERE created_at >= $1
           AND ($2::TEXT IS NULL OR project_id = $2)
           AND ($3::TEXT IS NULL OR provider_id = $3)
@@ -240,7 +240,7 @@ pub async fn query_routing_monitoring(
         SELECT
             COUNT(*) FILTER (WHERE is_stream)::BIGINT AS stream_count,
             COUNT(*) FILTER (WHERE NOT is_stream)::BIGINT AS non_stream_count
-        FROM request_logs
+        FROM business_request_logs
         WHERE created_at >= $1
           AND ($2::TEXT IS NULL OR project_id = $2)
           AND ($3::TEXT IS NULL OR provider_id = $3)
@@ -269,7 +269,7 @@ pub async fn query_routing_monitoring(
             COUNT(*) FILTER (WHERE attempt_index > 1)::BIGINT AS fallback_cnt,
             COALESCE(AVG(routing_ms) FILTER (WHERE routing_ms > 0), 0)::DOUBLE PRECISION AS avg_routing_ms,
             COALESCE(AVG(total_duration_ms), 0)::DOUBLE PRECISION AS avg_duration_ms
-        FROM request_logs
+        FROM business_request_logs
         WHERE created_at >= $1
           AND ($2::TEXT IS NULL OR project_id = $2)
           AND ($3::TEXT IS NULL OR provider_id = $3)
@@ -293,7 +293,7 @@ pub async fn query_routing_monitoring(
             COUNT(*) FILTER (WHERE attempt_index = 1 AND status_code >= 200 AND status_code < 400)::BIGINT AS first_try_ok,
             COUNT(*) FILTER (WHERE attempt_index > 1 AND status_code >= 200 AND status_code < 400)::BIGINT AS retry_ok,
             COUNT(*) FILTER (WHERE attempt_index > 1)::BIGINT AS retry_total
-        FROM request_logs
+        FROM business_request_logs
         WHERE created_at >= $1
           AND ($2::TEXT IS NULL OR project_id = $2)
           AND ($3::TEXT IS NULL OR provider_id = $3)
@@ -375,7 +375,7 @@ pub async fn query_routing_monitoring(
             COUNT(*) FILTER (WHERE attempt_index <= 1)::BIGINT AS a1,
             COUNT(*) FILTER (WHERE attempt_index = 2)::BIGINT AS a2,
             COUNT(*) FILTER (WHERE attempt_index >= 3)::BIGINT AS a3
-        FROM request_logs
+        FROM business_request_logs
         WHERE created_at >= $1
           AND ($2::TEXT IS NULL OR project_id = $2)
           AND ($3::TEXT IS NULL OR provider_id = $3)
@@ -411,7 +411,7 @@ pub async fn query_routing_monitoring(
             provider_id,
             model_id,
             COUNT(*)::BIGINT AS request_count
-        FROM request_logs
+        FROM business_request_logs
         WHERE created_at >= $1
           AND ($2::TEXT IS NULL OR project_id = $2)
           AND ($3::TEXT IS NULL OR provider_id = $3)
@@ -447,7 +447,7 @@ pub async fn query_routing_monitoring(
     let source_rows = sqlx::query(
         r"
         SELECT token_source AS name, COUNT(*)::BIGINT AS count
-        FROM request_logs
+        FROM business_request_logs
         WHERE created_at >= $1
           AND ($2::TEXT IS NULL OR project_id = $2)
           AND ($3::TEXT IS NULL OR provider_id = $3)

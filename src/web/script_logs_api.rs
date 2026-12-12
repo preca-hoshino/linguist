@@ -53,6 +53,7 @@ struct Row {
     parent_slug: Option<String>,
     parent_icon: Option<String>,
     hook: String,
+    decision: Option<String>,
     request_uid: Option<Uuid>,
     error_category: Option<String>,
     error_message: Option<String>,
@@ -87,6 +88,7 @@ impl From<Row> for ScriptLog {
                 parent,
             },
             hook: r.hook,
+            decision: r.decision,
             request_uid: r.request_uid,
             error_detail_suppressed: matches!(
                 r.error_category.as_deref(),

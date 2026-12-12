@@ -64,7 +64,7 @@ pub async fn query_traffic_monitoring(
             COALESCE(SUM(total_tokens) FILTER (WHERE input_tokens < 32000), 0)::BIGINT AS tok_0_32k,
             COALESCE(SUM(total_tokens) FILTER (WHERE input_tokens >= 32000 AND input_tokens < 128000), 0)::BIGINT AS tok_32k_128k,
             COALESCE(SUM(total_tokens) FILTER (WHERE input_tokens >= 128000), 0)::BIGINT AS tok_128k_plus
-        FROM request_logs
+        FROM business_request_logs
         WHERE created_at >= $3
           AND ($4::TEXT IS NULL OR project_id = $4)
           AND ($5::TEXT IS NULL OR provider_id = $5)
@@ -243,7 +243,7 @@ async fn query_usage_slices(
             {id_col} AS id,
             COALESCE(SUM(total_tokens), 0)::BIGINT AS total_tokens,
             COUNT(*)::BIGINT AS request_count
-        FROM request_logs
+        FROM business_request_logs
         WHERE created_at >= $1
           AND ($2::TEXT IS NULL OR project_id = $2)
           AND ($3::TEXT IS NULL OR provider_id = $3)

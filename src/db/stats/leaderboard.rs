@@ -78,7 +78,7 @@ pub async fn query_leaderboard(
             COUNT(*) FILTER (WHERE {speed_ok})::BIGINT AS request_count,
             COUNT(*)::BIGINT AS total_requests,
             COALESCE(SUM(total_tokens), 0)::BIGINT AS total_tokens
-        FROM request_logs
+        FROM business_request_logs
         WHERE ($1::TIMESTAMPTZ IS NULL OR created_at >= $1)
           AND ($2::TEXT IS NULL OR project_id = $2)
           AND ($3::TEXT IS NULL OR provider_id = $3)

@@ -138,6 +138,9 @@ impl EntityDirectory {
     /// Resolves `(slug, name, icon, is_deleted)` for a project short-hash ID.
     #[must_use]
     pub fn project_display(&self, id: &str) -> (String, String, String, bool) {
+        if id == "system" {
+            return (id.into(), "系统".into(), String::new(), false);
+        }
         if let Some(entry) = self.projects.get(id) {
             (
                 entry.slug.clone(),
@@ -158,6 +161,9 @@ impl EntityDirectory {
     /// Resolves `(slug, name, icon, is_deleted)` for a call model short-hash ID.
     #[must_use]
     pub fn call_model_display(&self, id: &str) -> (String, String, String, bool) {
+        if id == "health_probe" {
+            return (id.into(), "健康检测".into(), String::new(), false);
+        }
         if let Some(entry) = self.call_models.get(id) {
             (
                 entry.slug.clone(),

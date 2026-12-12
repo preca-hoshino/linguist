@@ -82,7 +82,7 @@ async fn fetch_parents(
             "catalog_provider_models",
             "provider_id",
             "provider_id",
-            "'hasApiKey', p.encrypted_key IS NOT NULL, 'models', children.refs",
+            "'healthCheckEnabled', p.health_enabled, 'healthCheckModelId', p.health_model_id, 'hasApiKey', p.encrypted_key IS NOT NULL, 'models', children.refs",
         )
     } else {
         (
@@ -135,7 +135,7 @@ async fn fetch_parents(
          ) p
          CROSS JOIN LATERAL (
             SELECT count(*) AS count,
-                   coalesce(jsonb_agg(jsonb_build_object('id', m.id, 'slug', m.slug, 'name', m.name, 'icon', m.icon) ORDER BY m.position)
+                   coalesce(jsonb_agg(jsonb_build_object('id', m.id, 'slug', m.slug, 'name', m.name, 'icon', m.icon, 'enabled', m.enabled) ORDER BY m.position)
                        FILTER (WHERE $1::text IS NOT NULL), '[]'::jsonb) AS refs
             FROM {models} m WHERE m.{parent_id} = p.id AND NOT m.is_deleted
          ) children

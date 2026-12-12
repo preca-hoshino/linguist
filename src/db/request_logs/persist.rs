@@ -114,8 +114,8 @@ pub(in crate::db) async fn insert_request_log_rows_batch(
                 .push_bind(rec.parent_request_uid)
                 .push_bind(rec.attempt_index)
                 .push_bind(rec.created_at)
-                .push_bind(&rec.project_id)
-                .push_bind(&rec.call_model_id)
+                .push_bind((rec.project_id != "system").then_some(&rec.project_id))
+                .push_bind((rec.project_id != "system").then_some(&rec.call_model_id))
                 .push_bind(&rec.provider_id)
                 .push_bind(&rec.model_id)
                 .push_bind(&rec.route_rule_id)
@@ -218,7 +218,7 @@ pub(in crate::db) async fn upsert_daily_stats_batch(
         std::collections::BTreeMap::new();
 
     for rec in batch {
-        if !inserted_ids.contains_key(&rec.request_uid) {
+        if rec.project_id == "system" || !inserted_ids.contains_key(&rec.request_uid) {
             continue;
         }
         let stat_date = local_stat_date(rec.created_at, tz_offset_secs);

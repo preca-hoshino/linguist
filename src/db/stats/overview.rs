@@ -89,7 +89,7 @@ async fn query_recent_rates(
         SELECT
             COUNT(*)::BIGINT AS recent_requests,
             COALESCE(SUM(total_tokens), 0)::BIGINT AS recent_tokens
-        FROM request_logs
+        FROM business_request_logs
         WHERE created_at >= NOW() - INTERVAL '5 minutes'
           AND ($1::TEXT IS NULL OR project_id = $1)
           AND ($2::TEXT IS NULL OR provider_id = $2)
