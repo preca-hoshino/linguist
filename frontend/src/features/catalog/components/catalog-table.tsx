@@ -212,7 +212,7 @@ function buildColumns<K extends CatalogResource>({
   });
 
   if (resource === "providers" || resource === "projects") {
-    const label = resource === "providers" ? "健康监测 / 正常率" : "请求量 / 成功率";
+    const label = t("catalog.columns.monitoring");
     cols.push({ id: "reliability", meta: { label }, header: () => label, cell: ({ row }) => <HealthBar id={row.original.id} /> });
     cols.push({
       id: "models",

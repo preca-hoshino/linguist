@@ -119,13 +119,16 @@ export function CircuitBadge({ id, enabled }: { id: string; enabled: boolean }) 
 }
 
 function color(b: Bucket | undefined, provider: boolean) {
-  if (!b?.total) return "bg-muted-foreground/15";
+  if (!b?.total) return "bg-muted-foreground/20";
   const rate = b.healthy / b.total;
-  if (provider) return rate === 1 ? "bg-emerald-500" : b.error * 2 >= b.total ? "bg-rose-500" : "bg-amber-400";
-  if (rate >= 0.99) return "bg-emerald-500";
-  if (rate >= 0.95) return "bg-emerald-400/70";
-  if (rate >= 0.90) return "bg-amber-400";
-  return rate >= 0.80 ? "bg-orange-500" : "bg-rose-500";
+  const good = "bg-teal-600/80 dark:bg-teal-400/75";
+  const warning = "bg-amber-500/80 dark:bg-amber-400/75";
+  const bad = "bg-rose-500/80 dark:bg-rose-400/80";
+  if (provider) return rate === 1 ? good : b.error * 2 >= b.total ? bad : warning;
+  if (rate >= 0.99) return good;
+  if (rate >= 0.95) return "bg-teal-500/50";
+  if (rate >= 0.90) return warning;
+  return rate >= 0.80 ? "bg-orange-500/75" : bad;
 }
 
 export function HealthBar({ id }: { id: string }) {
@@ -133,42 +136,52 @@ export function HealthBar({ id }: { id: string }) {
   const data = history?.data;
   const item = data?.items[id];
   const [index, setIndex] = useState(59);
+  const { t } = useTranslation();
+  const empty = t("catalog.columns.noSamples");
   if (!item || !data) return <div className="min-w-48 text-xs text-muted-foreground">{history?.failed ? "统计暂不可用" : "…"}</div>;
   const { buckets, circuit } = item;
   const provider = !!circuit;
   const { n, ok, ms } = Object.values(buckets).reduce((acc,b) => ({ n: acc.n+b.total, ok: acc.ok+b.healthy, ms: acc.ms+(b.ms ?? 0) }), { n: 0, ok: 0, ms: 0 });
+  const colors = Array.from({ length: 60 }, (_, i) => color(buckets[i], provider));
   const b = buckets[index];
   const start = Date.parse(data.start) + data.seconds * index * 1000;
   const end = start + data.seconds * 1000;
   const windowLabel = format.format(start) + " – " + format.format(end);
   const params = new URLSearchParams({ project: provider ? "system" : id, start: new Date(start).toISOString(), end: new Date(end).toISOString() });
   if (provider) params.set("provider", id);
-  const current = !circuit?.configured ? "未监测" : !circuit.active ? "暂停" : circuit.current ? labels[circuit.current] : "暂无数据";
+  const current = !circuit?.configured ? "未监测" : !circuit.active ? "暂停" : circuit.current ? labels[circuit.current] : empty;
   return <div className="min-w-52 space-y-1.5 py-0.5 text-xs tabular-nums">
     <div className="flex items-center justify-between gap-4 text-muted-foreground">
-      <span>{provider ? current + (n ? " · " + delay(ms/n) : "") : n.toLocaleString() + " 次请求"}</span>
+      <span>{provider ? current + (n ? " · " + delay(ms/n) : "") : n ? n.toLocaleString() + " 次请求" : empty}</span>
       <span className="font-medium text-foreground">{percent(ok, n)}</span>
     </div>
     <Tooltip><TooltipTrigger asChild>
       <Link to={"/model-logs?" + params.toString()} aria-label={"查看 " + windowLabel + " 的模型日志"}
-        className="flex h-4 w-full focus-visible:ring-2 focus-visible:ring-ring" onPointerDown={e => {
+        className="flex h-3 w-full rounded-sm focus-visible:ring-2 focus-visible:ring-ring" onPointerDown={e => {
           const rect=e.currentTarget.getBoundingClientRect();
           setIndex(Math.max(0, Math.min(59, Math.floor((e.clientX-rect.left)*60/rect.width))));
         }} onKeyDown={e => {
           if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); setIndex(i => Math.max(0, Math.min(59, i + (e.key === "ArrowLeft" ? -1 : 1)))); }
         }}>
-        {Array.from({length:60}, (_,i) => <span key={i} onPointerEnter={() => setIndex(i)} className="group flex h-full flex-1 pe-px">
-          <span className={"w-full rounded-[1px] transition-transform group-hover:scale-y-125 " + color(buckets[i], provider)} />
-        </span>)}
+        {colors.map((tone, i) => (
+          <span key={i} onPointerEnter={() => setIndex(i)} className="group flex h-full flex-1">
+            <span className={[
+              "w-full transition-transform group-hover:scale-y-125 group-hover:brightness-110",
+              colors[i - 1] !== tone && "rounded-s-sm",
+              colors[i + 1] !== tone && "rounded-e-sm",
+              tone,
+            ].filter(Boolean).join(" ")} />
+          </span>
+        ))}
       </Link>
     </TooltipTrigger><TooltipContent sideOffset={5} className="max-w-72 space-y-1 p-3 tabular-nums">
       <p>{windowLabel}</p>
-      {b ? <>
+      {b?.total ? <>
         {b.models?.length ? <p>{b.models.join(" · ")}</p> : null}
         <p>{provider ? "检测" : "请求"} {b.total} 次 · {provider ? "正常率" : "成功率"} {percent(b.healthy,b.total)}</p>
         <p>{provider ? "正常" : "成功"} {b.healthy} {provider && "· 降级 " + (b.total - b.healthy - b.error)} · 错误 {b.error}</p>
         {provider && <p>可用率 {percent(b.total-b.error,b.total)} · 平均耗时 {delay((b.ms ?? 0)/b.total)}</p>}
-      </> : <p>暂无数据</p>}
+      </> : <p>{empty}</p>}
     </TooltipContent></Tooltip>
   </div>;
 }

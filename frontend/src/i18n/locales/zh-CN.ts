@@ -184,6 +184,8 @@ export const zhCN = {
       routes: "路由规则",
     },
     columns: {
+      monitoring: "监测",
+      noSamples: "暂无数据",
       id: "ID",
       entity: "名称 / 代号",
       parentProvider: "所属提供商",

@@ -184,6 +184,8 @@ export const en = {
       routes: "route rules",
     },
     columns: {
+      monitoring: "Monitoring",
+      noSamples: "No data",
       id: "ID",
       entity: "Name / Slug",
       parentProvider: "Provider",
