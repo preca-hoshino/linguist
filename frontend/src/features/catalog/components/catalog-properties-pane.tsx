@@ -763,7 +763,6 @@ export function CatalogPropertiesPane({
             error={errors.healthCheckModelId}
             onSelect={healthCheckModelId => onChange({ healthCheckModelId })}
           />
-          {errors.healthCheckModelId && <p className="text-xs text-destructive">{errors.healthCheckModelId}</p>}
           <p className="text-xs text-muted-foreground">系统按全局策略定时调用该模型。关闭检测会保留选择并解除自动熔断。</p>
         </section>
       )}

@@ -41,10 +41,10 @@ import {
   type CatalogResource,
   type ListItems,
 } from "../types";
+import { CircuitBadge, HealthBar } from "./health-history";
 import { CatalogCard } from "./catalog-card";
 import {
   CatalogEntityCell,
-  CatalogStatusBadge,
   ParentEntityLinkCell,
   ScriptChainSummary,
   ShortHashBadge,
@@ -208,10 +208,12 @@ function buildColumns<K extends CatalogResource>({
     header: ({ column }) => (
       <DataTableColumnHeader column={column} title={t("catalog.columns.status")} />
     ),
-    cell: ({ row }) => <CatalogStatusBadge enabled={row.original.enabled} />,
+    cell: ({ row }) => <CircuitBadge id={row.original.id} enabled={row.original.enabled} />,
   });
 
   if (resource === "providers" || resource === "projects") {
+    const label = resource === "providers" ? "健康监测 / 正常率" : "请求量 / 成功率";
+    cols.push({ id: "reliability", meta: { label }, header: () => label, cell: ({ row }) => <HealthBar id={row.original.id} /> });
     cols.push({
       id: "models",
       accessorFn: (row) => ("modelCount" in row ? row.modelCount : 0),

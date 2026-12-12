@@ -94,6 +94,11 @@ export interface DailyModelDay {
 }
 
 export interface RecentRequestItem {
+  probe?: {
+    status: "healthy" | "degraded" | "error";
+    reasons: string[];
+    decision?: { kind: string; reason?: string; scriptName?: string; applied?: boolean; failed?: boolean };
+  };
   requestUid: string;
   createdAt: string;
   projectId: string;

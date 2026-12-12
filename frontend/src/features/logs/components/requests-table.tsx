@@ -1,7 +1,7 @@
 import { memo, useMemo } from "react";
 import { Link } from "react-router";
 import type { ColumnDef, Row } from "@tanstack/react-table";
-import { MoreVertical, Receipt } from "lucide-react";
+import { Cpu, MoreVertical, Receipt } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { formatShortDateTime } from "@/lib/utils";
 import { currencyFlag, formatCompactCurrencyAmount } from "@/lib/currency";
@@ -293,7 +293,9 @@ export function RequestsTable({
         accessorKey: "projectName",
         meta: { label: t("logs.columns.project") },
         header: () => t("logs.columns.project"),
-        cell: ({ row: { original: item } }) => (
+        cell: ({ row: { original: item } }) => item.projectId === "system" ? (
+          <Badge variant="secondary" className="gap-1.5"><Cpu className="size-3.5" />系统</Badge>
+        ) : (
           <RequestModelCell
             owner={{ id: item.projectId, slug: item.projectSlug, name: item.projectName, icon: item.projectIcon }}
             model={{ id: item.callModelId, slug: item.callModelSlug, name: item.callModelName, icon: item.callModelIcon }}
@@ -470,7 +472,7 @@ export function RequestsTable({
                 <DropdownMenuContent align="end">
                   <DropdownMenuItem onSelect={() => { onSelectBilling(item.requestUid); }}>
                     <Receipt className="size-4" />
-                    {t("logs.viewBilling")}
+                    {item.probe ? "查看检测与计价明细" : t("logs.viewBilling")}
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>

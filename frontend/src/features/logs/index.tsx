@@ -56,7 +56,11 @@ export function RequestLogsPage() {
   const rawTo = searchParams.get("to") ?? "";
   const dateFrom = parseLocalDate(rawFrom) ? rawFrom : "";
   const dateTo = parseLocalDate(rawTo) && (!dateFrom || rawTo >= dateFrom) ? rawTo : "";
-  const dateBounds = useMemo(() => dateRangeBounds(dateFrom, dateTo), [dateFrom, dateTo]);
+  const start = searchParams.get("start") ?? "";
+  const end = searchParams.get("end") ?? "";
+  const dateBounds = useMemo(() => Date.parse(start) < Date.parse(end)
+    ? { startTime: new Date(start).toISOString(), endTime: new Date(end).toISOString() }
+    : dateRangeBounds(dateFrom, dateTo), [start, end, dateFrom, dateTo]);
   const page = Math.max(1, Number(searchParams.get("page") ?? "1") || 1);
   const rawPageSize = Number(searchParams.get("page_size") ?? "");
   const pageSize =
@@ -153,6 +157,12 @@ export function RequestLogsPage() {
           <p className="text-sm text-muted-foreground">{t("logs.subtitle")}</p>
         </div>
 
+        {Date.parse(start) < Date.parse(end) && (
+          <div className="flex flex-wrap gap-2 text-sm text-muted-foreground">
+            {new Date(start).toLocaleString()} – {new Date(end).toLocaleString()}
+            <button className="underline" onClick={() => updateParams(next => { next.delete("start"); next.delete("end"); next.delete("page"); })}>清除时间段</button>
+          </div>
+        )}
         {errorMsg ? (
           <Alert variant="destructive">
             <AlertTitle>{t("logs.loadFailed")}</AlertTitle>
@@ -211,6 +221,7 @@ export function RequestLogsPage() {
           }}
           onDateRangeChange={(from, to) => {
             updateParams((next) => {
+              next.delete("start"); next.delete("end");
               if (from) next.set("from", from);
               else next.delete("from");
               if (to) next.set("to", to);
@@ -224,6 +235,7 @@ export function RequestLogsPage() {
               next.delete("provider");
               next.delete("model");
               next.delete("status");
+              next.delete("start"); next.delete("end");
               next.delete("from");
               next.delete("to");
               next.delete("page");
@@ -251,6 +263,7 @@ export function RequestLogsPage() {
 
       <RequestBillingSheet
         requestUid={selectedRequestUid}
+        probe={items.find(item => item.requestUid === selectedRequestUid)?.probe}
         onClose={() => {
           setSelectedRequestUid(null);
         }}

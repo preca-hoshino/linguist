@@ -145,12 +145,17 @@ function AttemptCard({ item }: { item: BillingAttempt }) {
   );
 }
 
+const reasons: Record<string, string> = {
+  slow: "响应过慢", wrong_answer: "回答错误", empty: "回答为空", http: "HTTP 错误",
+  protocol: "响应协议异常", network: "网络异常", timeout: "请求超时", script: "请求准备失败",
+};
 interface RequestBillingSheetProps {
+  probe?: import("@/features/dashboard/types").RecentRequestItem["probe"];
   requestUid: string | null;
   onClose: () => void;
 }
 
-export function RequestBillingSheet({ requestUid, onClose }: RequestBillingSheetProps) {
+export function RequestBillingSheet({ requestUid, probe, onClose }: RequestBillingSheetProps) {
   const [result, setResult] = useState<{
     uid: string;
     page: number;
@@ -197,7 +202,7 @@ export function RequestBillingSheet({ requestUid, onClose }: RequestBillingSheet
         <SheetHeader className="border-b pb-4">
           <SheetTitle className="flex items-center gap-2">
             <Receipt className="size-4 text-primary" />
-            请求计价明细
+            {probe ? "系统检测与计价明细" : "请求计价明细"}
           </SheetTitle>
           <SheetDescription className="mono text-xs break-all">
             {requestUid ?? ""}
@@ -206,6 +211,15 @@ export function RequestBillingSheet({ requestUid, onClose }: RequestBillingSheet
 
         <ScrollArea className="flex-1 px-4 py-4">
           <div className="space-y-4">
+            {probe && (
+              <section className="space-y-2 rounded-lg border p-4 text-sm">
+                <p className="font-medium">系统 · 定时健康检测</p>
+                <p>检测结果：{{ healthy: "正常", degraded: "降级", error: "错误" }[probe.status]}</p>
+                {probe.reasons.length > 0 && <p>判定原因：{probe.reasons.map(k => reasons[k] ?? k).join("、")}</p>}
+                {probe.decision && <p>脚本决策：{probe.decision.scriptName} {probe.decision.failed ? "执行失败，保持原状态" : probe.decision.kind}
+                  {probe.decision.applied === false && "（未应用）"} {probe.decision.reason}</p>}
+              </section>
+            )}
             {error ? (
               <Alert variant="destructive">
                 <AlertTitle>加载失败</AlertTitle>

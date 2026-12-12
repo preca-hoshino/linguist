@@ -1,3 +1,4 @@
+import { CircuitBadge, HealthBar } from "./health-history";
 import { Link } from "react-router";
 import {
   Ban,
@@ -23,7 +24,6 @@ import {
 import { catalogPath, type CatalogResource, type ListItems } from "../types";
 import {
   CatalogEntityCell,
-  CatalogStatusBadge,
   ParentEntityLinkCell,
   ScriptChainSummary,
   ShortHashBadge,
@@ -114,7 +114,7 @@ export function CatalogCard<K extends CatalogResource>({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          <CatalogStatusBadge enabled={item.enabled} />
+          <CircuitBadge id={item.id} enabled={item.enabled} />
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" size="icon" className="size-8" aria-label={t("common.actions")}>
@@ -152,6 +152,7 @@ export function CatalogCard<K extends CatalogResource>({
       </CardHeader>
 
       <CardContent className="space-y-3 px-4 py-0">
+        {(resource === "providers" || resource === "projects") && <HealthBar id={item.id} />}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <ShortHashBadge id={item.id} />
           {resource === "routes" && item.position !== null ? (

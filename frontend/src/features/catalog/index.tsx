@@ -29,6 +29,7 @@ import {
   reorderCatalogItems,
 } from "./api";
 import { CatalogDialog } from "./components/catalog-dialog";
+import { HistoryContext, RangeSelect, useHealthHistory } from "./components/health-history";
 import { CatalogTable } from "./components/catalog-table";
 import {
   catalogPath,
@@ -187,6 +188,7 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
   const statusResult = useCatalogQuery(requestStatus, attempt);
   const status = statusResult.data;
   const pageData = queryResult.data;
+  const history = useHealthHistory(resource, pageData?.items.map(item => item.id).join(",") ?? "", pageData?.revision);
 
   useEffect(() => {
     if (
@@ -521,12 +523,15 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
             <h1 className="text-2xl font-bold tracking-tight">{title}</h1>
             <p className="text-sm text-muted-foreground">{description}</p>
           </div>
-          <Button size="sm" className="gap-1.5" asChild>
+          <div className="flex items-center gap-2">
+            <RangeSelect history={history} />
+            <Button size="sm" className="gap-1.5" asChild>
             <Link to={createPath()}>
               <Plus className="size-4" />
               {t("catalog.createBtn", { title })}
             </Link>
-          </Button>
+            </Button>
+          </div>
         </div>
 
         {actionError ? (
@@ -542,6 +547,7 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
             <AlertDescription>{catalogErrorMessage(queryResult.error)}</AlertDescription>
           </Alert>
         ) : (
+          <HistoryContext.Provider value={history}>
           <CatalogTable
             resource={resource}
             items={pageData?.items ?? []}
@@ -584,6 +590,7 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
             }}
             onRequestBatch={handleRequestBatch}
           />
+          </HistoryContext.Provider>
         )}
       </Main>
 
