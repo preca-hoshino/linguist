@@ -70,6 +70,7 @@ export const zhCN = {
       appearance: "外观与主题",
       preferences: "控制台偏好",
       account: "账户与会话",
+      health: "健康监测",
       systemStatus: "系统状态",
     },
   },

@@ -70,6 +70,7 @@ export const en = {
       appearance: "Appearance",
       preferences: "Preferences",
       account: "Account & Session",
+      health: "Health Checks",
       systemStatus: "System Status",
     },
   },

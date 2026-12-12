@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, type RefObject } from "react";
 import { Link } from "react-router";
 import {
+  HeartPulse,
   ArrowRight,
   Boxes,
   Check,
@@ -15,6 +16,7 @@ import {
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { LobeIcon } from "@/components/lobe-icon";
+import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -34,6 +36,8 @@ export interface CatalogFormState {
   apiKey: string;
   clearApiKey: boolean;
   hasApiKey: boolean;
+  healthCheckEnabled: boolean;
+  healthCheckModelId: string;
   previousApiKeyExpiresAt?: string | null;
   expectedRevision?: number;
 }
@@ -43,6 +47,7 @@ export interface PropertyFieldErrors {
   slug?: string;
   parentId?: string;
   apiKey?: string;
+  healthCheckModelId?: string;
 }
 
 interface CatalogPropertiesPaneProps {
@@ -109,7 +114,7 @@ function ParentSearchCombobox({
   label: string;
   placeholder: string;
   value: string;
-  options: ParentItem[];
+  options: NamedItem[];
   error?: string;
   onSelect: (id: string) => void;
 }) {
@@ -136,7 +141,7 @@ function ParentSearchCombobox({
 
   const inputDisplayValue = open ? query : selected ? selected.name || selected.slug : "";
 
-  function commitSelection(item: ParentItem) {
+  function commitSelection(item: NamedItem) {
     onSelect(item.id);
     setQuery("");
     setOpen(false);
@@ -162,7 +167,7 @@ function ParentSearchCombobox({
             )}
           >
             {selected && !open ? (
-              <LobeIcon slug={selected.icon} label={selected.name || selected.slug} size={18} />
+              <LobeIcon slug={selected.icon ?? ""} label={selected.name || selected.slug} size={18} />
             ) : (
               <Search className="size-3.5 shrink-0 text-muted-foreground" />
             )}
@@ -280,8 +285,8 @@ function ParentSearchCombobox({
                         : "text-foreground hover:bg-accent/60",
                     )}
                   >
-                    <LobeIcon slug={item.icon} label={item.name || item.slug} size={18} />
-                    <span className="truncate font-medium">{item.name || item.slug}</span>
+                    <LobeIcon slug={item.icon ?? ""} label={item.name || item.slug} size={18} />
+                    <span className="truncate font-medium">{item.name || item.slug}{item.enabled === false ? "（已禁用）" : ""}</span>
                     <span className="mono truncate text-xs text-muted-foreground">{item.slug}</span>
                     {isSelected ? (
                       <Check className="ms-auto size-3.5 shrink-0 text-primary" />
@@ -744,6 +749,24 @@ export function CatalogPropertiesPane({
           </Button>
         </section>
       ) : null}
+      {mode === "edit" && resource === "providers" && (
+        <section className="space-y-3 rounded-xl border border-border/80 bg-card/40 p-4">
+          <div className="flex items-center justify-between">
+            <Label htmlFor="provider-probe" className="text-xs text-muted-foreground"><HeartPulse className="size-4" />健康监测</Label>
+            <Switch id="provider-probe" checked={form.healthCheckEnabled} onCheckedChange={healthCheckEnabled => onChange({ healthCheckEnabled })} />
+          </div>
+          <ParentSearchCombobox
+            label="检测模型"
+            placeholder="搜索检测模型名称或代号…"
+            options={childItems}
+            value={form.healthCheckModelId}
+            error={errors.healthCheckModelId}
+            onSelect={healthCheckModelId => onChange({ healthCheckModelId })}
+          />
+          {errors.healthCheckModelId && <p className="text-xs text-destructive">{errors.healthCheckModelId}</p>}
+          <p className="text-xs text-muted-foreground">系统按全局策略定时调用该模型。关闭检测会保留选择并解除自动熔断。</p>
+        </section>
+      )}
     </div>
   );
 }

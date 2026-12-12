@@ -33,7 +33,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { fetchScriptLogs } from "./api";
 import type { ScriptEntity, ScriptLog, ScriptLogsResponse } from "./types";
 
-const HOOKS = ["onIngress", "onRoute", "onPrepareAttempt", "onResponseHeaders", "onResponse", "onStreamEvent", "onUpstreamError", "onBilling", "onFinalize"];
+const HOOKS = ["onIngress", "onRoute", "onPrepareAttempt", "onResponseHeaders", "onResponse", "onStreamEvent", "onUpstreamError", "onBilling", "onFinalize", "onHealthCheck"];
 const EMPTY: ScriptLog[] = [];
 
 function entityLink(entity: ScriptEntity, resource: CatalogResource, available: boolean, parentId?: string) {
@@ -169,7 +169,7 @@ export function ScriptLogsPage() {
       const to = scriptEditorUrl(item, data?.available ?? {});
       return to ? <Button variant="ghost" size="sm" className="-mx-1 -my-1 h-auto max-w-full justify-start px-1 py-1 text-start font-normal hover:bg-muted/80" asChild><Link to={to} state="catalog-row">{content}</Link></Button> : content;
     } },
-    { id: "hook", header: () => t("scriptLogs.entry"), cell: ({ row }) => { const Icon = scriptHookIcon(row.original.hook); return <span className="inline-flex min-w-0 items-center gap-1.5"><Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" /><span className="mono truncate text-xs">{row.original.hook}</span></span>; } },
+    { id: "hook", header: () => t("scriptLogs.entry"), cell: ({ row }) => { const Icon = scriptHookIcon(row.original.hook); return <span className="inline-flex min-w-0 items-center gap-1.5"><Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" /><span className="mono truncate text-xs">{row.original.hook}{row.original.decision ? " · " + row.original.decision : ""}</span></span>; } },
     { id: "duration", header: () => <div className="text-end">{t("scriptLogs.duration")}</div>, cell: ({ row: { original: item } }) => {
       const duration = item.durationMs ?? (item.status === "transferring" && item.executionStartedAt ? Math.max(0, now - Date.parse(item.executionStartedAt)) : null);
       return <div className="mono text-end text-xs tabular-nums">{duration == null ? "—" : duration < 1000 ? `${duration.toFixed(duration < 10 ? 1 : 0)} ms` : `${(duration / 1000).toFixed(2)} s`}</div>;

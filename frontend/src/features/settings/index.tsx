@@ -1,5 +1,6 @@
 import { Outlet } from "react-router";
-import { Palette, Plug, ServerCog, ShieldCheck, SlidersHorizontal } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { settingsLinks } from "./navigation";
 import { Separator } from "@/components/ui/separator";
 import { Header } from "@/components/layout/header";
 import { Main } from "@/components/layout/main";
@@ -11,35 +12,11 @@ import { LanguageSwitch } from "@/components/language-switch";
 import { ThemeSwitch } from "@/components/theme-switch";
 import { SidebarNav } from "./components/sidebar-nav";
 
-const sidebarNavItems = [
-  {
-    title: "外观与主题",
-    href: "/settings",
-    icon: <Palette className="size-4" />,
-  },
-  {
-    title: "控制台偏好",
-    href: "/settings/preferences",
-    icon: <SlidersHorizontal className="size-4" />,
-  },
-  {
-    title: "账户与会话",
-    href: "/settings/account",
-    icon: <ShieldCheck className="size-4" />,
-  },
-  {
-    title: "系统状态",
-    href: "/settings/system",
-    icon: <ServerCog className="size-4" />,
-  },
-  {
-    title: "API MCP",
-    href: "/settings/mcp",
-    icon: <Plug className="size-4" />,
-  },
-];
-
 export function SettingsPage() {
+  const { t } = useTranslation();
+  const sidebarNavItems = settingsLinks(t).map(({ title, url, icon: Icon }) => ({
+    title, href: url, icon: <Icon className="size-4" />,
+  }));
   return (
     <>
       <Header fixed>
@@ -57,7 +34,7 @@ export function SettingsPage() {
         <div className="space-y-0.5">
           <h1 className="text-2xl font-bold tracking-tight md:text-3xl">系统设置</h1>
           <p className="text-sm text-muted-foreground">
-            管理控制台外观主题、监控轮询偏好、管理员会话与网关只读运行状态。
+            管理控制台偏好、健康监测、MCP 接入和账户会话。
           </p>
         </div>
         <Separator className="my-4 lg:my-6" />
@@ -65,7 +42,7 @@ export function SettingsPage() {
           <aside className="top-0 lg:sticky lg:w-1/5">
             <SidebarNav items={sidebarNavItems} />
           </aside>
-          <div className="flex w-full overflow-y-hidden p-1">
+          <div className="flex min-h-0 min-w-0 flex-1 overflow-y-hidden p-1">
             <Outlet />
           </div>
         </div>

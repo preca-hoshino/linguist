@@ -1,4 +1,4 @@
-import { CircleAlert, CircleCheck, Coins, FileCode2, GitBranch, Radio, ShieldCheck, Waves, Wrench } from "lucide-react";
+import { HeartPulse, CircleAlert, CircleCheck, Coins, FileCode2, GitBranch, Radio, ShieldCheck, Waves, Wrench } from "lucide-react";
 
 /** Human-readable purpose of each entry point. */
 export const SCRIPT_HOOK_DESCRIPTIONS: Record<string, { zh: string; en: string }> = {
@@ -9,6 +9,7 @@ export const SCRIPT_HOOK_DESCRIPTIONS: Record<string, { zh: string; en: string }
   onResponse: { zh: "响应处理", en: "Response processing" },
   onStreamEvent: { zh: "流式事件", en: "Stream event" },
   onUpstreamError: { zh: "上游异常处理", en: "Upstream error" },
+  onHealthCheck: { zh: "健康监测", en: "Health check" },
   onBilling: { zh: "自定义计价", en: "Billing" },
   onFinalize: { zh: "请求收尾", en: "Request finalization" },
 };
@@ -23,6 +24,7 @@ export function scriptHookIcon(hook: string | null) {
     case "onResponse": return Waves;
     case "onStreamEvent": return Radio;
     case "onUpstreamError": return CircleAlert;
+    case "onHealthCheck": return HeartPulse;
     case "onBilling": return Coins;
     case "onFinalize": return CircleCheck;
     default: return FileCode2;

@@ -9,6 +9,7 @@ export type ScriptHookTemplateId =
   | "onPrepareAttempt"
   | "onResponse"
   | "onStreamEvent"
+  | "onHealthCheck"
   | "onBilling"
   | "blank";
 
@@ -36,6 +37,16 @@ export function createScriptTemplate(
       return `export function onResponse(ctx) {\n  return { action: "continue" };\n}\n`;
     case "onStreamEvent":
       return `export function onStreamEvent(ctx) {\n  return { action: "continue" };\n}\n`;
+    case "onHealthCheck":
+      return `export async function onHealthCheck(ctx: HealthCheckContext): Promise<HealthCheckDecision> {
+  if (!ctx.availability.suspended && ctx.streak.error >= 3) {
+    return { kind: "suspend", reason: "连续三次探测错误" };
+  }
+  if (ctx.availability.suspended && ctx.streak.healthy >= 2) {
+    return { kind: "resume", reason: "连续两次探测正常" };
+  }
+  return { kind: "continue" };
+}`;
     case "onBilling":
       return `export async function onBilling(ctx) {\n  return {\n    status: "unpriced",\n  };\n}\n`;
     case "blank":
@@ -47,6 +58,7 @@ export function createScriptTemplate(
 
 export function detectPrimaryScriptHook(code: string): string | null {
   const hooks = [
+    "onHealthCheck",
     "onBilling",
     "onRoute",
     "onIngress",

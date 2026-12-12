@@ -261,6 +261,11 @@ export function CatalogScriptsPane({
                   >
                     onBilling (自定义计价)
                   </DropdownMenuItem>
+                  {resource === "providers" && (
+                    <DropdownMenuItem onClick={() => onAddScript("onHealthCheck")}>
+                      onHealthCheck (健康监测与熔断)
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
                     onClick={() => {

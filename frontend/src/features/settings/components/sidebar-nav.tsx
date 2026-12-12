@@ -30,7 +30,7 @@ export function SidebarNav({ className, items, ...props }: SidebarNavProps) {
 
   return (
     <>
-      <div className="p-1 md:hidden">
+      <div className="p-1 lg:hidden">
         <Select value={activeHref} onValueChange={handleSelect}>
           <SelectTrigger className="h-10 w-full">
             <SelectValue placeholder="选择设置项" />
@@ -48,7 +48,7 @@ export function SidebarNav({ className, items, ...props }: SidebarNavProps) {
         </Select>
       </div>
 
-      <ScrollArea type="always" className="hidden w-full min-w-44 bg-background px-1 py-1 md:block">
+      <ScrollArea type="always" className="hidden w-full min-w-44 bg-background px-1 py-1 lg:block">
         <nav
           aria-label="设置导航"
           className={cn("flex space-x-2 lg:flex-col lg:space-y-1 lg:space-x-0", className)}
@@ -60,6 +60,7 @@ export function SidebarNav({ className, items, ...props }: SidebarNavProps) {
               <Link
                 key={item.href}
                 to={item.href}
+                aria-current={active ? "page" : undefined}
                 className={cn(
                   buttonVariants({ variant: "ghost" }),
                   active

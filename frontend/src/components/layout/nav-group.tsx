@@ -108,7 +108,7 @@ function SidebarMenuCollapsible({
   const isChildActive = checkIsActive(pathname, search, item, true);
 
   return (
-    <Collapsible asChild defaultOpen={isChildActive} className="group/collapsible">
+    <Collapsible key={String(isChildActive)} asChild defaultOpen={isChildActive} className="group/collapsible">
       <SidebarMenuItem>
         <CollapsibleTrigger asChild>
           <SidebarMenuButton tooltip={item.title} isActive={isChildActive}>

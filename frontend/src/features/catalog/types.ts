@@ -11,6 +11,7 @@ export interface JsonObject {
 }
 
 export interface NamedItem {
+  enabled?: boolean;
   id: string;
   slug: string;
   name: string;
@@ -74,6 +75,8 @@ export interface ListItems {
 export interface DetailItems {
   providers: ParentItem & {
     hasApiKey: boolean;
+    healthCheckEnabled: boolean;
+    healthCheckModelId: string | null;
     apiKey?: string;
     models: NamedItem[];
     scripts: ScriptItem[];

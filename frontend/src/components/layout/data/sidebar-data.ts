@@ -1,3 +1,4 @@
+import { settingsLinks } from "@/features/settings/navigation";
 import type { TFunction } from "i18next";
 import {
   Activity,
@@ -6,14 +7,10 @@ import {
   FolderKanban,
   GitBranch,
   LayoutDashboard,
-  Palette,
   ScrollText,
   Server,
-  ServerCog,
   FileCode2,
   Settings,
-  ShieldCheck,
-  SlidersHorizontal,
 } from "lucide-react";
 import type { NavGroupData } from "../types";
 
@@ -96,12 +93,7 @@ export function getSidebarData(t: TFunction): { navGroups: NavGroupData[] } {
           {
             title: t("nav.items.settings"),
             icon: Settings,
-            items: [
-              { title: t("nav.items.appearance"), url: "/settings", icon: Palette },
-              { title: t("nav.items.preferences"), url: "/settings/preferences", icon: SlidersHorizontal },
-              { title: t("nav.items.account"), url: "/settings/account", icon: ShieldCheck },
-              { title: t("nav.items.systemStatus"), url: "/settings/system", icon: ServerCog },
-            ],
+            items: settingsLinks(t),
           },
         ],
       },

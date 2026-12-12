@@ -18,6 +18,7 @@ export interface ScriptLog {
   scriptSlug: string;
   owner: { kind: "provider" | "model" | "project" | "callModel" | "route"; entity: ScriptEntity; parent: ScriptEntity | null };
   hook: string;
+  decision?: string | null;
   requestUid: string | null;
   errorCategory: string | null;
   errorMessage: string | null;

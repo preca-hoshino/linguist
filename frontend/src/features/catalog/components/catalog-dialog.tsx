@@ -120,6 +120,8 @@ function defaultForm(
     apiKey: resource === "projects" ? generateProjectKey() : "",
     clearApiKey: false,
     hasApiKey: false,
+    healthCheckEnabled: false,
+    healthCheckModelId: "",
     scripts: [],
     childItems: [],
     parentSummary: null,
@@ -173,6 +175,8 @@ function detailToForm<K extends CatalogResource>(
     apiKey,
     clearApiKey: false,
     hasApiKey,
+    healthCheckEnabled: "healthCheckEnabled" in item && item.healthCheckEnabled,
+    healthCheckModelId: "healthCheckModelId" in item ? item.healthCheckModelId ?? "" : "",
     previousApiKeyExpiresAt,
     scripts: toScriptDrafts(item.scripts),
     childItems,
@@ -194,6 +198,8 @@ function toEditableSnapshot(form: FullFormState) {
     parentId: form.parentId,
     apiKey: form.apiKey,
     clearApiKey: form.clearApiKey,
+    healthCheckEnabled: form.healthCheckEnabled,
+    healthCheckModelId: form.healthCheckModelId,
     scripts: form.scripts.map((s) => ({
       id: s.id,
       slug: s.slug,
@@ -355,6 +361,7 @@ export function CatalogDialog<K extends CatalogResource>({
 
   function patchForm(patch: Partial<CatalogFormState>) {
     setForm((prev) => ({ ...prev, ...patch }));
+    if ("healthCheckModelId" in patch || "healthCheckEnabled" in patch) setPropertyErrors(prev => ({ ...prev, healthCheckModelId: undefined }));
     if (patch.name !== undefined || patch.slug !== undefined || patch.parentId !== undefined || patch.apiKey !== undefined) {
       setPropertyErrors((prev) => ({
         ...prev,
@@ -588,6 +595,9 @@ export function CatalogDialog<K extends CatalogResource>({
       nextPropErrors.apiKey = "Project Key 不能为空";
     }
 
+    if (form.healthCheckEnabled && !form.childItems.some(m => m.id === form.healthCheckModelId && m.enabled !== false)) {
+      nextPropErrors.healthCheckModelId = "请选择当前提供商已启用的检测模型";
+    }
     if (Object.keys(nextPropErrors).length > 0) {
       setPropertyErrors(nextPropErrors);
       setActiveTab("properties");
@@ -647,6 +657,8 @@ export function CatalogDialog<K extends CatalogResource>({
     } else if (resource === "project-models") {
       payload.projectId = form.parentId.trim();
     } else if (resource === "providers") {
+      payload.healthCheckEnabled = form.healthCheckEnabled;
+      payload.healthCheckModelId = form.healthCheckModelId || null;
       payload.apiKey = form.apiKey.trim();
       if (!form.apiKey.trim()) payload.clearApiKey = true;
     } else if (resource === "projects") {
