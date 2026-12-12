@@ -335,7 +335,7 @@ function buildColumns<K extends CatalogResource>({
                     <span>{t("catalog.actions.edit")}</span>
                   </Link>
                 </DropdownMenuItem>
-                <AvailabilityAction item={item} busy={isBusy} toggle={() => onToggleEnabled(item)} />
+                <AvailabilityAction item={item} busy={isBusy} toggle={() => { onToggleEnabled(item); }} />
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   variant="destructive"

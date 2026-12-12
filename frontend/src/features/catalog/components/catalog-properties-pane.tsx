@@ -753,7 +753,7 @@ export function CatalogPropertiesPane({
         <section className="space-y-3 rounded-xl border border-border/80 bg-card/40 p-4">
           <div className="flex items-center justify-between">
             <Label htmlFor="provider-probe" className="text-xs text-muted-foreground"><HeartPulse className="size-4" />健康监测</Label>
-            <Switch id="provider-probe" checked={form.healthCheckEnabled} onCheckedChange={healthCheckEnabled => onChange({ healthCheckEnabled })} />
+            <Switch id="provider-probe" checked={form.healthCheckEnabled} onCheckedChange={healthCheckEnabled => { onChange({ healthCheckEnabled }); }} />
           </div>
           <ParentSearchCombobox
             label="检测模型"
@@ -761,7 +761,7 @@ export function CatalogPropertiesPane({
             options={childItems}
             value={form.healthCheckModelId}
             error={errors.healthCheckModelId}
-            onSelect={healthCheckModelId => onChange({ healthCheckModelId })}
+            onSelect={healthCheckModelId => { onChange({ healthCheckModelId }); }}
           />
           <p className="text-xs text-muted-foreground">系统按全局策略定时调用该模型。关闭检测会保留选择并解除自动熔断。</p>
         </section>

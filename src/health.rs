@@ -1,4 +1,5 @@
 //! Provider probe scheduler and circuit decisions.
+#![allow(clippy::missing_docs_in_private_items)]
 
 use crate::{models::RequestLogRecord, state::AppState};
 use anyhow::{Context, Result};
@@ -40,7 +41,7 @@ impl Settings {
         (60..=3600).contains(&self.interval_secs)
             && self.degraded_ms > 0
             && self.timeout_ms > self.degraded_ms
-            && self.timeout_ms <= 120000
+            && self.timeout_ms <= 120_000
             && !self.prompt.trim().is_empty()
             && !self.expected.trim().is_empty()
             && self.prompt.len() <= 4096
@@ -180,7 +181,7 @@ fn verdict(
         None | Some(Value::Null) => reasons.push("empty"),
         Some(Value::String(answer)) if answer.trim().is_empty() => reasons.push("empty"),
         Some(Value::String(answer)) if answer.trim() != s.expected.trim() => {
-            reasons.push("wrong_answer")
+            reasons.push("wrong_answer");
         }
         Some(Value::String(_)) => {}
         _ => return ("error", vec!["protocol"]),
@@ -246,6 +247,7 @@ async fn check(
     refresh(state, pool).await
 }
 
+#[allow(clippy::similar_names)]
 async fn decide(
     state: &AppState,
     pool: &PgPool,
@@ -259,14 +261,14 @@ async fn decide(
         .find_model(&job.provider_id, &job.model_id)
         .context("probe target missing")?;
     let counts = streak(&job.snapshot["streak"], status);
-    let stats:Vec<Value>=sqlx::query_scalar(r#"WITH samples AS (
+    let stats:Vec<Value>=sqlx::query_scalar(r"WITH samples AS (
         SELECT created_at,script_state->'healthProbe'->>'status' status,total_duration_ms duration FROM request_logs
         WHERE project_id IS NULL AND provider_id=$1 AND model_id=$2 AND created_at>=now()-interval '24 hours'
         UNION ALL SELECT now(),$3,$4::float8)
         SELECT jsonb_build_object('total',count(*),'healthy',count(*) FILTER(WHERE status='healthy'),
           'degraded',count(*) FILTER(WHERE status='degraded'),'error',count(*) FILTER(WHERE status='error'),
           'healthyRate',avg((status='healthy')::int),'availabilityRate',avg((status<>'error')::int),'avgDurationMs',avg(duration))
-        FROM samples CROSS JOIN (VALUES (1),(24)) t(hours) WHERE created_at>=now()-hours*interval '1 hour' GROUP BY hours ORDER BY hours"#)
+        FROM samples CROSS JOIN (VALUES (1),(24)) t(hours) WHERE created_at>=now()-hours*interval '1 hour' GROUP BY hours ORDER BY hours")
         .bind(&job.provider_id).bind(&job.model_id).bind(status).bind(rec.total_duration_ms).fetch_all(pool).await?;
     let ctx = json!({"request":{"requestId":rec.request_uid},"provider":provider.to_entity_info(),"model":model.to_entity_info(),"result":result,
         "previousStatus":job.snapshot["status"],"streak":counts,"stats":{"lastHour":stats[0],"last24Hours":stats[1]},

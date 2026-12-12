@@ -19,6 +19,8 @@ use std::{
 };
 use uuid::Uuid;
 
+/// Executes a bounded system probe against one selected endpoint.
+#[allow(clippy::too_many_lines)]
 pub(crate) async fn run(
     state: &AppState,
     catalog: &Arc<RuntimeCatalog>,
@@ -34,7 +36,7 @@ pub(crate) async fn run(
         name: name.into(),
         icon: String::new(),
         tags: vec![],
-        meta: Default::default(),
+        meta: serde_json::Map::default(),
     };
     let target = RouteEndpoint {
         provider_id: provider.into(),
@@ -53,7 +55,7 @@ pub(crate) async fn run(
         model: None,
         route_info: None,
         reject: None,
-        state: Default::default(),
+        state: serde_json::Map::default(),
         route: RouteState {
             rule_id: None,
             target: Some(target.clone()),
@@ -125,7 +127,7 @@ pub(crate) async fn run(
             false,
             started,
             at,
-            Default::default(),
+            super::AttemptTimings::default(),
         );
         meta.provider_id = provider.into();
         meta.model_id = model.into();

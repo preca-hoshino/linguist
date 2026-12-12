@@ -62,6 +62,7 @@ pub(super) async fn dispatch_plan(
     )
 }
 
+/// Dispatches the frozen plan and counts attempted endpoints.
 pub(super) async fn dispatch_plan_inner(
     state: &AppState,
     catalog: &Arc<RuntimeCatalog>,

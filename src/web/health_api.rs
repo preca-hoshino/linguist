@@ -1,4 +1,5 @@
 //! Authenticated probe settings, runtime controls and batch history reads.
+#![allow(clippy::missing_docs_in_private_items)]
 use crate::{
     auth::session::AdminSession,
     health::{self, Settings},

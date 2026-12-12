@@ -77,7 +77,15 @@ async fn project_chat_completions(
     if let Some(err_resp) = verify_project_auth(&catalog, &project_id, &headers) {
         return err_resp;
     }
-    handle_routed_chat(state, catalog, &project_id, body, t_ingress, headers).await
+    Box::pin(handle_routed_chat(
+        state,
+        catalog,
+        &project_id,
+        body,
+        t_ingress,
+        headers,
+    ))
+    .await
 }
 
 /// Sub-millisecond gateway processing timings (in milliseconds) captured prior to upstream transmission.

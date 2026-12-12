@@ -25,7 +25,7 @@ type History = {
 const ranges = [[1, "1 小时"], [24, "24 小时"], [168, "7 天"], [720, "30 天"]] as const;
 const labels = { healthy: "正常", degraded: "降级", error: "错误" };
 const percent = (n: number, total: number) => total ? (100 * n / total).toFixed(2) + "%" : "—";
-const delay = (ms: number) => ms >= 1000 ? (ms / 1000).toFixed(2) + "s" : Math.round(ms) + "ms";
+const delay = (ms: number) => ms >= 1000 ? (ms / 1000).toFixed(2) + "s" : `${Math.round(ms)}ms`;
 const format = new Intl.DateTimeFormat(undefined, { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
 
 export function useHealthHistory(resource: CatalogResource, ids: string, revision?: number) {
@@ -53,7 +53,7 @@ export function useHealthHistory(resource: CatalogResource, ids: string, revisio
     void load();
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [key, hours, revision, serial]);
-  return { enabled, hours, setHours, reload: () => refresh(n => n + 1),
+  return { enabled, hours, setHours, reload: () => { refresh(n => n + 1); },
     data: response?.key === key ? response.data : undefined,
     failed: response?.key === key && !response.data };
 }
@@ -138,7 +138,7 @@ export function HealthBar({ id }: { id: string }) {
   const [index, setIndex] = useState(59);
   const { t } = useTranslation();
   const empty = t("catalog.columns.noSamples");
-  if (!item || !data) return <div className="min-w-48 text-xs text-muted-foreground">{history?.failed ? "统计暂不可用" : "…"}</div>;
+  if (!item) return <div className="min-w-48 text-xs text-muted-foreground">{history?.failed ? "统计暂不可用" : "…"}</div>;
   const { buckets, circuit } = item;
   const provider = !!circuit;
   const { n, ok, ms } = Object.values(buckets).reduce((acc,b) => ({ n: acc.n+b.total, ok: acc.ok+b.healthy, ms: acc.ms+(b.ms ?? 0) }), { n: 0, ok: 0, ms: 0 });
@@ -149,7 +149,7 @@ export function HealthBar({ id }: { id: string }) {
   const windowLabel = format.format(start) + " – " + format.format(end);
   const params = new URLSearchParams({ project: provider ? "system" : id, start: new Date(start).toISOString(), end: new Date(end).toISOString() });
   if (provider) params.set("provider", id);
-  const current = !circuit?.configured ? "未监测" : !circuit.active ? "暂停" : circuit.current ? labels[circuit.current] : empty;
+  const current = circuit ? (!circuit.configured ? "未监测" : !circuit.active ? "暂停" : circuit.current ? labels[circuit.current] : empty) : empty;
   return <div className="min-w-52 space-y-1.5 py-0.5 text-xs tabular-nums">
     <div className="flex items-center justify-between gap-4 text-muted-foreground">
       <span>{provider ? current + (n ? " · " + delay(ms/n) : "") : n ? n.toLocaleString() + " 次请求" : empty}</span>
@@ -164,7 +164,7 @@ export function HealthBar({ id }: { id: string }) {
           if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); setIndex(i => Math.max(0, Math.min(59, i + (e.key === "ArrowLeft" ? -1 : 1)))); }
         }}>
         {colors.map((tone, i) => (
-          <span key={i} onPointerEnter={() => setIndex(i)} className="group flex h-full flex-1">
+          <span key={i} onPointerEnter={() => { setIndex(i); }} className="group flex h-full flex-1">
             <span className={"w-full transition-[filter] group-hover:brightness-110 " + tone} />
           </span>
         ))}
@@ -174,7 +174,7 @@ export function HealthBar({ id }: { id: string }) {
       {b?.total ? <>
         {b.models?.length ? <p>{b.models.join(" · ")}</p> : null}
         <p>{provider ? "检测" : "请求"} {b.total} 次 · {provider ? "正常率" : "成功率"} {percent(b.healthy,b.total)}</p>
-        <p>{provider ? "正常" : "成功"} {b.healthy} {provider && "· 降级 " + (b.total - b.healthy - b.error)} · 错误 {b.error}</p>
+        <p>{provider ? "正常" : "成功"} {b.healthy} {provider && `· 降级 ${b.total - b.healthy - b.error}`} · 错误 {b.error}</p>
         {provider && <p>可用率 {percent(b.total-b.error,b.total)} · 平均耗时 {delay((b.ms ?? 0)/b.total)}</p>}
       </> : <p>{empty}</p>}
     </TooltipContent></Tooltip>
