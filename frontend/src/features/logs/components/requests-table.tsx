@@ -512,7 +512,11 @@ export function RequestsTable({
         onChange: (vals) => {
           onProjectChange(vals[0] ?? "");
         },
-        options: projects.map((p) => ({
+        options: projects.map((p) => p.id === "system" ? {
+          label: t("logs.system"),
+          value: p.id,
+          renderIcon: () => <Cpu className="size-4 shrink-0" />,
+        } : ({
           label: p.name,
           sublabel: p.slug || p.id,
           value: p.id,
