@@ -199,8 +199,6 @@ export const en = {
     empty: "No catalog items found",
     loadFailed: "Failed to load catalog list",
     actionFailed: "Operation failed",
-    revisionMismatchTitle: "Catalog revision syncing",
-    revisionMismatchDesc: "PostgreSQL r{{dbRev}} · Active gateway loaded r{{loadedRev}}",
     filters: {
       status: "Status",
       provider: "Provider",

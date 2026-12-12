@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
-import { AlertTriangle, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import type { TFunction } from "i18next";
@@ -500,7 +500,6 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
   const detailParameters = new URLSearchParams();
   if (editId) detailParameters.set("id", editId);
   const detailQuery = detailParameters.toString();
-  const revisionMismatch = Boolean(status && status.revision !== status.loadedRevision);
   const isFiltered = Boolean(searchInput.trim() || urlQ || urlEnabled || urlParentId);
 
   return (
@@ -529,19 +528,6 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
             </Link>
           </Button>
         </div>
-
-        {pageData && revisionMismatch && status ? (
-          <Alert>
-            <AlertTriangle className="size-4" />
-            <AlertTitle>{t("catalog.revisionMismatchTitle")}</AlertTitle>
-            <AlertDescription className="mono text-xs">
-              {t("catalog.revisionMismatchDesc", {
-                dbRev: status.revision,
-                loadedRev: status.loadedRevision,
-              })}
-            </AlertDescription>
-          </Alert>
-        ) : null}
 
         {actionError ? (
           <Alert variant="destructive">

@@ -199,8 +199,6 @@ export const zhCN = {
     empty: "暂无配置记录",
     loadFailed: "加载列表失败",
     actionFailed: "操作失败",
-    revisionMismatchTitle: "配置版本同步中",
-    revisionMismatchDesc: "PostgreSQL 版本 r{{dbRev}} · 当前网关实例已加载 r{{loadedRev}}",
     filters: {
       status: "状态",
       provider: "所属提供商",
