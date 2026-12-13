@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useTranslation } from "react-i18next";
 import { Bot, Boxes, FolderKanban, GitBranch, Server } from "lucide-react";
+import { toast } from "sonner";
 import { usePreferences } from "@/context/preferences-provider";
+import { useErrorToast } from "@/hooks/use-error-toast";
 import { useRealtime } from "@/context/realtime-provider";
 import { wsClient } from "@/lib/ws-client";
 import { catalogPath } from "@/features/catalog/navigation";
@@ -27,7 +29,6 @@ import { ProfileDropdown } from "@/components/profile-dropdown";
 import { RealtimeStatusBadge } from "@/components/realtime-status-badge";
 import { Search } from "@/components/search";
 import { ThemeSwitch } from "@/components/theme-switch";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { fetchScriptLogs } from "./api";
@@ -185,11 +186,20 @@ export function ScriptLogsPage() {
     { columnId: "hook", title: t("scriptLogs.entry"), singleSelect: true, value: hook ? [hook] : [], onChange: (v) => { update({ hook: v[0] ?? "" }); }, options: HOOKS.map((h) => ({ label: h, value: h, icon: scriptHookIcon(h), sublabel: SCRIPT_HOOK_DESCRIPTIONS[h]?.[i18n.language.startsWith("zh") ? "zh" : "en"] })) },
   ];
 
+  useErrorToast(t("logs.loadFailed"), error);
+  const lastDroppedRef = useRef(0);
+  useEffect(() => {
+    if (dropped > lastDroppedRef.current) {
+      toast.warning(t("scriptLogs.omitted"), {
+        description: t("scriptLogs.omittedDetail", { count: dropped }),
+      });
+    }
+    lastDroppedRef.current = dropped;
+  }, [dropped, t]);
+
   return <><Header fixed><Search className="me-auto min-w-0" /><div className="flex items-center gap-2"><RealtimeStatusBadge /><GithubLink /><LanguageSwitch /><ThemeSwitch /><ProfileDropdown /></div></Header>
     <Main className="flex min-w-0 flex-1 flex-col gap-4 sm:gap-6">
       <div><h1 className="text-2xl font-bold tracking-tight">{t("scriptLogs.title")}</h1><p className="text-sm text-muted-foreground">{t("scriptLogs.subtitle")}</p></div>
-      {error ? <Alert variant="destructive"><AlertTitle>{t("logs.loadFailed")}</AlertTitle><AlertDescription>{error}</AlertDescription></Alert> : null}
-      {dropped > 0 ? <Alert><AlertTitle>{t("scriptLogs.omitted")}</AlertTitle><AlertDescription>{t("scriptLogs.omittedDetail", { count: dropped })}</AlertDescription></Alert> : null}
       <DataTable columns={columns} data={rows} isLoading={loading && !data && rows.length === 0} searchValue={search} onSearchChange={(q) => { update({ q }); }} searchPlaceholder={t("scriptLogs.search")} filters={filters}
         extraFilters={<DateRangeFilter from={from} to={to} onChange={(f, end) => { update({ from: f, to: end }); }} />} isFiltered={Boolean(search || status || hook || ownerKind || from || to)} onResetFilters={() => { update({ q: "", status: "", hook: "", owner: "", from: "", to: "" }); }}
         emptyMessage={t(isActivePhase(status) && !isLiveWs ? "logs.liveStatusNeedsWs" : "scriptLogs.empty")}

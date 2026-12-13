@@ -6,12 +6,11 @@ import {
   EyeOff,
   RefreshCw,
   RotateCw,
-  ShieldAlert,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/auth-provider";
+import { useErrorToast } from "@/hooks/use-error-toast";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -139,17 +138,11 @@ export function McpSettings() {
     }
   };
 
+  useErrorToast("加载失败", errorMsg);
+
   return (
     <ContentSection title="MCP" desc="Token 可读写，请勿分享。">
       <div className="space-y-6">
-        {errorMsg ? (
-          <Alert variant="destructive">
-            <ShieldAlert className="size-4" />
-            <AlertTitle>加载失败</AlertTitle>
-            <AlertDescription>{errorMsg}</AlertDescription>
-          </Alert>
-        ) : null}
-
         <Card>
           <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2 space-y-0">
             <CardTitle className="text-base">连接地址</CardTitle>

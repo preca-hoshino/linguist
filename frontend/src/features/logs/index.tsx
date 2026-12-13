@@ -2,6 +2,7 @@ import { memo, useCallback, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { usePreferences } from "@/context/preferences-provider";
+import { useErrorToast } from "@/hooks/use-error-toast";
 import { useRealtime } from "@/context/realtime-provider";
 import { useRealtimeSubscription } from "@/hooks/use-realtime-subscription";
 import { fetchRecentRequests } from "@/features/dashboard/api";
@@ -14,7 +15,6 @@ import { ProfileDropdown } from "@/components/profile-dropdown";
 import { RealtimeStatusBadge } from "@/components/realtime-status-badge";
 import { Search } from "@/components/search";
 import { ThemeSwitch } from "@/components/theme-switch";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { RequestBillingSheet } from "./components/request-billing-sheet";
 import { RequestsTable } from "./components/requests-table";
 import { isActivePhase, isTerminal, parseRequestPhase, type LiveRequest } from "./lifecycle";
@@ -147,6 +147,8 @@ export function RequestLogsPage() {
     return visible.length === historyItems.length ? historyItems : visible;
   }, [historyItems, liveItems]);
 
+  useErrorToast(t("logs.loadFailed"), errorMsg);
+
   return (
     <>
       <LogsHeader />
@@ -163,12 +165,6 @@ export function RequestLogsPage() {
             <button className="underline" onClick={() => { updateParams(next => { next.delete("start"); next.delete("end"); next.delete("page"); }); }}>清除时间段</button>
           </div>
         )}
-        {errorMsg ? (
-          <Alert variant="destructive">
-            <AlertTitle>{t("logs.loadFailed")}</AlertTitle>
-            <AlertDescription>{errorMsg}</AlertDescription>
-          </Alert>
-        ) : null}
 
         <RequestsTable
           items={items}

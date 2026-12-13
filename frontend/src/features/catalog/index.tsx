@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import type { TFunction } from "i18next";
 import { useAuth } from "@/context/auth-provider";
+import { useErrorToast } from "@/hooks/use-error-toast";
 import { useRealtime } from "@/context/realtime-provider";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { type DataTableFilterConfig } from "@/components/data-table";
@@ -17,7 +18,6 @@ import { ProfileDropdown } from "@/components/profile-dropdown";
 import { RealtimeStatusBadge } from "@/components/realtime-status-badge";
 import { Search } from "@/components/search";
 import { ThemeSwitch } from "@/components/theme-switch";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
   batchCatalogItems,
@@ -94,7 +94,6 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
   const navigate = useNavigate();
   const location = useLocation();
   const [attempt, setAttempt] = useState(0);
-  const [actionError, setActionError] = useState("");
   const [isMutating, setIsMutating] = useState(false);
 
   const [deleteTarget, setDeleteTarget] = useState<ListItems[K] | null>(null);
@@ -200,7 +199,6 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
   }, [queryResult.error, statusResult.error, handleUnauthorized]);
 
   const refresh = useCallback(() => {
-    setActionError("");
     setAttempt((value) => value + 1);
   }, []);
 
@@ -250,7 +248,6 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
   const submitOrder = useCallback(
     async (reordered: ListItems[K][], parentFallback?: string) => {
       if (!pageData) return;
-      setActionError("");
       setIsMutating(true);
       try {
         await reorderCatalogItems(
@@ -269,9 +266,7 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
           handleUnauthorized();
           return;
         }
-        const msg = catalogErrorMessage(err);
-        setActionError(msg);
-        toast.error(msg);
+        toast.error(catalogErrorMessage(err));
       } finally {
         setIsMutating(false);
       }
@@ -317,7 +312,6 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
     async (item: ListItems[K]) => {
       if (!pageData) return;
       const action: CatalogBatchAction = item.enabled ? "disable" : "enable";
-      setActionError("");
       setIsMutating(true);
       try {
         await batchCatalogItems(
@@ -337,9 +331,7 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
           handleUnauthorized();
           return;
         }
-        const msg = catalogErrorMessage(err);
-        setActionError(msg);
-        toast.error(msg);
+        toast.error(catalogErrorMessage(err));
       } finally {
         setIsMutating(false);
       }
@@ -349,7 +341,6 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
 
   const handleConfirmDelete = useCallback(async () => {
     if (!deleteTarget || !pageData) return;
-    setActionError("");
     setIsMutating(true);
     const params = new URLSearchParams({
       id: deleteTarget.id,
@@ -366,9 +357,7 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
         handleUnauthorized();
         return;
       }
-      const msg = catalogErrorMessage(err);
-      setActionError(msg);
-      toast.error(msg);
+      toast.error(catalogErrorMessage(err));
       setDeleteTarget(null);
     } finally {
       setIsMutating(false);
@@ -378,7 +367,6 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
   const executeBatch = useCallback(
     async (ids: string[], action: CatalogBatchAction, resetSelection: () => void) => {
       if (!pageData || ids.length === 0) return;
-      setActionError("");
       setIsMutating(true);
       try {
         const res = await batchCatalogItems(
@@ -402,9 +390,7 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
           handleUnauthorized();
           return;
         }
-        const msg = catalogErrorMessage(err);
-        setActionError(msg);
-        toast.error(msg);
+        toast.error(catalogErrorMessage(err));
         if (action === "delete") setBulkDeleteState(null);
       } finally {
         setIsMutating(false);
@@ -504,6 +490,11 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
   const detailQuery = detailParameters.toString();
   const isFiltered = Boolean(searchInput.trim() || urlQ || urlEnabled || urlParentId);
 
+  useErrorToast(
+    t("catalog.loadFailed"),
+    queryResult.error ? catalogErrorMessage(queryResult.error) : null,
+  );
+
   return (
     <>
       <Header fixed>
@@ -534,20 +525,7 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
           </div>
         </div>
 
-        {actionError ? (
-          <Alert variant="destructive">
-            <AlertTitle>{t("catalog.actionFailed")}</AlertTitle>
-            <AlertDescription>{actionError}</AlertDescription>
-          </Alert>
-        ) : null}
-
-        {queryResult.error && !pageData ? (
-          <Alert variant="destructive">
-            <AlertTitle>{t("catalog.loadFailed")}</AlertTitle>
-            <AlertDescription>{catalogErrorMessage(queryResult.error)}</AlertDescription>
-          </Alert>
-        ) : (
-          <HistoryContext.Provider value={history}>
+        <HistoryContext.Provider value={history}>
           <CatalogTable
             resource={resource}
             items={pageData?.items ?? []}
@@ -591,7 +569,6 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
             onRequestBatch={handleRequestBatch}
           />
           </HistoryContext.Provider>
-        )}
       </Main>
 
       {(editId || isNew) && pageData ? (

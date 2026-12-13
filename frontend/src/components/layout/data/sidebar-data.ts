@@ -27,15 +27,8 @@ export function getSidebarData(t: TFunction): { navGroups: NavGroupData[] } {
           },
           {
             title: t("nav.items.monitoring"),
+            url: "/data",
             icon: Activity,
-            items: [
-              { title: t("nav.items.usage"), url: "/data?tab=usage" },
-              { title: t("nav.items.performance"), url: "/data?tab=performance" },
-              { title: t("nav.items.routing"), url: "/data?tab=routing" },
-              { title: t("nav.items.errors"), url: "/data?tab=errors" },
-              { title: t("nav.items.cost"), url: "/data?tab=cost" },
-              { title: t("nav.items.runtime"), url: "/data?tab=runtime" },
-            ],
           },
         ],
       },

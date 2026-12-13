@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { usePreferences } from "@/context/preferences-provider";
+import { useErrorToast } from "@/hooks/use-error-toast";
 import { useRealtimeSubscription } from "@/hooks/use-realtime-subscription";
 import { getBillingDashboard, billingError, type BillingDashboard } from "@/features/logs/api";
 import { GithubLink } from "@/components/github-link";
@@ -10,7 +11,6 @@ import { Main } from "@/components/layout/main";
 import { ProfileDropdown } from "@/components/profile-dropdown";
 import { Search } from "@/components/search";
 import { ThemeSwitch } from "@/components/theme-switch";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { fetchDailyModels, fetchLeaderboard, fetchOverview } from "./api";
 import { ContributionWall } from "./components/contribution-wall";
 import { DashboardKpiCards } from "./components/kpi-cards";
@@ -110,6 +110,8 @@ export function DashboardPage() {
   const lastUpdated =
     overviewSub.lastUpdated ?? leaderboardSub.lastUpdated ?? dailySub.lastUpdated;
 
+  useErrorToast("数据加载失败", errorMsg);
+
   return (
     <>
       <Header fixed>
@@ -135,13 +137,6 @@ export function DashboardPage() {
             </p>
           </div>
         </div>
-
-        {errorMsg ? (
-          <Alert variant="destructive">
-            <AlertTitle>数据加载失败</AlertTitle>
-            <AlertDescription>{errorMsg}</AlertDescription>
-          </Alert>
-        ) : null}
 
         <DashboardKpiCards
           summary={overview?.summary ?? null}

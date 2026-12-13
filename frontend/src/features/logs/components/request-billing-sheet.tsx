@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight, Receipt } from "lucide-react";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { useErrorToast } from "@/hooks/use-error-toast";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -80,11 +80,9 @@ function AttemptCard({ item }: { item: BillingAttempt }) {
         ) : null}
 
         {item.details?.error ? (
-          <Alert variant="destructive" className="py-2">
-            <AlertDescription className="mono text-xs">
-              {detailValue(item.details, "error")}
-            </AlertDescription>
-          </Alert>
+          <div className="mono rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            {detailValue(item.details, "error")}
+          </div>
         ) : null}
 
         {items.length > 0 ? (
@@ -191,6 +189,8 @@ export function RequestBillingSheet({ requestUid, probe, onClose }: RequestBilli
   const group =
     requestUid && result?.uid === requestUid && result.page === page ? result.group : null;
 
+  useErrorToast("加载失败", error);
+
   return (
     <Sheet
       open={Boolean(requestUid)}
@@ -220,11 +220,10 @@ export function RequestBillingSheet({ requestUid, probe, onClose }: RequestBilli
                   {probe.decision.applied === false && "（未应用）"} {probe.decision.reason}</p>}
               </section>
             )}
-            {error ? (
-              <Alert variant="destructive">
-                <AlertTitle>加载失败</AlertTitle>
-                <AlertDescription>{error}</AlertDescription>
-              </Alert>
+            {error && !group ? (
+              <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
+                暂无计价详情
+              </div>
             ) : null}
 
             {!group && !error ? (

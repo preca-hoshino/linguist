@@ -1,11 +1,11 @@
-import { AlertCircle, LogIn } from "lucide-react";
+import { LogIn } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useSearchParams } from "react-router";
+import { useErrorToast } from "@/hooks/use-error-toast";
 import { LinguistLogo } from "@/assets/logo";
 import { GithubLink } from "@/components/github-link";
 import { LanguageSwitch } from "@/components/language-switch";
 import { ThemeSwitch } from "@/components/theme-switch";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -47,6 +47,8 @@ export function SignInPage({ authUnavailable = false }: SignInPageProps) {
       ? t("auth.errors.auth_unavailable")
       : null;
 
+  useErrorToast("认证提示", errorMessage);
+
   function startLogin() {
     const cleanParams = new URLSearchParams(location.search);
     cleanParams.delete("auth_error");
@@ -78,13 +80,6 @@ export function SignInPage({ authUnavailable = false }: SignInPageProps) {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            {errorMessage ? (
-              <Alert variant="destructive">
-                <AlertCircle className="size-4" />
-                <AlertTitle>认证提示</AlertTitle>
-                <AlertDescription>{errorMessage}</AlertDescription>
-              </Alert>
-            ) : null}
             <Button type="button" className="w-full gap-2" size="lg" onClick={startLogin}>
               <LogIn className="size-4" />
               使用统一身份登录

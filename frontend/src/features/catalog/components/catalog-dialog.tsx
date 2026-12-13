@@ -9,10 +9,10 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/auth-provider";
+import { useErrorToast } from "@/hooks/use-error-toast";
 import { useRealtime } from "@/context/realtime-provider";
 import { cn } from "@/lib/utils";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -718,6 +718,10 @@ export function CatalogDialog<K extends CatalogResource>({
 
   const hasScriptIssue =
     Object.keys(scriptErrors).length > 0 || (validation !== null && !validation.ok);
+  const editLoadError =
+    mode === "edit" && result && !result.data ? catalogErrorMessage(result.error) : null;
+
+  useErrorToast("加载配置详情失败", editLoadError);
 
   return (
     <>
@@ -900,23 +904,18 @@ export function CatalogDialog<K extends CatalogResource>({
               <Skeleton className="mx-auto h-44 max-w-3xl rounded-xl" />
             </div>
           ) : mode === "edit" && result && !result.data ? (
-            <div className="p-6">
-              <Alert variant="destructive">
-                <AlertTitle>加载配置详情失败</AlertTitle>
-                <AlertDescription className="flex items-center gap-3 pt-1">
-                  <span>{catalogErrorMessage(result.error)}</span>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setAttempt((v) => v + 1);
-                    }}
-                  >
-                    重试
-                  </Button>
-                </AlertDescription>
-              </Alert>
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+              <p className="text-sm text-muted-foreground">{catalogErrorMessage(result.error)}</p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setAttempt((v) => v + 1);
+                }}
+              >
+                重试
+              </Button>
             </div>
           ) : mode === "create" || activeTab === "properties" ? (
             <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
