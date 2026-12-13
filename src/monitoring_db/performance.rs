@@ -17,8 +17,14 @@ pub async fn query_performance_monitoring(
     ui_cfg: &UiConfig,
     filter: &MonitoringFilter<'_>,
 ) -> Result<PerformanceMonitoringResponse> {
-    let win = resolve_window(filter.range, filter.granularity, &ui_cfg.timezone);
-    let meta = build_meta(catalog, ui_cfg, filter.range, filter.granularity);
+    let win = resolve_window(
+        filter.range,
+        filter.granularity,
+        filter.start_time,
+        filter.end_time,
+        &ui_cfg.timezone,
+    );
+    let meta = build_meta(catalog, ui_cfg, filter);
     let stream_flag: Option<bool> = match filter.stream_mode {
         Some("stream") => Some(true),
         Some("non_stream") => Some(false),
@@ -42,6 +48,8 @@ pub async fn query_performance_monitoring(
             COALESCE(PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY total_duration_ms), 0)::DOUBLE PRECISION AS duration_p90,
             COALESCE(PERCENTILE_CONT(0.99) WITHIN GROUP (ORDER BY total_duration_ms), 0)::DOUBLE PRECISION AS duration_p99,
             COALESCE(AVG(e2e_tps) FILTER (WHERE e2e_tps > 0), 0)::DOUBLE PRECISION AS avg_e2e_tps,
+            COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY e2e_tps) FILTER (WHERE e2e_tps > 0), 0)::DOUBLE PRECISION AS e2e_tps_p50,
+            COALESCE(PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY e2e_tps) FILTER (WHERE e2e_tps > 0), 0)::DOUBLE PRECISION AS e2e_tps_p90,
             COALESCE(AVG(generation_duration_ms / output_tokens) FILTER (WHERE is_stream AND output_tokens > 0 AND generation_duration_ms > 0), 0)::DOUBLE PRECISION AS tpot_avg,
             COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY generation_duration_ms / output_tokens) FILTER (WHERE is_stream AND output_tokens > 0 AND generation_duration_ms > 0), 0)::DOUBLE PRECISION AS tpot_p50,
             COALESCE(PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY generation_duration_ms / output_tokens) FILTER (WHERE is_stream AND output_tokens > 0 AND generation_duration_ms > 0), 0)::DOUBLE PRECISION AS tpot_p90,
@@ -55,11 +63,12 @@ pub async fn query_performance_monitoring(
             COALESCE(AVG(upstream_header_ms) FILTER (WHERE upstream_header_ms > 0), 0)::DOUBLE PRECISION AS avg_upstream_header_ms
         FROM business_request_logs
         WHERE created_at >= $3
+          AND ($4::TIMESTAMPTZ IS NULL OR created_at < $4)
           AND status_code >= 200 AND status_code < 400
-          AND ($4::TEXT IS NULL OR project_id = $4)
-          AND ($5::TEXT IS NULL OR provider_id = $5)
-          AND ($6::TEXT IS NULL OR model_id = $6)
-          AND ($7::BOOLEAN IS NULL OR is_stream = $7)
+          AND ($5::TEXT IS NULL OR project_id = $5)
+          AND ($6::TEXT IS NULL OR provider_id = $6)
+          AND ($7::TEXT IS NULL OR model_id = $7)
+          AND ($8::BOOLEAN IS NULL OR is_stream = $8)
         GROUP BY bucket
         ORDER BY bucket ASC
         ",
@@ -67,6 +76,7 @@ pub async fn query_performance_monitoring(
     .bind(win.pg_unit)
     .bind(win.offset_secs)
     .bind(win.start_utc)
+    .bind(win.end_utc)
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)
@@ -94,6 +104,8 @@ pub async fn query_performance_monitoring(
                 duration_p90: row.try_get("duration_p90")?,
                 duration_p99: row.try_get("duration_p99")?,
                 avg_e2e_tps: row.try_get("avg_e2e_tps")?,
+                e2e_tps_p50: row.try_get("e2e_tps_p50")?,
+                e2e_tps_p90: row.try_get("e2e_tps_p90")?,
                 tpot_avg: row.try_get("tpot_avg")?,
                 tpot_p50: row.try_get("tpot_p50")?,
                 tpot_p90: row.try_get("tpot_p90")?,
@@ -132,6 +144,8 @@ pub async fn query_performance_monitoring(
                 duration_p90: 0.0,
                 duration_p99: 0.0,
                 avg_e2e_tps: 0.0,
+                e2e_tps_p50: 0.0,
+                e2e_tps_p90: 0.0,
                 tpot_avg: 0.0,
                 tpot_p50: 0.0,
                 tpot_p90: 0.0,
@@ -160,14 +174,16 @@ pub async fn query_performance_monitoring(
             COALESCE(PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY total_duration_ms), 0)::DOUBLE PRECISION AS duration_p90
         FROM business_request_logs
         WHERE created_at >= $1
+          AND ($2::TIMESTAMPTZ IS NULL OR created_at < $2)
           AND status_code >= 200 AND status_code < 400
-          AND ($2::TEXT IS NULL OR project_id = $2)
-          AND ($3::TEXT IS NULL OR provider_id = $3)
-          AND ($4::TEXT IS NULL OR model_id = $4)
-          AND ($5::BOOLEAN IS NULL OR is_stream = $5)
+          AND ($3::TEXT IS NULL OR project_id = $3)
+          AND ($4::TEXT IS NULL OR provider_id = $4)
+          AND ($5::TEXT IS NULL OR model_id = $5)
+          AND ($6::BOOLEAN IS NULL OR is_stream = $6)
         ",
     )
     .bind(win.start_utc)
+    .bind(win.end_utc)
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)
@@ -197,17 +213,19 @@ pub async fn query_performance_monitoring(
             COALESCE(SUM(total_tokens), 0)::BIGINT AS total_tokens
         FROM business_request_logs
         WHERE created_at >= $1
+          AND ($2::TIMESTAMPTZ IS NULL OR created_at < $2)
           AND status_code >= 200 AND status_code < 400
-          AND ($2::TEXT IS NULL OR project_id = $2)
-          AND ($3::TEXT IS NULL OR provider_id = $3)
-          AND ($4::TEXT IS NULL OR model_id = $4)
-          AND ($5::BOOLEAN IS NULL OR is_stream = $5)
+          AND ($3::TEXT IS NULL OR project_id = $3)
+          AND ($4::TEXT IS NULL OR provider_id = $4)
+          AND ($5::TEXT IS NULL OR model_id = $5)
+          AND ($6::BOOLEAN IS NULL OR is_stream = $6)
         GROUP BY provider_id, model_id
         ORDER BY request_count DESC
         LIMIT 10
         ",
     )
     .bind(win.start_utc)
+    .bind(win.end_utc)
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)
@@ -244,14 +262,16 @@ pub async fn query_performance_monitoring(
             COUNT(*) FILTER (WHERE ttft_ms >= 10000)::BIGINT AS b5
         FROM business_request_logs
         WHERE created_at >= $1
+          AND ($2::TIMESTAMPTZ IS NULL OR created_at < $2)
           AND status_code >= 200 AND status_code < 400
-          AND ($2::TEXT IS NULL OR project_id = $2)
-          AND ($3::TEXT IS NULL OR provider_id = $3)
-          AND ($4::TEXT IS NULL OR model_id = $4)
-          AND ($5::BOOLEAN IS NULL OR is_stream = $5)
+          AND ($3::TEXT IS NULL OR project_id = $3)
+          AND ($4::TEXT IS NULL OR provider_id = $4)
+          AND ($5::TEXT IS NULL OR model_id = $5)
+          AND ($6::BOOLEAN IS NULL OR is_stream = $6)
         ",
     )
     .bind(win.start_utc)
+    .bind(win.end_utc)
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)
@@ -296,17 +316,19 @@ pub async fn query_performance_monitoring(
             COUNT(*)::BIGINT AS request_count
         FROM business_request_logs
         WHERE created_at >= $1
+          AND ($2::TIMESTAMPTZ IS NULL OR created_at < $2)
           AND status_code >= 200 AND status_code < 400
-          AND ($2::TEXT IS NULL OR project_id = $2)
-          AND ($3::TEXT IS NULL OR provider_id = $3)
-          AND ($4::TEXT IS NULL OR model_id = $4)
-          AND ($5::BOOLEAN IS NULL OR is_stream = $5)
+          AND ($3::TEXT IS NULL OR project_id = $3)
+          AND ($4::TEXT IS NULL OR provider_id = $4)
+          AND ($5::TEXT IS NULL OR model_id = $5)
+          AND ($6::BOOLEAN IS NULL OR is_stream = $6)
         GROUP BY provider_id
         ORDER BY request_count DESC
         LIMIT 10
         ",
     )
     .bind(win.start_utc)
+    .bind(win.end_utc)
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)
@@ -338,15 +360,17 @@ pub async fn query_performance_monitoring(
             COALESCE(AVG(decode_tps) FILTER (WHERE decode_tps > 0), 0)::DOUBLE PRECISION AS avg_decode_tps
         FROM business_request_logs
         WHERE created_at >= $1
+          AND ($2::TIMESTAMPTZ IS NULL OR created_at < $2)
           AND status_code >= 200 AND status_code < 400
-          AND ($2::TEXT IS NULL OR project_id = $2)
-          AND ($3::TEXT IS NULL OR provider_id = $3)
-          AND ($4::TEXT IS NULL OR model_id = $4)
+          AND ($3::TEXT IS NULL OR project_id = $3)
+          AND ($4::TEXT IS NULL OR provider_id = $4)
+          AND ($5::TEXT IS NULL OR model_id = $5)
         GROUP BY is_stream
         ORDER BY is_stream DESC
         ",
     )
     .bind(win.start_utc)
+    .bind(win.end_utc)
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)

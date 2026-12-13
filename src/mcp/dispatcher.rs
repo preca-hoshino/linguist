@@ -29,8 +29,8 @@ use crate::service::stats::{
     DailyModelsQuery, LeaderboardQuery, MonitoringQuery, OverviewQuery, RecentRequestsQuery,
     RuntimeMonitoringQuery, query_daily_models_value, query_leaderboard_value,
     query_monitoring_cost_value, query_monitoring_errors_value, query_monitoring_performance_value,
-    query_monitoring_routing_value, query_monitoring_runtime_value, query_monitoring_traffic_value,
-    query_overview_value, query_recent_requests_value,
+    query_monitoring_routing_value, query_monitoring_runtime_value, query_monitoring_scripts_value,
+    query_monitoring_traffic_value, query_overview_value, query_recent_requests_value,
 };
 use crate::state::AppState;
 
@@ -196,6 +196,13 @@ async fn route_dispatch(
                 Err(err) => return api_error_response(err),
             };
             result_to_response(query_monitoring_cost_value(state, &q, false).await)
+        }
+        ("GET", "/api/v1/stats/monitoring/scripts") => {
+            let q: MonitoringQuery = match parse_query_map(query) {
+                Ok(v) => v,
+                Err(err) => return api_error_response(err),
+            };
+            result_to_response(query_monitoring_scripts_value(state, &q, false).await)
         }
         ("GET", "/api/v1/stats/monitoring/runtime") => {
             let q: RuntimeMonitoringQuery = match parse_query_map(query) {

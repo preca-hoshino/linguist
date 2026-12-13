@@ -1,11 +1,14 @@
 //! Runtime monitoring response and time-series DTOs.
 
+use chrono::{DateTime, Utc};
 use serde::Serialize;
 
 /// One time-bucketed point in the runtime monitoring time series.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeSample {
+    /// Sample capture timestamp (UTC).
+    pub timestamp: DateTime<Utc>,
     /// Formatted local/UTC time label (`HH:MM:SS` or `HH:MM`).
     pub label: String,
     /// Process RSS memory in MiB.
@@ -260,10 +263,14 @@ pub struct HttpChannelRow {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeMonitoringResponse {
-    /// Selected window key (`5m`, `15m`, `1h`, `6h`, `24h`).
+    /// Selected window or range key (`5m`, `15m`, `1h`, `6h`, `24h`, `7d`, `30d`, `90d`, `custom`).
     pub window: String,
     /// Sampling interval in seconds for returned `samples`.
     pub interval_secs: u64,
+    /// Earliest timestamp retained in the in-memory ring buffer.
+    pub retained_since: Option<DateTime<Utc>>,
+    /// Whether the requested time window exceeded the 24h in-memory retention.
+    pub clamped: bool,
     /// Instantaneous snapshot.
     pub snapshot: RuntimeSnapshot,
     /// Combined inbound & outbound HTTP channel breakdown table.

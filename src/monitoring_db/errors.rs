@@ -17,8 +17,14 @@ pub async fn query_errors_monitoring(
     ui_cfg: &UiConfig,
     filter: &MonitoringFilter<'_>,
 ) -> Result<ErrorsMonitoringResponse> {
-    let win = resolve_window(filter.range, filter.granularity, &ui_cfg.timezone);
-    let meta = build_meta(catalog, ui_cfg, filter.range, filter.granularity);
+    let win = resolve_window(
+        filter.range,
+        filter.granularity,
+        filter.start_time,
+        filter.end_time,
+        &ui_cfg.timezone,
+    );
+    let meta = build_meta(catalog, ui_cfg, filter);
 
     let rows = sqlx::query(
         r"
@@ -36,9 +42,10 @@ pub async fn query_errors_monitoring(
             COUNT(*) FILTER (WHERE is_stream AND (status_code >= 400 OR token_source = 'fallback_estimated'))::BIGINT AS sse_interrupted
         FROM business_request_logs
         WHERE created_at >= $3
-          AND ($4::TEXT IS NULL OR project_id = $4)
-          AND ($5::TEXT IS NULL OR provider_id = $5)
-          AND ($6::TEXT IS NULL OR model_id = $6)
+          AND ($4::TIMESTAMPTZ IS NULL OR created_at < $4)
+          AND ($5::TEXT IS NULL OR project_id = $5)
+          AND ($6::TEXT IS NULL OR provider_id = $6)
+          AND ($7::TEXT IS NULL OR model_id = $7)
         GROUP BY bucket
         ORDER BY bucket ASC
         ",
@@ -46,6 +53,7 @@ pub async fn query_errors_monitoring(
     .bind(win.pg_unit)
     .bind(win.offset_secs)
     .bind(win.start_utc)
+    .bind(win.end_utc)
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)
@@ -167,16 +175,18 @@ pub async fn query_errors_monitoring(
         FROM business_request_logs r
         LEFT JOIN request_payloads p ON p.request_log_id = r.id
         WHERE r.created_at >= $1
+          AND ($2::TIMESTAMPTZ IS NULL OR r.created_at < $2)
           AND (r.status_code >= 400 OR r.status_code < 200)
-          AND ($2::TEXT IS NULL OR r.project_id = $2)
-          AND ($3::TEXT IS NULL OR r.provider_id = $3)
-          AND ($4::TEXT IS NULL OR r.model_id = $4)
+          AND ($3::TEXT IS NULL OR r.project_id = $3)
+          AND ($4::TEXT IS NULL OR r.provider_id = $4)
+          AND ($5::TEXT IS NULL OR r.model_id = $5)
         GROUP BY r.provider_id, r.model_id, r.route_rule_id, r.status_code, error_snippet
         ORDER BY cnt DESC
         LIMIT 30
         ",
     )
     .bind(win.start_utc)
+    .bind(win.end_utc)
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)
@@ -216,11 +226,14 @@ pub async fn query_errors_monitoring(
     }
 
     let by_provider =
-        query_error_entity_stats(pool, catalog, "provider_id", win.start_utc, filter).await?;
+        query_error_entity_stats(pool, catalog, "provider_id", win.start_utc, win.end_utc, filter)
+            .await?;
     let by_model =
-        query_error_entity_stats(pool, catalog, "model_id", win.start_utc, filter).await?;
+        query_error_entity_stats(pool, catalog, "model_id", win.start_utc, win.end_utc, filter)
+            .await?;
     let by_project =
-        query_error_entity_stats(pool, catalog, "project_id", win.start_utc, filter).await?;
+        query_error_entity_stats(pool, catalog, "project_id", win.start_utc, win.end_utc, filter)
+            .await?;
 
     let status_breakdown = vec![
         NamedCount {
@@ -259,6 +272,7 @@ async fn query_error_entity_stats(
     catalog: &RuntimeCatalog,
     id_col: &str,
     start_utc: DateTime<Utc>,
+    end_utc: Option<DateTime<Utc>>,
     filter: &MonitoringFilter<'_>,
 ) -> Result<Vec<ErrorEntityStat>> {
     let sql = format!(
@@ -269,9 +283,10 @@ async fn query_error_entity_stats(
             COUNT(*) FILTER (WHERE status_code >= 400 OR status_code < 200)::BIGINT AS error_count
         FROM business_request_logs
         WHERE created_at >= $1
-          AND ($2::TEXT IS NULL OR project_id = $2)
-          AND ($3::TEXT IS NULL OR provider_id = $3)
-          AND ($4::TEXT IS NULL OR model_id = $4)
+          AND ($2::TIMESTAMPTZ IS NULL OR created_at < $2)
+          AND ($3::TEXT IS NULL OR project_id = $3)
+          AND ($4::TEXT IS NULL OR provider_id = $4)
+          AND ($5::TEXT IS NULL OR model_id = $5)
         GROUP BY {id_col}
         HAVING COUNT(*) FILTER (WHERE status_code >= 400 OR status_code < 200) > 0
         ORDER BY error_count DESC
@@ -280,6 +295,7 @@ async fn query_error_entity_stats(
     );
     let rows = sqlx::query(&sql)
         .bind(start_utc)
+        .bind(end_utc)
         .bind(filter.project_id)
         .bind(filter.provider_id)
         .bind(filter.model_id)

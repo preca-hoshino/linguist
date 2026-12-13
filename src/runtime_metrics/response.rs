@@ -2,6 +2,8 @@
 
 use std::sync::atomic::Ordering;
 
+use chrono::{DateTime, Duration, Utc};
+
 use crate::state::AppState;
 
 use super::process::probe_process_metrics;
@@ -12,10 +14,22 @@ use super::{
 
 impl RuntimeMetrics {
     /// Builds the full `/api/v1/stats/monitoring/runtime` response for `window`.
-    #[allow(clippy::too_many_lines)]
     #[must_use]
     pub fn build_response(&self, state: &AppState, window: &str) -> RuntimeMonitoringResponse {
-        let (window_key, interval_secs, samples, proc_metrics) = {
+        self.build_response_for_query(state, Some(window), None, None)
+    }
+
+    /// Builds the full `/api/v1/stats/monitoring/runtime` response for preset or custom ranges.
+    #[allow(clippy::too_many_lines)]
+    #[must_use]
+    pub fn build_response_for_query(
+        &self,
+        state: &AppState,
+        range_or_window: Option<&str>,
+        start_time: Option<DateTime<Utc>>,
+        end_time: Option<DateTime<Utc>>,
+    ) -> RuntimeMonitoringResponse {
+        let (window_key, interval_secs, retained_since, clamped, samples, proc_metrics) = {
             let mut guard = self
                 .buffer
                 .lock()
@@ -28,48 +42,148 @@ impl RuntimeMetrics {
                 guard.last_proc = fresh;
             }
             let proc_copy = guard.last_proc.clone();
-            match window {
-                "5m" => {
-                    let take = 60usize;
-                    let start = guard.fine.len().saturating_sub(take);
-                    (
-                        "5m".to_string(),
-                        FINE_INTERVAL_SECS,
-                        guard.fine.iter().skip(start).cloned().collect::<Vec<_>>(),
-                        proc_copy,
+            let retained_since = guard
+                .coarse
+                .front()
+                .or_else(|| guard.fine.front())
+                .map(|s| s.timestamp);
+
+            if start_time.is_some() || end_time.is_some() {
+                let now_utc = Utc::now();
+                let eff_end = end_time.unwrap_or(now_utc);
+                let eff_start = start_time.unwrap_or_else(|| eff_end - Duration::hours(24));
+                let span_secs = (eff_end - eff_start).num_seconds().max(0);
+                let use_fine = span_secs <= 3_600
+                    && guard
+                        .fine
+                        .front()
+                        .is_some_and(|first| eff_end >= first.timestamp);
+                let (source, iv) = if use_fine || guard.coarse.is_empty() {
+                    (&guard.fine, FINE_INTERVAL_SECS)
+                } else {
+                    (&guard.coarse, FINE_INTERVAL_SECS * COARSE_STRIDE as u64)
+                };
+                let filtered: Vec<_> = source
+                    .iter()
+                    .filter(|s| {
+                        start_time.is_none_or(|st| s.timestamp >= st)
+                            && end_time.is_none_or(|et| s.timestamp < et)
+                    })
+                    .cloned()
+                    .collect();
+                let clamped = start_time.is_some_and(|st| {
+                    retained_since.map_or_else(
+                        || st < now_utc - Duration::hours(24),
+                        |earliest| st < earliest - Duration::minutes(2),
                     )
-                }
-                "1h" => (
-                    "1h".to_string(),
-                    FINE_INTERVAL_SECS,
-                    guard.fine.iter().cloned().collect::<Vec<_>>(),
+                });
+                (
+                    "custom".to_string(),
+                    iv,
+                    retained_since,
+                    clamped,
+                    filtered,
                     proc_copy,
-                ),
-                "6h" => {
-                    let take = 360usize;
-                    let start = guard.coarse.len().saturating_sub(take);
-                    (
-                        "6h".to_string(),
-                        FINE_INTERVAL_SECS * COARSE_STRIDE as u64,
-                        guard.coarse.iter().skip(start).cloned().collect::<Vec<_>>(),
-                        proc_copy,
-                    )
-                }
-                "24h" => (
-                    "24h".to_string(),
-                    FINE_INTERVAL_SECS * COARSE_STRIDE as u64,
-                    guard.coarse.iter().cloned().collect::<Vec<_>>(),
-                    proc_copy,
-                ),
-                _ => {
-                    let take = 180usize;
-                    let start = guard.fine.len().saturating_sub(take);
-                    (
-                        "15m".to_string(),
+                )
+            } else {
+                match range_or_window.unwrap_or("15m") {
+                    "5m" => {
+                        let take = 60usize;
+                        let start = guard.fine.len().saturating_sub(take);
+                        (
+                            "5m".to_string(),
+                            FINE_INTERVAL_SECS,
+                            retained_since,
+                            false,
+                            guard.fine.iter().skip(start).cloned().collect::<Vec<_>>(),
+                            proc_copy,
+                        )
+                    }
+                    "1h" => (
+                        "1h".to_string(),
                         FINE_INTERVAL_SECS,
-                        guard.fine.iter().skip(start).cloned().collect::<Vec<_>>(),
+                        retained_since,
+                        false,
+                        guard.fine.iter().cloned().collect::<Vec<_>>(),
                         proc_copy,
-                    )
+                    ),
+                    "6h" => {
+                        if guard.coarse.is_empty() {
+                            (
+                                "6h".to_string(),
+                                FINE_INTERVAL_SECS,
+                                retained_since,
+                                false,
+                                guard.fine.iter().cloned().collect::<Vec<_>>(),
+                                proc_copy,
+                            )
+                        } else {
+                            let take = 360usize;
+                            let start = guard.coarse.len().saturating_sub(take);
+                            (
+                                "6h".to_string(),
+                                FINE_INTERVAL_SECS * COARSE_STRIDE as u64,
+                                retained_since,
+                                false,
+                                guard.coarse.iter().skip(start).cloned().collect::<Vec<_>>(),
+                                proc_copy,
+                            )
+                        }
+                    }
+                    "24h" => {
+                        if guard.coarse.is_empty() {
+                            (
+                                "24h".to_string(),
+                                FINE_INTERVAL_SECS,
+                                retained_since,
+                                false,
+                                guard.fine.iter().cloned().collect::<Vec<_>>(),
+                                proc_copy,
+                            )
+                        } else {
+                            (
+                                "24h".to_string(),
+                                FINE_INTERVAL_SECS * COARSE_STRIDE as u64,
+                                retained_since,
+                                false,
+                                guard.coarse.iter().cloned().collect::<Vec<_>>(),
+                                proc_copy,
+                            )
+                        }
+                    }
+                    key @ ("7d" | "30d" | "90d") => {
+                        if guard.coarse.is_empty() {
+                            (
+                                key.to_string(),
+                                FINE_INTERVAL_SECS,
+                                retained_since,
+                                true,
+                                guard.fine.iter().cloned().collect::<Vec<_>>(),
+                                proc_copy,
+                            )
+                        } else {
+                            (
+                                key.to_string(),
+                                FINE_INTERVAL_SECS * COARSE_STRIDE as u64,
+                                retained_since,
+                                true,
+                                guard.coarse.iter().cloned().collect::<Vec<_>>(),
+                                proc_copy,
+                            )
+                        }
+                    }
+                    _ => {
+                        let take = 180usize;
+                        let start = guard.fine.len().saturating_sub(take);
+                        (
+                            "15m".to_string(),
+                            FINE_INTERVAL_SECS,
+                            retained_since,
+                            false,
+                            guard.fine.iter().skip(start).cloned().collect::<Vec<_>>(),
+                            proc_copy,
+                        )
+                    }
                 }
             }
         };
@@ -257,6 +371,8 @@ impl RuntimeMetrics {
         RuntimeMonitoringResponse {
             window: window_key,
             interval_secs,
+            retained_since,
+            clamped,
             snapshot,
             channels,
             samples,

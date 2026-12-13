@@ -669,7 +669,9 @@ fn topic_matches_signal(topic: &str, signal: &RealtimeSignal) -> bool {
                 | "monitoring.cost"
                 | "billing.dashboard"
         ),
-        RealtimeSignal::ScriptLogsChanged => topic == "stats.scriptLogLifecycle",
+        RealtimeSignal::ScriptLogsChanged => {
+            matches!(topic, "stats.scriptLogLifecycle" | "monitoring.scripts")
+        }
         RealtimeSignal::RequestLifecycle { .. } | RealtimeSignal::SessionRevoked { .. } => false,
         RealtimeSignal::RuntimeSampled => topic == "monitoring.runtime",
         RealtimeSignal::CatalogChanged { .. } => matches!(
@@ -685,6 +687,7 @@ fn topic_matches_signal(topic: &str, signal: &RealtimeSignal) -> bool {
                 | "monitoring.routing"
                 | "monitoring.errors"
                 | "monitoring.cost"
+                | "monitoring.scripts"
         ),
         RealtimeSignal::BillingFxUpdated => matches!(
             topic,

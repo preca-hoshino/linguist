@@ -37,8 +37,14 @@ pub async fn query_traffic_monitoring(
     ui_cfg: &UiConfig,
     filter: &MonitoringFilter<'_>,
 ) -> Result<TrafficMonitoringResponse> {
-    let win = resolve_window(filter.range, filter.granularity, &ui_cfg.timezone);
-    let meta = build_meta(catalog, ui_cfg, filter.range, filter.granularity);
+    let win = resolve_window(
+        filter.range,
+        filter.granularity,
+        filter.start_time,
+        filter.end_time,
+        &ui_cfg.timezone,
+    );
+    let meta = build_meta(catalog, ui_cfg, filter);
     let bmin = win.bucket_minutes.max(1.0);
 
     let rows = sqlx::query(
@@ -66,9 +72,10 @@ pub async fn query_traffic_monitoring(
             COALESCE(SUM(total_tokens) FILTER (WHERE input_tokens >= 128000), 0)::BIGINT AS tok_128k_plus
         FROM business_request_logs
         WHERE created_at >= $3
-          AND ($4::TEXT IS NULL OR project_id = $4)
-          AND ($5::TEXT IS NULL OR provider_id = $5)
-          AND ($6::TEXT IS NULL OR model_id = $6)
+          AND ($4::TIMESTAMPTZ IS NULL OR created_at < $4)
+          AND ($5::TEXT IS NULL OR project_id = $5)
+          AND ($6::TEXT IS NULL OR provider_id = $6)
+          AND ($7::TEXT IS NULL OR model_id = $7)
         GROUP BY bucket
         ORDER BY bucket ASC
         ",
@@ -76,6 +83,7 @@ pub async fn query_traffic_monitoring(
     .bind(win.pg_unit)
     .bind(win.offset_secs)
     .bind(win.start_utc)
+    .bind(win.end_utc)
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)
@@ -211,12 +219,14 @@ pub async fn query_traffic_monitoring(
         })
         .collect();
 
-    let by_model = query_usage_slices(pool, catalog, "model_id", win.start_utc, filter).await?;
-    let by_project = query_usage_slices(pool, catalog, "project_id", win.start_utc, filter).await?;
+    let by_model =
+        query_usage_slices(pool, catalog, "model_id", win.start_utc, win.end_utc, filter).await?;
+    let by_project =
+        query_usage_slices(pool, catalog, "project_id", win.start_utc, win.end_utc, filter).await?;
     let by_provider =
-        query_usage_slices(pool, catalog, "provider_id", win.start_utc, filter).await?;
+        query_usage_slices(pool, catalog, "provider_id", win.start_utc, win.end_utc, filter).await?;
     let by_call_model =
-        query_usage_slices(pool, catalog, "call_model_id", win.start_utc, filter).await?;
+        query_usage_slices(pool, catalog, "call_model_id", win.start_utc, win.end_utc, filter).await?;
 
     Ok(TrafficMonitoringResponse {
         meta,
@@ -235,6 +245,7 @@ async fn query_usage_slices(
     catalog: &RuntimeCatalog,
     id_col: &str,
     start_utc: DateTime<Utc>,
+    end_utc: Option<DateTime<Utc>>,
     filter: &MonitoringFilter<'_>,
 ) -> Result<Vec<UsageSlice>> {
     let sql = format!(
@@ -245,14 +256,16 @@ async fn query_usage_slices(
             COUNT(*)::BIGINT AS request_count
         FROM business_request_logs
         WHERE created_at >= $1
-          AND ($2::TEXT IS NULL OR project_id = $2)
-          AND ($3::TEXT IS NULL OR provider_id = $3)
-          AND ($4::TEXT IS NULL OR model_id = $4)
+          AND ($2::TIMESTAMPTZ IS NULL OR created_at < $2)
+          AND ($3::TEXT IS NULL OR project_id = $3)
+          AND ($4::TEXT IS NULL OR provider_id = $4)
+          AND ($5::TEXT IS NULL OR model_id = $5)
         GROUP BY {id_col}
         "
     );
     let rows = sqlx::query(&sql)
         .bind(start_utc)
+        .bind(end_utc)
         .bind(filter.project_id)
         .bind(filter.provider_id)
         .bind(filter.model_id)

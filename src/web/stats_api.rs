@@ -14,8 +14,8 @@ pub(crate) use crate::service::stats::{
     DailyModelsQuery, LeaderboardQuery, MonitoringQuery, OverviewQuery, RecentRequestsQuery,
     RuntimeMonitoringQuery, query_daily_models_value, query_leaderboard_value,
     query_monitoring_cost_value, query_monitoring_errors_value, query_monitoring_performance_value,
-    query_monitoring_routing_value, query_monitoring_runtime_value, query_monitoring_traffic_value,
-    query_overview_value, query_recent_requests_value,
+    query_monitoring_routing_value, query_monitoring_runtime_value, query_monitoring_scripts_value,
+    query_monitoring_traffic_value, query_overview_value, query_recent_requests_value,
 };
 
 /// Registers read-only telemetry API routes.
@@ -47,6 +47,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/v1/stats/monitoring/cost",
             get(monitoring_cost_handler),
+        )
+        .route(
+            "/api/v1/stats/monitoring/scripts",
+            get(monitoring_scripts_handler),
         )
         .route(
             "/api/v1/stats/monitoring/runtime",
@@ -132,6 +136,14 @@ async fn monitoring_cost_handler(
     Query(query): Query<MonitoringQuery>,
 ) -> Response {
     value_or_error_response(query_monitoring_cost_value(&state, &query, false).await)
+}
+
+/// `GET /api/v1/stats/monitoring/scripts` handler.
+async fn monitoring_scripts_handler(
+    State(state): State<AppState>,
+    Query(query): Query<MonitoringQuery>,
+) -> Response {
+    value_or_error_response(query_monitoring_scripts_value(&state, &query, false).await)
 }
 
 /// `GET /api/v1/stats/monitoring/runtime` handler.

@@ -18,10 +18,10 @@ use crate::service::catalog::{
 };
 use crate::service::stats::{
     DailyModelsQuery, LeaderboardQuery, MonitoringQuery, OverviewQuery, RecentRequestsQuery,
-    RuntimeMonitoringQuery, query_daily_models_value, query_leaderboard_value,
+    RuntimeMonitoringQuery, parse_runtime_bounds, query_daily_models_value, query_leaderboard_value,
     query_monitoring_cost_value, query_monitoring_errors_value, query_monitoring_performance_value,
-    query_monitoring_routing_value, query_monitoring_runtime_value, query_monitoring_traffic_value,
-    query_overview_value, query_recent_requests_value,
+    query_monitoring_routing_value, query_monitoring_runtime_value, query_monitoring_scripts_value,
+    query_monitoring_traffic_value, query_overview_value, query_recent_requests_value,
 };
 use crate::state::AppState;
 use crate::web::ws_api::protocol::{PushMode, WsErrorPayload};
@@ -153,6 +153,10 @@ async fn dispatch_read_rpc(
             Ok(query) => query_monitoring_cost_value(state, &query, false).await,
             Err(err) => Err(err),
         }),
+        "monitoring.scripts" => Some(match parse_params::<MonitoringQuery>(params.clone()) {
+            Ok(query) => query_monitoring_scripts_value(state, &query, false).await,
+            Err(err) => Err(err),
+        }),
         "monitoring.runtime" => Some(
             parse_params::<RuntimeMonitoringQuery>(params.clone())
                 .and_then(|query| query_monitoring_runtime_value(state, &query)),
@@ -280,7 +284,8 @@ pub(super) fn validate_subscription(topic: &str, params: &Value) -> Result<(), A
         | "monitoring.performance"
         | "monitoring.routing"
         | "monitoring.errors"
-        | "monitoring.cost" => {
+        | "monitoring.cost"
+        | "monitoring.scripts" => {
             let _: MonitoringQuery = parse_params(params.clone())?;
             Ok(())
         }
@@ -373,6 +378,10 @@ pub(super) async fn evaluate_topic_push(
             let query: MonitoringQuery = parse_params(params.clone())?;
             query_monitoring_cost_value(state, &query, bypass_cache).await?
         }
+        "monitoring.scripts" => {
+            let query: MonitoringQuery = parse_params(params.clone())?;
+            query_monitoring_scripts_value(state, &query, bypass_cache).await?
+        }
         "billing.dashboard" => {
             let query: DashboardQuery = parse_params(params.clone())?;
             query_billing_dashboard_value(state, &query).await?
@@ -398,14 +407,15 @@ fn evaluate_runtime_topic(
     is_initial: bool,
 ) -> Result<(PushMode, Value), ApiError> {
     let query: RuntimeMonitoringQuery = parse_params(params.clone())?;
-    let window = query
-        .window
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("15m");
-    let full = state.runtime.build_response(state, window);
-    if is_initial {
+    let bounds = parse_runtime_bounds(&query)?;
+    let full = state.runtime.build_response_for_query(
+        state,
+        bounds.range_or_window,
+        bounds.start_time,
+        bounds.end_time,
+    );
+    let is_closed_past = bounds.end_time.is_some_and(|et| et <= chrono::Utc::now());
+    if is_initial || is_closed_past {
         let val = serde_json::to_value(full).map_err(|err| {
             ApiError::with_message(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -418,6 +428,8 @@ fn evaluate_runtime_topic(
         let delta = json!({
             "window": full.window,
             "intervalSecs": full.interval_secs,
+            "retainedSince": full.retained_since,
+            "clamped": full.clamped,
             "snapshot": full.snapshot,
             "channels": full.channels,
             "sample": full.samples.last().cloned(),

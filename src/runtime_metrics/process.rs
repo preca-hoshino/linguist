@@ -1,5 +1,6 @@
 //! Process probes and sampler aggregation helpers.
 
+use chrono::Utc;
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
 
 use super::RuntimeSample;
@@ -11,6 +12,7 @@ pub(super) fn aggregate_coarse_samples(slice: &[RuntimeSample]) -> RuntimeSample
     #[allow(clippy::cast_precision_loss)]
     let nf = n as f64;
     let last = slice.last().cloned().unwrap_or_else(|| RuntimeSample {
+        timestamp: Utc::now(),
         label: String::new(),
         rss_mb: 0.0,
         peak_rss_mb: 0.0,
@@ -56,6 +58,7 @@ pub(super) fn aggregate_coarse_samples(slice: &[RuntimeSample]) -> RuntimeSample
     let label = last.label.get(..5).unwrap_or(&last.label).to_string();
 
     RuntimeSample {
+        timestamp: last.timestamp,
         label,
         rss_mb: slice.iter().map(|s| s.rss_mb).sum::<f64>() / nf,
         peak_rss_mb: slice.iter().map(|s| s.peak_rss_mb).fold(0.0, f64::max),

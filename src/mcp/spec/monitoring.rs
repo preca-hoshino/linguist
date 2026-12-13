@@ -18,6 +18,16 @@ pub(super) fn add_paths(paths: &mut Map<String, Value>) {
             "Bucket granularity: auto | minute | hour | day",
             "string"
         ),
+        param_query(
+            "startTime",
+            "Optional inclusive RFC 3339 start boundary",
+            "string"
+        ),
+        param_query(
+            "endTime",
+            "Optional exclusive RFC 3339 end boundary",
+            "string"
+        ),
         param_query("projectId", "Optional project ID filter", "string"),
         param_query("providerId", "Optional provider ID filter", "string"),
         param_query("modelId", "Optional model ID filter", "string"),
@@ -73,6 +83,9 @@ pub(super) fn add_paths(paths: &mut Map<String, Value>) {
                 "summary": "Get in-process runtime metrics (CPU, RSS, PG pool, Redis, WS, Boa)",
                 "parameters": [
                     param_query("window", "Time window: 5m | 15m | 1h | 6h | 24h", "string"),
+                    param_query("range", "Unified time range: 1h | 6h | 24h | 7d | 30d | 90d", "string"),
+                    param_query("startTime", "Optional inclusive RFC 3339 start boundary", "string"),
+                    param_query("endTime", "Optional exclusive RFC 3339 end boundary", "string"),
                 ],
                 "responses": { "200": { "description": "Runtime snapshot and samples" } }
             }

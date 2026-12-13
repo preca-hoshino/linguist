@@ -36,6 +36,10 @@ pub struct PerformanceBucket {
     pub duration_p99: f64,
     /// Mean end-to-end throughput (tokens/sec).
     pub avg_e2e_tps: f64,
+    /// Median end-to-end throughput (tokens/sec).
+    pub e2e_tps_p50: f64,
+    /// P90 end-to-end throughput (tokens/sec).
+    pub e2e_tps_p90: f64,
     /// Mean inter-token latency (TPOT, ms/token).
     pub tpot_avg: f64,
     /// Median TPOT (ms/token).

@@ -126,13 +126,15 @@ impl RuntimeMetrics {
             0.0
         };
 
+        let now_utc = Utc::now();
         let tz_offset = crate::db::timezone_offset_secs(&state.config.ui.timezone);
-        let local_label = (Utc::now() + chrono::Duration::seconds(i64::from(tz_offset)))
+        let local_label = (now_utc + chrono::Duration::seconds(i64::from(tz_offset)))
             .format("%H:%M:%S")
             .to_string();
 
         #[allow(clippy::cast_precision_loss)]
         let sample = RuntimeSample {
+            timestamp: now_utc,
             label: local_label,
             rss_mb: proc_metrics.rss_bytes as f64 / (1024.0 * 1024.0),
             peak_rss_mb: proc_metrics.peak_rss_bytes as f64 / (1024.0 * 1024.0),

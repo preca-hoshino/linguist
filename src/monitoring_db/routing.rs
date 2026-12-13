@@ -20,8 +20,14 @@ pub async fn query_routing_monitoring(
     ui_cfg: &UiConfig,
     filter: &MonitoringFilter<'_>,
 ) -> Result<RoutingMonitoringResponse> {
-    let win = resolve_window(filter.range, filter.granularity, &ui_cfg.timezone);
-    let meta = build_meta(catalog, ui_cfg, filter.range, filter.granularity);
+    let win = resolve_window(
+        filter.range,
+        filter.granularity,
+        filter.start_time,
+        filter.end_time,
+        &ui_cfg.timezone,
+    );
+    let meta = build_meta(catalog, ui_cfg, filter);
 
     let rule_rows = sqlx::query(
         r"
@@ -31,15 +37,17 @@ pub async fn query_routing_monitoring(
             COUNT(*)::BIGINT AS cnt
         FROM business_request_logs
         WHERE created_at >= $3
-          AND ($4::TEXT IS NULL OR project_id = $4)
-          AND ($5::TEXT IS NULL OR provider_id = $5)
-          AND ($6::TEXT IS NULL OR model_id = $6)
+          AND ($4::TIMESTAMPTZ IS NULL OR created_at < $4)
+          AND ($5::TEXT IS NULL OR project_id = $5)
+          AND ($6::TEXT IS NULL OR provider_id = $6)
+          AND ($7::TEXT IS NULL OR model_id = $7)
         GROUP BY bucket, route_rule_id
         ",
     )
     .bind(win.pg_unit)
     .bind(win.offset_secs)
     .bind(win.start_utc)
+    .bind(win.end_utc)
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)
@@ -90,9 +98,10 @@ pub async fn query_routing_monitoring(
             COUNT(*) FILTER (WHERE status_code < 200 OR (status_code >= 300 AND status_code < 400))::BIGINT AS status_other
         FROM business_request_logs
         WHERE created_at >= $3
-          AND ($4::TEXT IS NULL OR project_id = $4)
-          AND ($5::TEXT IS NULL OR provider_id = $5)
-          AND ($6::TEXT IS NULL OR model_id = $6)
+          AND ($4::TIMESTAMPTZ IS NULL OR created_at < $4)
+          AND ($5::TEXT IS NULL OR project_id = $5)
+          AND ($6::TEXT IS NULL OR provider_id = $6)
+          AND ($7::TEXT IS NULL OR model_id = $7)
         GROUP BY bucket
         ORDER BY bucket ASC
         ",
@@ -100,6 +109,7 @@ pub async fn query_routing_monitoring(
     .bind(win.pg_unit)
     .bind(win.offset_secs)
     .bind(win.start_utc)
+    .bind(win.end_utc)
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)
@@ -163,15 +173,17 @@ pub async fn query_routing_monitoring(
             COUNT(*) FILTER (WHERE status_code >= 400 OR status_code < 200)::BIGINT AS error_count
         FROM business_request_logs
         WHERE created_at >= $1
-          AND ($2::TEXT IS NULL OR project_id = $2)
-          AND ($3::TEXT IS NULL OR provider_id = $3)
-          AND ($4::TEXT IS NULL OR model_id = $4)
+          AND ($2::TIMESTAMPTZ IS NULL OR created_at < $2)
+          AND ($3::TEXT IS NULL OR project_id = $3)
+          AND ($4::TEXT IS NULL OR provider_id = $4)
+          AND ($5::TEXT IS NULL OR model_id = $5)
         GROUP BY provider_id
         ORDER BY request_count DESC
         LIMIT 12
         ",
     )
     .bind(win.start_utc)
+    .bind(win.end_utc)
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)
@@ -206,14 +218,16 @@ pub async fn query_routing_monitoring(
             COUNT(*)::BIGINT AS cnt
         FROM business_request_logs
         WHERE created_at >= $1
-          AND ($2::TEXT IS NULL OR project_id = $2)
-          AND ($3::TEXT IS NULL OR provider_id = $3)
-          AND ($4::TEXT IS NULL OR model_id = $4)
+          AND ($2::TIMESTAMPTZ IS NULL OR created_at < $2)
+          AND ($3::TEXT IS NULL OR project_id = $3)
+          AND ($4::TEXT IS NULL OR provider_id = $4)
+          AND ($5::TEXT IS NULL OR model_id = $5)
         GROUP BY reason
         ORDER BY cnt DESC
         ",
     )
     .bind(win.start_utc)
+    .bind(win.end_utc)
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)
@@ -242,12 +256,14 @@ pub async fn query_routing_monitoring(
             COUNT(*) FILTER (WHERE NOT is_stream)::BIGINT AS non_stream_count
         FROM business_request_logs
         WHERE created_at >= $1
-          AND ($2::TEXT IS NULL OR project_id = $2)
-          AND ($3::TEXT IS NULL OR provider_id = $3)
-          AND ($4::TEXT IS NULL OR model_id = $4)
+          AND ($2::TIMESTAMPTZ IS NULL OR created_at < $2)
+          AND ($3::TEXT IS NULL OR project_id = $3)
+          AND ($4::TEXT IS NULL OR provider_id = $4)
+          AND ($5::TEXT IS NULL OR model_id = $5)
         ",
     )
     .bind(win.start_utc)
+    .bind(win.end_utc)
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)
@@ -271,15 +287,17 @@ pub async fn query_routing_monitoring(
             COALESCE(AVG(total_duration_ms), 0)::DOUBLE PRECISION AS avg_duration_ms
         FROM business_request_logs
         WHERE created_at >= $1
-          AND ($2::TEXT IS NULL OR project_id = $2)
-          AND ($3::TEXT IS NULL OR provider_id = $3)
-          AND ($4::TEXT IS NULL OR model_id = $4)
+          AND ($2::TIMESTAMPTZ IS NULL OR created_at < $2)
+          AND ($3::TEXT IS NULL OR project_id = $3)
+          AND ($4::TEXT IS NULL OR provider_id = $4)
+          AND ($5::TEXT IS NULL OR model_id = $5)
         GROUP BY route_rule_id
         ORDER BY request_count DESC
         LIMIT 25
         ",
     )
     .bind(win.start_utc)
+    .bind(win.end_utc)
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)
@@ -295,12 +313,14 @@ pub async fn query_routing_monitoring(
             COUNT(*) FILTER (WHERE attempt_index > 1)::BIGINT AS retry_total
         FROM business_request_logs
         WHERE created_at >= $1
-          AND ($2::TEXT IS NULL OR project_id = $2)
-          AND ($3::TEXT IS NULL OR provider_id = $3)
-          AND ($4::TEXT IS NULL OR model_id = $4)
+          AND ($2::TIMESTAMPTZ IS NULL OR created_at < $2)
+          AND ($3::TEXT IS NULL OR project_id = $3)
+          AND ($4::TEXT IS NULL OR provider_id = $4)
+          AND ($5::TEXT IS NULL OR model_id = $5)
         ",
     )
     .bind(win.start_utc)
+    .bind(win.end_utc)
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)
@@ -377,12 +397,14 @@ pub async fn query_routing_monitoring(
             COUNT(*) FILTER (WHERE attempt_index >= 3)::BIGINT AS a3
         FROM business_request_logs
         WHERE created_at >= $1
-          AND ($2::TEXT IS NULL OR project_id = $2)
-          AND ($3::TEXT IS NULL OR provider_id = $3)
-          AND ($4::TEXT IS NULL OR model_id = $4)
+          AND ($2::TIMESTAMPTZ IS NULL OR created_at < $2)
+          AND ($3::TEXT IS NULL OR project_id = $3)
+          AND ($4::TEXT IS NULL OR provider_id = $4)
+          AND ($5::TEXT IS NULL OR model_id = $5)
         ",
     )
     .bind(win.start_utc)
+    .bind(win.end_utc)
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)
@@ -413,15 +435,17 @@ pub async fn query_routing_monitoring(
             COUNT(*)::BIGINT AS request_count
         FROM business_request_logs
         WHERE created_at >= $1
-          AND ($2::TEXT IS NULL OR project_id = $2)
-          AND ($3::TEXT IS NULL OR provider_id = $3)
-          AND ($4::TEXT IS NULL OR model_id = $4)
+          AND ($2::TIMESTAMPTZ IS NULL OR created_at < $2)
+          AND ($3::TEXT IS NULL OR project_id = $3)
+          AND ($4::TEXT IS NULL OR provider_id = $4)
+          AND ($5::TEXT IS NULL OR model_id = $5)
         GROUP BY call_model_id, provider_id, model_id
         ORDER BY request_count DESC
         LIMIT 10
         ",
     )
     .bind(win.start_utc)
+    .bind(win.end_utc)
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)
@@ -449,14 +473,16 @@ pub async fn query_routing_monitoring(
         SELECT token_source AS name, COUNT(*)::BIGINT AS count
         FROM business_request_logs
         WHERE created_at >= $1
-          AND ($2::TEXT IS NULL OR project_id = $2)
-          AND ($3::TEXT IS NULL OR provider_id = $3)
-          AND ($4::TEXT IS NULL OR model_id = $4)
+          AND ($2::TIMESTAMPTZ IS NULL OR created_at < $2)
+          AND ($3::TEXT IS NULL OR project_id = $3)
+          AND ($4::TEXT IS NULL OR provider_id = $4)
+          AND ($5::TEXT IS NULL OR model_id = $5)
         GROUP BY token_source
         ORDER BY count DESC
         ",
     )
     .bind(win.start_utc)
+    .bind(win.end_utc)
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)

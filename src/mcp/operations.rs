@@ -195,6 +195,12 @@ pub const OPERATIONS: &[OperationDescriptor] = &[
         side_effect: READ,
     },
     OperationDescriptor {
+        id: "monitoring.scripts",
+        method: "GET",
+        path: "/api/v1/stats/monitoring/scripts",
+        side_effect: READ,
+    },
+    OperationDescriptor {
         id: "monitoring.runtime",
         method: "GET",
         path: "/api/v1/stats/monitoring/runtime",

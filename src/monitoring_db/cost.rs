@@ -106,8 +106,14 @@ pub async fn query_cost_monitoring(
     billing_cfg: &BillingConfig,
     filter: &MonitoringFilter<'_>,
 ) -> Result<CostMonitoringResponse> {
-    let win = resolve_window(filter.range, filter.granularity, &ui_cfg.timezone);
-    let meta = build_meta(catalog, ui_cfg, filter.range, filter.granularity);
+    let win = resolve_window(
+        filter.range,
+        filter.granularity,
+        filter.start_time,
+        filter.end_time,
+        &ui_cfg.timezone,
+    );
+    let meta = build_meta(catalog, ui_cfg, filter);
 
     let fx_raw: Option<Value> =
         sqlx::query_scalar("SELECT billing_fx_rates FROM catalog_state WHERE singleton")
@@ -136,15 +142,17 @@ pub async fn query_cost_monitoring(
             COALESCE(SUM(CASE WHEN billing_amount IS NOT NULL AND billing_currency IS NOT NULL AND billing_details->>'otherAmount' ~ '^-?[0-9]+(\.[0-9]+)?$' THEN (billing_details->>'otherAmount')::numeric ELSE 0 END), 0)::text AS sum_other_amt
         FROM request_logs
         WHERE created_at >= $3
-          AND ($4::TEXT IS NULL OR project_id = $4)
-          AND ($5::TEXT IS NULL OR provider_id = $5)
-          AND ($6::TEXT IS NULL OR model_id = $6)
+          AND ($4::TIMESTAMPTZ IS NULL OR created_at < $4)
+          AND ($5::TEXT IS NULL OR project_id = $5)
+          AND ($6::TEXT IS NULL OR provider_id = $6)
+          AND ($7::TEXT IS NULL OR model_id = $7)
         GROUP BY bucket, project_id, provider_id, model_id, billing_currency, COALESCE(billing_status, 'unpriced')
         ",
     )
     .bind(win.pg_unit)
     .bind(win.offset_secs)
     .bind(win.start_utc)
+    .bind(win.end_utc)
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)
