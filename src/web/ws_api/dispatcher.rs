@@ -18,10 +18,11 @@ use crate::service::catalog::{
 };
 use crate::service::stats::{
     DailyModelsQuery, LeaderboardQuery, MonitoringQuery, OverviewQuery, RecentRequestsQuery,
-    RuntimeMonitoringQuery, parse_runtime_bounds, query_daily_models_value, query_leaderboard_value,
-    query_monitoring_cost_value, query_monitoring_errors_value, query_monitoring_performance_value,
-    query_monitoring_routing_value, query_monitoring_runtime_value, query_monitoring_scripts_value,
-    query_monitoring_traffic_value, query_overview_value, query_recent_requests_value,
+    RuntimeMonitoringQuery, parse_runtime_bounds, query_daily_models_value,
+    query_leaderboard_value, query_monitoring_cost_value, query_monitoring_errors_value,
+    query_monitoring_performance_value, query_monitoring_routing_value,
+    query_monitoring_runtime_value, query_monitoring_scripts_value, query_monitoring_traffic_value,
+    query_overview_value, query_recent_requests_value,
 };
 use crate::state::AppState;
 use crate::web::ws_api::protocol::{PushMode, WsErrorPayload};

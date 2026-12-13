@@ -225,15 +225,33 @@ pub async fn query_errors_monitoring(
         });
     }
 
-    let by_provider =
-        query_error_entity_stats(pool, catalog, "provider_id", win.start_utc, win.end_utc, filter)
-            .await?;
-    let by_model =
-        query_error_entity_stats(pool, catalog, "model_id", win.start_utc, win.end_utc, filter)
-            .await?;
-    let by_project =
-        query_error_entity_stats(pool, catalog, "project_id", win.start_utc, win.end_utc, filter)
-            .await?;
+    let by_provider = query_error_entity_stats(
+        pool,
+        catalog,
+        "provider_id",
+        win.start_utc,
+        win.end_utc,
+        filter,
+    )
+    .await?;
+    let by_model = query_error_entity_stats(
+        pool,
+        catalog,
+        "model_id",
+        win.start_utc,
+        win.end_utc,
+        filter,
+    )
+    .await?;
+    let by_project = query_error_entity_stats(
+        pool,
+        catalog,
+        "project_id",
+        win.start_utc,
+        win.end_utc,
+        filter,
+    )
+    .await?;
 
     let status_breakdown = vec![
         NamedCount {

@@ -219,14 +219,42 @@ pub async fn query_traffic_monitoring(
         })
         .collect();
 
-    let by_model =
-        query_usage_slices(pool, catalog, "model_id", win.start_utc, win.end_utc, filter).await?;
-    let by_project =
-        query_usage_slices(pool, catalog, "project_id", win.start_utc, win.end_utc, filter).await?;
-    let by_provider =
-        query_usage_slices(pool, catalog, "provider_id", win.start_utc, win.end_utc, filter).await?;
-    let by_call_model =
-        query_usage_slices(pool, catalog, "call_model_id", win.start_utc, win.end_utc, filter).await?;
+    let by_model = query_usage_slices(
+        pool,
+        catalog,
+        "model_id",
+        win.start_utc,
+        win.end_utc,
+        filter,
+    )
+    .await?;
+    let by_project = query_usage_slices(
+        pool,
+        catalog,
+        "project_id",
+        win.start_utc,
+        win.end_utc,
+        filter,
+    )
+    .await?;
+    let by_provider = query_usage_slices(
+        pool,
+        catalog,
+        "provider_id",
+        win.start_utc,
+        win.end_utc,
+        filter,
+    )
+    .await?;
+    let by_call_model = query_usage_slices(
+        pool,
+        catalog,
+        "call_model_id",
+        win.start_utc,
+        win.end_utc,
+        filter,
+    )
+    .await?;
 
     Ok(TrafficMonitoringResponse {
         meta,
