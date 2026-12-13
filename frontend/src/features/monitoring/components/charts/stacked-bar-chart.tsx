@@ -1,12 +1,13 @@
 import { useMemo, useState } from "react";
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
-import { cn } from "@/lib/utils";
+import { useTranslation } from "react-i18next";
+import { Bar, BarChart, Brush, CartesianGrid, XAxis, YAxis } from "recharts";
+import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
+import { useChartExpanded } from "../chart-context";
 import {
-  ChartContainer,
-  ChartTooltip,
-  ChartTooltipContent,
-  type ChartConfig,
-} from "@/components/ui/chart";
+  InteractiveChartLegend,
+  MonitoringTooltipCard,
+  type TooltipRowItem,
+} from "./chart-shared";
 
 export interface StackedSeriesDef {
   key: string;
@@ -26,6 +27,7 @@ interface StackedBarChartProps {
   height?: number;
   showLegend?: boolean;
   highlightedKey?: string | null;
+  syncId?: string;
 }
 
 export function StackedBarChart({
@@ -35,9 +37,15 @@ export function StackedBarChart({
   height = 220,
   showLegend = true,
   highlightedKey,
+  syncId,
 }: StackedBarChartProps) {
+  const { t } = useTranslation();
+  const isExpanded = useChartExpanded();
   const [internalHighlighted, setInternalHighlighted] = useState<string | null>(null);
+  const [hidden, setHidden] = useState<Set<string>>(() => new Set());
+
   const highlighted = highlightedKey !== undefined ? highlightedKey : internalHighlighted;
+  const effectiveHeight = isExpanded ? 420 : height;
 
   const chartConfig = useMemo<ChartConfig>(() => {
     const cfg: ChartConfig = {};
@@ -56,86 +64,132 @@ export function StackedBarChart({
     [data],
   );
 
+  const visibleSeries = useMemo(
+    () => series.filter((s) => !hidden.has(s.key)),
+    [series, hidden],
+  );
+
+  const toggleSeries = (key: string) => {
+    setHidden((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else if (next.size < series.length - 1) next.add(key);
+      return next;
+    });
+  };
+
+  const soloSeries = (key: string) => {
+    setHidden((prev) => {
+      const isAlreadySolo = prev.size === series.length - 1 && !prev.has(key);
+      if (isAlreadySolo) return new Set();
+      return new Set(series.filter((s) => s.key !== key).map((s) => s.key));
+    });
+  };
+
   return (
     <div className="space-y-3">
-      <ChartContainer config={chartConfig} className="w-full aspect-auto" style={{ height }}>
-        <BarChart data={flatData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-          <CartesianGrid vertical={false} strokeDasharray="3 3" />
+      <ChartContainer
+        config={chartConfig}
+        className="w-full aspect-auto"
+        style={{ height: effectiveHeight }}
+      >
+        <BarChart
+          data={flatData}
+          syncId={syncId}
+          margin={{ top: 8, right: 10, left: 0, bottom: 0 }}
+          barCategoryGap="22%"
+        >
+          <CartesianGrid vertical={false} strokeDasharray="3 3" stroke="var(--border)" strokeOpacity={0.65} />
           <XAxis
             dataKey="label"
             tickLine={false}
             axisLine={false}
             tickMargin={8}
-            minTickGap={24}
+            minTickGap={28}
             fontSize={11}
           />
           <YAxis
             tickLine={false}
             axisLine={false}
-            width={54}
+            width={56}
             fontSize={11}
+            tickCount={5}
             tickFormatter={(v: number) => formatValue(v)}
           />
           <ChartTooltip
-            content={
-              <ChartTooltipContent
-                formatter={(value, name) => {
-                  const s = series.find((item) => item.key === String(name));
-                  const num = typeof value === "number" ? value : Number(value);
-                  if (!num) return null;
-                  return (
-                    <div className="flex w-full items-center justify-between gap-4">
-                      <span className="text-muted-foreground">{s?.label ?? String(name)}</span>
-                      <span className="mono font-medium">{formatValue(num)}</span>
-                    </div>
-                  );
-                }}
-              />
-            }
+            cursor={{ fill: "var(--muted)", fillOpacity: 0.45 }}
+            content={({ active, payload, label }) => {
+              if (!active || payload.length === 0) return null;
+              const rows: TooltipRowItem[] = [];
+              for (const item of payload) {
+                const key = String(item.dataKey ?? item.name ?? "");
+                const s = series.find((def) => def.key === key);
+                if (!s) continue;
+                const num = typeof item.value === "number" ? item.value : Number(item.value);
+                if (!Number.isFinite(num) || num <= 0) continue;
+                rows.push({
+                  key: s.key,
+                  label: s.label,
+                  color: s.color,
+                  value: num,
+                  formatted: formatValue(num),
+                });
+              }
+              if (rows.length === 0) return null;
+              rows.sort((a, b) => b.value - a.value);
+              const total = rows.reduce((acc, r) => acc + r.value, 0);
+              return (
+                <MonitoringTooltipCard
+                  title={typeof label === "string" || typeof label === "number" ? String(label) : undefined}
+                  rows={rows}
+                  showShare={rows.length > 1}
+                  showTotal={rows.length > 1}
+                  totalLabel={t("monitoring.tooltipTotal")}
+                  totalFormatted={formatValue(total)}
+                />
+              );
+            }}
           />
-          {series.map((s) => (
-            <Bar
-              key={s.key}
-              dataKey={s.key}
-              name={s.key}
-              stackId="stack"
-              fill={s.color}
-              fillOpacity={highlighted && highlighted !== s.key ? 0.25 : 0.92}
-              radius={[2, 2, 0, 0]}
-              isAnimationActive={false}
+          {visibleSeries.map((s, idx) => {
+            const isTop = idx === visibleSeries.length - 1;
+            return (
+              <Bar
+                key={s.key}
+                dataKey={s.key}
+                name={s.key}
+                stackId="stack"
+                maxBarSize={38}
+                fill={s.color}
+                fillOpacity={highlighted && highlighted !== s.key ? 0.22 : 0.92}
+                radius={isTop ? [3, 3, 0, 0] : [0, 0, 0, 0]}
+                isAnimationActive={false}
+              />
+            );
+          })}
+          {isExpanded && flatData.length > 6 ? (
+            <Brush
+              dataKey="label"
+              height={24}
+              stroke="var(--border)"
+              fill="var(--muted)"
+              travellerWidth={8}
             />
-          ))}
+          ) : null}
         </BarChart>
       </ChartContainer>
 
-      {showLegend && (
-        <div className="flex flex-wrap gap-1.5">
-          {series.map((s) => (
-            <button
-              key={s.key}
-              type="button"
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors",
-                highlighted === s.key
-                  ? "border-primary bg-primary/10"
-                  : "bg-muted/40 hover:bg-muted",
-              )}
-              onMouseEnter={() => {
-                setInternalHighlighted(s.key);
-              }}
-              onMouseLeave={() => {
-                setInternalHighlighted(null);
-              }}
-              onClick={() => {
-                setInternalHighlighted((prev) => (prev === s.key ? null : s.key));
-              }}
-            >
-              <span className="size-2 rounded-[2px]" style={{ backgroundColor: s.color }} />
-              <span>{s.label}</span>
-            </button>
-          ))}
-        </div>
-      )}
+      {showLegend && series.length > 1 ? (
+        <InteractiveChartLegend
+          items={series}
+          hiddenKeys={hidden}
+          highlightedKey={highlighted}
+          onHighlight={(k) => {
+            if (highlightedKey === undefined) setInternalHighlighted(k);
+          }}
+          onToggle={toggleSeries}
+          onSolo={soloSeries}
+        />
+      ) : null}
     </div>
   );
 }

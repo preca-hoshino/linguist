@@ -1,18 +1,28 @@
 import type { FilterEntityItem } from "@/features/dashboard/types";
 
-export type MonitoringDimension = "usage" | "performance" | "routing" | "errors" | "cost" | "runtime";
+export type MonitoringDimension =
+  | "usage"
+  | "performance"
+  | "routing"
+  | "errors"
+  | "cost"
+  | "scripts"
+  | "runtime";
 export type TimeRangeKey = "1h" | "6h" | "24h" | "7d" | "30d" | "90d";
-export type GranularityKey = "auto" | "minute" | "hour" | "day";
-export type StreamModeKey = "all" | "stream" | "non_stream";
-export type RuntimeWindowKey = "5m" | "15m" | "1h" | "6h" | "24h";
 
 export interface MonitoringMeta {
   range: string;
   granularity: string;
   timezone: string;
+  startTime?: string;
+  endTime?: string;
   projects: FilterEntityItem[];
   providers: FilterEntityItem[];
   models: FilterEntityItem[];
+  callModels?: FilterEntityItem[];
+  routes?: FilterEntityItem[];
+  modelProviders?: Record<string, string>;
+  callModelProjects?: Record<string, string>;
 }
 
 export interface TrafficBucket {
@@ -89,6 +99,8 @@ export interface PerformanceBucket {
   durationP90: number;
   durationP99: number;
   avgE2eTps: number;
+  e2eTpsP50?: number;
+  e2eTpsP90?: number;
   tpotAvg: number;
   tpotP50: number;
   tpotP90: number;
@@ -362,7 +374,72 @@ export interface CostMonitoringResponse {
   detailRows: CostDetailRow[];
 }
 
+export interface ScriptsSummary {
+  totalExecutions: number;
+  completedCount: number;
+  failedCount: number;
+  successRate: number;
+  activeScripts: number;
+  avgDurationMs: number;
+  durationP50: number;
+  durationP90: number;
+  durationP99: number;
+  httpCalls: number;
+  httpCacheHits: number;
+  httpSsrfBlocked: number;
+  httpErrors: number;
+  admissionRejected: number;
+}
+
+export interface ScriptBucket {
+  label: string;
+  executions: number;
+  completed: number;
+  failed: number;
+  errorRate: number;
+  hookCounts: Record<string, number>;
+  avgDurationMs: number;
+  durationP50: number;
+  durationP90: number;
+  durationP99: number;
+}
+
+export interface ScriptRankItem {
+  scriptId: string;
+  scriptName: string;
+  scriptSlug: string;
+  ownerType: string;
+  ownerId: string;
+  ownerName: string;
+  ownerSlug: string;
+  ownerIcon: string;
+  parentId?: string | null;
+  parentName?: string | null;
+  parentIcon?: string | null;
+  executions: number;
+  failedCount: number;
+  successRate: number;
+  avgDurationMs: number;
+  p90DurationMs: number;
+  primaryHook: string;
+}
+
+export interface ScriptsMonitoringResponse {
+  meta: MonitoringMeta;
+  summary: ScriptsSummary;
+  hookSeriesKeys: string[];
+  buckets: ScriptBucket[];
+  byHook: NamedCount[];
+  byOwnerType: NamedCount[];
+  decisions: NamedCount[];
+  errorCategories: NamedCount[];
+  durationHistogram: NamedCount[];
+  topScripts: ScriptRankItem[];
+  slowestScripts: ScriptRankItem[];
+}
+
 export interface RuntimeSample {
+  timestamp?: string;
   label: string;
   rssMb: number;
   peakRssMb: number;
@@ -481,6 +558,8 @@ export interface HttpChannelRow {
 export interface RuntimeMonitoringResponse {
   window: string;
   intervalSecs: number;
+  retainedSince?: string | null;
+  clamped?: boolean;
   snapshot: RuntimeSnapshot;
   channels: HttpChannelRow[];
   samples: RuntimeSample[];
@@ -489,6 +568,8 @@ export interface RuntimeMonitoringResponse {
 export interface RuntimeMonitoringDelta {
   window: string;
   intervalSecs: number;
+  retainedSince?: string | null;
+  clamped?: boolean;
   snapshot: RuntimeSnapshot;
   channels: HttpChannelRow[];
   sample: RuntimeSample | null;

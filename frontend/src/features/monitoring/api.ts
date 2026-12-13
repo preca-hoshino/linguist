@@ -2,35 +2,26 @@ import { transportRpc } from "@/lib/transport";
 import type {
   CostMonitoringResponse,
   ErrorsMonitoringResponse,
-  GranularityKey,
   PerformanceMonitoringResponse,
   RoutingMonitoringResponse,
   RuntimeMonitoringResponse,
-  RuntimeWindowKey,
-  StreamModeKey,
+  ScriptsMonitoringResponse,
   TimeRangeKey,
   TrafficMonitoringResponse,
 } from "./types";
 
 export interface MonitoringQueryParams {
   range: TimeRangeKey;
-  granularity: GranularityKey;
-  projectId: string;
-  providerId: string;
-  modelId: string;
-  streamMode?: StreamModeKey;
+  startTime?: string;
+  endTime?: string;
 }
 
 function buildMonitoringQuery(params: MonitoringQueryParams): string {
   const search = new URLSearchParams();
   search.set("range", params.range);
-  search.set("granularity", params.granularity);
-  if (params.projectId) search.set("project_id", params.projectId);
-  if (params.providerId) search.set("provider_id", params.providerId);
-  if (params.modelId) search.set("model_id", params.modelId);
-  if (params.streamMode && params.streamMode !== "all") {
-    search.set("stream_mode", params.streamMode);
-  }
+  search.set("granularity", "auto");
+  if (params.startTime) search.set("start_time", params.startTime);
+  if (params.endTime) search.set("end_time", params.endTime);
   return `?${search.toString()}`;
 }
 
@@ -42,14 +33,12 @@ async function fetchMonitoringJson<T>(url: string, signal?: AbortSignal): Promis
   return (await res.json()) as T;
 }
 
-function toWsMonitoringParams(params: MonitoringQueryParams): Record<string, unknown> {
+export function toWsMonitoringParams(params: MonitoringQueryParams): Record<string, unknown> {
   return {
     range: params.range,
-    granularity: params.granularity,
-    projectId: params.projectId,
-    providerId: params.providerId,
-    modelId: params.modelId,
-    ...(params.streamMode && params.streamMode !== "all" ? { streamMode: params.streamMode } : {}),
+    granularity: "auto",
+    ...(params.startTime ? { startTime: params.startTime } : {}),
+    ...(params.endTime ? { endTime: params.endTime } : {}),
   };
 }
 
@@ -133,17 +122,45 @@ export function fetchCostMonitoring(
   });
 }
 
+export function fetchScriptsMonitoring(
+  params: MonitoringQueryParams,
+  signal?: AbortSignal,
+): Promise<ScriptsMonitoringResponse> {
+  return transportRpc<ScriptsMonitoringResponse>({
+    method: "monitoring.scripts",
+    params: toWsMonitoringParams(params),
+    signal,
+    httpFallback: (sig) =>
+      fetchMonitoringJson<ScriptsMonitoringResponse>(
+        `/api/v1/stats/monitoring/scripts${buildMonitoringQuery(params)}`,
+        sig,
+      ),
+  });
+}
+
 export function fetchRuntimeMonitoring(
-  windowKey: RuntimeWindowKey,
+  params: MonitoringQueryParams | string,
   signal?: AbortSignal,
 ): Promise<RuntimeMonitoringResponse> {
+  if (typeof params === "string") {
+    return transportRpc<RuntimeMonitoringResponse>({
+      method: "monitoring.runtime",
+      params: { window: params },
+      signal,
+      httpFallback: (sig) =>
+        fetchMonitoringJson<RuntimeMonitoringResponse>(
+          `/api/v1/stats/monitoring/runtime?window=${encodeURIComponent(params)}`,
+          sig,
+        ),
+    });
+  }
   return transportRpc<RuntimeMonitoringResponse>({
     method: "monitoring.runtime",
-    params: { window: windowKey },
+    params: toWsMonitoringParams(params),
     signal,
     httpFallback: (sig) =>
       fetchMonitoringJson<RuntimeMonitoringResponse>(
-        `/api/v1/stats/monitoring/runtime?window=${encodeURIComponent(windowKey)}`,
+        `/api/v1/stats/monitoring/runtime${buildMonitoringQuery(params)}`,
         sig,
       ),
   });

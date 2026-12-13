@@ -1,19 +1,22 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   Area,
+  Brush,
   CartesianGrid,
   ComposedChart,
   Line,
+  ReferenceLine,
   XAxis,
   YAxis,
 } from "recharts";
-import { cn } from "@/lib/utils";
+import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
+import { useChartExpanded } from "../chart-context";
 import {
-  ChartContainer,
-  ChartTooltip,
-  ChartTooltipContent,
-  type ChartConfig,
-} from "@/components/ui/chart";
+  InteractiveChartLegend,
+  MonitoringTooltipCard,
+  type TooltipRowItem,
+} from "./chart-shared";
 
 export interface LineSeriesDef {
   key: string;
@@ -28,11 +31,21 @@ export interface LinePoint {
   values: Record<string, number>;
 }
 
+export interface LineReferenceDef {
+  y: number;
+  label?: string;
+  color?: string;
+}
+
 interface LineAreaChartProps {
   data: LinePoint[];
   series: LineSeriesDef[];
   formatValue?: (v: number) => string;
   height?: number;
+  syncId?: string;
+  yDomain?: [number | "auto", number | "auto"];
+  referenceLines?: LineReferenceDef[];
+  showTotalInTooltip?: boolean;
 }
 
 export function LineAreaChart({
@@ -40,8 +53,18 @@ export function LineAreaChart({
   series,
   formatValue = (v) => v.toFixed(1),
   height = 220,
+  syncId,
+  yDomain,
+  referenceLines,
+  showTotalInTooltip = false,
 }: LineAreaChartProps) {
+  const { t } = useTranslation();
+  const isExpanded = useChartExpanded();
+  const gradientPrefix = useId().replace(/:/g, "");
   const [hidden, setHidden] = useState<Set<string>>(() => new Set());
+  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+
+  const effectiveHeight = isExpanded ? 420 : height;
 
   const chartConfig = useMemo<ChartConfig>(() => {
     const cfg: ChartConfig = {};
@@ -74,61 +97,133 @@ export function LineAreaChart({
     });
   };
 
+  const soloSeries = (key: string) => {
+    setHidden((prev) => {
+      const isAlreadySolo = prev.size === series.length - 1 && !prev.has(key);
+      if (isAlreadySolo) return new Set();
+      return new Set(series.filter((s) => s.key !== key).map((s) => s.key));
+    });
+  };
+
+  const singlePoint = flatData.length <= 1;
+
   return (
     <div className="space-y-3">
       <ChartContainer
         config={chartConfig}
         className="w-full aspect-auto"
-        style={{ height }}
+        style={{ height: effectiveHeight }}
       >
-        <ComposedChart data={flatData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-          <CartesianGrid vertical={false} strokeDasharray="3 3" />
+        <ComposedChart
+          data={flatData}
+          syncId={syncId}
+          margin={{ top: 8, right: 10, left: 0, bottom: 0 }}
+        >
+          <defs>
+            {visibleSeries
+              .filter((s) => s.area)
+              .map((s) => (
+                <linearGradient
+                  key={s.key}
+                  id={`${gradientPrefix}-${s.key}`}
+                  x1="0"
+                  y1="0"
+                  x2="0"
+                  y2="1"
+                >
+                  <stop offset="5%" stopColor={s.color} stopOpacity={0.28} />
+                  <stop offset="95%" stopColor={s.color} stopOpacity={0.02} />
+                </linearGradient>
+              ))}
+          </defs>
+          <CartesianGrid vertical={false} strokeDasharray="3 3" stroke="var(--border)" strokeOpacity={0.65} />
           <XAxis
             dataKey="label"
             tickLine={false}
             axisLine={false}
             tickMargin={8}
-            minTickGap={24}
+            minTickGap={28}
+            padding={{ left: 6, right: 6 }}
             fontSize={11}
           />
           <YAxis
             tickLine={false}
             axisLine={false}
-            width={54}
+            width={56}
             fontSize={11}
+            tickCount={5}
+            domain={yDomain}
             tickFormatter={(v: number) => formatValue(v)}
           />
+          {referenceLines?.map((ref, idx) => (
+            <ReferenceLine
+              key={`${ref.y}-${idx}`}
+              y={ref.y}
+              stroke={ref.color ?? "var(--muted-foreground)"}
+              strokeDasharray="4 4"
+              strokeOpacity={0.65}
+              label={
+                ref.label
+                  ? {
+                      value: ref.label,
+                      position: "insideTopRight",
+                      fontSize: 10,
+                      fill: "var(--muted-foreground)",
+                    }
+                  : undefined
+              }
+            />
+          ))}
           <ChartTooltip
-            content={
-              <ChartTooltipContent
-                formatter={(value, name) => {
-                  const s = series.find((item) => item.key === String(name));
-                  const num = typeof value === "number" ? value : Number(value);
-                  return (
-                    <div className="flex w-full items-center justify-between gap-4">
-                      <span className="text-muted-foreground">{s?.label ?? String(name)}</span>
-                      <span className="mono font-medium">
-                        {Number.isFinite(num) ? formatValue(num) : String(value)}
-                      </span>
-                    </div>
-                  );
-                }}
-              />
-            }
+            cursor={{ stroke: "var(--border)", strokeDasharray: "3 3", strokeWidth: 1.5 }}
+            content={({ active, payload, label }) => {
+              if (!active || payload.length === 0) return null;
+              const rows: TooltipRowItem[] = [];
+              for (const item of payload) {
+                const key = String(item.dataKey ?? item.name ?? "");
+                const s = series.find((def) => def.key === key);
+                if (!s) continue;
+                const num = typeof item.value === "number" ? item.value : Number(item.value);
+                if (!Number.isFinite(num)) continue;
+                rows.push({
+                  key: s.key,
+                  label: s.label,
+                  color: s.color,
+                  value: num,
+                  formatted: formatValue(num),
+                });
+              }
+              const sum = rows.reduce((acc, r) => acc + r.value, 0);
+              return (
+                <MonitoringTooltipCard
+                  title={typeof label === "string" || typeof label === "number" ? String(label) : undefined}
+                  rows={rows}
+                  showTotal={showTotalInTooltip && rows.length > 1}
+                  totalLabel={t("monitoring.tooltipTotal")}
+                  totalFormatted={formatValue(sum)}
+                />
+              );
+            }}
           />
-          {visibleSeries.map((s) =>
-            s.area ? (
+          {visibleSeries.map((s) => {
+            const dimmed = hoveredKey !== null && hoveredKey !== s.key;
+            const emphasized = hoveredKey === s.key;
+            const strokeOpacity = dimmed ? 0.2 : 1;
+            const strokeWidth = emphasized ? 2.6 : 2;
+            return s.area ? (
               <Area
                 key={s.key}
                 type="monotone"
                 dataKey={s.key}
                 name={s.key}
                 stroke={s.color}
-                fill={s.color}
-                fillOpacity={0.16}
-                strokeWidth={2}
+                strokeOpacity={strokeOpacity}
+                fill={`url(#${gradientPrefix}-${s.key})`}
+                fillOpacity={dimmed ? 0.25 : 1}
+                strokeWidth={strokeWidth}
                 strokeDasharray={s.dashed ? "5 4" : undefined}
-                dot={false}
+                dot={singlePoint ? { r: 3.5, fill: s.color, strokeWidth: 0 } : false}
+                activeDot={{ r: 4, fill: s.color, stroke: "var(--card)", strokeWidth: 2 }}
                 isAnimationActive={false}
               />
             ) : (
@@ -138,40 +233,37 @@ export function LineAreaChart({
                 dataKey={s.key}
                 name={s.key}
                 stroke={s.color}
-                strokeWidth={2}
+                strokeOpacity={strokeOpacity}
+                strokeWidth={strokeWidth}
                 strokeDasharray={s.dashed ? "5 4" : undefined}
-                dot={false}
+                dot={singlePoint ? { r: 3.5, fill: s.color, strokeWidth: 0 } : false}
+                activeDot={{ r: 4, fill: s.color, stroke: "var(--card)", strokeWidth: 2 }}
                 isAnimationActive={false}
               />
-            ),
-          )}
+            );
+          })}
+          {isExpanded && flatData.length > 6 ? (
+            <Brush
+              dataKey="label"
+              height={24}
+              stroke="var(--border)"
+              fill="var(--muted)"
+              travellerWidth={8}
+            />
+          ) : null}
         </ComposedChart>
       </ChartContainer>
 
-      <div className="flex flex-wrap gap-1.5">
-        {series.map((s) => {
-          const isHidden = hidden.has(s.key);
-          return (
-            <button
-              key={s.key}
-              type="button"
-              onClick={() => {
-                toggleSeries(s.key);
-              }}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-opacity",
-                isHidden ? "opacity-45" : "bg-muted/40 hover:bg-muted",
-              )}
-            >
-              <span
-                className="size-2 rounded-[2px]"
-                style={{ backgroundColor: s.color }}
-              />
-              <span>{s.label}</span>
-            </button>
-          );
-        })}
-      </div>
+      {series.length > 1 ? (
+        <InteractiveChartLegend
+          items={series}
+          hiddenKeys={hidden}
+          highlightedKey={hoveredKey}
+          onHighlight={setHoveredKey}
+          onToggle={toggleSeries}
+          onSolo={soloSeries}
+        />
+      ) : null}
     </div>
   );
 }

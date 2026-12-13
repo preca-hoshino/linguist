@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from "react";
-import { HelpCircle, Maximize2 } from "lucide-react";
+import { BarChart3, HelpCircle, Maximize2 } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
+import { ChartCardContext } from "./chart-context";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -30,6 +32,7 @@ interface ChartCardProps {
   fullWidth?: boolean;
   span?: 1 | 2 | 3;
   expandable?: boolean;
+  className?: string;
   children: ReactNode;
 }
 
@@ -39,37 +42,38 @@ export function ChartCard({
   helpText,
   controls,
   empty = false,
-  emptyText = "当前筛选条件下暂无数据",
+  emptyText,
   loading = false,
   fullWidth = false,
   span,
   expandable = true,
+  className,
   children,
 }: ChartCardProps) {
+  const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
 
   const spanClass =
-    fullWidth || span === 3
-      ? "col-span-full"
-      : span === 2
-        ? "md:col-span-2"
-        : "";
+    fullWidth || span === 3 ? "col-span-full" : span === 2 ? "md:col-span-2" : "";
 
   const tip = helpText ?? description;
+  const resolvedEmpty = emptyText ?? t("monitoring.emptyChart");
 
   return (
     <>
-      <Card className={cn("min-w-0 gap-4 py-5", spanClass)}>
+      <Card className={cn("group min-w-0 gap-4 overflow-hidden py-5", spanClass, className)}>
         <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2 px-5 py-0">
           <div className="min-w-0 space-y-1">
             <div className="flex items-center gap-1.5">
-              <CardTitle className="text-sm font-semibold">{title}</CardTitle>
+              <CardTitle className={cn("font-semibold", fullWidth ? "text-base" : "text-sm")}>
+                {title}
+              </CardTitle>
               {tip ? (
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <button
                       type="button"
-                      className="text-muted-foreground hover:text-foreground"
+                      className="shrink-0 text-muted-foreground/75 transition-colors hover:text-foreground"
                       aria-label={tip}
                     >
                       <HelpCircle className="size-3.5" />
@@ -91,9 +95,9 @@ export function ChartCard({
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="size-7 text-muted-foreground"
-                title="放大查看"
-                aria-label={`放大查看 ${title}`}
+                className="size-7 text-muted-foreground transition-opacity sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100"
+                title={t("monitoring.expandChart")}
+                aria-label={`${t("monitoring.expandChart")} ${title}`}
                 onClick={() => {
                   setExpanded(true);
                 }}
@@ -106,13 +110,19 @@ export function ChartCard({
 
         <CardContent className="px-5 py-0">
           {loading ? (
-            <Skeleton className="h-[210px] w-full rounded-lg" />
+            <Skeleton className={cn("w-full rounded-lg", fullWidth ? "h-[240px]" : "h-[220px]")} />
           ) : empty ? (
-            <div className="flex h-[200px] items-center justify-center rounded-lg border border-dashed text-sm text-muted-foreground">
-              {emptyText}
+            <div
+              className={cn(
+                "flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed text-sm text-muted-foreground",
+                fullWidth ? "h-[240px]" : "h-[220px]",
+              )}
+            >
+              <BarChart3 className="size-5 opacity-40" />
+              <span>{resolvedEmpty}</span>
             </div>
           ) : (
-            children
+            <ChartCardContext value={{ isExpanded: false }}>{children}</ChartCardContext>
           )}
         </CardContent>
       </Card>
@@ -120,11 +130,16 @@ export function ChartCard({
       {expanded ? (
         <Dialog open={expanded} onOpenChange={setExpanded}>
           <DialogContent className="max-h-[90vh] w-[92vw] max-w-[92vw] overflow-y-auto sm:max-w-5xl">
-            <DialogHeader>
-              <DialogTitle>{title}</DialogTitle>
-              {tip ? <DialogDescription>{tip}</DialogDescription> : null}
+            <DialogHeader className="flex flex-row flex-wrap items-start justify-between gap-2 pr-8">
+              <div>
+                <DialogTitle>{title}</DialogTitle>
+                {tip ? <DialogDescription className="mt-1">{tip}</DialogDescription> : null}
+              </div>
+              {controls ? <div className="flex flex-wrap items-center gap-1.5">{controls}</div> : null}
             </DialogHeader>
-            <div className="pt-2">{children}</div>
+            <div className="pt-2">
+              <ChartCardContext value={{ isExpanded: true }}>{children}</ChartCardContext>
+            </div>
           </DialogContent>
         </Dialog>
       ) : null}
