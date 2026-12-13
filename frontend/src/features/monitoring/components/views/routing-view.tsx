@@ -1,12 +1,13 @@
-import { modelColor } from "@/features/dashboard/api";
-import { formatCompactNumber, formatMs } from "../../api";
-import type { RouteRuleStat, RoutingMonitoringResponse } from "../../types";
+import { ArrowRight, GitBranch, Radio, RefreshCw, ShieldCheck } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { formatCompactNumber } from "../../api";
+import { useMonitoringColors } from "../../palette";
+import type { RoutingMonitoringResponse } from "../../types";
 import { ChartCard } from "../chart-card";
 import { DonutChart } from "../charts/donut-chart";
 import { HorizontalBarChart } from "../charts/horizontal-bar-chart";
-import { LineAreaChart } from "../charts/line-area-chart";
 import { StackedBarChart } from "../charts/stacked-bar-chart";
-import { MiniTableCard, type MiniTableColumn } from "../mini-table-card";
+import { MonitoringEntityCell, MonitoringModelCell, useMonitoringDirectory } from "../entity-link";
 import { SectionGroup } from "../section-group";
 import { StatKpiCard } from "../stat-kpi-card";
 
@@ -15,57 +16,13 @@ interface RoutingViewProps {
   loading: boolean;
 }
 
-const RULE_COLUMNS: MiniTableColumn<RouteRuleStat>[] = [
-  {
-    key: "ruleId",
-    label: "路由规则",
-    render: (r) => <span className="mono">{r.ruleId || "(默认)"}</span>,
-  },
-  {
-    key: "requests",
-    label: "命中次数",
-    align: "right",
-    render: (r) => <span className="mono">{formatCompactNumber(r.requestCount)}</span>,
-  },
-  {
-    key: "share",
-    label: "流量占比",
-    align: "right",
-    render: (r) => <span className="mono">{r.sharePercent.toFixed(1)}%</span>,
-  },
-  {
-    key: "endpoints",
-    label: "目标端点数",
-    align: "right",
-    render: (r) => <span className="mono">{r.endpointCount}</span>,
-  },
-  {
-    key: "firstTry",
-    label: "直连成功率",
-    align: "right",
-    render: (r) => <span className="mono">{r.firstTryRate.toFixed(1)}%</span>,
-  },
-  {
-    key: "fallback",
-    label: "Fallback 触发率",
-    align: "right",
-    render: (r) => <span className="mono">{r.fallbackRate.toFixed(2)}%</span>,
-  },
-  {
-    key: "routingMs",
-    label: "平均路由耗时",
-    align: "right",
-    render: (r) => <span className="mono">{formatMs(r.avgRoutingMs)}</span>,
-  },
-  {
-    key: "durationMs",
-    label: "平均总耗时",
-    align: "right",
-    render: (r) => <span className="mono">{formatMs(r.avgDurationMs)}</span>,
-  },
-];
+const SYNC_ID = "monitoring-routing";
 
 export function RoutingView({ data, loading }: RoutingViewProps) {
+  const { t } = useTranslation();
+  const colors = useMonitoringColors();
+  const dir = useMonitoringDirectory(data?.meta);
+
   const buckets = data?.buckets ?? [];
   const summary = data?.summary;
   const ruleKeys = data?.ruleSeriesKeys ?? [];
@@ -80,131 +37,286 @@ export function RoutingView({ data, loading }: RoutingViewProps) {
     (b) => b.status2xx + b.status4xx + b.status5xx + b.statusOther > 0,
   );
 
+  const firstTryRate = summary?.firstTrySuccessRate ?? 0;
+  const streamRate = summary?.streamRate ?? 0;
+
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatKpiCard
-          title="活跃命中规则数"
+          loading={loading}
+          title={t("monitoring.routing.kpi.activeRules")}
           value={String(summary?.activeRules ?? 0)}
-          helpText="当前时间窗口内被匹配命中的不同路由规则数量"
-          tone="blue"
+          subValue={t("monitoring.routing.kpi.activeRulesSub")}
+          helpText={t("monitoring.routing.kpi.activeRulesHelp")}
+          icon={<GitBranch className="size-4" />}
         />
         <StatKpiCard
-          title="首次直连成功率"
-          value={`${(summary?.firstTrySuccessRate ?? 0).toFixed(2)}%`}
-          helpText="attempt_index = 1 且返回 2xx 的比例"
-          tone="green"
+          loading={loading}
+          title={t("monitoring.routing.kpi.firstTryRate")}
+          value={firstTryRate.toFixed(2)}
+          unit="%"
+          progress={{
+            value: firstTryRate,
+            tone: firstTryRate >= 98 ? "green" : firstTryRate >= 90 ? "amber" : "red",
+            leftLabel: t("monitoring.routing.kpi.firstTryLeft"),
+          }}
+          helpText={t("monitoring.routing.kpi.firstTryHelp")}
+          icon={<ShieldCheck className="size-4" />}
         />
         <StatKpiCard
-          title="Fallback 挽回成功"
+          loading={loading}
+          title={t("monitoring.routing.kpi.fallbackSuccess")}
           value={formatCompactNumber(summary?.retrySuccessCount ?? 0)}
-          subValue={`重试挽回率 ${(summary?.retryRecoveryRate ?? 0).toFixed(1)}%`}
-          helpText="主目标失败后经 Fallback 重试最终成功的请求数及挽回比例"
-          tone="amber"
+          exactValue={`${(summary?.retrySuccessCount ?? 0).toLocaleString("en-US")} req`}
+          subValue={t("monitoring.routing.kpi.recoveryRate", {
+            rate: (summary?.retryRecoveryRate ?? 0).toFixed(1),
+          })}
+          helpText={t("monitoring.routing.kpi.fallbackHelp")}
+          tone={(summary?.retrySuccessCount ?? 0) > 0 ? "amber" : "default"}
+          icon={<RefreshCw className="size-4" />}
         />
         <StatKpiCard
-          title="流式请求占比"
-          value={`${(summary?.streamRate ?? 0).toFixed(1)}%`}
-          subValue={`流式 ${formatCompactNumber(streamSplit.streamCount)} · 非流式 ${formatCompactNumber(streamSplit.nonStreamCount)}`}
-          helpText="SSE 流式调用占比"
+          loading={loading}
+          title={t("monitoring.routing.kpi.streamRate")}
+          value={streamRate.toFixed(1)}
+          unit="%"
+          progress={{
+            value: streamRate,
+            tone: "blue",
+            leftLabel: `${t("monitoring.routing.streamShort")} ${formatCompactNumber(streamSplit.streamCount)}`,
+            rightLabel: `${t("monitoring.routing.nonStreamShort")} ${formatCompactNumber(streamSplit.nonStreamCount)}`,
+          }}
+          helpText={t("monitoring.routing.kpi.streamHelp")}
+          icon={<Radio className="size-4" />}
         />
       </div>
 
       <ChartCard
         fullWidth
-        title="路由规则调度绩效明细"
-        helpText="各路由规则的流量分布、目标端点数、直连成功率、Fallback 比例与路由处理耗时"
+        title={t("monitoring.routing.charts.ruleTrend")}
+        helpText={t("monitoring.routing.charts.ruleTrendHelp")}
         loading={loading}
-        empty={ruleStats.length === 0}
-        expandable={false}
+        empty={!hasRouting || ruleKeys.length === 0}
       >
-        <MiniTableCard columns={RULE_COLUMNS} rows={ruleStats} rowKey={(r) => r.ruleId} />
+        <StackedBarChart
+          height={250}
+          syncId={SYNC_ID}
+          data={buckets.map((b) => ({ label: b.label, values: b.ruleCounts }))}
+          series={ruleKeys.map((k) => ({
+            key: k,
+            label: k,
+            color: colors.entity(k),
+          }))}
+          formatValue={formatCompactNumber}
+        />
       </ChartCard>
 
       <SectionGroup
-        title="规则分流与供应商承接"
-        subtitle="路由命中走势、供应商承接规模与可靠性分离展示"
+        title={t("monitoring.routing.sections.outcomesTitle")}
+        subtitle={t("monitoring.routing.sections.outcomesSub")}
+        columns={2}
       >
         <ChartCard
-          title="路由规则分流趋势"
-          loading={loading}
-          empty={!hasRouting || ruleKeys.length === 0}
-        >
-          <StackedBarChart
-            data={buckets.map((b) => ({ label: b.label, values: b.ruleCounts }))}
-            series={ruleKeys.map((k) => ({
-              key: k,
-              label: k,
-              color: k === "其他" ? "#94A3B8" : modelColor(k),
-            }))}
-            formatValue={formatCompactNumber}
-          />
-        </ChartCard>
-
-        <ChartCard
-          title="供应商请求承接量"
-          helpText="各供应商承接的请求尝试次数"
-          loading={loading}
-          empty={providerStats.length === 0}
-        >
-          <HorizontalBarChart
-            items={providerStats.map((p) => ({
-              key: p.providerId,
-              label: p.providerName,
-              value: p.requestCount,
-              subLabel: `失败 ${p.errorCount}`,
-              color: modelColor(p.providerId),
-            }))}
-            formatValue={formatCompactNumber}
-          />
-        </ChartCard>
-
-        <ChartCard
-          title="供应商成功率对比"
-          helpText="各供应商 HTTP 2xx/3xx 成功率"
-          loading={loading}
-          empty={providerStats.length === 0}
-        >
-          <HorizontalBarChart
-            items={providerStats.map((p) => ({
-              key: p.providerId,
-              label: p.providerName,
-              value: p.successRate,
-              subLabel: `${formatCompactNumber(p.requestCount)} 次`,
-              color:
-                p.successRate >= 98 ? "#22C55E" : p.successRate >= 90 ? "#F59E0B" : "#EF4444",
-            }))}
-            formatValue={(v) => `${v.toFixed(2)}%`}
-          />
-        </ChartCard>
-      </SectionGroup>
-
-      <SectionGroup
-        title="容灾恢复与映射落点"
-        subtitle="放大观察 Fallback 重试链路及调用模型最终落点"
-      >
-        <ChartCard
-          title="Fallback 重试挽回 vs 最终失败"
-          helpText="剥离首次直连成功，独立放大重试挽回成功数与最终失败数趋势"
+          title={t("monitoring.routing.charts.attemptOutcomeTrend")}
+          helpText={t("monitoring.routing.charts.attemptOutcomeTrendHelp")}
           loading={loading}
           empty={!hasRouting}
         >
-          <LineAreaChart
+          <StackedBarChart
+            syncId={SYNC_ID}
             data={buckets.map((b) => ({
               label: b.label,
-              values: { retryOk: b.retrySuccess, failed: b.finalError },
+              values: {
+                firstTry: b.firstTrySuccess,
+                retryOk: b.retrySuccess,
+                failed: b.finalError,
+              },
             }))}
             series={[
-              { key: "retryOk", label: "Fallback 挽回", color: "#F59E0B", area: true },
-              { key: "failed", label: "最终失败", color: "#EF4444" },
+              { key: "firstTry", label: t("monitoring.routing.series.firstTry"), color: colors.token("emerald") },
+              { key: "retryOk", label: t("monitoring.routing.series.retryOk"), color: colors.token("amber") },
+              { key: "failed", label: t("monitoring.routing.series.finalFail"), color: colors.token("rose") },
             ]}
             formatValue={formatCompactNumber}
           />
         </ChartCard>
 
         <ChartCard
-          title="Attempt 尝试次数分布"
-          helpText="1 次直连 vs 2 次 / 3 次以上重试占比"
+          title={t("monitoring.routing.charts.statusCodeTrend")}
+          helpText={t("monitoring.routing.charts.statusCodeTrendHelp")}
+          loading={loading}
+          empty={!hasRouting}
+        >
+          <StackedBarChart
+            syncId={SYNC_ID}
+            data={buckets.map((b) => ({
+              label: b.label,
+              values: {
+                s2xx: b.status2xx,
+                s4xx: b.status4xx,
+                s5xx: b.status5xx,
+                other: b.statusOther,
+              },
+            }))}
+            series={[
+              { key: "s2xx", label: "2xx", color: colors.token("emerald") },
+              { key: "s4xx", label: "4xx", color: colors.token("amber") },
+              { key: "s5xx", label: "5xx", color: colors.token("rose") },
+              { key: "other", label: t("monitoring.routing.series.other"), color: colors.token("neutral") },
+            ]}
+            formatValue={formatCompactNumber}
+          />
+        </ChartCard>
+      </SectionGroup>
+
+      <SectionGroup
+        title={t("monitoring.routing.sections.ranksTitle")}
+        subtitle={t("monitoring.routing.sections.ranksSub")}
+        columns={2}
+      >
+        <ChartCard
+          title={t("monitoring.routing.charts.ruleHits")}
+          helpText={t("monitoring.routing.charts.ruleHitsHelp")}
+          loading={loading}
+          empty={ruleStats.length === 0}
+        >
+          <HorizontalBarChart
+            showRank
+            showShare
+            items={ruleStats.slice(0, 8).map((r) => {
+              const entity = dir.resolveRoute(r.ruleId || "(default)");
+              return {
+                key: r.ruleId,
+                label: entity.name,
+                leading: <MonitoringEntityCell entity={entity} />,
+                value: r.requestCount,
+                subLabel: `${r.endpointCount} ${t("monitoring.routing.endpointsShort")}`,
+                color: colors.entity(r.ruleId || "default"),
+              };
+            })}
+            formatValue={formatCompactNumber}
+          />
+        </ChartCard>
+
+        <ChartCard
+          title={t("monitoring.routing.charts.callMapping")}
+          helpText={t("monitoring.routing.charts.callMappingHelp")}
+          loading={loading}
+          empty={mappings.length === 0}
+        >
+          <HorizontalBarChart
+            showRank
+            showShare
+            items={mappings.map((m) => {
+              const source = dir.resolveCallModel(m.callModelId);
+              const target = dir.resolveModel(m.modelId, m.modelName, m.providerId);
+              return {
+                key: `${m.callModelId}->${m.providerId}/${m.modelId}`,
+                label: `${source.name} → ${target.name}`,
+                leading: (
+                  <div className="grid min-w-0 grid-cols-1 gap-1.5 sm:grid-cols-[minmax(0,184px)_56px_minmax(0,1fr)] sm:items-center">
+                    <div className="min-w-0">
+                      <MonitoringModelCell entity={source} />
+                    </div>
+                    <div className="hidden items-center justify-center sm:flex" aria-hidden="true">
+                      <ArrowRight className="size-4 text-muted-foreground/75" />
+                    </div>
+                    <div className="min-w-0">
+                      <MonitoringModelCell entity={target} />
+                    </div>
+                  </div>
+                ),
+                value: m.requestCount,
+                color: colors.entity(`${m.providerId}/${m.modelId}`),
+              };
+            })}
+            formatValue={formatCompactNumber}
+          />
+        </ChartCard>
+
+        <ChartCard
+          title={t("monitoring.routing.charts.providerLoad")}
+          helpText={t("monitoring.routing.charts.providerLoadHelp")}
+          loading={loading}
+          empty={providerStats.length === 0}
+        >
+          <HorizontalBarChart
+            showRank
+            showShare
+            items={providerStats.map((p) => {
+              const entity = dir.resolveProvider(p.providerId, p.providerName);
+              return {
+                key: p.providerId,
+                label: entity.name,
+                leading: <MonitoringEntityCell entity={entity} />,
+                value: p.requestCount,
+                subLabel: `${t("monitoring.errorsLabel")} ${p.errorCount}`,
+                color: colors.entity(p.providerId),
+              };
+            })}
+            formatValue={formatCompactNumber}
+          />
+        </ChartCard>
+
+        <ChartCard
+          title={t("monitoring.routing.charts.providerSuccess")}
+          helpText={t("monitoring.routing.charts.providerSuccessHelp")}
+          loading={loading}
+          empty={providerStats.length === 0}
+        >
+          <HorizontalBarChart
+            maxValue={100}
+            items={providerStats.map((p) => {
+              const entity = dir.resolveProvider(p.providerId, p.providerName);
+              return {
+                key: p.providerId,
+                label: entity.name,
+                leading: <MonitoringEntityCell entity={entity} />,
+                value: p.successRate,
+                subLabel: `${formatCompactNumber(p.requestCount)} req`,
+                color: colors.successRateColor(p.successRate),
+              };
+            })}
+            formatValue={(v) => `${v.toFixed(2)}%`}
+          />
+        </ChartCard>
+      </SectionGroup>
+
+      <SectionGroup
+        title={t("monitoring.routing.sections.protocolTitle")}
+        subtitle={t("monitoring.routing.sections.protocolSub")}
+        columns={2}
+      >
+        <ChartCard
+          title={t("monitoring.routing.charts.streamSplit")}
+          helpText={t("monitoring.routing.charts.streamSplitHelp")}
+          loading={loading}
+          empty={streamSplit.streamCount + streamSplit.nonStreamCount === 0}
+        >
+          <DonutChart
+            slices={[
+              {
+                key: "stream",
+                label: t("monitoring.routing.streamSse"),
+                value: streamSplit.streamCount,
+                color: colors.token("blue"),
+              },
+              {
+                key: "non_stream",
+                label: t("monitoring.routing.nonStreamJson"),
+                value: streamSplit.nonStreamCount,
+                color: colors.token("teal"),
+              },
+            ]}
+            centerLabel={t("monitoring.routing.charts.streamCenter")}
+            formatValue={formatCompactNumber}
+          />
+        </ChartCard>
+
+        <ChartCard
+          title={t("monitoring.routing.charts.attemptDist")}
+          helpText={t("monitoring.routing.charts.attemptDistHelp")}
           loading={loading}
           empty={!hasRouting}
         >
@@ -213,38 +325,21 @@ export function RoutingView({ data, loading }: RoutingViewProps) {
               key: a.name,
               label: a.name,
               value: a.count,
-              color: idx === 0 ? "#22C55E" : idx === 1 ? "#F59E0B" : "#EF4444",
+              color:
+                idx === 0
+                  ? colors.token("emerald")
+                  : idx === 1
+                    ? colors.token("amber")
+                    : colors.token("rose"),
             }))}
-            centerLabel="尝试次数"
+            centerLabel={t("monitoring.routing.charts.attemptsCenter")}
             formatValue={formatCompactNumber}
           />
         </ChartCard>
 
         <ChartCard
-          title="调用模型 → 实际目标模型 Top"
-          helpText="调用侧 call_model_id 最终路由到的上游模型分布"
-          loading={loading}
-          empty={mappings.length === 0}
-        >
-          <HorizontalBarChart
-            items={mappings.map((m) => ({
-              key: `${m.callModelId}->${m.providerId}/${m.modelId}`,
-              label: `${m.callModelId} → ${m.modelName}`,
-              value: m.requestCount,
-              subLabel: m.providerId,
-              color: modelColor(`${m.providerId}/${m.modelId}`),
-            }))}
-            formatValue={formatCompactNumber}
-          />
-        </ChartCard>
-      </SectionGroup>
-
-      <SectionGroup
-        title="协议与响应结束形态"
-        subtitle="独立拆解 finish_reason、流式模式与 Token 统计来源"
-      >
-        <ChartCard
-          title="结束原因 (finish_reason) 分布"
+          title={t("monitoring.routing.charts.finishReason")}
+          helpText={t("monitoring.routing.charts.finishReasonHelp")}
           loading={loading}
           empty={finishReasons.length === 0}
         >
@@ -253,52 +348,37 @@ export function RoutingView({ data, loading }: RoutingViewProps) {
               key: r.name,
               label: r.name,
               value: r.count,
-              color: modelColor(`reason-${r.name}`),
+              color: colors.entity(`reason-${r.name}`),
             }))}
-            centerLabel="结束原因"
+            centerLabel={t("monitoring.routing.charts.finishCenter")}
             formatValue={formatCompactNumber}
           />
         </ChartCard>
 
         <ChartCard
-          title="流式 vs 非流式分布"
-          loading={loading}
-          empty={streamSplit.streamCount + streamSplit.nonStreamCount === 0}
-        >
-          <DonutChart
-            slices={[
-              { key: "stream", label: "流式 (SSE)", value: streamSplit.streamCount, color: "#4B7FFF" },
-              {
-                key: "non_stream",
-                label: "非流式 (JSON)",
-                value: streamSplit.nonStreamCount,
-                color: "#14B8A6",
-              },
-            ]}
-            centerLabel="传输模式"
-            formatValue={formatCompactNumber}
-          />
-        </ChartCard>
-
-        <ChartCard
-          title="Token 统计来源"
-          helpText="upstream_usage（上游实报）vs fallback_estimated（断流估算）"
+          title={t("monitoring.routing.charts.tokenSource")}
+          helpText={t("monitoring.routing.charts.tokenSourceHelp")}
           loading={loading}
           empty={tokenSources.length === 0}
         >
           <DonutChart
-            slices={tokenSources.map((t) => ({
-              key: t.name,
-              label: t.name,
-              value: t.count,
+            slices={tokenSources.map((src) => ({
+              key: src.name,
+              label:
+                src.name === "upstream_usage"
+                  ? t("monitoring.routing.sourceUpstream")
+                  : src.name === "fallback_estimated"
+                    ? t("monitoring.routing.sourceEstimated")
+                    : src.name,
+              value: src.count,
               color:
-                t.name === "upstream_usage"
-                  ? "#22C55E"
-                  : t.name === "fallback_estimated"
-                    ? "#F59E0B"
-                    : "#EF4444",
+                src.name === "upstream_usage"
+                  ? colors.token("emerald")
+                  : src.name === "fallback_estimated"
+                    ? colors.token("amber")
+                    : colors.token("rose"),
             }))}
-            centerLabel="统计来源"
+            centerLabel={t("monitoring.routing.charts.sourceCenter")}
             formatValue={formatCompactNumber}
           />
         </ChartCard>

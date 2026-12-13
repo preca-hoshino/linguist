@@ -1,68 +1,147 @@
 import { useState } from "react";
-import { modelColor } from "@/features/dashboard/api";
+import { Activity, Coins, Cpu, Database } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatCompactNumber } from "../../api";
+import { useMonitoringColors } from "../../palette";
 import type { TrafficMonitoringResponse } from "../../types";
 import { ChartCard } from "../chart-card";
+import { ComboChart } from "../charts/combo-chart";
 import { DonutChart } from "../charts/donut-chart";
 import { LineAreaChart } from "../charts/line-area-chart";
 import { StackedBarChart } from "../charts/stacked-bar-chart";
+import { MonitoringEntityCell, MonitoringModelCell, useMonitoringDirectory } from "../entity-link";
 import { SectionGroup } from "../section-group";
 import { StatKpiCard } from "../stat-kpi-card";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 interface UsageViewProps {
   data: TrafficMonitoringResponse | null;
   loading: boolean;
 }
 
+const SYNC_ID = "monitoring-usage";
+
 export function UsageView({ data, loading }: UsageViewProps) {
+  const { t } = useTranslation();
+  const colors = useMonitoringColors();
+  const dir = useMonitoringDirectory(data?.meta);
   const [heroMode, setHeroMode] = useState<"tpm" | "volume">("tpm");
   const [distMetric, setDistMetric] = useState<"totalTokens" | "requestCount">("totalTokens");
-  const [supplyDim, setSupplyDim] = useState<"provider" | "callModel">("provider");
 
   const buckets = data?.buckets ?? [];
   const totals = data?.totals;
   const hasTraffic = buckets.some((b) => b.totalRequests > 0);
-  const supplySlices =
-    supplyDim === "provider"
-      ? (data?.distributionByProvider ?? [])
-      : (data?.distributionByCallModel ?? []);
+  const cacheHitRate = totals?.cacheHitRate ?? 0;
+
+  const tokenMixSlices = [
+    {
+      key: "input",
+      label: t("monitoring.usage.series.input"),
+      value: totals?.inputTokens ?? 0,
+      color: colors.token("blue"),
+    },
+    {
+      key: "output",
+      label: t("monitoring.usage.series.output"),
+      value: totals?.outputTokens ?? 0,
+      color: colors.token("teal"),
+    },
+    {
+      key: "cacheRead",
+      label: t("monitoring.usage.series.cacheRead"),
+      value: totals?.cacheReadTokens ?? 0,
+      color: colors.token("emerald"),
+    },
+    {
+      key: "cacheWrite",
+      label: t("monitoring.usage.series.cacheWrite"),
+      value: totals?.cacheCreationTokens ?? 0,
+      color: colors.token("sky"),
+    },
+    {
+      key: "reasoning",
+      label: t("monitoring.usage.kpi.reasoning"),
+      value: totals?.reasoningTokens ?? 0,
+      color: colors.token("amber"),
+    },
+    {
+      key: "extra",
+      label: t("monitoring.usage.kpi.extra"),
+      value: totals?.extraTokens ?? 0,
+      color: colors.token("pink"),
+    },
+  ].filter((s) => s.value > 0);
 
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatKpiCard
-          title="总请求数"
+          loading={loading}
+          title={t("monitoring.usage.kpi.totalRequests")}
           value={formatCompactNumber(totals?.totalRequests ?? 0)}
-          subValue={`平均 ${(totals?.avgRpm ?? 0).toFixed(2)} req/m`}
-          helpText="当前时间窗口内落库的总请求尝试数及平均每分钟请求速率 (RPM)"
-          tone="blue"
+          exactValue={`${(totals?.totalRequests ?? 0).toLocaleString("en-US")} req`}
+          subValue={t("monitoring.usage.kpi.avgRpm", {
+            rpm: (totals?.avgRpm ?? 0).toFixed(2),
+          })}
+          helpText={t("monitoring.usage.kpi.totalRequestsHelp")}
+          icon={<Activity className="size-4" />}
         />
         <StatKpiCard
-          title="总消耗 Token"
+          loading={loading}
+          title={t("monitoring.usage.kpi.totalTokens")}
           value={formatCompactNumber(totals?.totalTokens ?? 0)}
-          subValue={`输入 ${formatCompactNumber(totals?.inputTokens ?? 0)} · 输出 ${formatCompactNumber(totals?.outputTokens ?? 0)}`}
-          helpText="输入与输出 Token 累计消耗量"
+          exactValue={`${(totals?.totalTokens ?? 0).toLocaleString("en-US")} tokens`}
+          splitItems={[
+            {
+              label: t("monitoring.usage.kpi.input"),
+              value: formatCompactNumber(totals?.inputTokens ?? 0),
+            },
+            {
+              label: t("monitoring.usage.kpi.output"),
+              value: formatCompactNumber(totals?.outputTokens ?? 0),
+            },
+          ]}
+          helpText={t("monitoring.usage.kpi.totalTokensHelp")}
+          icon={<Coins className="size-4" />}
         />
         <StatKpiCard
-          title="缓存命中数量 (Tokens)"
+          loading={loading}
+          title={t("monitoring.usage.kpi.cacheRead")}
           value={formatCompactNumber(totals?.cacheReadTokens ?? 0)}
-          subValue={`缓存写入 ${formatCompactNumber(totals?.cacheCreationTokens ?? 0)}`}
-          helpText="Prompt Cache 命中的 Token 总量与缓存写入总量"
-          tone="green"
+          exactValue={`${(totals?.cacheReadTokens ?? 0).toLocaleString("en-US")} tokens`}
+          splitItems={[
+            {
+              label: t("monitoring.usage.kpi.cacheWrite"),
+              value: formatCompactNumber(totals?.cacheCreationTokens ?? 0),
+            },
+            {
+              label: t("monitoring.usage.kpi.reasoning"),
+              value: formatCompactNumber(totals?.reasoningTokens ?? 0),
+            },
+          ]}
+          helpText={t("monitoring.usage.kpi.cacheReadHelp")}
+          icon={<Database className="size-4" />}
         />
         <StatKpiCard
-          title="缓存命中率"
-          value={`${(totals?.cacheHitRate ?? 0).toFixed(1)}%`}
-          subValue={`推理 ${formatCompactNumber(totals?.reasoningTokens ?? 0)} · 扩展 ${formatCompactNumber(totals?.extraTokens ?? 0)}`}
-          helpText="缓存读取 Token / (输入 Token + 缓存读取 Token)"
+          loading={loading}
+          title={t("monitoring.usage.kpi.cacheHitRate")}
+          value={cacheHitRate.toFixed(1)}
+          unit="%"
+          progress={{
+            value: cacheHitRate,
+            tone: "green",
+            leftLabel: `${t("monitoring.usage.kpi.extra")}: ${formatCompactNumber(totals?.extraTokens ?? 0)}`,
+            rightLabel: `${t("monitoring.usage.kpi.cacheReadShort")} ${formatCompactNumber(totals?.cacheReadTokens ?? 0)}`,
+          }}
+          helpText={t("monitoring.usage.kpi.cacheHitRateHelp")}
+          icon={<Cpu className="size-4" />}
         />
       </div>
 
       <ChartCard
         fullWidth
-        title="Token 速率与总量趋势"
-        helpText="展示输入、输出与总 Token 的每分钟速率 (TPM) 或分桶绝对消耗量"
+        title={t("monitoring.usage.heroTitle")}
+        helpText={t("monitoring.usage.heroHelp")}
         loading={loading}
         empty={!hasTraffic}
         controls={
@@ -74,17 +153,18 @@ export function UsageView({ data, loading }: UsageViewProps) {
           >
             <TabsList className="h-8">
               <TabsTrigger value="tpm" className="text-xs">
-                Token速率 (TPM)
+                {t("monitoring.usage.modeTpm")}
               </TabsTrigger>
               <TabsTrigger value="volume" className="text-xs">
-                分桶总量
+                {t("monitoring.usage.modeVolume")}
               </TabsTrigger>
             </TabsList>
           </Tabs>
         }
       >
         <LineAreaChart
-          height={240}
+          height={250}
+          syncId={SYNC_ID}
           data={buckets.map((b) => ({
             label: b.label,
             values:
@@ -97,177 +177,211 @@ export function UsageView({ data, loading }: UsageViewProps) {
                   },
           }))}
           series={[
-            { key: "total", label: "Total", color: "#F59E0B", area: true },
-            { key: "input", label: "In", color: "#4B7FFF" },
-            { key: "output", label: "Out", color: "#0EA5E9" },
+            { key: "total", label: t("monitoring.usage.series.total"), color: colors.token("amber"), area: true },
+            { key: "input", label: t("monitoring.usage.series.input"), color: colors.token("blue") },
+            { key: "output", label: t("monitoring.usage.series.output"), color: colors.token("teal") },
           ]}
           formatValue={formatCompactNumber}
         />
       </ChartCard>
 
-      <SectionGroup title="用量" subtitle="请求速率、单次负载与输入长度分档速率">
+      <SectionGroup
+        title={t("monitoring.usage.sections.trafficTitle")}
+        subtitle={t("monitoring.usage.sections.trafficSub")}
+        columns={3}
+      >
         <ChartCard
-          title="接口RPM (Requests per Minute)"
-          helpText="每分钟平均请求次数，独立剥离异常曲线避免视觉挤压"
+          title={t("monitoring.usage.charts.requestsAndRpm")}
+          helpText={t("monitoring.usage.charts.requestsAndRpmHelp")}
           loading={loading}
           empty={!hasTraffic}
         >
-          <LineAreaChart
+          <ComboChart
+            syncId={SYNC_ID}
             data={buckets.map((b) => ({
               label: b.label,
-              values: { rpm: b.rpm },
+              barValue: b.totalRequests,
+              lineValue: b.rpm,
             }))}
-            series={[{ key: "rpm", label: "RPM", color: "#4B7FFF", area: true }]}
-            formatValue={(v) => `${v.toFixed(1)} req/m`}
+            barLabel={t("monitoring.usage.series.requests")}
+            lineLabel="RPM"
+            barColor={colors.token("sky")}
+            lineColor={colors.token("blue")}
+            formatBar={formatCompactNumber}
+            formatLine={(v) => `${v.toFixed(1)}/m`}
           />
         </ChartCard>
 
         <ChartCard
-          title="单次请求tokens输入数量"
-          helpText="每次请求 Prompt 输入 Token 的平均值与 P90 分位（独立量纲）"
+          title={t("monitoring.usage.charts.tierRpm")}
+          helpText={t("monitoring.usage.charts.tierRpmHelp")}
           loading={loading}
           empty={!hasTraffic}
         >
-          <LineAreaChart
-            data={buckets.map((b) => ({
-              label: b.label,
-              values: { avg: b.avgInputTokens, p90: b.p90InputTokens },
-            }))}
-            series={[
-              { key: "avg", label: "均值", color: "#4B7FFF", area: true },
-              { key: "p90", label: "P90", color: "#0EA5E9", dashed: true },
-            ]}
-            formatValue={formatCompactNumber}
-          />
-        </ChartCard>
-
-        <ChartCard
-          title="单次请求tokens输出数量"
-          helpText="每次请求 Completion 输出 Token 的平均值与 P90 分位（独立小量纲轴，不与输入混轴）"
-          loading={loading}
-          empty={!hasTraffic}
-        >
-          <LineAreaChart
-            data={buckets.map((b) => ({
-              label: b.label,
-              values: { avg: b.avgOutputTokens, p90: b.p90OutputTokens },
-            }))}
-            series={[
-              { key: "avg", label: "均值", color: "#14B8A6", area: true },
-              { key: "p90", label: "P90", color: "#6366F1", dashed: true },
-            ]}
-            formatValue={formatCompactNumber}
-          />
-        </ChartCard>
-
-        <ChartCard
-          title="区间内接口RPM"
-          helpText="按单次输入上下文长度分档统计 RPM：0~32K / 32K~128K / 128K+"
-          loading={loading}
-          empty={!hasTraffic}
-        >
-          <LineAreaChart
+          <StackedBarChart
+            syncId={SYNC_ID}
             data={buckets.map((b) => ({
               label: b.label,
               values: { r0: b.rpm032k, r1: b.rpm32k128k, r2: b.rpm128kPlus },
             }))}
             series={[
-              { key: "r0", label: "input_0_32k", color: "#4B7FFF" },
-              { key: "r1", label: "input_32k_128k", color: "#14B8A6" },
-              { key: "r2", label: "input_128k+", color: "#F59E0B" },
+              { key: "r0", label: "0–32K", color: colors.token("blue") },
+              { key: "r1", label: "32K–128K", color: colors.token("teal") },
+              { key: "r2", label: "128K+", color: colors.token("amber") },
             ]}
             formatValue={(v) => `${v.toFixed(1)}/m`}
           />
         </ChartCard>
 
         <ChartCard
-          title="区间内Token速率"
-          helpText="按单次输入长度分档统计 Token 速率 (TPM)"
+          title={t("monitoring.usage.charts.tierTpm")}
+          helpText={t("monitoring.usage.charts.tierTpmHelp")}
           loading={loading}
           empty={!hasTraffic}
         >
-          <LineAreaChart
+          <StackedBarChart
+            syncId={SYNC_ID}
             data={buckets.map((b) => ({
               label: b.label,
               values: { t0: b.tpm032k, t1: b.tpm32k128k, t2: b.tpm128kPlus },
             }))}
             series={[
-              { key: "t0", label: "input_0_32k", color: "#4B7FFF" },
-              { key: "t1", label: "input_32k_128k", color: "#14B8A6" },
-              { key: "t2", label: "input_128k+", color: "#F59E0B" },
-            ]}
-            formatValue={formatCompactNumber}
-          />
-        </ChartCard>
-
-        <ChartCard
-          title="推理思考与扩展 Token"
-          helpText="独立展示 reasoning_tokens 与 extra_tokens（避免被百万级输入 Token 淹没）"
-          loading={loading}
-          empty={!hasTraffic}
-        >
-          <StackedBarChart
-            data={buckets.map((b) => ({
-              label: b.label,
-              values: { reasoning: b.reasoningTokens, extra: b.extraTokensTotal },
-            }))}
-            series={[
-              { key: "reasoning", label: "推理思考", color: "#F59E0B" },
-              { key: "extra", label: "扩展 Token", color: "#EC4899" },
+              { key: "t0", label: "0–32K", color: colors.token("blue") },
+              { key: "t1", label: "32K–128K", color: colors.token("teal") },
+              { key: "t2", label: "128K+", color: colors.token("amber") },
             ]}
             formatValue={formatCompactNumber}
           />
         </ChartCard>
       </SectionGroup>
 
-      <SectionGroup title="推理缓存" subtitle="Prompt Cache 命中体量、读写趋势与命中率">
-        <StatKpiCard
-          title="缓存命中数量 (Tokens)"
-          value={(totals?.cacheReadTokens ?? 0).toLocaleString("en-US")}
-          subValue={`缓存写入 ${(totals?.cacheCreationTokens ?? 0).toLocaleString("en-US")} tokens`}
-          helpText="当前窗口累计命中推理缓存的 Token 精确总数"
-          tone="green"
-        />
-
+      <SectionGroup
+        title={t("monitoring.usage.sections.payloadTitle")}
+        subtitle={t("monitoring.usage.sections.payloadSub")}
+        columns={2}
+      >
         <ChartCard
-          title="缓存读取 vs 缓存写入趋势"
-          helpText="对比上下文缓存读取收益与缓存创建写入量"
+          title={t("monitoring.usage.charts.perReqInput")}
+          helpText={t("monitoring.usage.charts.perReqInputHelp")}
           loading={loading}
           empty={!hasTraffic}
         >
-          <StackedBarChart
+          <LineAreaChart
+            syncId={SYNC_ID}
             data={buckets.map((b) => ({
               label: b.label,
-              values: { read: b.cacheReadTokens, write: b.cacheCreationTokens },
+              values: { avg: b.avgInputTokens, p90: b.p90InputTokens },
             }))}
             series={[
-              { key: "read", label: "缓存读取", color: "#22C55E" },
-              { key: "write", label: "缓存写入", color: "#0EA5E9" },
+              { key: "avg", label: t("monitoring.avg"), color: colors.token("blue"), area: true },
+              { key: "p90", label: "P90", color: colors.token("sky"), dashed: true },
             ]}
             formatValue={formatCompactNumber}
           />
         </ChartCard>
 
         <ChartCard
-          title="缓存命中率"
-          helpText="独立 0%~100% 命中率曲线"
+          title={t("monitoring.usage.charts.perReqOutput")}
+          helpText={t("monitoring.usage.charts.perReqOutputHelp")}
           loading={loading}
           empty={!hasTraffic}
         >
           <LineAreaChart
+            syncId={SYNC_ID}
+            data={buckets.map((b) => ({
+              label: b.label,
+              values: { avg: b.avgOutputTokens, p90: b.p90OutputTokens },
+            }))}
+            series={[
+              { key: "avg", label: t("monitoring.avg"), color: colors.token("teal"), area: true },
+              { key: "p90", label: "P90", color: colors.token("indigo"), dashed: true },
+            ]}
+            formatValue={formatCompactNumber}
+          />
+        </ChartCard>
+
+        <ChartCard
+          title={t("monitoring.usage.charts.reasoningExtra")}
+          helpText={t("monitoring.usage.charts.reasoningExtraHelp")}
+          loading={loading}
+          empty={!hasTraffic}
+        >
+          <StackedBarChart
+            syncId={SYNC_ID}
+            data={buckets.map((b) => ({
+              label: b.label,
+              values: { reasoning: b.reasoningTokens, extra: b.extraTokensTotal },
+            }))}
+            series={[
+              { key: "reasoning", label: t("monitoring.usage.kpi.reasoning"), color: colors.token("amber") },
+              { key: "extra", label: t("monitoring.usage.kpi.extra"), color: colors.token("pink") },
+            ]}
+            formatValue={formatCompactNumber}
+          />
+        </ChartCard>
+
+        <ChartCard
+          title={t("monitoring.usage.charts.tokenMix")}
+          helpText={t("monitoring.usage.charts.tokenMixHelp")}
+          loading={loading}
+          empty={tokenMixSlices.length === 0}
+        >
+          <DonutChart
+            slices={tokenMixSlices}
+            centerLabel={t("monitoring.usage.charts.tokenMixCenter")}
+            formatValue={formatCompactNumber}
+          />
+        </ChartCard>
+      </SectionGroup>
+
+      <SectionGroup
+        title={t("monitoring.usage.sections.cacheTitle")}
+        subtitle={t("monitoring.usage.sections.cacheSub")}
+        columns={2}
+      >
+        <ChartCard
+          title={t("monitoring.usage.charts.cacheReadWrite")}
+          helpText={t("monitoring.usage.charts.cacheReadWriteHelp")}
+          loading={loading}
+          empty={!hasTraffic}
+        >
+          <StackedBarChart
+            syncId={SYNC_ID}
+            data={buckets.map((b) => ({
+              label: b.label,
+              values: { read: b.cacheReadTokens, write: b.cacheCreationTokens },
+            }))}
+            series={[
+              { key: "read", label: t("monitoring.usage.series.cacheRead"), color: colors.token("emerald") },
+              { key: "write", label: t("monitoring.usage.series.cacheWrite"), color: colors.token("sky") },
+            ]}
+            formatValue={formatCompactNumber}
+          />
+        </ChartCard>
+
+        <ChartCard
+          title={t("monitoring.usage.charts.cacheHitRate")}
+          helpText={t("monitoring.usage.charts.cacheHitRateHelp")}
+          loading={loading}
+          empty={!hasTraffic}
+        >
+          <LineAreaChart
+            syncId={SYNC_ID}
+            yDomain={[0, 100]}
             data={buckets.map((b) => ({
               label: b.label,
               values: { hitRate: b.cacheHitRate },
             }))}
-            series={[{ key: "hitRate", label: "命中率", color: "#4B7FFF", area: true }]}
+            series={[{ key: "hitRate", label: t("monitoring.usage.kpi.cacheHitRate"), color: colors.token("emerald"), area: true }]}
             formatValue={(v) => `${v.toFixed(1)}%`}
           />
         </ChartCard>
       </SectionGroup>
 
       <SectionGroup
-        title="多维用量占比"
-        subtitle="模型、项目与供应商同屏对照"
+        title={t("monitoring.usage.sections.distTitle")}
+        subtitle={t("monitoring.usage.sections.distSub")}
+        columns={2}
         controls={
           <Tabs
             value={distMetric}
@@ -277,79 +391,121 @@ export function UsageView({ data, loading }: UsageViewProps) {
           >
             <TabsList className="h-8">
               <TabsTrigger value="totalTokens" className="text-xs">
-                按 Token
+                {t("monitoring.usage.byTokens")}
               </TabsTrigger>
               <TabsTrigger value="requestCount" className="text-xs">
-                按请求数
+                {t("monitoring.usage.byRequests")}
               </TabsTrigger>
             </TabsList>
           </Tabs>
         }
       >
         <ChartCard
-          title="按模型用量分布"
+          title={t("monitoring.usage.charts.byProvider")}
+          loading={loading}
+          empty={(data?.distributionByProvider.length ?? 0) === 0}
+        >
+          <DonutChart
+            slices={(data?.distributionByProvider ?? []).map((s) => {
+              const entity = s.id === "__other__" ? undefined : dir.resolveProvider(s.id, s.name);
+              return {
+                key: s.id,
+                label: entity?.name ?? s.name,
+                subLabel: entity?.slug || undefined,
+                icon: entity?.icon,
+                leading: entity ? <MonitoringEntityCell entity={entity} /> : undefined,
+                value: s[distMetric],
+                color: colors.entity(s.id),
+              };
+            })}
+            centerLabel={
+              distMetric === "totalTokens"
+                ? t("monitoring.usage.centerTokens")
+                : t("monitoring.usage.centerRequests")
+            }
+            formatValue={formatCompactNumber}
+          />
+        </ChartCard>
+
+        <ChartCard
+          title={t("monitoring.usage.charts.byModel")}
           loading={loading}
           empty={(data?.distributionByModel.length ?? 0) === 0}
         >
           <DonutChart
-            slices={(data?.distributionByModel ?? []).map((s) => ({
-              key: s.id,
-              label: s.name,
-              value: s[distMetric],
-              color: s.id === "__other__" ? "#94A3B8" : modelColor(s.id),
-            }))}
-            centerLabel={distMetric === "totalTokens" ? "总 Token" : "总请求"}
+            slices={(data?.distributionByModel ?? []).map((s) => {
+              const entity = s.id === "__other__" ? undefined : dir.resolveModel(s.id, s.name);
+              return {
+                key: s.id,
+                label: entity?.name ?? s.name,
+                subLabel: entity?.slug || undefined,
+                icon: entity?.icon,
+                parentIcon: entity?.parentIcon,
+                leading: entity ? <MonitoringModelCell entity={entity} /> : undefined,
+                value: s[distMetric],
+                color: colors.entity(s.id),
+              };
+            })}
+            centerLabel={
+              distMetric === "totalTokens"
+                ? t("monitoring.usage.centerTokens")
+                : t("monitoring.usage.centerRequests")
+            }
             formatValue={formatCompactNumber}
           />
         </ChartCard>
 
         <ChartCard
-          title="按项目用量分布"
+          title={t("monitoring.usage.charts.byProject")}
           loading={loading}
           empty={(data?.distributionByProject.length ?? 0) === 0}
         >
           <DonutChart
-            slices={(data?.distributionByProject ?? []).map((s) => ({
-              key: s.id,
-              label: s.name,
-              value: s[distMetric],
-              color: s.id === "__other__" ? "#94A3B8" : modelColor(s.id),
-            }))}
-            centerLabel={distMetric === "totalTokens" ? "总 Token" : "总请求"}
+            slices={(data?.distributionByProject ?? []).map((s) => {
+              const entity = s.id === "__other__" ? undefined : dir.resolveProject(s.id, s.name);
+              return {
+                key: s.id,
+                label: entity?.name ?? s.name,
+                subLabel: entity?.slug || undefined,
+                icon: entity?.icon,
+                leading: entity ? <MonitoringEntityCell entity={entity} /> : undefined,
+                value: s[distMetric],
+                color: colors.entity(s.id),
+              };
+            })}
+            centerLabel={
+              distMetric === "totalTokens"
+                ? t("monitoring.usage.centerTokens")
+                : t("monitoring.usage.centerRequests")
+            }
             formatValue={formatCompactNumber}
           />
         </ChartCard>
 
         <ChartCard
-          title={supplyDim === "provider" ? "按供应商用量分布" : "按调用模型用量分布"}
+          title={t("monitoring.usage.charts.byCallModel")}
           loading={loading}
-          empty={supplySlices.length === 0}
-          controls={
-            <Tabs
-              value={supplyDim}
-              onValueChange={(v) => {
-                setSupplyDim(v as "provider" | "callModel");
-              }}
-            >
-              <TabsList className="h-7">
-                <TabsTrigger value="provider" className="text-xs">
-                  供应商
-                </TabsTrigger>
-                <TabsTrigger value="callModel" className="text-xs">
-                  调用模型
-                </TabsTrigger>
-              </TabsList>
-            </Tabs>
-          }
+          empty={(data?.distributionByCallModel.length ?? 0) === 0}
         >
           <DonutChart
-            slices={supplySlices.map((s) => ({
-              key: s.id,
-              label: s.name,
-              value: s[distMetric],
-              color: s.id === "__other__" ? "#94A3B8" : modelColor(s.id),
-            }))}
-            centerLabel={distMetric === "totalTokens" ? "总 Token" : "总请求"}
+            slices={(data?.distributionByCallModel ?? []).map((s) => {
+              const entity = s.id === "__other__" ? undefined : dir.resolveCallModel(s.id, s.name);
+              return {
+                key: s.id,
+                label: entity?.name ?? s.name,
+                subLabel: entity?.slug || undefined,
+                icon: entity?.icon,
+                parentIcon: entity?.parentIcon,
+                leading: entity ? <MonitoringModelCell entity={entity} /> : undefined,
+                value: s[distMetric],
+                color: colors.entity(s.id),
+              };
+            })}
+            centerLabel={
+              distMetric === "totalTokens"
+                ? t("monitoring.usage.centerTokens")
+                : t("monitoring.usage.centerRequests")
+            }
             formatValue={formatCompactNumber}
           />
         </ChartCard>

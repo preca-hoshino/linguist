@@ -1,14 +1,19 @@
-import { useNavigate } from "react-router";
-import { modelColor } from "@/features/dashboard/api";
+import { AlertTriangle, Ban, ServerCrash, ShieldAlert } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
+import { LobeIcon } from "@/components/lobe-icon";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { formatCompactNumber, formatMs } from "../../api";
-import type { ErrorDetailRow, ErrorsMonitoringResponse } from "../../types";
+import { useMonitoringColors } from "../../palette";
+import type { ErrorsMonitoringResponse } from "../../types";
 import { ChartCard } from "../chart-card";
 import { ComboChart } from "../charts/combo-chart";
 import { DonutChart } from "../charts/donut-chart";
 import { HorizontalBarChart } from "../charts/horizontal-bar-chart";
 import { LineAreaChart } from "../charts/line-area-chart";
 import { StackedBarChart } from "../charts/stacked-bar-chart";
-import { MiniTableCard, type MiniTableColumn } from "../mini-table-card";
+import { MonitoringEntityCell, MonitoringModelCell, useMonitoringDirectory } from "../entity-link";
 import { SectionGroup } from "../section-group";
 import { StatKpiCard } from "../stat-kpi-card";
 
@@ -17,160 +22,133 @@ interface ErrorsViewProps {
   loading: boolean;
 }
 
-const ERROR_COLUMNS: MiniTableColumn<ErrorDetailRow>[] = [
-  {
-    key: "provider",
-    label: "供应商",
-    render: (r) => r.providerName || r.providerId,
-  },
-  {
-    key: "model",
-    label: "模型",
-    render: (r) => r.modelName || r.modelId,
-  },
-  {
-    key: "rule",
-    label: "路由规则",
-    render: (r) => <span className="mono">{r.routeRuleId || "—"}</span>,
-  },
-  {
-    key: "status",
-    label: "HTTP 状态码",
-    align: "right",
-    render: (r) => <span className="mono">{r.statusCode}</span>,
-  },
-  {
-    key: "snippet",
-    label: "错误摘要",
-    render: (r) => (
-      <span
-        className="mono inline-block max-w-64 truncate align-bottom"
-        title={r.errorSnippet}
-      >
-        {r.errorSnippet}
-      </span>
-    ),
-  },
-  {
-    key: "count",
-    label: "数量",
-    align: "right",
-    render: (r) => <span className="mono">{formatCompactNumber(r.count)}</span>,
-  },
-  {
-    key: "share",
-    label: "占比",
-    align: "right",
-    render: (r) => <span className="mono">{r.sharePercent.toFixed(1)}%</span>,
-  },
-  {
-    key: "lastSeen",
-    label: "最近发生",
-    align: "right",
-    render: (r) => (
-      <span className="mono">{new Date(r.lastSeen).toLocaleString("zh-CN", { hour12: false })}</span>
-    ),
-  },
-];
+const SYNC_ID = "monitoring-errors";
+
+function statusBadgeClass(code: number): string {
+  if (code === 429) {
+    return "border-amber-500/35 bg-amber-500/12 text-amber-600 dark:text-amber-400";
+  }
+  if (code >= 500 || code < 200) {
+    return "border-rose-500/35 bg-rose-500/12 text-rose-600 dark:text-rose-400";
+  }
+  return "border-indigo-500/35 bg-indigo-500/12 text-indigo-600 dark:text-indigo-400";
+}
 
 export function ErrorsView({ data, loading }: ErrorsViewProps) {
-  const navigate = useNavigate();
+  const { t } = useTranslation();
+  const colors = useMonitoringColors();
+  const dir = useMonitoringDirectory(data?.meta);
+
   const summary = data?.summary;
   const buckets = data?.buckets ?? [];
-  const details = data?.errorDetails ?? [];
   const byProvider = data?.byProvider ?? [];
   const byModel = data?.byModel ?? [];
   const byProject = data?.byProject ?? [];
   const statusBreakdown = data?.statusBreakdown ?? [];
+  const errorDetails = data?.errorDetails ?? [];
   const hasErrors = (summary?.totalErrors ?? 0) > 0;
+  const errorRate = summary?.errorRate ?? 0;
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatKpiCard
-          title="总异常请求数"
+          loading={loading}
+          title={t("monitoring.errors.kpi.totalErrors")}
           value={formatCompactNumber(summary?.totalErrors ?? 0)}
-          subValue={`总请求 ${formatCompactNumber(summary?.totalRequests ?? 0)}`}
-          helpText="HTTP 状态码 >= 400 或 < 200 的异常请求总数"
+          exactValue={`${(summary?.totalErrors ?? 0).toLocaleString("en-US")} req`}
+          subValue={t("monitoring.errors.kpi.totalReqsSub", {
+            total: formatCompactNumber(summary?.totalRequests ?? 0),
+          })}
+          helpText={t("monitoring.errors.kpi.totalErrorsHelp")}
           tone={hasErrors ? "red" : "green"}
+          icon={<AlertTriangle className="size-4" />}
         />
         <StatKpiCard
-          title="整体错误率"
-          value={`${(summary?.errorRate ?? 0).toFixed(2)}%`}
-          helpText="异常请求数 / 总请求数"
-          tone={
-            (summary?.errorRate ?? 0) >= 5
-              ? "red"
-              : (summary?.errorRate ?? 0) > 0
-                ? "amber"
-                : "green"
-          }
+          loading={loading}
+          title={t("monitoring.errors.kpi.errorRate")}
+          value={errorRate.toFixed(2)}
+          unit="%"
+          progress={{
+            value: Math.min(100, errorRate),
+            tone: errorRate >= 5 ? "red" : errorRate > 0 ? "amber" : "green",
+            leftLabel: t("monitoring.errors.kpi.rateLeft"),
+          }}
+          helpText={t("monitoring.errors.kpi.errorRateHelp")}
+          tone={errorRate >= 5 ? "red" : errorRate > 0 ? "amber" : "green"}
+          icon={<ShieldAlert className="size-4" />}
         />
         <StatKpiCard
-          title="限流错误详情 (429)"
+          loading={loading}
+          title={t("monitoring.errors.kpi.rateLimit")}
           value={formatCompactNumber(summary?.rateLimitCount ?? 0)}
-          subValue={`限流错误率 ${(summary?.rateLimitRate ?? 0).toFixed(2)}%`}
-          helpText="上游返回 HTTP 429 Rate Limit 次数及占比"
+          exactValue={`${(summary?.rateLimitCount ?? 0).toLocaleString("en-US")} req`}
+          subValue={t("monitoring.errors.kpi.rateLimitSub", {
+            rate: (summary?.rateLimitRate ?? 0).toFixed(2),
+          })}
+          helpText={t("monitoring.errors.kpi.rateLimitHelp")}
           tone={(summary?.rateLimitCount ?? 0) > 0 ? "amber" : "green"}
+          icon={<Ban className="size-4" />}
         />
         <StatKpiCard
-          title="超时 / 5xx 错误"
+          loading={loading}
+          title={t("monitoring.errors.kpi.upstreamAndSse")}
           value={formatCompactNumber(summary?.timeoutOr5xxCount ?? 0)}
-          subValue={`占比 ${(summary?.timeoutOr5xxRate ?? 0).toFixed(2)}%`}
-          helpText="502 建连/超时及其他 5xx 上游故障总数"
+          exactValue={`${(summary?.timeoutOr5xxCount ?? 0).toLocaleString("en-US")} req`}
+          splitItems={[
+            {
+              label: t("monitoring.errors.kpi.share5xx"),
+              value: `${(summary?.timeoutOr5xxRate ?? 0).toFixed(2)}%`,
+            },
+            {
+              label: t("monitoring.errors.kpi.sseInterrupted"),
+              value: formatCompactNumber(summary?.sseInterruptedCount ?? 0),
+            },
+          ]}
+          helpText={t("monitoring.errors.kpi.upstreamAndSseHelp")}
           tone={(summary?.timeoutOr5xxCount ?? 0) > 0 ? "red" : "green"}
-        />
-        <StatKpiCard
-          title="SSE 断流中断"
-          value={formatCompactNumber(summary?.sseInterruptedCount ?? 0)}
-          helpText="流式传输中途断开或降级估算的请求数"
-          tone={(summary?.sseInterruptedCount ?? 0) > 0 ? "amber" : "green"}
+          icon={<ServerCrash className="size-4" />}
         />
       </div>
 
       <ChartCard
         fullWidth
-        title="错误详情"
-        helpText="聚合供应商、模型、HTTP 状态码与错误信息摘要；点击行可跳转请求日志页排查"
+        title={t("monitoring.errors.heroTitle")}
+        helpText={t("monitoring.errors.heroHelp")}
         loading={loading}
-        empty={details.length === 0}
-        emptyText="当前筛选窗口内无异常记录"
-        expandable={false}
+        empty={buckets.length === 0}
       >
-        <MiniTableCard
-          columns={ERROR_COLUMNS}
-          rows={details}
-          rowKey={(r, idx) => `${r.providerId}-${r.modelId}-${r.statusCode}-${idx}`}
-          onRowClick={() => {
-            void navigate("/model-logs");
-          }}
+        <ComboChart
+          height={250}
+          syncId={SYNC_ID}
+          lineMax={100}
+          data={buckets.map((b) => ({
+            label: b.label,
+            barValue: b.finalError,
+            lineValue: b.errorRate,
+          }))}
+          barLabel={t("monitoring.errors.series.errorCount")}
+          lineLabel={t("monitoring.errors.series.errorRate")}
+          barColor={colors.token("amber")}
+          lineColor={colors.token("rose")}
+          formatBar={formatCompactNumber}
+          formatLine={(v) => `${v.toFixed(1)}%`}
         />
       </ChartCard>
 
-      <SectionGroup title="异常统计" subtitle="错误率曲线、错误码速率及限流/超时独立趋势">
+      <SectionGroup
+        title={t("monitoring.errors.sections.statsTitle")}
+        subtitle={t("monitoring.errors.sections.statsSub")}
+        columns={2}
+      >
         <ChartCard
-          title="错误率"
-          helpText="全周期异常率 % 波动曲线"
-          loading={loading}
-          empty={buckets.length === 0}
-        >
-          <LineAreaChart
-            data={buckets.map((b) => ({
-              label: b.label,
-              values: { rate: b.errorRate },
-            }))}
-            series={[{ key: "rate", label: "错误率", color: "#EF4444", area: true }]}
-            formatValue={(v) => `${v.toFixed(2)}%`}
-          />
-        </ChartCard>
-
-        <ChartCard
-          title="错误码速率"
-          helpText="按 429 限流、502 建连、其他 4xx、其他 5xx 细分错码次数（剥离 2xx 干扰）"
+          title={t("monitoring.errors.charts.codeRate")}
+          helpText={t("monitoring.errors.charts.codeRateHelp")}
           loading={loading}
           empty={!hasErrors}
         >
-          <LineAreaChart
+          <StackedBarChart
+            syncId={SYNC_ID}
             data={buckets.map((b) => ({
               label: b.label,
               values: {
@@ -181,76 +159,73 @@ export function ErrorsView({ data, loading }: ErrorsViewProps) {
               },
             }))}
             series={[
-              { key: "s429", label: "429 限流", color: "#F59E0B" },
-              { key: "s502", label: "502 网关/建连", color: "#EF4444" },
-              { key: "s4xx", label: "其他 4xx", color: "#6366F1" },
-              { key: "s5xx", label: "其他 5xx", color: "#EC4899" },
+              { key: "s429", label: "429", color: colors.token("amber") },
+              { key: "s502", label: "502", color: colors.token("rose") },
+              { key: "s4xx", label: "4xx", color: colors.token("indigo") },
+              { key: "s5xx", label: "5xx", color: colors.token("pink") },
             ]}
             formatValue={formatCompactNumber}
           />
         </ChartCard>
 
         <ChartCard
-          title="异常请求平均耗时"
-          helpText="判断是秒级快速拒签 (~100ms) 还是等满超时才失败"
+          title={t("monitoring.errors.charts.retryVsFail")}
+          helpText={t("monitoring.errors.charts.retryVsFailHelp")}
+          loading={loading}
+          empty={buckets.every((b) => b.retryRecovered === 0 && b.finalError === 0)}
+        >
+          <StackedBarChart
+            syncId={SYNC_ID}
+            data={buckets.map((b) => ({
+              label: b.label,
+              values: {
+                recovered: b.retryRecovered,
+                finalErr: b.finalError,
+              },
+            }))}
+            series={[
+              {
+                key: "recovered",
+                label: t("monitoring.errors.series.retryRecovered"),
+                color: colors.token("amber"),
+              },
+              {
+                key: "finalErr",
+                label: t("monitoring.errors.series.errorCount"),
+                color: colors.token("rose"),
+              },
+            ]}
+            formatValue={formatCompactNumber}
+          />
+        </ChartCard>
+
+        <ChartCard
+          title={t("monitoring.errors.charts.avgErrorDuration")}
+          helpText={t("monitoring.errors.charts.avgErrorDurationHelp")}
           loading={loading}
           empty={!hasErrors}
         >
           <LineAreaChart
+            syncId={SYNC_ID}
             data={buckets.map((b) => ({
               label: b.label,
               values: { dur: b.avgErrorDurationMs },
             }))}
-            series={[{ key: "dur", label: "平均失败耗时", color: "#EF4444", area: true }]}
+            series={[
+              {
+                key: "dur",
+                label: t("monitoring.errors.series.avgDuration"),
+                color: colors.token("rose"),
+                area: true,
+              },
+            ]}
             formatValue={formatMs}
           />
         </ChartCard>
-      </SectionGroup>
 
-      <SectionGroup title="故障维度归因" subtitle="定位报错最多的供应商、模型与调用项目">
-        <ChartCard title="按供应商异常排行" loading={loading} empty={byProvider.length === 0}>
-          <HorizontalBarChart
-            items={byProvider.map((p) => ({
-              key: p.id,
-              label: p.name,
-              value: p.errorCount,
-              subLabel: `错误率 ${p.errorRate.toFixed(1)}%`,
-              color: "#EF4444",
-            }))}
-            formatValue={formatCompactNumber}
-          />
-        </ChartCard>
-
-        <ChartCard title="按模型异常排行" loading={loading} empty={byModel.length === 0}>
-          <HorizontalBarChart
-            items={byModel.map((m) => ({
-              key: m.id,
-              label: m.name,
-              value: m.errorCount,
-              subLabel: `错误率 ${m.errorRate.toFixed(1)}%`,
-              color: modelColor(m.id),
-            }))}
-            formatValue={formatCompactNumber}
-          />
-        </ChartCard>
-
-        <ChartCard title="按项目异常排行" loading={loading} empty={byProject.length === 0}>
-          <HorizontalBarChart
-            items={byProject.map((p) => ({
-              key: p.id,
-              label: p.name,
-              value: p.errorCount,
-              subLabel: `错误率 ${p.errorRate.toFixed(1)}%`,
-              color: "#F59E0B",
-            }))}
-            formatValue={formatCompactNumber}
-          />
-        </ChartCard>
-      </SectionGroup>
-
-      <SectionGroup title="错码构成与容灾挽回" subtitle="状态码占比分布及 Fallback 挽回对照">
         <ChartCard
-          title="错误状态码分布"
+          title={t("monitoring.errors.charts.statusDist")}
+          helpText={t("monitoring.errors.charts.statusDistHelp")}
           loading={loading}
           empty={statusBreakdown.every((s) => s.count === 0)}
         >
@@ -260,55 +235,168 @@ export function ErrorsView({ data, loading }: ErrorsViewProps) {
               label: s.name,
               value: s.count,
               color: s.name.includes("429")
-                ? "#F59E0B"
+                ? colors.token("amber")
                 : s.name.includes("502")
-                  ? "#EF4444"
+                  ? colors.token("rose")
                   : s.name.includes("4xx")
-                    ? "#6366F1"
-                    : "#EC4899",
+                    ? colors.token("indigo")
+                    : colors.token("pink"),
             }))}
-            centerLabel="异常总计"
+            centerLabel={t("monitoring.errors.charts.statusCenter")}
             formatValue={formatCompactNumber}
           />
         </ChartCard>
+      </SectionGroup>
 
-        <ChartCard title="限流(429) vs 建连/5xx 堆叠" loading={loading} empty={!hasErrors}>
-          <StackedBarChart
-            data={buckets.map((b) => ({
-              label: b.label,
-              values: {
-                s429: b.status429,
-                s502: b.status502,
-                s5xx: b.status5xxOther,
-              },
-            }))}
-            series={[
-              { key: "s429", label: "429 限流", color: "#F59E0B" },
-              { key: "s502", label: "502 建连失败", color: "#EF4444" },
-              { key: "s5xx", label: "其他 5xx", color: "#EC4899" },
-            ]}
+      <SectionGroup
+        title={t("monitoring.errors.sections.attributionTitle")}
+        subtitle={t("monitoring.errors.sections.attributionSub")}
+        columns={2}
+      >
+        <ChartCard
+          title={t("monitoring.errors.charts.byProvider")}
+          loading={loading}
+          empty={byProvider.length === 0}
+        >
+          <HorizontalBarChart
+            showRank
+            items={byProvider.map((p) => {
+              const entity = dir.resolveProvider(p.id, p.name);
+              return {
+                key: p.id,
+                label: entity.name,
+                leading: <MonitoringEntityCell entity={entity} />,
+                value: p.errorCount,
+                subLabel: `${p.errorRate.toFixed(1)}%`,
+                color: colors.token("rose"),
+              };
+            })}
             formatValue={formatCompactNumber}
           />
         </ChartCard>
 
         <ChartCard
-          title="最终失败 vs Fallback 挽回"
-          helpText="展示最终失败数（柱）与同期请求错误率（线）"
+          title={t("monitoring.errors.charts.byModel")}
           loading={loading}
-          empty={buckets.length === 0}
+          empty={byModel.length === 0}
         >
-          <ComboChart
-            data={buckets.map((b) => ({
-              label: b.label,
-              barValue: b.finalError,
-              lineValue: b.errorRate,
-            }))}
-            barLabel="异常数"
-            lineLabel="错误率"
-            barColor="#FCA5A5"
-            lineColor="#EF4444"
-            formatBar={formatCompactNumber}
-            formatLine={(v) => `${v.toFixed(1)}%`}
+          <HorizontalBarChart
+            showRank
+            items={byModel.map((m) => {
+              const entity = dir.resolveModel(m.id, m.name);
+              return {
+                key: m.id,
+                label: entity.name,
+                leading: <MonitoringModelCell entity={entity} />,
+                value: m.errorCount,
+                subLabel: `${m.errorRate.toFixed(1)}%`,
+                color: colors.entity(m.id),
+              };
+            })}
+            formatValue={formatCompactNumber}
+          />
+        </ChartCard>
+
+        <ChartCard
+          title={t("monitoring.errors.charts.byProject")}
+          loading={loading}
+          empty={byProject.length === 0}
+        >
+          <HorizontalBarChart
+            showRank
+            items={byProject.map((p) => {
+              const entity = dir.resolveProject(p.id, p.name);
+              return {
+                key: p.id,
+                label: entity.name,
+                leading: <MonitoringEntityCell entity={entity} />,
+                value: p.errorCount,
+                subLabel: `${p.errorRate.toFixed(1)}%`,
+                color: colors.token("amber"),
+              };
+            })}
+            formatValue={formatCompactNumber}
+          />
+        </ChartCard>
+
+        <ChartCard
+          title={t("monitoring.errors.charts.topDetails")}
+          helpText={t("monitoring.errors.charts.topDetailsHelp")}
+          loading={loading}
+          empty={errorDetails.length === 0}
+        >
+          <HorizontalBarChart
+            showRank
+            showShare
+            items={errorDetails.slice(0, 8).map((d, idx) => {
+              const model = dir.resolveModel(d.modelId, d.modelName, d.providerId);
+              const route = d.routeRuleId ? dir.resolveRoute(d.routeRuleId) : null;
+              return {
+                key: `${d.providerId}/${d.modelId}/${d.statusCode}/${idx}`,
+                label: `${d.statusCode} · ${model.name}`,
+                leading: (
+                  <div className="min-w-0 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                      <span
+                        className={cn(
+                          "mono inline-flex h-5 shrink-0 items-center rounded border px-1.5 text-[11px] font-semibold tabular-nums",
+                          statusBadgeClass(d.statusCode),
+                        )}
+                      >
+                        {d.statusCode}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <MonitoringModelCell entity={model} />
+                      </div>
+                      {route ? (
+                        route.to ? (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="-mx-1 -my-1 h-auto max-w-36 shrink-0 justify-start px-1.5 py-1 text-start font-normal hover:bg-muted/80"
+                            asChild
+                          >
+                            <Link to={route.to} state="catalog-row">
+                              <span className="flex min-w-0 items-center gap-1.5">
+                                {route.icon ? (
+                                  <LobeIcon slug={route.icon} label={route.name} size={14} />
+                                ) : null}
+                                <span
+                                  className="truncate text-xs font-medium text-muted-foreground"
+                                  title={route.name}
+                                >
+                                  {route.name}
+                                </span>
+                              </span>
+                            </Link>
+                          </Button>
+                        ) : (
+                          <span className="truncate text-xs text-muted-foreground">
+                            {route.name}
+                          </span>
+                        )
+                      ) : null}
+                    </div>
+                    {d.errorSnippet ? (
+                      <p
+                        className="mono truncate rounded bg-muted/40 px-2 py-1 text-[11px] text-muted-foreground"
+                        title={d.errorSnippet}
+                      >
+                        {d.errorSnippet}
+                      </p>
+                    ) : null}
+                  </div>
+                ),
+                value: d.count,
+                color:
+                  d.statusCode === 429
+                    ? colors.token("amber")
+                    : d.statusCode >= 500
+                      ? colors.token("rose")
+                      : colors.token("indigo"),
+              };
+            })}
+            formatValue={formatCompactNumber}
           />
         </ChartCard>
       </SectionGroup>

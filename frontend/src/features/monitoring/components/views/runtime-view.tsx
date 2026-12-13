@@ -1,10 +1,13 @@
+import { Activity, ArrowDownToLine, ArrowUpFromLine, Cpu, Database, HardDrive } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { cn } from "@/lib/utils";
 import { formatBps, formatBytes, formatCompactNumber, formatMs, formatUptime } from "../../api";
+import { useMonitoringColors } from "../../palette";
 import type { HttpChannelRow, RuntimeMonitoringResponse } from "../../types";
 import { ChartCard } from "../chart-card";
 import { HorizontalBarChart } from "../charts/horizontal-bar-chart";
 import { LineAreaChart } from "../charts/line-area-chart";
 import { StackedBarChart } from "../charts/stacked-bar-chart";
-import { MiniTableCard, type MiniTableColumn } from "../mini-table-card";
 import { SectionGroup } from "../section-group";
 import { StatKpiCard } from "../stat-kpi-card";
 
@@ -13,80 +16,63 @@ interface RuntimeViewProps {
   loading: boolean;
 }
 
-const CHANNEL_COLUMNS: MiniTableColumn<HttpChannelRow>[] = [
-  {
-    key: "direction",
-    label: "方向",
-    render: (r) => (
-      <span className="mono">{r.direction === "inbound" ? "入站 ↓" : "出站 ↑"}</span>
-    ),
-  },
-  {
-    key: "label",
-    label: "通道 / 端点组",
-    render: (r) => r.label,
-  },
-  {
-    key: "total",
-    label: "累计请求",
-    align: "right",
-    render: (r) => <span className="mono">{formatCompactNumber(r.totalRequests)}</span>,
-  },
-  {
-    key: "inflight",
-    label: "在途并发",
-    align: "right",
-    render: (r) => <span className="mono">{r.inflight}</span>,
-  },
-  {
-    key: "s2xx",
-    label: "2xx",
-    align: "right",
-    render: (r) => <span className="mono">{formatCompactNumber(r.s2xx)}</span>,
-  },
-  {
-    key: "s4xx",
-    label: "4xx / 拦截",
-    align: "right",
-    render: (r) => <span className="mono">{formatCompactNumber(r.s4xx)}</span>,
-  },
-  {
-    key: "s5xx",
-    label: "5xx / 失败",
-    align: "right",
-    render: (r) => <span className="mono">{formatCompactNumber(r.s5xxOrErr)}</span>,
-  },
-  {
-    key: "avgMs",
-    label: "平均耗时",
-    align: "right",
-    render: (r) => (
-      <span className="mono">{r.avgDurationMs > 0 ? formatMs(r.avgDurationMs) : "—"}</span>
-    ),
-  },
-  {
-    key: "rx",
-    label: "接收 (RX)",
-    align: "right",
-    render: (r) => <span className="mono">{formatBytes(r.rxBytes)}</span>,
-  },
-  {
-    key: "tx",
-    label: "发出 (TX)",
-    align: "right",
-    render: (r) => <span className="mono">{formatBytes(r.txBytes)}</span>,
-  },
-];
+const SYNC_ID = "monitoring-runtime";
+
+function parseChannelDisplay(label: string, key: string): { title: string; route: string } {
+  const match = /^(.+?)\s*\(([^)]+)\)\s*$/.exec(label);
+  if (match?.[1] && match[2]) {
+    return { title: match[1].trim(), route: match[2].trim() };
+  }
+  return { title: label, route: key };
+}
+
+function ChannelCell({ channel }: { channel: HttpChannelRow }) {
+  const { title, route } = parseChannelDisplay(channel.label, channel.key);
+  const isInbound = channel.direction === "inbound";
+  return (
+    <div className="flex min-w-0 items-center gap-2.5">
+      <div
+        className={cn(
+          "flex size-8 shrink-0 items-center justify-center rounded-lg border bg-background shadow-xs",
+          isInbound ? "text-blue-500" : "text-teal-500",
+        )}
+      >
+        {isInbound ? (
+          <ArrowDownToLine className="size-4" />
+        ) : (
+          <ArrowUpFromLine className="size-4" />
+        )}
+      </div>
+      <div className="flex min-w-0 flex-col justify-center gap-0.5">
+        <div className="truncate text-xs font-semibold text-foreground" title={title}>
+          {title}
+        </div>
+        <div className="mono truncate text-[11px] text-muted-foreground" title={route}>
+          {route}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export function RuntimeView({ data, loading }: RuntimeViewProps) {
+  const { t } = useTranslation();
+  const colors = useMonitoringColors();
+
   const snap = data?.snapshot;
   const samples = data?.samples ?? [];
   const channels = data?.channels ?? [];
   const hasSamples = samples.length > 0;
 
   const rssSub = snap?.cgroupLimitBytes
-    ? `容器限额 ${formatBytes(snap.cgroupLimitBytes)} (${(((snap.cgroupMemoryBytes ?? snap.rssBytes) * 100) / snap.cgroupLimitBytes).toFixed(1)}%)`
-    : `峰值 ${formatBytes(snap?.peakRssBytes ?? 0)} · 系统总内存 ${formatBytes(snap?.systemTotalBytes ?? 0)}`;
+    ? t("monitoring.runtime.kpi.cgroupSub", {
+        limit: formatBytes(snap.cgroupLimitBytes),
+        pct: (((snap.cgroupMemoryBytes ?? snap.rssBytes) * 100) / snap.cgroupLimitBytes).toFixed(1),
+      })
+    : t("monitoring.runtime.kpi.rssPeakSub", {
+        peak: formatBytes(snap?.peakRssBytes ?? 0),
+        total: formatBytes(snap?.systemTotalBytes ?? 0),
+      });
 
   const pgActive = snap ? Math.max(0, snap.pgPoolSize - snap.pgPoolIdle) : 0;
 
@@ -94,69 +80,95 @@ export function RuntimeView({ data, loading }: RuntimeViewProps) {
     <div className="space-y-6">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <StatKpiCard
-          title="进程内存 (VmRSS)"
+          loading={loading}
+          title={t("monitoring.runtime.kpi.memory")}
           value={formatBytes(snap?.rssBytes ?? 0)}
           subValue={rssSub}
-          helpText="当前网关进程物理内存占用，以及容器 cgroup 或峰值 RSS"
-          tone="blue"
+          helpText={t("monitoring.runtime.kpi.memoryHelp")}
+          icon={<HardDrive className="size-4" />}
         />
         <StatKpiCard
-          title="运行时长 & 资源"
+          loading={loading}
+          title={t("monitoring.runtime.kpi.uptime")}
           value={formatUptime(snap?.uptimeSecs ?? 0)}
-          subValue={`CPU ${(snap?.cpuPercent ?? 0).toFixed(1)}% · Rev ${snap?.catalogRevision ?? 0}${snap?.openFds !== null && snap?.openFds !== undefined ? ` · FD ${snap.openFds}` : ""}`}
-          helpText="进程启动时长、CPU 占用、配置版本与打开文件描述符数量"
+          splitItems={[
+            { label: "CPU", value: `${(snap?.cpuPercent ?? 0).toFixed(1)}%` },
+            { label: "Rev", value: String(snap?.catalogRevision ?? 0) },
+            ...(snap?.openFds !== null && snap?.openFds !== undefined
+              ? [{ label: "FD", value: String(snap.openFds) }]
+              : []),
+          ]}
+          helpText={t("monitoring.runtime.kpi.uptimeHelp")}
+          icon={<Cpu className="size-4" />}
         />
         <StatKpiCard
-          title="在途并发 & 活跃 SSE 流"
+          loading={loading}
+          title={t("monitoring.runtime.kpi.concurrency")}
           value={`${snap?.inboundInflight ?? 0} / ${snap?.activeSseStreams ?? 0}`}
-          subValue={`出站在途 ${snap?.outboundInflight ?? 0} · 活跃 WS ${snap?.activeWsConnections ?? 0}`}
-          helpText="当前正在处理的入站 HTTP 请求数 / 活跃 SSE 长流连接数与控制台 WebSocket 连接数"
-          tone={(snap?.activeSseStreams ?? 0) > 0 ? "green" : "default"}
+          splitItems={[
+            { label: t("monitoring.runtime.kpi.outboundInflight"), value: String(snap?.outboundInflight ?? 0) },
+            { label: "WS", value: String(snap?.activeWsConnections ?? 0) },
+          ]}
+          helpText={t("monitoring.runtime.kpi.concurrencyHelp")}
+          icon={<Activity className="size-4" />}
         />
         <StatKpiCard
-          title="入站 HTTP 实时速率"
-          value={`${(snap?.currentInboundRps ?? 0).toFixed(2)} req/s`}
-          subValue={`RX ${formatBps(snap?.currentInboundRxBps ?? 0)} · TX ${formatBps(snap?.currentInboundTxBps ?? 0)}`}
-          helpText="全站接收客户端请求速率与入站收/发字节吞吐"
+          loading={loading}
+          title={t("monitoring.runtime.kpi.inboundRps")}
+          value={(snap?.currentInboundRps ?? 0).toFixed(2)}
+          unit="req/s"
+          splitItems={[
+            { label: "RX", value: formatBps(snap?.currentInboundRxBps ?? 0) },
+            { label: "TX", value: formatBps(snap?.currentInboundTxBps ?? 0) },
+          ]}
+          helpText={t("monitoring.runtime.kpi.inboundRpsHelp")}
+          icon={<ArrowDownToLine className="size-4" />}
         />
         <StatKpiCard
-          title="出站 HTTP 实时速率"
-          value={`${(snap?.currentOutboundRps ?? 0).toFixed(2)} req/s`}
-          subValue={`TX ${formatBps(snap?.currentOutboundTxBps ?? 0)} · RX ${formatBps(snap?.currentOutboundRxBps ?? 0)}`}
-          helpText="网关向上游模型与脚本联网发出的 HTTP 速率与吞吐"
+          loading={loading}
+          title={t("monitoring.runtime.kpi.outboundRps")}
+          value={(snap?.currentOutboundRps ?? 0).toFixed(2)}
+          unit="req/s"
+          splitItems={[
+            { label: "TX", value: formatBps(snap?.currentOutboundTxBps ?? 0) },
+            { label: "RX", value: formatBps(snap?.currentOutboundRxBps ?? 0) },
+          ]}
+          helpText={t("monitoring.runtime.kpi.outboundRpsHelp")}
+          icon={<ArrowUpFromLine className="size-4" />}
         />
         <StatKpiCard
-          title="PG 连接池 & 日志队列"
+          loading={loading}
+          title={t("monitoring.runtime.kpi.pgAndQueue")}
           value={`${pgActive} / ${snap?.pgPoolSize ?? 0}`}
-          subValue={`日志队列 ${snap?.logQueueDepth ?? 0}/${snap?.logQueueCapacity ?? 1024} · 丢弃 ${snap?.logDropped ?? 0}`}
-          helpText="PostgreSQL 活跃/总连接数，以及异步写库通道排队深度"
-          tone={(snap?.logDropped ?? 0) > 0 ? "red" : "green"}
+          splitItems={[
+            {
+              label: t("monitoring.runtime.kpi.logQueue"),
+              value: `${snap?.logQueueDepth ?? 0}/${snap?.logQueueCapacity ?? 1024}`,
+            },
+            {
+              label: t("monitoring.runtime.kpi.dropped"),
+              value: String(snap?.logDropped ?? 0),
+            },
+          ]}
+          helpText={t("monitoring.runtime.kpi.pgAndQueueHelp")}
+          tone={(snap?.logDropped ?? 0) > 0 ? "red" : "default"}
+          icon={<Database className="size-4" />}
         />
       </div>
 
-      <ChartCard
-        fullWidth
-        title="全站 HTTP 收发核心汇总"
-        helpText="覆盖网关接收的所有入站路由与发出的出站上游/脚本联网通道"
-        loading={loading}
-        empty={channels.length === 0}
-        expandable={false}
+      <SectionGroup
+        title={t("monitoring.runtime.sections.systemTitle")}
+        subtitle={t("monitoring.runtime.sections.systemSub")}
+        columns={3}
       >
-        <MiniTableCard
-          columns={CHANNEL_COLUMNS}
-          rows={channels}
-          rowKey={(r) => `${r.direction}-${r.key}`}
-        />
-      </ChartCard>
-
-      <SectionGroup title="内存、CPU 与系统资源" subtitle="网关进程物理内存走势、CPU 占用与连接池">
         <ChartCard
-          title="进程内存占用趋势 (MB)"
-          helpText="RSS 物理内存、历史峰值与容器 cgroup 内存趋势"
+          title={t("monitoring.runtime.charts.memoryTrend")}
+          helpText={t("monitoring.runtime.charts.memoryTrendHelp")}
           loading={loading}
           empty={!hasSamples}
         >
           <LineAreaChart
+            syncId={SYNC_ID}
             data={samples.map((s) => ({
               label: s.label,
               values: {
@@ -166,34 +178,41 @@ export function RuntimeView({ data, loading }: RuntimeViewProps) {
               },
             }))}
             series={[
-              { key: "rss", label: "VmRSS (MB)", color: "#4B7FFF", area: true },
-              { key: "peak", label: "Peak RSS (MB)", color: "#F59E0B", dashed: true },
+              { key: "rss", label: "VmRSS (MB)", color: colors.token("blue"), area: true },
+              { key: "peak", label: "Peak RSS (MB)", color: colors.token("amber"), dashed: true },
               ...(samples.some((s) => s.cgroupMb !== null)
-                ? [{ key: "cgroup", label: "Cgroup (MB)", color: "#14B8A6" }]
+                ? [{ key: "cgroup", label: "Cgroup (MB)", color: colors.token("teal") }]
                 : []),
             ]}
             formatValue={(v) => `${v.toFixed(1)} MB`}
           />
         </ChartCard>
 
-        <ChartCard title="进程 CPU 使用率 (%)" loading={loading} empty={!hasSamples}>
+        <ChartCard
+          title={t("monitoring.runtime.charts.cpuTrend")}
+          loading={loading}
+          empty={!hasSamples}
+        >
           <LineAreaChart
+            syncId={SYNC_ID}
+            yDomain={[0, 100]}
             data={samples.map((s) => ({
               label: s.label,
               values: { cpu: s.cpuPercent },
             }))}
-            series={[{ key: "cpu", label: "CPU %", color: "#6366F1", area: true }]}
+            series={[{ key: "cpu", label: "CPU %", color: colors.token("indigo"), area: true }]}
             formatValue={(v) => `${v.toFixed(1)}%`}
           />
         </ChartCard>
 
         <ChartCard
-          title="在途并发与活跃 SSE 长连接"
-          helpText="入站在途、活跃 SSE 响应流与出站在途并发"
+          title={t("monitoring.runtime.charts.concurrencyTrend")}
+          helpText={t("monitoring.runtime.charts.concurrencyTrendHelp")}
           loading={loading}
           empty={!hasSamples}
         >
           <LineAreaChart
+            syncId={SYNC_ID}
             data={samples.map((s) => ({
               label: s.label,
               values: {
@@ -203,23 +222,28 @@ export function RuntimeView({ data, loading }: RuntimeViewProps) {
               },
             }))}
             series={[
-              { key: "inFlight", label: "入站在途", color: "#4B7FFF", area: true },
-              { key: "sse", label: "活跃 SSE 流", color: "#22C55E" },
-              { key: "outFlight", label: "出站在途", color: "#F59E0B" },
+              { key: "inFlight", label: t("monitoring.runtime.series.inFlight"), color: colors.token("blue"), area: true },
+              { key: "sse", label: t("monitoring.runtime.series.activeSse"), color: colors.token("emerald") },
+              { key: "outFlight", label: t("monitoring.runtime.series.outFlight"), color: colors.token("amber") },
             ]}
             formatValue={formatCompactNumber}
           />
         </ChartCard>
       </SectionGroup>
 
-      <SectionGroup title="入站 HTTP（接收请求与发出响应）" subtitle="全量入站请求速率、吞吐与状态码分布">
+      <SectionGroup
+        title={t("monitoring.runtime.sections.inboundTitle")}
+        subtitle={t("monitoring.runtime.sections.inboundSub")}
+        columns={3}
+      >
         <ChartCard
-          title="入站请求速率 (RPS)"
-          helpText="按 AI 代理、管理/鉴权 API 与健康检查/静态资源分类"
+          title={t("monitoring.runtime.charts.inboundRps")}
+          helpText={t("monitoring.runtime.charts.inboundRpsHelp")}
           loading={loading}
           empty={!hasSamples}
         >
           <LineAreaChart
+            syncId={SYNC_ID}
             data={samples.map((s) => ({
               label: s.label,
               values: {
@@ -229,35 +253,42 @@ export function RuntimeView({ data, loading }: RuntimeViewProps) {
               },
             }))}
             series={[
-              { key: "proxy", label: "AI 代理", color: "#4B7FFF", area: true },
-              { key: "api", label: "控制台与鉴权", color: "#14B8A6" },
-              { key: "other", label: "健康检查/静态", color: "#94A3B8" },
+              { key: "proxy", label: t("monitoring.runtime.series.proxy"), color: colors.token("blue"), area: true },
+              { key: "api", label: t("monitoring.runtime.series.consoleApi"), color: colors.token("teal") },
+              { key: "other", label: t("monitoring.runtime.series.other"), color: colors.token("neutral") },
             ]}
             formatValue={(v) => `${v.toFixed(2)}/s`}
+            showTotalInTooltip
           />
         </ChartCard>
 
         <ChartCard
-          title="入站网络收发吞吐 (Bytes/s)"
-          helpText="接收请求体速率 (RX) vs 发出客户端响应速率 (TX)"
+          title={t("monitoring.runtime.charts.inboundBytes")}
+          helpText={t("monitoring.runtime.charts.inboundBytesHelp")}
           loading={loading}
           empty={!hasSamples}
         >
           <LineAreaChart
+            syncId={SYNC_ID}
             data={samples.map((s) => ({
               label: s.label,
               values: { rx: s.inboundRxBps, tx: s.inboundTxBps },
             }))}
             series={[
-              { key: "tx", label: "发出响应 (TX)", color: "#4B7FFF", area: true },
-              { key: "rx", label: "接收请求 (RX)", color: "#14B8A6" },
+              { key: "tx", label: "TX", color: colors.token("blue"), area: true },
+              { key: "rx", label: "RX", color: colors.token("teal") },
             ]}
             formatValue={formatBps}
           />
         </ChartCard>
 
-        <ChartCard title="入站 HTTP 响应状态码" loading={loading} empty={!hasSamples}>
+        <ChartCard
+          title={t("monitoring.runtime.charts.inboundStatus")}
+          loading={loading}
+          empty={!hasSamples}
+        >
           <StackedBarChart
+            syncId={SYNC_ID}
             data={samples.map((s) => ({
               label: s.label,
               values: {
@@ -268,54 +299,65 @@ export function RuntimeView({ data, loading }: RuntimeViewProps) {
               },
             }))}
             series={[
-              { key: "s2xx", label: "2xx", color: "#22C55E" },
-              { key: "s3xx", label: "3xx", color: "#0EA5E9" },
-              { key: "s4xx", label: "4xx", color: "#F59E0B" },
-              { key: "s5xx", label: "5xx", color: "#EF4444" },
+              { key: "s2xx", label: "2xx", color: colors.token("emerald") },
+              { key: "s3xx", label: "3xx", color: colors.token("sky") },
+              { key: "s4xx", label: "4xx", color: colors.token("amber") },
+              { key: "s5xx", label: "5xx", color: colors.token("rose") },
             ]}
             formatValue={formatCompactNumber}
           />
         </ChartCard>
       </SectionGroup>
 
-      <SectionGroup title="出站 HTTP（向上游发请求与收响应）" subtitle="代理向上游厂商发出的 HTTP 吞吐与健康度">
-        <ChartCard title="出站请求速率 (RPS)" loading={loading} empty={!hasSamples}>
+      <SectionGroup
+        title={t("monitoring.runtime.sections.outboundTitle")}
+        subtitle={t("monitoring.runtime.sections.outboundSub")}
+        columns={3}
+      >
+        <ChartCard
+          title={t("monitoring.runtime.charts.outboundRps")}
+          loading={loading}
+          empty={!hasSamples}
+        >
           <LineAreaChart
+            syncId={SYNC_ID}
             data={samples.map((s) => ({
               label: s.label,
               values: { rps: s.outboundRps },
             }))}
-            series={[{ key: "rps", label: "出站 RPS", color: "#6366F1", area: true }]}
+            series={[{ key: "rps", label: "Outbound RPS", color: colors.token("indigo"), area: true }]}
             formatValue={(v) => `${v.toFixed(2)}/s`}
           />
         </ChartCard>
 
         <ChartCard
-          title="出站网络收发吞吐 (Bytes/s)"
-          helpText="发往上游请求体 (TX) vs 接收上游响应体 (RX)"
+          title={t("monitoring.runtime.charts.outboundBytes")}
+          helpText={t("monitoring.runtime.charts.outboundBytesHelp")}
           loading={loading}
           empty={!hasSamples}
         >
           <LineAreaChart
+            syncId={SYNC_ID}
             data={samples.map((s) => ({
               label: s.label,
               values: { tx: s.outboundTxBps, rx: s.outboundRxBps },
             }))}
             series={[
-              { key: "rx", label: "收上游响应 (RX)", color: "#22C55E", area: true },
-              { key: "tx", label: "发上游请求 (TX)", color: "#F59E0B" },
+              { key: "rx", label: "RX", color: colors.token("emerald"), area: true },
+              { key: "tx", label: "TX", color: colors.token("amber") },
             ]}
             formatValue={formatBps}
           />
         </ChartCard>
 
         <ChartCard
-          title="出站响应健康度"
-          helpText="上游 2xx、429 限流、4xx/5xx、建连超时与 SSE 中断"
+          title={t("monitoring.runtime.charts.outboundHealth")}
+          helpText={t("monitoring.runtime.charts.outboundHealthHelp")}
           loading={loading}
           empty={!hasSamples}
         >
           <StackedBarChart
+            syncId={SYNC_ID}
             data={samples.map((s) => ({
               label: s.label,
               values: {
@@ -327,39 +369,127 @@ export function RuntimeView({ data, loading }: RuntimeViewProps) {
               },
             }))}
             series={[
-              { key: "s2xx", label: "2xx", color: "#22C55E" },
-              { key: "s429", label: "429", color: "#F59E0B" },
-              { key: "err", label: "4xx/5xx", color: "#EF4444" },
-              { key: "conn", label: "建连失败", color: "#EC4899" },
-              { key: "sseInt", label: "SSE中断", color: "#6366F1" },
+              { key: "s2xx", label: "2xx", color: colors.token("emerald") },
+              { key: "s429", label: "429", color: colors.token("amber") },
+              { key: "err", label: "4xx/5xx", color: colors.token("rose") },
+              { key: "conn", label: t("monitoring.runtime.series.connErr"), color: colors.token("pink") },
+              { key: "sseInt", label: t("monitoring.runtime.series.sseInt"), color: colors.token("indigo") },
             ]}
             formatValue={formatCompactNumber}
           />
         </ChartCard>
       </SectionGroup>
 
-      <SectionGroup title="网关内部耗时、连接池与脚本引擎" subtitle="微秒级阶段延迟、异步日志队列与 Boa 沙箱统计">
+      <SectionGroup
+        title={t("monitoring.runtime.sections.channelsTitle")}
+        subtitle={t("monitoring.runtime.sections.channelsSub")}
+        columns={3}
+      >
         <ChartCard
-          title="网关内部处理耗时 (ms)"
-          helpText="采样周期内平均路由①~③耗时与适配④~⑤耗时"
+          title={t("monitoring.runtime.charts.channelRequests")}
+          helpText={t("monitoring.runtime.charts.channelRequestsHelp")}
+          loading={loading}
+          empty={channels.every((c) => c.totalRequests === 0)}
+        >
+          <HorizontalBarChart
+            showRank
+            showShare
+            items={[...channels]
+              .filter((c) => c.totalRequests > 0)
+              .sort((a, b) => b.totalRequests - a.totalRequests)
+              .map((c) => ({
+                key: `${c.direction}-${c.key}`,
+                label: c.label,
+                leading: <ChannelCell channel={c} />,
+                value: c.totalRequests,
+                subLabel: `2xx ${formatCompactNumber(c.s2xx)}`,
+                color: c.direction === "inbound" ? colors.token("blue") : colors.token("teal"),
+              }))}
+            formatValue={formatCompactNumber}
+          />
+        </ChartCard>
+
+        <ChartCard
+          title={t("monitoring.runtime.charts.channelBandwidth")}
+          helpText={t("monitoring.runtime.charts.channelBandwidthHelp")}
+          loading={loading}
+          empty={channels.every((c) => c.rxBytes + c.txBytes === 0)}
+        >
+          <HorizontalBarChart
+            showRank
+            showShare
+            items={[...channels]
+              .filter((c) => c.rxBytes + c.txBytes > 0)
+              .sort((a, b) => b.rxBytes + b.txBytes - (a.rxBytes + a.txBytes))
+              .map((c) => ({
+                key: `${c.direction}-${c.key}`,
+                label: c.label,
+                leading: <ChannelCell channel={c} />,
+                value: c.rxBytes + c.txBytes,
+                subLabel: `RX ${formatBytes(c.rxBytes)} · TX ${formatBytes(c.txBytes)}`,
+                color: c.direction === "inbound" ? colors.token("indigo") : colors.token("amber"),
+              }))}
+            formatValue={formatBytes}
+          />
+        </ChartCard>
+
+        <ChartCard
+          title={t("monitoring.runtime.charts.channelLatency")}
+          helpText={t("monitoring.runtime.charts.channelLatencyHelp")}
+          loading={loading}
+          empty={channels.every((c) => c.avgDurationMs <= 0)}
+        >
+          <HorizontalBarChart
+            showRank
+            items={[...channels]
+              .filter((c) => c.avgDurationMs > 0)
+              .sort((a, b) => b.avgDurationMs - a.avgDurationMs)
+              .map((c) => ({
+                key: `${c.direction}-${c.key}`,
+                label: c.label,
+                leading: <ChannelCell channel={c} />,
+                value: c.avgDurationMs,
+                subLabel: `${formatCompactNumber(c.totalRequests)} req`,
+                color: c.direction === "inbound" ? colors.token("sky") : colors.token("amber"),
+              }))}
+            formatValue={formatMs}
+          />
+        </ChartCard>
+      </SectionGroup>
+
+      <SectionGroup
+        title={t("monitoring.runtime.sections.engineTitle")}
+        subtitle={t("monitoring.runtime.sections.engineSub")}
+        columns={snap?.redisEnabled ? 2 : 3}
+      >
+        <ChartCard
+          title={t("monitoring.runtime.charts.stageLatency")}
+          helpText={t("monitoring.runtime.charts.stageLatencyHelp")}
           loading={loading}
           empty={!hasSamples}
         >
           <LineAreaChart
+            syncId={SYNC_ID}
             data={samples.map((s) => ({
               label: s.label,
               values: { routing: s.avgRoutingMs, prep: s.avgPrepMs },
             }))}
             series={[
-              { key: "routing", label: "路由①~③", color: "#6366F1", area: true },
-              { key: "prep", label: "适配④~⑤", color: "#0EA5E9" },
+              { key: "routing", label: t("monitoring.performance.series.routing"), color: colors.token("indigo"), area: true },
+              { key: "prep", label: t("monitoring.performance.series.prep"), color: colors.token("sky") },
             ]}
             formatValue={formatMs}
           />
         </ChartCard>
 
-        <ChartCard title="PG 连接池 & 异步日志队列" loading={loading} empty={!hasSamples}>
+        <ChartCard
+          title={t("monitoring.runtime.charts.pgAndQueue")}
+          helpText={t("monitoring.runtime.charts.pgAndQueueHelp")}
+          loading={loading}
+          empty={!hasSamples}
+        >
           <LineAreaChart
+            syncId={SYNC_ID}
             data={samples.map((s) => ({
               label: s.label,
               values: {
@@ -369,49 +499,72 @@ export function RuntimeView({ data, loading }: RuntimeViewProps) {
               },
             }))}
             series={[
-              { key: "pgActive", label: "PG 活跃连接", color: "#4B7FFF" },
-              { key: "pgIdle", label: "PG 空闲连接", color: "#14B8A6" },
-              { key: "queue", label: "写库队列深度", color: "#F59E0B" },
+              { key: "pgActive", label: t("monitoring.runtime.series.pgActive"), color: colors.token("blue") },
+              { key: "pgIdle", label: t("monitoring.runtime.series.pgIdle"), color: colors.token("teal") },
+              { key: "queue", label: t("monitoring.runtime.series.logQueue"), color: colors.token("amber") },
             ]}
             formatValue={formatCompactNumber}
           />
         </ChartCard>
 
-        <ChartCard title="脚本引擎 & 内存缓存统计" loading={loading} empty={!snap}>
-          <HorizontalBarChart
-            items={[
+        <ChartCard
+          title={t("monitoring.runtime.charts.logAndScript")}
+          helpText={t("monitoring.runtime.charts.logAndScriptHelp")}
+          loading={loading}
+          empty={!hasSamples}
+        >
+          <LineAreaChart
+            syncId={SYNC_ID}
+            data={samples.map((s) => ({
+              label: s.label,
+              values: {
+                logPersisted: s.logPersistedRps,
+                scriptCalls: s.scriptCallsRps,
+              },
+            }))}
+            series={[
               {
-                key: "lifecycle",
-                label: "生命周期钩子执行数",
-                value: snap?.scriptLifecycleCalls ?? 0,
-                subLabel: `失败 ${snap?.scriptLifecycleErrors ?? 0}`,
-                color: "#4B7FFF",
+                key: "logPersisted",
+                label: t("monitoring.runtime.series.logPersisted"),
+                color: colors.token("emerald"),
+                area: true,
               },
               {
-                key: "onBill",
-                label: "onBilling 执行数",
-                value: snap?.scriptOnBillingCalls ?? 0,
-                subLabel: `失败 ${snap?.scriptOnBillingErrors ?? 0}`,
-                color: "#14B8A6",
-              },
-              {
-                key: "http",
-                label: "linguist.http 联网",
-                value: snap?.scriptHttpCalls ?? 0,
-                subLabel: `缓存命中 ${snap?.scriptHttpCacheHits ?? 0} · 合并 ${snap?.scriptHttpSingleflight ?? 0}`,
-                color: "#6366F1",
-              },
-              {
-                key: "cache",
-                label: "MetricsCache 样本数",
-                value: snap?.metricsCacheSamples ?? 0,
-                subLabel: `${snap?.metricsCacheEndpoints ?? 0} 个端点 · HTTP缓存 ${snap?.scriptHttpCacheEntries ?? 0} 条`,
-                color: "#F59E0B",
+                key: "scriptCalls",
+                label: t("monitoring.runtime.series.scriptCalls"),
+                color: colors.token("indigo"),
               },
             ]}
-            formatValue={formatCompactNumber}
+            formatValue={(v) => `${v.toFixed(2)}/s`}
           />
         </ChartCard>
+
+        {snap?.redisEnabled ? (
+          <ChartCard
+            title={t("monitoring.runtime.charts.redisTrend")}
+            helpText={t("monitoring.runtime.charts.redisTrendHelp")}
+            loading={loading}
+            empty={!hasSamples}
+          >
+            <LineAreaChart
+              syncId={SYNC_ID}
+              data={samples.map((s) => ({
+                label: s.label,
+                values: {
+                  hits: s.redisHitsRps,
+                  misses: s.redisMissesRps,
+                  writes: s.redisWritesRps,
+                },
+              }))}
+              series={[
+                { key: "hits", label: t("monitoring.runtime.series.redisHits"), color: colors.token("emerald"), area: true },
+                { key: "misses", label: t("monitoring.runtime.series.redisMisses"), color: colors.token("amber") },
+                { key: "writes", label: t("monitoring.runtime.series.redisWrites"), color: colors.token("blue") },
+              ]}
+              formatValue={(v) => `${v.toFixed(2)}/s`}
+            />
+          </ChartCard>
+        ) : null}
       </SectionGroup>
     </div>
   );
