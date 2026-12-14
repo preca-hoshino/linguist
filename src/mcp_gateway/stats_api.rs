@@ -57,7 +57,7 @@ pub fn router() -> Router<AppState> {
 /// Time range query parameters matching `TimeRangePicker`.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct RangeQuery {
+pub(crate) struct RangeQuery {
     /// Preset range (`1h`, `6h`, `24h`, `7d`, `30d`, `90d`).
     #[serde(default)]
     range: Option<String>,
@@ -115,20 +115,24 @@ fn err_internal(msg: impl Into<String>) -> ApiError {
     ApiError::with_message(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", msg)
 }
 
-/// `GET /api/v1/stats/overview/mcp`: MCP summary KPIs, 53-week daily calls, and cost totals.
-#[allow(clippy::too_many_lines)]
-async fn mcp_overview_handler(
-    State(state): State<AppState>,
-    Query(q): Query<RangeQuery>,
-) -> Response {
-    let Some(pool) = state.db_pool.as_ref() else {
-        return ApiError::with_message(
+/// Extracts the configured PostgreSQL pool or returns 503 `service_unavailable`.
+fn require_pool(state: &AppState) -> Result<&sqlx::PgPool, ApiError> {
+    state.db_pool.as_ref().ok_or_else(|| {
+        ApiError::with_message(
             StatusCode::SERVICE_UNAVAILABLE,
             "service_unavailable",
             "PostgreSQL is not configured",
         )
-        .into_response();
-    };
+    })
+}
+
+/// `GET /api/v1/stats/overview/mcp`: MCP summary KPIs, 53-week daily calls, and cost totals.
+#[allow(clippy::too_many_lines)]
+pub(crate) async fn query_mcp_overview(
+    state: &AppState,
+    q: &RangeQuery,
+) -> Result<Value, ApiError> {
+    let pool = require_pool(state)?;
     let tz_offset = timezone_offset_secs(&state.config.ui.timezone);
     let today = local_stat_date(Utc::now(), tz_offset);
     let days = q.days.unwrap_or(365).clamp(1, 371);
@@ -235,22 +239,23 @@ async fn mcp_overview_handler(
         }))
     }
     .await;
-    to_resp(res)
+    res
 }
 
-/// `GET /api/v1/stats/mcp-leaderboard`: Top MCP servers and tools.
-async fn mcp_leaderboard_handler(
+/// HTTP handler for MCP overview metrics.
+async fn mcp_overview_handler(
     State(state): State<AppState>,
     Query(q): Query<RangeQuery>,
 ) -> Response {
-    let Some(pool) = state.db_pool.as_ref() else {
-        return ApiError::with_message(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "service_unavailable",
-            "PostgreSQL is not configured",
-        )
-        .into_response();
-    };
+    to_resp(query_mcp_overview(&state, &q).await)
+}
+
+/// `GET /api/v1/stats/mcp-leaderboard`: Top MCP servers and tools.
+pub(crate) async fn query_mcp_leaderboard(
+    state: &AppState,
+    q: &RangeQuery,
+) -> Result<Value, ApiError> {
+    let pool = require_pool(state)?;
     let catalog = state.catalog.load_full();
     let tz_offset = timezone_offset_secs(&state.config.ui.timezone);
     let today = local_stat_date(Utc::now(), tz_offset);
@@ -304,19 +309,20 @@ async fn mcp_leaderboard_handler(
         Ok(json!(items))
     }
     .await;
-    to_resp(res)
+    res
+}
+
+/// HTTP handler for MCP leaderboard metrics.
+async fn mcp_leaderboard_handler(
+    State(state): State<AppState>,
+    Query(q): Query<RangeQuery>,
+) -> Response {
+    to_resp(query_mcp_leaderboard(&state, &q).await)
 }
 
 /// `GET /api/v1/stats/daily-mcp`: Daily MCP call counts stacked by server.
-async fn daily_mcp_handler(State(state): State<AppState>, Query(q): Query<RangeQuery>) -> Response {
-    let Some(pool) = state.db_pool.as_ref() else {
-        return ApiError::with_message(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "service_unavailable",
-            "PostgreSQL is not configured",
-        )
-        .into_response();
-    };
+pub(crate) async fn query_daily_mcp(state: &AppState, q: &RangeQuery) -> Result<Value, ApiError> {
+    let pool = require_pool(state)?;
     let catalog = state.catalog.load_full();
     let tz_offset = timezone_offset_secs(&state.config.ui.timezone);
     let today = local_stat_date(Utc::now(), tz_offset);
@@ -338,9 +344,10 @@ async fn daily_mcp_handler(State(state): State<AppState>, Query(q): Query<RangeQ
         for r in rows {
             let d = r.get::<NaiveDate, _>("stat_date");
             let srv_id = r.get::<String, _>("mcp_server_id");
-            let (_, srv_name, srv_icon, _) = catalog.directory.mcp_server_display(&srv_id);
+            let (srv_slug, srv_name, srv_icon, _) = catalog.directory.mcp_server_display(&srv_id);
             by_date.entry(d).or_default().push(json!({
                 "serverId": srv_id,
+                "serverSlug": srv_slug,
                 "serverName": srv_name,
                 "serverIcon": srv_icon,
                 "calls": r.get::<i64, _>("calls"),
@@ -364,24 +371,19 @@ async fn daily_mcp_handler(State(state): State<AppState>, Query(q): Query<RangeQ
         Ok(json!(out))
     }
     .await;
-    to_resp(res)
+    res
+}
+
+/// HTTP handler for daily MCP metrics.
+async fn daily_mcp_handler(State(state): State<AppState>, Query(q): Query<RangeQuery>) -> Response {
+    to_resp(query_daily_mcp(&state, &q).await)
 }
 
 /// `GET /api/v1/stats/monitoring/core/usage`: Cross-domain Core traffic & gateway overhead.
 #[allow(clippy::too_many_lines)]
-async fn core_usage_handler(
-    State(state): State<AppState>,
-    Query(q): Query<RangeQuery>,
-) -> Response {
-    let Some(pool) = state.db_pool.as_ref() else {
-        return ApiError::with_message(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "service_unavailable",
-            "PostgreSQL is not configured",
-        )
-        .into_response();
-    };
-    let (start_utc, end_utc, unit) = resolve_bounds(&q);
+pub(crate) async fn query_core_usage(state: &AppState, q: &RangeQuery) -> Result<Value, ApiError> {
+    let pool = require_pool(state)?;
+    let (start_utc, end_utc, unit) = resolve_bounds(q);
     let catalog = state.catalog.load_full();
 
     let res: Result<Value, ApiError> = async {
@@ -498,20 +500,21 @@ async fn core_usage_handler(
         }))
     }
     .await;
-    to_resp(res)
+    res
+}
+
+/// HTTP handler for Core cross-domain usage metrics.
+async fn core_usage_handler(
+    State(state): State<AppState>,
+    Query(q): Query<RangeQuery>,
+) -> Response {
+    to_resp(query_core_usage(&state, &q).await)
 }
 
 /// `GET /api/v1/stats/monitoring/core/cost`: Cross-domain Core cost breakdown.
-async fn core_cost_handler(State(state): State<AppState>, Query(q): Query<RangeQuery>) -> Response {
-    let Some(pool) = state.db_pool.as_ref() else {
-        return ApiError::with_message(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "service_unavailable",
-            "PostgreSQL is not configured",
-        )
-        .into_response();
-    };
-    let (start_utc, end_utc, _) = resolve_bounds(&q);
+pub(crate) async fn query_core_cost(state: &AppState, q: &RangeQuery) -> Result<Value, ApiError> {
+    let pool = require_pool(state)?;
+    let (start_utc, end_utc, _) = resolve_bounds(q);
     let tz_offset = timezone_offset_secs(&state.config.ui.timezone);
     let start_date = local_stat_date(start_utc, tz_offset);
     let end_date = local_stat_date(end_utc, tz_offset);
@@ -569,23 +572,18 @@ async fn core_cost_handler(State(state): State<AppState>, Query(q): Query<RangeQ
         }))
     }
     .await;
-    to_resp(res)
+    res
+}
+
+/// HTTP handler for Core cross-domain cost metrics.
+async fn core_cost_handler(State(state): State<AppState>, Query(q): Query<RangeQuery>) -> Response {
+    to_resp(query_core_cost(&state, &q).await)
 }
 
 /// `GET /api/v1/stats/monitoring/core/errors`: Cross-domain Core error comparison.
-async fn core_errors_handler(
-    State(state): State<AppState>,
-    Query(q): Query<RangeQuery>,
-) -> Response {
-    let Some(pool) = state.db_pool.as_ref() else {
-        return ApiError::with_message(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "service_unavailable",
-            "PostgreSQL is not configured",
-        )
-        .into_response();
-    };
-    let (start_utc, end_utc, unit) = resolve_bounds(&q);
+pub(crate) async fn query_core_errors(state: &AppState, q: &RangeQuery) -> Result<Value, ApiError> {
+    let pool = require_pool(state)?;
+    let (start_utc, end_utc, unit) = resolve_bounds(q);
 
     let res: Result<Value, ApiError> = async {
         let model_rows = sqlx::query(
@@ -661,21 +659,22 @@ async fn core_errors_handler(
         }))
     }
     .await;
-    to_resp(res)
+    res
+}
+
+/// HTTP handler for Core cross-domain error metrics.
+async fn core_errors_handler(
+    State(state): State<AppState>,
+    Query(q): Query<RangeQuery>,
+) -> Response {
+    to_resp(query_core_errors(&state, &q).await)
 }
 
 /// `GET /api/v1/stats/monitoring/mcp/usage`: MCP Calls, Protocols, Hot Tools, and Payload Bytes.
 #[allow(clippy::too_many_lines)]
-async fn mcp_usage_handler(State(state): State<AppState>, Query(q): Query<RangeQuery>) -> Response {
-    let Some(pool) = state.db_pool.as_ref() else {
-        return ApiError::with_message(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "service_unavailable",
-            "PostgreSQL is not configured",
-        )
-        .into_response();
-    };
-    let (start_utc, end_utc, unit) = resolve_bounds(&q);
+pub(crate) async fn query_mcp_usage(state: &AppState, q: &RangeQuery) -> Result<Value, ApiError> {
+    let pool = require_pool(state)?;
+    let (start_utc, end_utc, unit) = resolve_bounds(q);
     let catalog = state.catalog.load_full();
 
     let res: Result<Value, ApiError> = async {
@@ -761,9 +760,10 @@ async fn mcp_usage_handler(State(state): State<AppState>, Query(q): Query<RangeQ
         .into_iter()
         .map(|r| {
             let srv_id: String = r.get("mcp_server_id");
-            let (_, srv_name, srv_icon, _) = catalog.directory.mcp_server_display(&srv_id);
+            let (srv_slug, srv_name, srv_icon, _) = catalog.directory.mcp_server_display(&srv_id);
             json!({
                 "serverId": srv_id,
+                "serverSlug": srv_slug,
                 "serverName": srv_name,
                 "serverIcon": srv_icon,
                 "toolName": r.get::<String, _>("tool"),
@@ -786,30 +786,31 @@ async fn mcp_usage_handler(State(state): State<AppState>, Query(q): Query<RangeQ
         }))
     }
     .await;
-    to_resp(res)
+    res
+}
+
+/// HTTP handler for MCP usage monitoring metrics.
+async fn mcp_usage_handler(State(state): State<AppState>, Query(q): Query<RangeQuery>) -> Response {
+    to_resp(query_mcp_usage(&state, &q).await)
 }
 
 /// `GET /api/v1/stats/monitoring/mcp/performance`: Latency percentiles & stage breakdown.
-async fn mcp_performance_handler(
-    State(state): State<AppState>,
-    Query(q): Query<RangeQuery>,
-) -> Response {
-    let Some(pool) = state.db_pool.as_ref() else {
-        return ApiError::with_message(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "service_unavailable",
-            "PostgreSQL is not configured",
-        )
-        .into_response();
-    };
-    let (start_utc, end_utc, unit) = resolve_bounds(&q);
+pub(crate) async fn query_mcp_performance(
+    state: &AppState,
+    q: &RangeQuery,
+) -> Result<Value, ApiError> {
+    let pool = require_pool(state)?;
+    let (start_utc, end_utc, unit) = resolve_bounds(q);
     let catalog = state.catalog.load_full();
 
     let res: Result<Value, ApiError> = async {
         let rows = sqlx::query(
             "SELECT date_trunc($1, created_at) AS bucket, \
+                    COALESCE(AVG(total_duration_ms), 0)::DOUBLE PRECISION AS avg_ms, \
                     COALESCE(PERCENTILE_CONT(0.50) WITHIN GROUP (ORDER BY total_duration_ms), 0)::DOUBLE PRECISION AS p50, \
+                    COALESCE(PERCENTILE_CONT(0.90) WITHIN GROUP (ORDER BY total_duration_ms), 0)::DOUBLE PRECISION AS p90, \
                     COALESCE(PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY total_duration_ms), 0)::DOUBLE PRECISION AS p95, \
+                    COALESCE(PERCENTILE_CONT(0.99) WITHIN GROUP (ORDER BY total_duration_ms), 0)::DOUBLE PRECISION AS p99, \
                     COALESCE(AVG(session_init_ms), 0)::DOUBLE PRECISION AS init_ms, \
                     COALESCE(AVG(gateway_overhead_ms), 0)::DOUBLE PRECISION AS gw_ms, \
                     COALESCE(AVG(upstream_first_byte_ms), 0)::DOUBLE PRECISION AS fb_ms \
@@ -828,8 +829,11 @@ async fn mcp_performance_handler(
                 let ts: DateTime<Utc> = r.get("bucket");
                 json!({
                     "label": ts.format(if unit == "day" { "%m-%d" } else { "%m-%d %H:%M" }).to_string(),
+                    "avgMs": r.get::<f64, _>("avg_ms"),
                     "p50Ms": r.get::<f64, _>("p50"),
+                    "p90Ms": r.get::<f64, _>("p90"),
                     "p95Ms": r.get::<f64, _>("p95"),
+                    "p99Ms": r.get::<f64, _>("p99"),
                     "sessionInitMs": r.get::<f64, _>("init_ms"),
                     "gatewayOverheadMs": r.get::<f64, _>("gw_ms"),
                     "upstreamFirstByteMs": r.get::<f64, _>("fb_ms"),
@@ -839,9 +843,10 @@ async fn mcp_performance_handler(
 
         let by_server = sqlx::query(
             "SELECT mcp_server_id, COUNT(*)::BIGINT AS cnt, \
+                    COALESCE(AVG(total_duration_ms), 0)::DOUBLE PRECISION AS avg_ms, \
                     COALESCE(PERCENTILE_CONT(0.50) WITHIN GROUP (ORDER BY total_duration_ms), 0)::DOUBLE PRECISION AS p50, \
                     COALESCE(PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY total_duration_ms), 0)::DOUBLE PRECISION AS p95 \
-             FROM business_mcp_request_logs WHERE created_at >= $1 AND created_at < $2 GROUP BY mcp_server_id ORDER BY cnt DESC",
+             FROM business_mcp_request_logs WHERE created_at >= $1 AND created_at < $2 GROUP BY mcp_server_id ORDER BY p95 DESC, cnt DESC",
         )
         .bind(start_utc)
         .bind(end_utc)
@@ -851,12 +856,14 @@ async fn mcp_performance_handler(
         .into_iter()
         .map(|r| {
             let srv_id: String = r.get("mcp_server_id");
-            let (_, name, icon, _) = catalog.directory.mcp_server_display(&srv_id);
+            let (slug, name, icon, _) = catalog.directory.mcp_server_display(&srv_id);
             json!({
                 "serverId": srv_id,
+                "serverSlug": slug,
                 "serverName": name,
                 "serverIcon": icon,
                 "calls": r.get::<i64, _>("cnt"),
+                "avgMs": r.get::<f64, _>("avg_ms"),
                 "p50Ms": r.get::<f64, _>("p50"),
                 "p95Ms": r.get::<f64, _>("p95"),
             })
@@ -866,23 +873,24 @@ async fn mcp_performance_handler(
         Ok(json!({ "buckets": buckets, "byServer": by_server }))
     }
     .await;
-    to_resp(res)
+    res
 }
 
-/// `GET /api/v1/stats/monitoring/mcp/forwarding`: Endpoint -> Server mappings & fallback stats.
-async fn mcp_forwarding_handler(
+/// HTTP handler for MCP performance monitoring metrics.
+async fn mcp_performance_handler(
     State(state): State<AppState>,
     Query(q): Query<RangeQuery>,
 ) -> Response {
-    let Some(pool) = state.db_pool.as_ref() else {
-        return ApiError::with_message(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "service_unavailable",
-            "PostgreSQL is not configured",
-        )
-        .into_response();
-    };
-    let (start_utc, end_utc, _) = resolve_bounds(&q);
+    to_resp(query_mcp_performance(&state, &q).await)
+}
+
+/// `GET /api/v1/stats/monitoring/mcp/forwarding`: Endpoint -> Server mappings & fallback stats.
+pub(crate) async fn query_mcp_forwarding(
+    state: &AppState,
+    q: &RangeQuery,
+) -> Result<Value, ApiError> {
+    let pool = require_pool(state)?;
+    let (start_utc, end_utc, _) = resolve_bounds(q);
     let catalog = state.catalog.load_full();
 
     let res: Result<Value, ApiError> = async {
@@ -912,43 +920,60 @@ async fn mcp_forwarding_handler(
                 let ok: i64 = r.get("successes");
                 total_calls += calls;
                 total_fallbacks += fb;
-                let (_, ep_name, ep_icon, _) = catalog.directory.mcp_endpoint_display(&ep_id);
-                let (_, srv_name, srv_icon, _) = catalog.directory.mcp_server_display(&srv_id);
+                let (ep_slug, ep_name, ep_icon, _) = catalog.directory.mcp_endpoint_display(&ep_id);
+                let (srv_slug, srv_name, srv_icon, _) = catalog.directory.mcp_server_display(&srv_id);
                 json!({
-                    "endpointId": ep_id, "endpointName": ep_name, "endpointIcon": ep_icon,
-                    "serverId": srv_id, "serverName": srv_name, "serverIcon": srv_icon,
+                    "endpointId": ep_id, "endpointSlug": ep_slug, "endpointName": ep_name, "endpointIcon": ep_icon,
+                    "serverId": srv_id, "serverSlug": srv_slug, "serverName": srv_name, "serverIcon": srv_icon,
                     "calls": calls, "fallbacks": fb, "successes": ok,
                 })
             })
             .collect();
 
+        let route_bindings: usize = catalog
+            .mcp_routes
+            .iter()
+            .filter(|r| r.enabled)
+            .map(|r| {
+                r.compiled
+                    .mcp_bindings
+                    .iter()
+                    .filter(|b| b.enabled)
+                    .count()
+            })
+            .sum();
+        let active_bindings = if route_bindings > 0 {
+            route_bindings
+        } else {
+            catalog.mcp_endpoints.iter().map(|e| e.bindings.len()).sum()
+        };
+
         Ok(json!({
             "summary": {
                 "totalCalls": total_calls,
                 "fallbackCalls": total_fallbacks,
-                "activeBindings": catalog.mcp_endpoints.iter().map(|e| e.bindings.len()).sum::<usize>(),
+                "activeBindings": active_bindings,
+                "activeRoutes": catalog.mcp_routes.iter().filter(|r| r.enabled).count(),
             },
             "mappings": mappings,
         }))
     }
     .await;
-    to_resp(res)
+    res
 }
 
-/// `GET /api/v1/stats/monitoring/mcp/errors`: Three-layer error model (transport / jsonrpc / tool).
-async fn mcp_errors_handler(
+/// HTTP handler for MCP forwarding matrix metrics.
+async fn mcp_forwarding_handler(
     State(state): State<AppState>,
     Query(q): Query<RangeQuery>,
 ) -> Response {
-    let Some(pool) = state.db_pool.as_ref() else {
-        return ApiError::with_message(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "service_unavailable",
-            "PostgreSQL is not configured",
-        )
-        .into_response();
-    };
-    let (start_utc, end_utc, unit) = resolve_bounds(&q);
+    to_resp(query_mcp_forwarding(&state, &q).await)
+}
+
+/// `GET /api/v1/stats/monitoring/mcp/errors`: Three-layer error model (transport / jsonrpc / tool).
+pub(crate) async fn query_mcp_errors(state: &AppState, q: &RangeQuery) -> Result<Value, ApiError> {
+    let pool = require_pool(state)?;
+    let (start_utc, end_utc, unit) = resolve_bounds(q);
     let catalog = state.catalog.load_full();
 
     let res: Result<Value, ApiError> = async {
@@ -1000,9 +1025,10 @@ async fn mcp_errors_handler(
         .into_iter()
         .map(|r| {
             let srv_id: String = r.get("mcp_server_id");
-            let (_, srv_name, srv_icon, _) = catalog.directory.mcp_server_display(&srv_id);
+            let (srv_slug, srv_name, srv_icon, _) = catalog.directory.mcp_server_display(&srv_id);
             json!({
                 "serverId": srv_id,
+                "serverSlug": srv_slug,
                 "serverName": srv_name,
                 "serverIcon": srv_icon,
                 "toolName": r.get::<String, _>("tool"),
@@ -1024,20 +1050,21 @@ async fn mcp_errors_handler(
         }))
     }
     .await;
-    to_resp(res)
+    res
+}
+
+/// HTTP handler for MCP error monitoring metrics.
+async fn mcp_errors_handler(
+    State(state): State<AppState>,
+    Query(q): Query<RangeQuery>,
+) -> Response {
+    to_resp(query_mcp_errors(&state, &q).await)
 }
 
 /// `GET /api/v1/stats/monitoring/mcp/cost`: MCP cost by day, server, and endpoint.
-async fn mcp_cost_handler(State(state): State<AppState>, Query(q): Query<RangeQuery>) -> Response {
-    let Some(pool) = state.db_pool.as_ref() else {
-        return ApiError::with_message(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "service_unavailable",
-            "PostgreSQL is not configured",
-        )
-        .into_response();
-    };
-    let (start_utc, end_utc, _) = resolve_bounds(&q);
+pub(crate) async fn query_mcp_cost(state: &AppState, q: &RangeQuery) -> Result<Value, ApiError> {
+    let pool = require_pool(state)?;
+    let (start_utc, end_utc, _) = resolve_bounds(q);
     let tz_offset = timezone_offset_secs(&state.config.ui.timezone);
     let start_date = local_stat_date(start_utc, tz_offset);
     let end_date = local_stat_date(end_utc, tz_offset);
@@ -1082,9 +1109,10 @@ async fn mcp_cost_handler(State(state): State<AppState>, Query(q): Query<RangeQu
         .into_iter()
         .map(|r| {
             let ep_id: String = r.get("mcp_endpoint_id");
-            let (_, name, icon, _) = catalog.directory.mcp_endpoint_display(&ep_id);
+            let (ep_slug, name, icon, _) = catalog.directory.mcp_endpoint_display(&ep_id);
             json!({
                 "endpointId": ep_id,
+                "endpointSlug": ep_slug,
                 "endpointName": name,
                 "endpointIcon": icon,
                 "currency": r.get::<String, _>("currency"),
@@ -1100,22 +1128,17 @@ async fn mcp_cost_handler(State(state): State<AppState>, Query(q): Query<RangeQu
         }))
     }
     .await;
-    to_resp(res)
+    res
+}
+
+/// HTTP handler for MCP cost monitoring metrics.
+async fn mcp_cost_handler(State(state): State<AppState>, Query(q): Query<RangeQuery>) -> Response {
+    to_resp(query_mcp_cost(&state, &q).await)
 }
 
 /// `GET /api/v1/stats/monitoring/mcp/sessions`: MCP transport pools, live sessions, and capabilities.
-async fn mcp_sessions_handler(
-    State(state): State<AppState>,
-    Query(_q): Query<RangeQuery>,
-) -> Response {
-    let Some(pool) = state.db_pool.as_ref() else {
-        return ApiError::with_message(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "service_unavailable",
-            "PostgreSQL is not configured",
-        )
-        .into_response();
-    };
+pub(crate) async fn query_mcp_sessions(state: &AppState) -> Result<Value, ApiError> {
+    let pool = require_pool(state)?;
     let catalog = state.catalog.load_full();
     let live_requests = state.realtime.mcp_request_snapshot();
 
@@ -1130,9 +1153,10 @@ async fn mcp_sessions_handler(
         .into_iter()
         .map(|r| {
             let srv_id: String = r.get("mcp_server_id");
-            let (_, name, icon, _) = catalog.directory.mcp_server_display(&srv_id);
+            let (srv_slug, name, icon, _) = catalog.directory.mcp_server_display(&srv_id);
             json!({
                 "serverId": srv_id,
+                "serverSlug": srv_slug,
                 "serverName": name,
                 "serverIcon": icon,
                 "protocolVersion": r.get::<Option<String>, _>("protocol_version"),
@@ -1159,5 +1183,13 @@ async fn mcp_sessions_handler(
         }))
     }
     .await;
-    to_resp(res)
+    res
+}
+
+/// HTTP handler for MCP live sessions and capabilities.
+async fn mcp_sessions_handler(
+    State(state): State<AppState>,
+    Query(_q): Query<RangeQuery>,
+) -> Response {
+    to_resp(query_mcp_sessions(&state).await)
 }

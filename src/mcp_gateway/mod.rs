@@ -1,6 +1,7 @@
 //! Business MCP Gateway (`/mcp/{endpoint_slug}`), upstream transports, and async MCP telemetry.
 
 pub mod admin_api;
+pub(crate) mod hooks;
 pub mod pipeline;
 pub mod seed;
 pub mod stats_api;
@@ -175,7 +176,7 @@ pub async fn insert_mcp_batch_tx(
         let row = sqlx::query(
             "INSERT INTO mcp_request_logs ( \
                 request_uid, parent_request_uid, attempt_index, is_fallback, created_at, \
-                mcp_endpoint_id, mcp_server_id, mcp_tool_id, call_kind, transport_type, \
+                mcp_endpoint_id, mcp_route_id, mcp_server_id, mcp_tool_id, call_kind, transport_type, \
                 is_stream, mcp_session_id, protocol_version, jsonrpc_id, rpc_method, \
                 tool_name, upstream_tool_name, resource_uri, prompt_name, status_code, \
                 upstream_status_code, rpc_error_code, tool_is_error, error_layer, upstream_outcome, \
@@ -184,7 +185,7 @@ pub async fn insert_mcp_batch_tx(
                 upstream_first_byte_ms, script_state, billing_amount, billing_currency, billing_status, billing_details \
              ) VALUES ( \
                 $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20, \
-                $21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,NULL,NULL,'unpriced',$38 \
+                $21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42 \
              ) ON CONFLICT (request_uid) DO NOTHING RETURNING id",
         )
         .bind(rec.request_uid)
@@ -193,6 +194,7 @@ pub async fn insert_mcp_batch_tx(
         .bind(rec.is_fallback)
         .bind(rec.created_at)
         .bind(&rec.mcp_endpoint_id)
+        .bind(&rec.mcp_route_id)
         .bind(&rec.mcp_server_id)
         .bind(&rec.mcp_tool_id)
         .bind(&rec.call_kind)
@@ -224,7 +226,10 @@ pub async fn insert_mcp_batch_tx(
         .bind(rec.session_init_ms)
         .bind(rec.upstream_first_byte_ms)
         .bind(&rec.script_state)
-        .bind(json!({}))
+        .bind(rec.billing_amount)
+        .bind(&rec.billing_currency)
+        .bind(rec.billing_status.as_deref().unwrap_or("unpriced"))
+        .bind(rec.billing_details.clone().unwrap_or_else(|| json!({})))
         .fetch_optional(&mut *tx)
         .await?;
 
@@ -238,18 +243,16 @@ pub async fn insert_mcp_batch_tx(
             continue;
         };
         let should_store_payload =
-            db_cfg.log_full_payload || (db_cfg.log_error_payload && rec.error_layer.is_some());
+            (db_cfg.log_full_payload || (db_cfg.log_error_payload && rec.error_layer.is_some()))
+                && (rec.error_message.is_some() || rec.stderr_excerpt.is_some());
         if should_store_payload {
             sqlx::query(
                 "INSERT INTO mcp_request_payloads \
-                 (request_log_id, error_message, request_headers, request_body, response_body, stderr_excerpt, truncated, created_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING",
+                 (request_log_id, error_message, stderr_excerpt, truncated, created_at) \
+                 VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING",
             )
             .bind(log_id)
             .bind(&rec.error_message)
-            .bind(&rec.request_headers)
-            .bind(&rec.request_body)
-            .bind(&rec.response_body)
             .bind(&rec.stderr_excerpt)
             .bind(rec.truncated)
             .bind(rec.created_at)
@@ -305,6 +308,26 @@ pub async fn insert_mcp_batch_tx(
             .bind(rec.session_init_ms)
             .execute(&mut *tx)
             .await?;
+
+            if let (Some(amount), Some(currency)) =
+                (rec.billing_amount, rec.billing_currency.as_deref())
+            {
+                sqlx::query(
+                    "INSERT INTO daily_mcp_cost_stats \
+                     (stat_date, mcp_endpoint_id, currency, total_amount, priced_count, unpriced_count, updated_at) \
+                     VALUES ($1, $2, $3, $4, 1, 0, NOW()) \
+                     ON CONFLICT (stat_date, mcp_endpoint_id, currency) DO UPDATE SET \
+                     total_amount = daily_mcp_cost_stats.total_amount + EXCLUDED.total_amount, \
+                     priced_count = daily_mcp_cost_stats.priced_count + 1, \
+                     updated_at = NOW()",
+                )
+                .bind(stat_date)
+                .bind(ep_id)
+                .bind(currency)
+                .bind(amount)
+                .execute(&mut *tx)
+                .await?;
+            }
         }
     }
 

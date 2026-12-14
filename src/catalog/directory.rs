@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 
 use crate::models::{
-    DirectoryEntry, EntityDirectory, McpEndpointConfig, McpServerConfig, ProjectConfig,
-    ProviderConfig, RouteRuleConfig, infer_model_icon, infer_provider_icon,
+    DirectoryEntry, EntityDirectory, McpEndpointConfig, McpRouteConfig, McpServerConfig,
+    ProjectConfig, ProviderConfig, RouteRuleConfig, infer_model_icon, infer_provider_icon,
 };
 
 /// Builds a fallback `EntityDirectory` from active in-memory entities (used by unit/e2e tests).
@@ -89,11 +89,12 @@ pub(super) fn build_directory_from_active(
     dir
 }
 
-/// Populates MCP directory entries from active MCP servers and endpoints.
+/// Populates MCP directory entries from active MCP servers, endpoints, and routes.
 pub(super) fn extend_directory_with_mcp(
     dir: &mut EntityDirectory,
     mcp_servers: &[McpServerConfig],
     mcp_endpoints: &[McpEndpointConfig],
+    mcp_routes: &[McpRouteConfig],
 ) {
     for s in mcp_servers {
         dir.mcp_servers.insert(
@@ -131,6 +132,20 @@ pub(super) fn extend_directory_with_mcp(
                 slug: e.slug.clone(),
                 name: e.name.clone(),
                 icon: e.icon.clone(),
+                parent_id: None,
+                is_deleted: false,
+                deleted_at: None,
+            },
+        );
+    }
+    for r in mcp_routes {
+        dir.mcp_routes.insert(
+            r.id.clone(),
+            DirectoryEntry {
+                id: r.id.clone(),
+                slug: r.slug.clone(),
+                name: r.name.clone(),
+                icon: r.icon.clone(),
                 parent_id: None,
                 is_deleted: false,
                 deleted_at: None,
@@ -189,7 +204,7 @@ impl EntityDirectory {
     #[must_use]
     pub fn project_display(&self, id: &str) -> (String, String, String, bool) {
         if id == "system" {
-            return (id.into(), "系统".into(), String::new(), false);
+            return (id.into(), "系统".into(), "system".into(), false);
         }
         if let Some(entry) = self.projects.get(id) {
             (
@@ -241,14 +256,28 @@ impl EntityDirectory {
     #[must_use]
     pub fn mcp_server_display(&self, id: &str) -> (String, String, String, bool) {
         if let Some(entry) = self.mcp_servers.get(id) {
+            let icon = if id == "msv_00000000"
+                && matches!(
+                    entry.icon.as_str(),
+                    "" | "terminal" | "mcpso-color" | "mcp"
+                ) {
+                "system".to_string()
+            } else {
+                entry.icon.clone()
+            };
             (
                 entry.slug.clone(),
                 entry.name.clone(),
-                entry.icon.clone(),
+                icon,
                 entry.is_deleted,
             )
         } else {
-            (id.to_string(), id.to_string(), "plug".to_string(), false)
+            let icon = if id == "msv_00000000" {
+                "system".to_string()
+            } else {
+                "plug".to_string()
+            };
+            (id.to_string(), id.to_string(), icon, false)
         }
     }
 
@@ -256,7 +285,7 @@ impl EntityDirectory {
     #[must_use]
     pub fn mcp_endpoint_display(&self, id: &str) -> (String, String, String, bool) {
         if id == "system" {
-            return (id.into(), "系统".into(), String::new(), false);
+            return (id.into(), "系统".into(), "system".into(), false);
         }
         if let Some(entry) = self.mcp_endpoints.get(id) {
             (

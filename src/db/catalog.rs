@@ -13,7 +13,7 @@ use sqlx::{FromRow, PgPool, Postgres, Transaction};
 use crate::catalog::secrets::CatalogSecrets;
 use crate::catalog::{CatalogProvider, RuntimeCatalog, validation};
 use crate::models::{
-    CallModelConfig, McpEndpointBindingConfig, McpEndpointConfig, McpServerConfig,
+    CallModelConfig, McpEndpointBindingConfig, McpEndpointConfig, McpRouteConfig, McpServerConfig,
     McpToolOverrideConfig, McpTransportType, ModelConfig, ProjectConfig, ProviderConfig,
     RouteRuleConfig,
 };
@@ -260,6 +260,10 @@ impl CatalogProvider for PgCatalogProvider {
                     transport_type,
                     transport_config: s.transport_config,
                     credentials: s.credentials,
+                    health_enabled: s.health_enabled,
+                    health_mode: s.health_mode,
+                    health_tool_name: s.health_tool_name,
+                    health_tool_args: s.health_tool_args,
                     scripts: s.scripts,
                     compiled,
                     tool_overrides,
@@ -311,8 +315,33 @@ impl CatalogProvider for PgCatalogProvider {
                 });
             }
 
+            let mut mcp_routes = Vec::with_capacity(raw.mcp_routes.len());
+            for r in raw.mcp_routes {
+                let mut compiled = engine
+                    .compile_chain(&r.scripts, ScriptScope::McpRoute)
+                    .with_context(|| {
+                        format!("invalid scripts on mcpRoute '{}' ({})", r.slug, r.id)
+                    })?;
+                set_script_owner(
+                    &mut compiled,
+                    "mcpRoute",
+                    &script_entity(&r.id, &r.name, &r.slug, &r.icon),
+                    None,
+                );
+                mcp_routes.push(McpRouteConfig {
+                    id: r.id,
+                    slug: r.slug,
+                    name: r.name,
+                    icon: r.icon,
+                    enabled: r.enabled,
+                    position: r.position,
+                    scripts: r.scripts,
+                    compiled,
+                });
+            }
+
             let catalog = RuntimeCatalog::new(providers, projects, routes)
-                .with_mcp(mcp_servers, mcp_endpoints)
+                .with_mcp(mcp_servers, mcp_endpoints, mcp_routes)
                 .with_directory(raw.directory)
                 .with_revision(raw.revision);
             validation::validate(&catalog)?;

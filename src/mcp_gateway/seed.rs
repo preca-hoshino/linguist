@@ -405,7 +405,7 @@ async fn seed_mcp_catalog(
             "linguist-admin",
             "Linguist 管理员入口",
             "terminal",
-            "lmcp_demo_admin_key_0001",
+            "lin-mcp-DemoAdminKey0001_LinguistAdminSeed01",
             true,
         ),
         (
@@ -414,7 +414,7 @@ async fn seed_mcp_catalog(
             "coding-agent",
             "Coding Agent 工具集",
             "githubcopilot",
-            "lmcp_demo_coding_key_0002",
+            "lin-mcp-DemoCodingKey0002_LinguistCodingSeed",
             false,
         ),
         (
@@ -423,7 +423,7 @@ async fn seed_mcp_catalog(
             "sre-hub",
             "SRE 聚合运维中心",
             "shield-check",
-            "lmcp_demo_sre_key_0003",
+            "lin-mcp-DemoSreHubKey0003_LinguistSreHubSeed",
             false,
         ),
         (
@@ -432,7 +432,7 @@ async fn seed_mcp_catalog(
             "readonly-ops",
             "只读审计观测入口",
             "eye",
-            "lmcp_demo_readonly_key_0004",
+            "lin-mcp-DemoReadonly0004_LinguistReadonly04",
             false,
         ),
     ];
@@ -453,28 +453,118 @@ async fn seed_mcp_catalog(
         .await?;
     }
 
-    let bindings = [
-        (&ep_admin, "msv_00000000", 0i64, "", false),
-        (&ep_coding, &srv_gh, 0i64, "gh__", false),
-        (&ep_sre, &srv_pg, 0i64, "pg__", true),
-        (&ep_sre, &srv_brave, 1i64, "brave__", true),
-        (&ep_sre, "msv_00000000", 2i64, "admin__", false),
-        (&ep_ro, "msv_00000000", 0i64, "", true),
+    let routes = [
+        (
+            "linguist-admin-route",
+            0i64,
+            "管理端内置路由",
+            "terminal",
+            vec!["builtin", "admin"],
+            vec!["onMcpListTools"],
+            json!([
+                { "endpoints": ["linguist-admin"], "server": "linguist-admin", "fallbacks": [], "enabled": true, "namespacePrefix": "", "allowTools": null, "denyTools": [], "readOnlyOnly": false },
+                { "endpoints": ["readonly-ops"], "server": "linguist-admin", "fallbacks": [], "enabled": true, "namespacePrefix": "", "allowTools": null, "denyTools": [], "readOnlyOnly": true }
+            ]),
+            r#"export const tags = ["builtin", "admin"];
+
+export const bindings: McpRouteBindingSpec[] = [
+  { endpoint: "linguist-admin", server: "linguist-admin" },
+  { endpoint: "readonly-ops", server: "linguist-admin", readOnly: true },
+];
+
+export async function onMcpListTools(ctx: McpListToolsContext): Promise<McpListToolsDecision> {
+  if (ctx.request.endpoint.slug === "readonly-ops") {
+    return {
+      kind: "replaceTools",
+      tools: ctx.tools.filter((t) => Boolean(t.readOnlyHint ?? t.annotations?.readOnlyHint)),
+    };
+  }
+  return { kind: "continue" };
+}
+"#,
+        ),
+        (
+            "coding-agent-route",
+            1i64,
+            "Coding Agent 聚合路由",
+            "github",
+            vec!["coding", "multi-server"],
+            vec!["onMcpRoute"],
+            json!([
+                { "endpoints": ["coding-agent"], "server": "github-mcp", "fallbacks": [], "enabled": true, "namespacePrefix": "gh__", "allowTools": null, "denyTools": ["delete_*"], "readOnlyOnly": false }
+            ]),
+            r#"export const tags = ["coding", "multi-server"];
+
+export const bindings: McpRouteBindingSpec[] = [
+  {
+    endpoint: "coding-agent",
+    server: "github-mcp",
+    prefix: "gh__",
+    denyTools: ["delete_*"],
+  },
+];
+
+export async function onMcpRoute(ctx: McpRouteContext): Promise<McpRouteDecision> {
+  if (ctx.request.endpoint.slug !== "coding-agent") {
+    return { kind: "skip" };
+  }
+  return { kind: "continue" };
+}
+"#,
+        ),
+        (
+            "sre-hub-route",
+            2i64,
+            "SRE 聚合运维路由",
+            "shield-check",
+            vec!["sre", "ops"],
+            vec![],
+            json!([
+                { "endpoints": ["sre-hub"], "server": "postgres-stdio", "fallbacks": [], "enabled": true, "namespacePrefix": "pg__", "allowTools": null, "denyTools": [], "readOnlyOnly": true },
+                { "endpoints": ["sre-hub"], "server": "brave-search", "fallbacks": [], "enabled": true, "namespacePrefix": "brave__", "allowTools": null, "denyTools": [], "readOnlyOnly": true },
+                { "endpoints": ["sre-hub"], "server": "linguist-admin", "fallbacks": [], "enabled": true, "namespacePrefix": "admin__", "allowTools": null, "denyTools": [], "readOnlyOnly": false }
+            ]),
+            r#"export const tags = ["sre", "ops"];
+
+export const bindings: McpRouteBindingSpec[] = [
+  { endpoint: "sre-hub", server: "postgres-stdio", prefix: "pg__", readOnly: true },
+  { endpoint: "sre-hub", server: "brave-search", prefix: "brave__", readOnly: true },
+  { endpoint: "sre-hub", server: "linguist-admin", prefix: "admin__" },
+];
+"#,
+        ),
     ];
 
-    for (ep_id, srv_id, pos, prefix, ro) in bindings {
-        let bid = generate_random(EntityKind::McpEndpointBinding)?;
+    for (slug, pos, name, icon, tags, hooks, derived_bindings, code) in routes {
+        let rid = generate_random(EntityKind::McpRoute)?;
+        let sid = generate_random(EntityKind::Script)?;
         sqlx::query(
-            "INSERT INTO catalog_mcp_endpoint_bindings \
-             (id, endpoint_id, mcp_server_id, position, enabled, namespace_prefix, read_only_only) \
-             VALUES ($1,$2,$3,$4,TRUE,$5,$6)",
+            "INSERT INTO catalog_mcp_routes \
+             (id, slug, position, name, icon, enabled, derived_tags, derived_meta, derived_hooks, derived_bindings) \
+             VALUES ($1,$2,$3,$4,$5,TRUE,$6,'{}'::jsonb,$7,$8)",
         )
-        .bind(bid)
-        .bind(ep_id)
-        .bind(srv_id)
+        .bind(&rid)
+        .bind(slug)
         .bind(pos)
-        .bind(prefix)
-        .bind(ro)
+        .bind(name)
+        .bind(icon)
+        .bind(&tags)
+        .bind(&hooks)
+        .bind(&derived_bindings)
+        .execute(pool)
+        .await?;
+
+        sqlx::query(
+            "INSERT INTO catalog_scripts \
+             (id, owner_type, mcp_route_id, slug, position, name, enabled, code, derived_tags, derived_meta, derived_hooks) \
+             VALUES ($1,'mcp_route',$2,'mcp-route.ts',0,$3,TRUE,$4,$5,'{}'::jsonb,$6)",
+        )
+        .bind(&sid)
+        .bind(&rid)
+        .bind(name)
+        .bind(code)
+        .bind(&tags)
+        .bind(&hooks)
         .execute(pool)
         .await?;
     }

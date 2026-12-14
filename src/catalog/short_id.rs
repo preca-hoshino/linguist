@@ -25,6 +25,8 @@ pub enum EntityKind {
     McpEndpoint,
     /// MCP endpoint-to-server forwarding binding (`meb_<8hex>`).
     McpEndpointBinding,
+    /// Ordered script-driven MCP route rule (`mrt_<8hex>`).
+    McpRoute,
     /// Individual script unit (`scr_<8hex>`).
     Script,
 }
@@ -43,6 +45,7 @@ impl EntityKind {
             Self::McpTool => "mtl",
             Self::McpEndpoint => "mep",
             Self::McpEndpointBinding => "meb",
+            Self::McpRoute => "mrt",
             Self::Script => "scr",
         }
     }
@@ -60,6 +63,7 @@ impl EntityKind {
             Self::McpTool => "mcp_tool",
             Self::McpEndpoint => "mcp_endpoint",
             Self::McpEndpointBinding => "mcp_endpoint_binding",
+            Self::McpRoute => "mcp_route",
             Self::Script => "script",
         }
     }
@@ -130,6 +134,7 @@ mod tests {
             EntityKind::McpTool,
             EntityKind::McpEndpoint,
             EntityKind::McpEndpointBinding,
+            EntityKind::McpRoute,
             EntityKind::Script,
         ] {
             let rnd = generate_random(kind).unwrap();

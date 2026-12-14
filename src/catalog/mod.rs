@@ -21,8 +21,8 @@ use serde_json::{Value, json};
 use crate::catalog::secrets::tokens_equal;
 use crate::models::{
     CallModelConfig, CandidateItem, CandidateMetrics, EntityDirectory, McpEndpointConfig,
-    McpServerConfig, McpToolOverrideConfig, ModelConfig, ProjectConfig, ProviderConfig,
-    RouteRuleConfig,
+    McpRouteBindingDecl, McpRouteConfig, McpServerConfig, McpToolOverrideConfig, ModelConfig,
+    ProjectConfig, ProviderConfig, RouteRuleConfig,
 };
 
 /// Loads a complete runtime snapshot, independent of the storage backend.
@@ -68,6 +68,10 @@ pub struct RuntimeCatalog {
     mcp_endpoint_by_id: HashMap<String, usize>,
     /// Lookup index `mcp_endpoint_slug -> index in mcp_endpoints`.
     mcp_endpoint_by_slug: HashMap<String, usize>,
+    /// Active ordered MCP route rules (`position` ascending).
+    pub mcp_routes: Vec<McpRouteConfig>,
+    /// Lookup index `mcp_route_id -> index in mcp_routes`.
+    mcp_route_by_id: HashMap<String, usize>,
     /// Full entity directory (active + soft-deleted) for telemetry/billing/monitoring resolution.
     pub directory: EntityDirectory,
     /// Committed PostgreSQL revision; zero for an empty cold-start or test snapshot.
@@ -127,17 +131,20 @@ impl RuntimeCatalog {
             mcp_endpoints: Vec::new(),
             mcp_endpoint_by_id: HashMap::new(),
             mcp_endpoint_by_slug: HashMap::new(),
+            mcp_routes: Vec::new(),
+            mcp_route_by_id: HashMap::new(),
             directory,
             revision: 0,
         }
     }
 
-    /// Attaches active MCP servers and endpoints to this snapshot and rebuilds lookup indexes.
+    /// Attaches active MCP servers, endpoints, and ordered routes to this snapshot and rebuilds lookup indexes.
     #[must_use]
     pub fn with_mcp(
         mut self,
         mcp_servers: Vec<McpServerConfig>,
         mcp_endpoints: Vec<McpEndpointConfig>,
+        mut mcp_routes: Vec<McpRouteConfig>,
     ) -> Self {
         let mut mcp_server_by_id = HashMap::with_capacity(mcp_servers.len());
         let mut mcp_server_by_slug = HashMap::with_capacity(mcp_servers.len());
@@ -155,7 +162,17 @@ impl RuntimeCatalog {
             mcp_endpoint_by_id.insert(e.id.clone(), e_idx);
             mcp_endpoint_by_slug.insert(e.slug.clone(), e_idx);
         }
-        extend_directory_with_mcp(&mut self.directory, &mcp_servers, &mcp_endpoints);
+        mcp_routes.sort_by_key(|r| r.position);
+        let mut mcp_route_by_id = HashMap::with_capacity(mcp_routes.len());
+        for (r_idx, r) in mcp_routes.iter().enumerate() {
+            mcp_route_by_id.insert(r.id.clone(), r_idx);
+        }
+        extend_directory_with_mcp(
+            &mut self.directory,
+            &mcp_servers,
+            &mcp_endpoints,
+            &mcp_routes,
+        );
         self.mcp_servers = mcp_servers;
         self.mcp_server_by_id = mcp_server_by_id;
         self.mcp_server_by_slug = mcp_server_by_slug;
@@ -163,7 +180,47 @@ impl RuntimeCatalog {
         self.mcp_endpoints = mcp_endpoints;
         self.mcp_endpoint_by_id = mcp_endpoint_by_id;
         self.mcp_endpoint_by_slug = mcp_endpoint_by_slug;
+        self.mcp_routes = mcp_routes;
+        self.mcp_route_by_id = mcp_route_by_id;
         self
+    }
+
+    /// Resolves an active MCP server by immutable short-hash ID or editable slug.
+    #[must_use]
+    pub fn resolve_mcp_server(&self, id_or_slug: &str) -> Option<&McpServerConfig> {
+        self.find_mcp_server(id_or_slug)
+            .or_else(|| self.find_mcp_server_by_slug(id_or_slug))
+    }
+
+    /// Looks up an active MCP route rule by immutable short-hash ID.
+    #[must_use]
+    pub fn find_mcp_route(&self, route_id: &str) -> Option<&McpRouteConfig> {
+        self.mcp_route_by_id
+            .get(route_id)
+            .and_then(|&idx| self.mcp_routes.get(idx))
+    }
+
+    /// Collects all enabled declarative route bindings matching `ep` across enabled MCP routes in `position` order.
+    #[must_use]
+    pub fn mcp_route_bindings_for_endpoint<'a>(
+        &'a self,
+        ep: &McpEndpointConfig,
+    ) -> Vec<(&'a McpRouteConfig, &'a McpRouteBindingDecl)> {
+        let mut out = Vec::new();
+        for route in self.mcp_routes.iter().filter(|r| r.enabled) {
+            for b in &route.compiled.mcp_bindings {
+                if !b.enabled {
+                    continue;
+                }
+                if b.endpoints
+                    .iter()
+                    .any(|target| target == "*" || target == &ep.id || target == &ep.slug)
+                {
+                    out.push((route, b));
+                }
+            }
+        }
+        out
     }
 
     /// Looks up an active MCP server by immutable short-hash ID.

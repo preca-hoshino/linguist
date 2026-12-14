@@ -1,7 +1,5 @@
 //! Administrative HTTP APIs for MCP Servers, MCP Endpoints, Builtin Admin Settings, and MCP Logs.
 
-use std::collections::HashMap;
-
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -20,7 +18,7 @@ use crate::script_engine::compiler::ScriptScope;
 use crate::service::api_error::ApiError;
 use crate::state::AppState;
 
-use super::transport::call_upstream;
+use super::pipeline::probe_server_with_hooks;
 
 /// Registers admin routes for MCP Gateway management and MCP logs.
 pub fn router() -> Router<AppState> {
@@ -46,6 +44,15 @@ pub fn router() -> Router<AppState> {
             "/api/v1/mcp/endpoints/{id}/rotate-key",
             post(rotate_endpoint_key),
         )
+        .route(
+            "/api/v1/mcp/routes",
+            get(list_mcp_routes)
+                .post(create_mcp_route)
+                .put(update_mcp_route)
+                .delete(delete_mcp_route),
+        )
+        .route("/api/v1/mcp/routes/detail", get(detail_mcp_route))
+        .route("/api/v1/mcp/routes/reorder", post(reorder_mcp_routes))
         .route(
             "/api/v1/mcp-admin/settings",
             get(get_admin_settings).put(update_admin_settings),
@@ -84,25 +91,25 @@ fn err_unavailable(msg: impl Into<String>) -> ApiError {
 /// Query params for list/detail/delete.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ListParams {
+pub(crate) struct ListParams {
     /// Entity ID.
     #[serde(default)]
-    id: Option<String>,
+    pub id: Option<String>,
     /// Search substring.
     #[serde(default)]
-    q: Option<String>,
+    pub q: Option<String>,
     /// 1-based page.
     #[serde(default)]
-    page: Option<i64>,
+    pub page: Option<i64>,
     /// Page size.
     #[serde(default)]
-    page_size: Option<i64>,
+    pub page_size: Option<i64>,
 }
 
 /// Input payload for creating or updating an MCP server.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ServerWriteInput {
+pub(crate) struct ServerWriteInput {
     /// Required on update.
     #[serde(default)]
     id: Option<String>,
@@ -124,21 +131,30 @@ struct ServerWriteInput {
     /// Optional structured credentials JSON (omitted on edit keeps existing).
     #[serde(default)]
     credentials: Option<Value>,
+    /// Explicitly clears stored upstream credentials when true.
+    #[serde(default)]
+    clear_credentials: bool,
     /// Health check enabled flag.
     #[serde(default)]
     health_enabled: bool,
     /// Health check mode (`ping`, `list_tools`, `call_tool`).
     #[serde(default = "default_health_mode")]
     health_mode: String,
-    /// Optional script units.
+    /// Optional tool name when `health_mode == "call_tool"`.
     #[serde(default)]
-    scripts: Vec<ScriptItem>,
+    health_tool_name: Option<String>,
+    /// Optional tool arguments JSON when `health_mode == "call_tool"`.
+    #[serde(default)]
+    health_tool_args: Option<Value>,
+    /// Optional script units (`None` on update preserves existing scripts & derived metadata).
+    #[serde(default)]
+    scripts: Option<Vec<ScriptItem>>,
 }
 
 /// Input payload for creating or updating an MCP endpoint binding.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct BindingWriteInput {
+pub(crate) struct BindingWriteInput {
     /// Primary upstream server ID.
     mcp_server_id: String,
     /// Optional fallback server ID.
@@ -164,7 +180,7 @@ struct BindingWriteInput {
 /// Input payload for creating or updating an MCP endpoint.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct EndpointWriteInput {
+pub(crate) struct EndpointWriteInput {
     /// Required on update.
     #[serde(default)]
     id: Option<String>,
@@ -184,12 +200,47 @@ struct EndpointWriteInput {
     /// Whether `?token=` query auth is accepted.
     #[serde(default)]
     allow_query_token: bool,
-    /// Ordered forwarding bindings.
+    /// Optional legacy forwarding bindings (`None` leaves bindings untouched; routing is managed by MCP routes).
     #[serde(default)]
-    bindings: Vec<BindingWriteInput>,
-    /// Optional script units.
+    bindings: Option<Vec<BindingWriteInput>>,
+    /// Optional script units (`None` on update preserves existing scripts & derived metadata).
     #[serde(default)]
-    scripts: Vec<ScriptItem>,
+    scripts: Option<Vec<ScriptItem>>,
+}
+
+/// Input payload for creating or updating an ordered MCP route rule.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct McpRouteWriteInput {
+    /// Required on update.
+    #[serde(default)]
+    id: Option<String>,
+    /// Unique MCP route slug.
+    slug: String,
+    /// Display name.
+    name: String,
+    /// Icon slug.
+    #[serde(default = "default_route_icon")]
+    icon: String,
+    /// Enabled flag.
+    #[serde(default = "default_true")]
+    enabled: bool,
+    /// Optional script units (`None` on update preserves existing scripts & derived metadata).
+    #[serde(default)]
+    scripts: Option<Vec<ScriptItem>>,
+}
+
+/// Input payload for reordering active MCP routes (`position = 0..ids.len()`).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct McpRouteReorderInput {
+    /// Ordered list of active MCP route IDs.
+    ids: Vec<String>,
+}
+
+/// Default icon for MCP routes.
+fn default_route_icon() -> String {
+    "mcp".to_string()
 }
 
 /// Default icon for MCP servers.
@@ -213,310 +264,382 @@ const fn default_true() -> bool {
 }
 
 /// Lists MCP servers with capability counts and script counts.
-async fn list_servers(State(state): State<AppState>, Query(p): Query<ListParams>) -> Response {
+pub(crate) async fn query_servers_list(state: &AppState, p: &ListParams) -> Result<Value, ApiError> {
     let Some(pool) = state.db_pool.as_ref() else {
-        return err_unavailable("PostgreSQL is not configured").into_response();
+        return Err(err_unavailable("PostgreSQL is not configured"));
     };
     let page = p.page.unwrap_or(1).max(1);
     let size = p.page_size.unwrap_or(20).clamp(1, 100);
     let offset = (page - 1) * size;
     let search = p.q.as_deref().map(str::trim).filter(|s| !s.is_empty());
 
-    let res: Result<Value, ApiError> = async {
-        let revision: i64 = sqlx::query_scalar("SELECT revision FROM catalog_state WHERE singleton")
-            .fetch_one(pool)
-            .await
-            .map_err(|e| err_internal(e.to_string()))?;
-        let total: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM catalog_mcp_servers WHERE NOT is_deleted \
-             AND ($1::text IS NULL OR strpos(lower(id), lower($1)) > 0 OR strpos(lower(slug), lower($1)) > 0 OR strpos(lower(name), lower($1)) > 0)",
-        )
-        .bind(search)
+    let revision: i64 = sqlx::query_scalar("SELECT revision FROM catalog_state WHERE singleton")
+        .fetch_one(pool)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+    let total: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM catalog_mcp_servers WHERE NOT is_deleted \
+         AND ($1::text IS NULL OR strpos(lower(id), lower($1)) > 0 OR strpos(lower(slug), lower($1)) > 0 OR strpos(lower(name), lower($1)) > 0)",
+    )
+    .bind(search)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| err_internal(e.to_string()))?;
+
+    let rows = sqlx::query(
+        "SELECT s.id, s.slug, s.name, s.icon, s.enabled, s.position, s.is_system, \
+                s.transport_type, s.transport_config, s.health_enabled, s.health_mode, \
+                s.health_tool_name, s.health_tool_args, \
+                s.encrypted_credentials IS NOT NULL AS has_credentials, \
+                s.derived_tags, s.derived_hooks, \
+                COALESCE(jsonb_array_length(c.tools_json), 0) AS tool_count, \
+                c.synced_at, c.last_error, \
+                (SELECT count(*) FROM catalog_scripts cs WHERE cs.mcp_server_id = s.id AND NOT cs.is_deleted) AS script_count, \
+                COALESCE((SELECT jsonb_agg(jsonb_build_object('id', cs.id, 'slug', cs.slug, 'name', cs.name, 'enabled', cs.enabled) ORDER BY cs.position ASC, cs.id ASC) FROM catalog_scripts cs WHERE cs.mcp_server_id = s.id AND NOT cs.is_deleted), '[]'::jsonb) AS scripts_summary \
+         FROM catalog_mcp_servers s \
+         LEFT JOIN mcp_server_capabilities c ON c.mcp_server_id = s.id \
+         WHERE NOT s.is_deleted \
+           AND ($1::text IS NULL OR strpos(lower(s.id), lower($1)) > 0 OR strpos(lower(s.slug), lower($1)) > 0 OR strpos(lower(s.name), lower($1)) > 0) \
+         ORDER BY s.is_system DESC, s.position ASC NULLS LAST, s.id ASC \
+         LIMIT $2 OFFSET $3",
+    )
+    .bind(search)
+    .bind(size + 1)
+    .bind(offset)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| err_internal(e.to_string()))?;
+
+    let has_next = rows.len() > usize::try_from(size).unwrap_or(20);
+    let items: Vec<Value> = rows
+        .into_iter()
+        .take(usize::try_from(size).unwrap_or(20))
+        .map(|r| {
+            json!({
+                "id": r.get::<String, _>("id"),
+                "slug": r.get::<String, _>("slug"),
+                "name": r.get::<String, _>("name"),
+                "icon": r.get::<String, _>("icon"),
+                "enabled": r.get::<bool, _>("enabled"),
+                "position": r.get::<Option<i64>, _>("position"),
+                "isSystem": r.get::<bool, _>("is_system"),
+                "transportType": r.get::<String, _>("transport_type"),
+                "transportConfig": r.get::<Value, _>("transport_config"),
+                "healthEnabled": r.get::<bool, _>("health_enabled"),
+                "healthMode": r.get::<String, _>("health_mode"),
+                "healthToolName": r.get::<Option<String>, _>("health_tool_name"),
+                "healthToolArgs": r.get::<Option<Value>, _>("health_tool_args"),
+                "hasCredentials": r.get::<bool, _>("has_credentials"),
+                "derivedTags": r.get::<Vec<String>, _>("derived_tags"),
+                "derivedHooks": r.get::<Vec<String>, _>("derived_hooks"),
+                "toolCount": r.get::<i32, _>("tool_count"),
+                "syncedAt": r.get::<Option<DateTime<Utc>>, _>("synced_at"),
+                "lastError": r.get::<Option<String>, _>("last_error"),
+                "scriptCount": r.get::<i64, _>("script_count"),
+                "scriptsSummary": r.get::<Value, _>("scripts_summary"),
+            })
+        })
+        .collect();
+
+    Ok(json!({
+        "items": items,
+        "page": page,
+        "pageSize": size,
+        "total": total,
+        "hasNext": has_next,
+        "revision": revision,
+    }))
+}
+
+/// HTTP handler for listing MCP servers.
+async fn list_servers(State(state): State<AppState>, Query(p): Query<ListParams>) -> Response {
+    to_resp(query_servers_list(&state, &p).await)
+}
+
+/// Fetches full detail for one MCP server (capabilities, tools, scripts, bound endpoints).
+pub(crate) async fn query_server_detail(state: &AppState, id: &str) -> Result<Value, ApiError> {
+    let Some(pool) = state.db_pool.as_ref() else {
+        return Err(err_unavailable("PostgreSQL is not configured"));
+    };
+    let id = id.trim();
+    if id.is_empty() {
+        return Err(err_bad_request("Missing 'id' parameter"));
+    }
+
+    let row = sqlx::query(
+        "SELECT s.id, s.slug, s.name, s.icon, s.enabled, s.position, s.is_system, \
+                s.transport_type, s.transport_config, s.health_enabled, s.health_mode, \
+                s.health_tool_name, s.health_tool_args, \
+                s.encrypted_credentials, \
+                s.encrypted_credentials IS NOT NULL AS has_credentials, \
+                s.derived_tags, s.derived_hooks, \
+                c.tools_json, c.resources_json, c.prompts_json, c.protocol_version, c.server_info, c.synced_at, c.last_error \
+         FROM catalog_mcp_servers s \
+         LEFT JOIN mcp_server_capabilities c ON c.mcp_server_id = s.id \
+         WHERE s.id = $1 AND NOT s.is_deleted",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| err_internal(e.to_string()))?
+    .ok_or_else(|| err_not_found("MCP server not found"))?;
+
+    let decrypted_credentials: Value =
+        match row.get::<Option<Vec<u8>>, _>("encrypted_credentials") {
+            Some(blob) => CatalogSecrets::from_env()
+                .ok()
+                .and_then(|secrets| secrets.open_provider(id, Some(blob)).ok())
+                .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+                .unwrap_or(Value::Null),
+            None => Value::Null,
+        };
+
+    let scripts: Vec<ScriptItem> = sqlx::query_as::<_, (String, String, String, bool, String)>(
+        "SELECT id, slug, name, enabled, code FROM catalog_scripts \
+         WHERE mcp_server_id = $1 AND NOT is_deleted ORDER BY position ASC",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| err_internal(e.to_string()))?
+    .into_iter()
+    .map(|(sid, slug, name, enabled, code)| ScriptItem {
+        id: sid,
+        slug,
+        name,
+        enabled,
+        code,
+    })
+    .collect();
+
+    let revision: i64 = sqlx::query_scalar("SELECT revision FROM catalog_state WHERE singleton")
         .fetch_one(pool)
         .await
         .map_err(|e| err_internal(e.to_string()))?;
 
-        let rows = sqlx::query(
-            "SELECT s.id, s.slug, s.name, s.icon, s.enabled, s.position, s.is_system, \
-                    s.transport_type, s.transport_config, s.health_enabled, s.health_mode, \
-                    s.encrypted_credentials IS NOT NULL AS has_credentials, \
-                    s.derived_tags, s.derived_hooks, \
-                    COALESCE(jsonb_array_length(c.tools_json), 0) AS tool_count, \
-                    c.synced_at, c.last_error, \
-                    (SELECT count(*) FROM catalog_scripts cs WHERE cs.mcp_server_id = s.id AND NOT cs.is_deleted) AS script_count \
-             FROM catalog_mcp_servers s \
-             LEFT JOIN mcp_server_capabilities c ON c.mcp_server_id = s.id \
-             WHERE NOT s.is_deleted \
-               AND ($1::text IS NULL OR strpos(lower(s.id), lower($1)) > 0 OR strpos(lower(s.slug), lower($1)) > 0 OR strpos(lower(s.name), lower($1)) > 0) \
-             ORDER BY s.is_system DESC, s.position ASC NULLS LAST, s.id ASC \
-             LIMIT $2 OFFSET $3",
-        )
-        .bind(search)
-        .bind(size + 1)
-        .bind(offset)
-        .fetch_all(pool)
-        .await
-        .map_err(|e| err_internal(e.to_string()))?;
-
-        let has_next = rows.len() > usize::try_from(size).unwrap_or(20);
-        let items: Vec<Value> = rows
-            .into_iter()
-            .take(usize::try_from(size).unwrap_or(20))
-            .map(|r| {
-                json!({
-                    "id": r.get::<String, _>("id"),
-                    "slug": r.get::<String, _>("slug"),
-                    "name": r.get::<String, _>("name"),
-                    "icon": r.get::<String, _>("icon"),
-                    "enabled": r.get::<bool, _>("enabled"),
-                    "position": r.get::<Option<i64>, _>("position"),
-                    "isSystem": r.get::<bool, _>("is_system"),
-                    "transportType": r.get::<String, _>("transport_type"),
-                    "transportConfig": r.get::<Value, _>("transport_config"),
-                    "healthEnabled": r.get::<bool, _>("health_enabled"),
-                    "healthMode": r.get::<String, _>("health_mode"),
-                    "hasCredentials": r.get::<bool, _>("has_credentials"),
-                    "derivedTags": r.get::<Vec<String>, _>("derived_tags"),
-                    "derivedHooks": r.get::<Vec<String>, _>("derived_hooks"),
-                    "toolCount": r.get::<i32, _>("tool_count"),
-                    "syncedAt": r.get::<Option<DateTime<Utc>>, _>("synced_at"),
-                    "lastError": r.get::<Option<String>, _>("last_error"),
-                    "scriptCount": r.get::<i64, _>("script_count"),
-                })
-            })
-            .collect();
-
-        Ok(json!({
-            "items": items,
-            "page": page,
-            "pageSize": size,
-            "total": total,
-            "hasNext": has_next,
-            "revision": revision,
-        }))
-    }
-    .await;
-    to_resp(res)
+    Ok(json!({
+        "revision": revision,
+        "item": {
+            "id": row.get::<String, _>("id"),
+            "slug": row.get::<String, _>("slug"),
+            "name": row.get::<String, _>("name"),
+            "icon": row.get::<String, _>("icon"),
+            "enabled": row.get::<bool, _>("enabled"),
+            "position": row.get::<Option<i64>, _>("position"),
+            "isSystem": row.get::<bool, _>("is_system"),
+            "transportType": row.get::<String, _>("transport_type"),
+            "transportConfig": row.get::<Value, _>("transport_config"),
+            "healthEnabled": row.get::<bool, _>("health_enabled"),
+            "healthMode": row.get::<String, _>("health_mode"),
+            "healthToolName": row.get::<Option<String>, _>("health_tool_name"),
+            "healthToolArgs": row.get::<Option<Value>, _>("health_tool_args"),
+            "hasCredentials": row.get::<bool, _>("has_credentials"),
+            "credentials": decrypted_credentials,
+            "derivedTags": row.get::<Vec<String>, _>("derived_tags"),
+            "derivedHooks": row.get::<Vec<String>, _>("derived_hooks"),
+            "tools": row.get::<Option<Value>, _>("tools_json").unwrap_or_else(|| json!([])),
+            "resources": row.get::<Option<Value>, _>("resources_json").unwrap_or_else(|| json!([])),
+            "prompts": row.get::<Option<Value>, _>("prompts_json").unwrap_or_else(|| json!([])),
+            "protocolVersion": row.get::<Option<String>, _>("protocol_version"),
+            "serverInfo": row.get::<Option<Value>, _>("server_info"),
+            "syncedAt": row.get::<Option<DateTime<Utc>>, _>("synced_at"),
+            "lastError": row.get::<Option<String>, _>("last_error"),
+            "scripts": scripts,
+        }
+    }))
 }
 
-/// Fetches full detail for one MCP server (capabilities, tools, scripts, bound endpoints).
+/// HTTP handler for fetching MCP server details.
 async fn detail_server(State(state): State<AppState>, Query(p): Query<ListParams>) -> Response {
-    let Some(pool) = state.db_pool.as_ref() else {
-        return err_unavailable("PostgreSQL is not configured").into_response();
-    };
-    let Some(id) = p.id.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+    let Some(id) = p.id.as_deref() else {
         return err_bad_request("Missing 'id' parameter").into_response();
     };
-
-    let res: Result<Value, ApiError> = async {
-        let row = sqlx::query(
-            "SELECT s.id, s.slug, s.name, s.icon, s.enabled, s.position, s.is_system, \
-                    s.transport_type, s.transport_config, s.health_enabled, s.health_mode, \
-                    s.encrypted_credentials IS NOT NULL AS has_credentials, \
-                    s.derived_tags, s.derived_hooks, \
-                    c.tools_json, c.resources_json, c.prompts_json, c.protocol_version, c.server_info, c.synced_at, c.last_error \
-             FROM catalog_mcp_servers s \
-             LEFT JOIN mcp_server_capabilities c ON c.mcp_server_id = s.id \
-             WHERE s.id = $1 AND NOT s.is_deleted",
-        )
-        .bind(id)
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| err_internal(e.to_string()))?
-        .ok_or_else(|| err_not_found("MCP server not found"))?;
-
-        let scripts: Vec<ScriptItem> = sqlx::query_as::<_, (String, String, String, bool, String)>(
-            "SELECT id, slug, name, enabled, code FROM catalog_scripts \
-             WHERE mcp_server_id = $1 AND NOT is_deleted ORDER BY position ASC",
-        )
-        .bind(id)
-        .fetch_all(pool)
-        .await
-        .map_err(|e| err_internal(e.to_string()))?
-        .into_iter()
-        .map(|(sid, slug, name, enabled, code)| ScriptItem {
-            id: sid,
-            slug,
-            name,
-            enabled,
-            code,
-        })
-        .collect();
-
-        let revision: i64 = sqlx::query_scalar("SELECT revision FROM catalog_state WHERE singleton")
-            .fetch_one(pool)
-            .await
-            .map_err(|e| err_internal(e.to_string()))?;
-
-        Ok(json!({
-            "revision": revision,
-            "item": {
-                "id": row.get::<String, _>("id"),
-                "slug": row.get::<String, _>("slug"),
-                "name": row.get::<String, _>("name"),
-                "icon": row.get::<String, _>("icon"),
-                "enabled": row.get::<bool, _>("enabled"),
-                "position": row.get::<Option<i64>, _>("position"),
-                "isSystem": row.get::<bool, _>("is_system"),
-                "transportType": row.get::<String, _>("transport_type"),
-                "transportConfig": row.get::<Value, _>("transport_config"),
-                "healthEnabled": row.get::<bool, _>("health_enabled"),
-                "healthMode": row.get::<String, _>("health_mode"),
-                "hasCredentials": row.get::<bool, _>("has_credentials"),
-                "derivedTags": row.get::<Vec<String>, _>("derived_tags"),
-                "derivedHooks": row.get::<Vec<String>, _>("derived_hooks"),
-                "tools": row.get::<Option<Value>, _>("tools_json").unwrap_or_else(|| json!([])),
-                "resources": row.get::<Option<Value>, _>("resources_json").unwrap_or_else(|| json!([])),
-                "prompts": row.get::<Option<Value>, _>("prompts_json").unwrap_or_else(|| json!([])),
-                "protocolVersion": row.get::<Option<String>, _>("protocol_version"),
-                "serverInfo": row.get::<Option<Value>, _>("server_info"),
-                "syncedAt": row.get::<Option<DateTime<Utc>>, _>("synced_at"),
-                "lastError": row.get::<Option<String>, _>("last_error"),
-                "scripts": scripts,
-            }
-        }))
-    }
-    .await;
-    to_resp(res)
+    to_resp(query_server_detail(&state, id).await)
 }
 
 /// Creates a new MCP server.
+pub(crate) async fn create_server_value(
+    state: &AppState,
+    input: ServerWriteInput,
+) -> Result<Value, ApiError> {
+    let Some(pool) = state.db_pool.as_ref() else {
+        return Err(err_unavailable("PostgreSQL is not configured"));
+    };
+    if input.transport_type == "builtin" {
+        return Err(err_bad_request("Cannot manually create builtin MCP server"));
+    }
+    let scripts = input.scripts.unwrap_or_default();
+    let compiled = state
+        .engine
+        .compile_chain(&scripts, ScriptScope::McpServer)
+        .map_err(|e| err_bad_request(e.to_string()))?;
+    let id = generate_random(EntityKind::McpServer)
+        .map_err(|e| err_internal(e.to_string()))?;
+    let secrets =
+        CatalogSecrets::from_env().map_err(|e| err_internal(e.to_string()))?;
+    let enc_creds = if let Some(creds) = input.credentials {
+        let s = serde_json::to_string(&creds).map_err(|e| err_bad_request(e.to_string()))?;
+        secrets
+            .seal_provider(&id, &s)
+            .map_err(|e| err_internal(e.to_string()))?
+    } else {
+        None
+    };
+
+    let mut tx = pool.begin().await.map_err(|e| err_internal(e.to_string()))?;
+    let pos: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(position), -1) + 1 FROM catalog_mcp_servers WHERE NOT is_deleted",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| err_internal(e.to_string()))?;
+
+    sqlx::query(
+        "INSERT INTO catalog_mcp_servers \
+         (id, slug, position, name, icon, enabled, is_system, transport_type, transport_config, encrypted_credentials, health_enabled, health_mode, health_tool_name, health_tool_args, derived_tags, derived_meta, derived_hooks) \
+         VALUES ($1, $2, $3, $4, $5, $6, FALSE, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
+    )
+    .bind(&id)
+    .bind(input.slug.trim())
+    .bind(pos)
+    .bind(input.name.trim())
+    .bind(input.icon.trim())
+    .bind(input.enabled)
+    .bind(&input.transport_type)
+    .bind(&input.transport_config)
+    .bind(enc_creds)
+    .bind(input.health_enabled)
+    .bind(&input.health_mode)
+    .bind(input.health_tool_name.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+    .bind(&input.health_tool_args)
+    .bind(&compiled.tags)
+    .bind(Value::Object(compiled.meta))
+    .bind(&compiled.hooks)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| err_bad_request(e.to_string()))?;
+
+    replace_scripts(
+        &mut tx,
+        &state.engine,
+        ScriptScope::McpServer,
+        "mcp_server",
+        "mcp_server_id",
+        &id,
+        &scripts,
+    )
+    .await
+    .map_err(|e| err_internal(e.to_string()))?;
+    let revision = bump_revision(&mut tx)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+    tx.commit().await.map_err(|e| err_internal(e.to_string()))?;
+
+    notify_catalog_changed(state, revision).await;
+    Ok(json!({ "id": id, "revision": revision }))
+}
+
+/// HTTP handler for creating an MCP server.
 async fn create_server(
     State(state): State<AppState>,
     Json(input): Json<ServerWriteInput>,
 ) -> Response {
-    let Some(pool) = state.db_pool.as_ref() else {
-        return err_unavailable("PostgreSQL is not configured").into_response();
-    };
-    if input.transport_type == "builtin" {
-        return err_bad_request("Cannot manually create builtin MCP server").into_response();
-    }
-    let res: Result<Value, ApiError> = async {
-        let compiled = state
-            .engine
-            .compile_chain(&input.scripts, ScriptScope::McpServer)
-            .map_err(|e| err_bad_request(e.to_string()))?;
-        let id = generate_random(EntityKind::McpServer)
-            .map_err(|e| err_internal(e.to_string()))?;
-        let secrets =
-            CatalogSecrets::from_env().map_err(|e| err_internal(e.to_string()))?;
-        let enc_creds = if let Some(creds) = input.credentials {
-            let s = serde_json::to_string(&creds).map_err(|e| err_bad_request(e.to_string()))?;
-            secrets
-                .seal_provider(&id, &s)
-                .map_err(|e| err_internal(e.to_string()))?
-        } else {
-            None
-        };
-
-        let mut tx = pool.begin().await.map_err(|e| err_internal(e.to_string()))?;
-        let pos: i64 = sqlx::query_scalar(
-            "SELECT COALESCE(MAX(position), -1) + 1 FROM catalog_mcp_servers WHERE NOT is_deleted",
-        )
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(|e| err_internal(e.to_string()))?;
-
-        sqlx::query(
-            "INSERT INTO catalog_mcp_servers \
-             (id, slug, position, name, icon, enabled, is_system, transport_type, transport_config, encrypted_credentials, health_enabled, health_mode, derived_tags, derived_meta, derived_hooks) \
-             VALUES ($1, $2, $3, $4, $5, $6, FALSE, $7, $8, $9, $10, $11, $12, $13, $14)",
-        )
-        .bind(&id)
-        .bind(input.slug.trim())
-        .bind(pos)
-        .bind(input.name.trim())
-        .bind(input.icon.trim())
-        .bind(input.enabled)
-        .bind(&input.transport_type)
-        .bind(&input.transport_config)
-        .bind(enc_creds)
-        .bind(input.health_enabled)
-        .bind(&input.health_mode)
-        .bind(&compiled.tags)
-        .bind(Value::Object(compiled.meta))
-        .bind(&compiled.hooks)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| err_bad_request(e.to_string()))?;
-
-        replace_scripts(&mut tx, "mcp_server", "mcp_server_id", &id, &input.scripts)
-            .await
-            .map_err(|e| err_internal(e.to_string()))?;
-        let revision = bump_revision(&mut tx)
-            .await
-            .map_err(|e| err_internal(e.to_string()))?;
-        tx.commit().await.map_err(|e| err_internal(e.to_string()))?;
-
-        notify_catalog_changed(&state, revision).await;
-        Ok(json!({ "id": id, "revision": revision }))
-    }
-    .await;
-    to_resp(res)
+    to_resp(create_server_value(&state, input).await)
 }
 
 /// Updates an existing MCP server (preserving system protection for `msv_00000000`).
-async fn update_server(
-    State(state): State<AppState>,
-    Json(input): Json<ServerWriteInput>,
-) -> Response {
+#[allow(clippy::too_many_lines)]
+pub(crate) async fn update_server_value(
+    state: &AppState,
+    input: ServerWriteInput,
+) -> Result<Value, ApiError> {
     let Some(pool) = state.db_pool.as_ref() else {
-        return err_unavailable("PostgreSQL is not configured").into_response();
+        return Err(err_unavailable("PostgreSQL is not configured"));
     };
     let Some(id) = input.id.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
-        return err_bad_request("Missing 'id'").into_response();
+        return Err(err_bad_request("Missing 'id'"));
     };
     let id = id.to_string();
 
-    let res: Result<Value, ApiError> = async {
-        let compiled = state
-            .engine
-            .compile_chain(&input.scripts, ScriptScope::McpServer)
-            .map_err(|e| err_bad_request(e.to_string()))?;
-        let is_system: bool = sqlx::query_scalar(
-            "SELECT is_system FROM catalog_mcp_servers WHERE id = $1 AND NOT is_deleted",
+    let compiled = match input.scripts.as_deref() {
+        Some(scripts) => Some(
+            state
+                .engine
+                .compile_chain(scripts, ScriptScope::McpServer)
+                .map_err(|e| err_bad_request(e.to_string()))?,
+        ),
+        None => None,
+    };
+    let is_system: bool = sqlx::query_scalar(
+        "SELECT is_system FROM catalog_mcp_servers WHERE id = $1 AND NOT is_deleted",
+    )
+    .bind(&id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| err_internal(e.to_string()))?
+    .ok_or_else(|| err_not_found("MCP server not found"))?;
+
+    let secrets =
+        CatalogSecrets::from_env().map_err(|e| err_internal(e.to_string()))?;
+    let enc_creds = if let Some(creds) = input.credentials {
+        let s = serde_json::to_string(&creds).map_err(|e| err_bad_request(e.to_string()))?;
+        Some(
+            secrets
+                .seal_provider(&id, &s)
+                .map_err(|e| err_internal(e.to_string()))?,
         )
-        .bind(&id)
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| err_internal(e.to_string()))?
-        .ok_or_else(|| err_not_found("MCP server not found"))?;
+    } else {
+        None
+    };
 
-        let secrets =
-            CatalogSecrets::from_env().map_err(|e| err_internal(e.to_string()))?;
-        let enc_creds = if let Some(creds) = input.credentials {
-            let s = serde_json::to_string(&creds).map_err(|e| err_bad_request(e.to_string()))?;
-            Some(
-                secrets
-                    .seal_provider(&id, &s)
-                    .map_err(|e| err_internal(e.to_string()))?,
-            )
-        } else {
-            None
-        };
-
-        let mut tx = pool.begin().await.map_err(|e| err_internal(e.to_string()))?;
-        if is_system {
+    let mut tx = pool.begin().await.map_err(|e| err_internal(e.to_string()))?;
+    if is_system {
+        if let Some(ref c) = compiled {
             sqlx::query(
                 "UPDATE catalog_mcp_servers SET name = $2, icon = $3, enabled = $4, \
-                 derived_tags = $5, derived_meta = $6, derived_hooks = $7, updated_at = NOW() \
+                 health_enabled = $5, health_mode = $6, health_tool_name = $7, health_tool_args = $8, \
+                 derived_tags = $9, derived_meta = $10, derived_hooks = $11, updated_at = NOW() \
                  WHERE id = $1",
             )
             .bind(&id)
             .bind(input.name.trim())
             .bind(input.icon.trim())
             .bind(input.enabled)
-            .bind(&compiled.tags)
-            .bind(Value::Object(compiled.meta))
-            .bind(&compiled.hooks)
+            .bind(input.health_enabled)
+            .bind(&input.health_mode)
+            .bind(input.health_tool_name.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+            .bind(&input.health_tool_args)
+            .bind(&c.tags)
+            .bind(Value::Object(c.meta.clone()))
+            .bind(&c.hooks)
             .execute(&mut *tx)
             .await
             .map_err(|e| err_bad_request(e.to_string()))?;
         } else {
             sqlx::query(
+                "UPDATE catalog_mcp_servers SET name = $2, icon = $3, enabled = $4, \
+                 health_enabled = $5, health_mode = $6, health_tool_name = $7, health_tool_args = $8, updated_at = NOW() \
+                 WHERE id = $1",
+            )
+            .bind(&id)
+            .bind(input.name.trim())
+            .bind(input.icon.trim())
+            .bind(input.enabled)
+            .bind(input.health_enabled)
+            .bind(&input.health_mode)
+            .bind(input.health_tool_name.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+            .bind(&input.health_tool_args)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| err_bad_request(e.to_string()))?;
+        }
+    } else {
+        if let Some(ref c) = compiled {
+            sqlx::query(
                 "UPDATE catalog_mcp_servers SET slug = $2, name = $3, icon = $4, enabled = $5, \
                  transport_type = $6, transport_config = $7, health_enabled = $8, health_mode = $9, \
-                 derived_tags = $10, derived_meta = $11, derived_hooks = $12, updated_at = NOW() \
+                 health_tool_name = $10, health_tool_args = $11, \
+                 derived_tags = $12, derived_meta = $13, derived_hooks = $14, updated_at = NOW() \
                  WHERE id = $1",
             )
             .bind(&id)
@@ -528,96 +651,148 @@ async fn update_server(
             .bind(&input.transport_config)
             .bind(input.health_enabled)
             .bind(&input.health_mode)
-            .bind(&compiled.tags)
-            .bind(Value::Object(compiled.meta))
-            .bind(&compiled.hooks)
+            .bind(input.health_tool_name.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+            .bind(&input.health_tool_args)
+            .bind(&c.tags)
+            .bind(Value::Object(c.meta.clone()))
+            .bind(&c.hooks)
             .execute(&mut *tx)
             .await
             .map_err(|e| err_bad_request(e.to_string()))?;
-
-            if let Some(creds_opt) = enc_creds {
-                sqlx::query("UPDATE catalog_mcp_servers SET encrypted_credentials = $2 WHERE id = $1")
-                    .bind(&id)
-                    .bind(creds_opt)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(|e| err_internal(e.to_string()))?;
-            }
+        } else {
+            sqlx::query(
+                "UPDATE catalog_mcp_servers SET slug = $2, name = $3, icon = $4, enabled = $5, \
+                 transport_type = $6, transport_config = $7, health_enabled = $8, health_mode = $9, \
+                 health_tool_name = $10, health_tool_args = $11, updated_at = NOW() \
+                 WHERE id = $1",
+            )
+            .bind(&id)
+            .bind(input.slug.trim())
+            .bind(input.name.trim())
+            .bind(input.icon.trim())
+            .bind(input.enabled)
+            .bind(&input.transport_type)
+            .bind(&input.transport_config)
+            .bind(input.health_enabled)
+            .bind(&input.health_mode)
+            .bind(input.health_tool_name.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+            .bind(&input.health_tool_args)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| err_bad_request(e.to_string()))?;
         }
 
-        replace_scripts(&mut tx, "mcp_server", "mcp_server_id", &id, &input.scripts)
-            .await
-            .map_err(|e| err_internal(e.to_string()))?;
-        let revision = bump_revision(&mut tx)
-            .await
-            .map_err(|e| err_internal(e.to_string()))?;
-        tx.commit().await.map_err(|e| err_internal(e.to_string()))?;
-
-        notify_catalog_changed(&state, revision).await;
-        Ok(json!({ "id": id, "revision": revision }))
-    }
-    .await;
-    to_resp(res)
-}
-
-/// Soft-deletes a non-system MCP server.
-async fn delete_server(State(state): State<AppState>, Query(p): Query<ListParams>) -> Response {
-    let Some(pool) = state.db_pool.as_ref() else {
-        return err_unavailable("PostgreSQL is not configured").into_response();
-    };
-    let Some(id) = p.id.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
-        return err_bad_request("Missing 'id'").into_response();
-    };
-    let res: Result<Value, ApiError> = async {
-        let is_system: bool = sqlx::query_scalar(
-            "SELECT is_system FROM catalog_mcp_servers WHERE id = $1 AND NOT is_deleted",
-        )
-        .bind(id)
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| err_internal(e.to_string()))?
-        .ok_or_else(|| err_not_found("MCP server not found"))?;
-        if is_system {
-            return Err(err_bad_request(
-                "System built-in Linguist Admin MCP cannot be deleted",
-            ));
-        }
-        let mut tx = pool.begin().await.map_err(|e| err_internal(e.to_string()))?;
-        sqlx::query("DELETE FROM catalog_mcp_endpoint_bindings WHERE mcp_server_id = $1 OR fallback_server_id = $1")
-            .bind(id)
+        if input.clear_credentials {
+            sqlx::query(
+                "UPDATE catalog_mcp_servers SET encrypted_credentials = NULL WHERE id = $1",
+            )
+            .bind(&id)
             .execute(&mut *tx)
             .await
             .map_err(|e| err_internal(e.to_string()))?;
-        sqlx::query(
-            "UPDATE catalog_mcp_servers SET is_deleted = TRUE, deleted_at = NOW(), position = NULL, updated_at = NOW() WHERE id = $1",
+        } else if let Some(creds_opt) = enc_creds {
+            sqlx::query("UPDATE catalog_mcp_servers SET encrypted_credentials = $2 WHERE id = $1")
+                .bind(&id)
+                .bind(creds_opt)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| err_internal(e.to_string()))?;
+        }
+    }
+
+    if let Some(scripts) = input.scripts.as_deref() {
+        replace_scripts(
+            &mut tx,
+            &state.engine,
+            ScriptScope::McpServer,
+            "mcp_server",
+            "mcp_server_id",
+            &id,
+            scripts,
         )
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+    }
+    let revision = bump_revision(&mut tx)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+    tx.commit().await.map_err(|e| err_internal(e.to_string()))?;
+
+    notify_catalog_changed(state, revision).await;
+    Ok(json!({ "id": id, "revision": revision }))
+}
+
+/// HTTP handler for updating an MCP server.
+async fn update_server(
+    State(state): State<AppState>,
+    Json(input): Json<ServerWriteInput>,
+) -> Response {
+    to_resp(update_server_value(&state, input).await)
+}
+
+/// Soft-deletes a non-system MCP server.
+pub(crate) async fn delete_server_value(state: &AppState, id: &str) -> Result<Value, ApiError> {
+    let Some(pool) = state.db_pool.as_ref() else {
+        return Err(err_unavailable("PostgreSQL is not configured"));
+    };
+    let id = id.trim();
+    if id.is_empty() {
+        return Err(err_bad_request("Missing 'id'"));
+    }
+    let is_system: bool = sqlx::query_scalar(
+        "SELECT is_system FROM catalog_mcp_servers WHERE id = $1 AND NOT is_deleted",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| err_internal(e.to_string()))?
+    .ok_or_else(|| err_not_found("MCP server not found"))?;
+    if is_system {
+        return Err(err_bad_request(
+            "System built-in Linguist Admin MCP cannot be deleted",
+        ));
+    }
+    let mut tx = pool.begin().await.map_err(|e| err_internal(e.to_string()))?;
+    sqlx::query("DELETE FROM catalog_mcp_endpoint_bindings WHERE mcp_server_id = $1 OR fallback_server_id = $1")
         .bind(id)
         .execute(&mut *tx)
         .await
         .map_err(|e| err_internal(e.to_string()))?;
-        let revision = bump_revision(&mut tx)
-            .await
-            .map_err(|e| err_internal(e.to_string()))?;
-        tx.commit().await.map_err(|e| err_internal(e.to_string()))?;
-        notify_catalog_changed(&state, revision).await;
-        Ok(json!({ "ok": true, "revision": revision }))
-    }
-    .await;
-    to_resp(res)
+    sqlx::query(
+        "UPDATE catalog_mcp_servers SET is_deleted = TRUE, deleted_at = NOW(), position = NULL, updated_at = NOW() WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| err_internal(e.to_string()))?;
+    let revision = bump_revision(&mut tx)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+    tx.commit().await.map_err(|e| err_internal(e.to_string()))?;
+    notify_catalog_changed(state, revision).await;
+    Ok(json!({ "ok": true, "revision": revision }))
+}
+
+/// HTTP handler for soft-deleting an MCP server.
+async fn delete_server(State(state): State<AppState>, Query(p): Query<ListParams>) -> Response {
+    let Some(id) = p.id.as_deref() else {
+        return err_bad_request("Missing 'id'").into_response();
+    };
+    to_resp(delete_server_value(&state, id).await)
 }
 
 /// Tests connectivity to an MCP server and syncs its discovered tools into `mcp_server_capabilities`.
-async fn test_server(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+pub(crate) async fn test_server_value(state: &AppState, id: &str) -> Result<Value, ApiError> {
     let Some(pool) = state.db_pool.as_ref() else {
-        return err_unavailable("PostgreSQL is not configured").into_response();
+        return Err(err_unavailable("PostgreSQL is not configured"));
     };
     let catalog = state.catalog.load_full();
-    let Some(server) = catalog.find_mcp_server(&id).cloned() else {
-        return err_not_found("MCP server not found in active catalog").into_response();
+    let Some(server) = catalog.find_mcp_server(id).cloned() else {
+        return Err(err_not_found("MCP server not found in active catalog"));
     };
 
     let req = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {} });
-    match call_upstream(&state, &server, &req, &HashMap::new(), 15_000).await {
+    match Box::pin(probe_server_with_hooks(state, &server, req, "tools/list", 15_000)).await {
         Ok(up) => {
             let tools = up
                 .body
@@ -632,20 +807,19 @@ async fn test_server(State(state): State<AppState>, Path(id): Path<String>) -> R
                  protocol_version = COALESCE(EXCLUDED.protocol_version, mcp_server_capabilities.protocol_version), \
                  tools_json = EXCLUDED.tools_json, synced_at = NOW(), last_error = NULL",
             )
-            .bind(&id)
+            .bind(id)
             .bind(&up.protocol_version)
             .bind(&tools)
             .execute(pool)
             .await;
 
-            Json(json!({
+            Ok(json!({
                 "ok": true,
                 "protocolVersion": up.protocol_version,
                 "latencyMs": up.first_byte_ms,
                 "toolCount": count,
                 "tools": tools,
             }))
-            .into_response()
         }
         Err(err) => {
             let msg = format!("{err:#}");
@@ -654,280 +828,343 @@ async fn test_server(State(state): State<AppState>, Path(id): Path<String>) -> R
                  VALUES ($1, NOW(), $2) \
                  ON CONFLICT (mcp_server_id) DO UPDATE SET synced_at = NOW(), last_error = EXCLUDED.last_error",
             )
-            .bind(&id)
+            .bind(id)
             .bind(&msg)
             .execute(pool)
             .await;
-            (
+            Err(ApiError::with_message(
                 StatusCode::BAD_GATEWAY,
-                Json(json!({ "ok": false, "error": msg })),
-            )
-                .into_response()
+                "mcp_probe_failed",
+                msg,
+            ))
         }
     }
 }
 
+/// HTTP handler for testing an MCP server and syncing tools.
+async fn test_server(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    match test_server_value(&state, &id).await {
+        Ok(val) => Json(val).into_response(),
+        Err(err) if err.code == "mcp_probe_failed" => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "ok": false, "error": err.message.unwrap_or_default() })),
+        )
+            .into_response(),
+        Err(err) => err.into_response(),
+    }
+}
+
 /// Lists MCP endpoints with binding summaries.
-async fn list_endpoints(State(state): State<AppState>, Query(p): Query<ListParams>) -> Response {
+pub(crate) async fn query_endpoints_list(state: &AppState, p: &ListParams) -> Result<Value, ApiError> {
     let Some(pool) = state.db_pool.as_ref() else {
-        return err_unavailable("PostgreSQL is not configured").into_response();
+        return Err(err_unavailable("PostgreSQL is not configured"));
     };
     let page = p.page.unwrap_or(1).max(1);
     let size = p.page_size.unwrap_or(20).clamp(1, 100);
     let offset = (page - 1) * size;
     let search = p.q.as_deref().map(str::trim).filter(|s| !s.is_empty());
 
-    let res: Result<Value, ApiError> = async {
-        let revision: i64 = sqlx::query_scalar("SELECT revision FROM catalog_state WHERE singleton")
-            .fetch_one(pool)
-            .await
-            .map_err(|e| err_internal(e.to_string()))?;
-        let total: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM catalog_mcp_endpoints WHERE NOT is_deleted \
-             AND ($1::text IS NULL OR strpos(lower(id), lower($1)) > 0 OR strpos(lower(slug), lower($1)) > 0 OR strpos(lower(name), lower($1)) > 0)",
-        )
-        .bind(search)
+    let revision: i64 = sqlx::query_scalar("SELECT revision FROM catalog_state WHERE singleton")
+        .fetch_one(pool)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+    let total: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM catalog_mcp_endpoints WHERE NOT is_deleted \
+         AND ($1::text IS NULL OR strpos(lower(id), lower($1)) > 0 OR strpos(lower(slug), lower($1)) > 0 OR strpos(lower(name), lower($1)) > 0)",
+    )
+    .bind(search)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| err_internal(e.to_string()))?;
+
+    let rows = sqlx::query(
+        "SELECT e.id, e.slug, e.name, e.icon, e.enabled, e.position, e.allow_query_token, \
+                e.derived_tags, e.derived_hooks, \
+                (SELECT count(*) FROM catalog_mcp_endpoint_bindings b WHERE b.endpoint_id = e.id) AS binding_count, \
+                (SELECT count(*) FROM catalog_scripts cs WHERE cs.mcp_endpoint_id = e.id AND NOT cs.is_deleted) AS script_count, \
+                COALESCE((SELECT jsonb_agg(jsonb_build_object('id', cs.id, 'slug', cs.slug, 'name', cs.name, 'enabled', cs.enabled) ORDER BY cs.position ASC, cs.id ASC) FROM catalog_scripts cs WHERE cs.mcp_endpoint_id = e.id AND NOT cs.is_deleted), '[]'::jsonb) AS scripts_summary \
+         FROM catalog_mcp_endpoints e \
+         WHERE NOT e.is_deleted \
+           AND ($1::text IS NULL OR strpos(lower(e.id), lower($1)) > 0 OR strpos(lower(e.slug), lower($1)) > 0 OR strpos(lower(e.name), lower($1)) > 0) \
+         ORDER BY e.position ASC NULLS LAST, e.id ASC \
+         LIMIT $2 OFFSET $3",
+    )
+    .bind(search)
+    .bind(size + 1)
+    .bind(offset)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| err_internal(e.to_string()))?;
+
+    let catalog = state.catalog.load_full();
+    let has_next = rows.len() > usize::try_from(size).unwrap_or(20);
+    let items: Vec<Value> = rows
+        .into_iter()
+        .take(usize::try_from(size).unwrap_or(20))
+        .map(|r| {
+            let id = r.get::<String, _>("id");
+            let slug = r.get::<String, _>("slug");
+            let legacy_binding_count = r.get::<i64, _>("binding_count");
+            let mut matched_route_ids = std::collections::BTreeSet::new();
+            let mut route_binding_count = 0i64;
+            for route in catalog.mcp_routes.iter().filter(|rt| rt.enabled) {
+                for b in &route.compiled.mcp_bindings {
+                    if b.enabled
+                        && b.endpoints
+                            .iter()
+                            .any(|t| t == "*" || t == &id || t == &slug)
+                    {
+                        matched_route_ids.insert(route.id.as_str());
+                        route_binding_count += 1;
+                    }
+                }
+            }
+            let effective_binding_count = if route_binding_count > 0 {
+                route_binding_count
+            } else {
+                legacy_binding_count
+            };
+            json!({
+                "id": id,
+                "slug": slug,
+                "name": r.get::<String, _>("name"),
+                "icon": r.get::<String, _>("icon"),
+                "enabled": r.get::<bool, _>("enabled"),
+                "position": r.get::<Option<i64>, _>("position"),
+                "allowQueryToken": r.get::<bool, _>("allow_query_token"),
+                "derivedTags": r.get::<Vec<String>, _>("derived_tags"),
+                "derivedHooks": r.get::<Vec<String>, _>("derived_hooks"),
+                "bindingCount": effective_binding_count,
+                "routeCount": matched_route_ids.len(),
+                "scriptCount": r.get::<i64, _>("script_count"),
+                "scriptsSummary": r.get::<Value, _>("scripts_summary"),
+            })
+        })
+        .collect();
+
+    Ok(json!({
+        "items": items,
+        "page": page,
+        "pageSize": size,
+        "total": total,
+        "hasNext": has_next,
+        "revision": revision,
+    }))
+}
+
+/// HTTP handler for listing MCP endpoints.
+async fn list_endpoints(State(state): State<AppState>, Query(p): Query<ListParams>) -> Response {
+    to_resp(query_endpoints_list(&state, &p).await)
+}
+
+/// Fetches full detail for one MCP endpoint (API key, bindings, scripts).
+pub(crate) async fn query_endpoint_detail(state: &AppState, id: &str) -> Result<Value, ApiError> {
+    let Some(pool) = state.db_pool.as_ref() else {
+        return Err(err_unavailable("PostgreSQL is not configured"));
+    };
+    let id = id.trim();
+    if id.is_empty() {
+        return Err(err_bad_request("Missing 'id'"));
+    }
+
+    let row = sqlx::query(
+        "SELECT id, slug, name, icon, enabled, position, api_key, previous_api_key_expires_at, allow_query_token, derived_tags, derived_hooks \
+         FROM catalog_mcp_endpoints WHERE id = $1 AND NOT is_deleted",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| err_internal(e.to_string()))?
+    .ok_or_else(|| err_not_found("MCP endpoint not found"))?;
+
+    let bindings = sqlx::query(
+        "SELECT b.id, b.mcp_server_id, s.slug AS server_slug, s.name AS server_name, s.icon AS server_icon, s.transport_type, \
+                b.fallback_server_id, b.position, b.enabled, b.namespace_prefix, b.allow_tools, b.deny_tools, b.read_only_only \
+         FROM catalog_mcp_endpoint_bindings b \
+         JOIN catalog_mcp_servers s ON s.id = b.mcp_server_id \
+         WHERE b.endpoint_id = $1 ORDER BY b.position ASC",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| err_internal(e.to_string()))?
+    .into_iter()
+    .map(|b| {
+        json!({
+            "id": b.get::<String, _>("id"),
+            "mcpServerId": b.get::<String, _>("mcp_server_id"),
+            "serverSlug": b.get::<String, _>("server_slug"),
+            "serverName": b.get::<String, _>("server_name"),
+            "serverIcon": b.get::<String, _>("server_icon"),
+            "transportType": b.get::<String, _>("transport_type"),
+            "fallbackServerId": b.get::<Option<String>, _>("fallback_server_id"),
+            "position": b.get::<i64, _>("position"),
+            "enabled": b.get::<bool, _>("enabled"),
+            "namespacePrefix": b.get::<String, _>("namespace_prefix"),
+            "allowTools": b.get::<Option<Vec<String>>, _>("allow_tools"),
+            "denyTools": b.get::<Vec<String>, _>("deny_tools"),
+            "readOnlyOnly": b.get::<bool, _>("read_only_only"),
+        })
+    })
+    .collect::<Vec<_>>();
+
+    let scripts: Vec<ScriptItem> = sqlx::query_as::<_, (String, String, String, bool, String)>(
+        "SELECT id, slug, name, enabled, code FROM catalog_scripts \
+         WHERE mcp_endpoint_id = $1 AND NOT is_deleted ORDER BY position ASC",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| err_internal(e.to_string()))?
+    .into_iter()
+    .map(|(sid, slug, name, enabled, code)| ScriptItem {
+        id: sid,
+        slug,
+        name,
+        enabled,
+        code,
+    })
+    .collect();
+
+    let revision: i64 = sqlx::query_scalar("SELECT revision FROM catalog_state WHERE singleton")
         .fetch_one(pool)
         .await
         .map_err(|e| err_internal(e.to_string()))?;
 
-        let rows = sqlx::query(
-            "SELECT e.id, e.slug, e.name, e.icon, e.enabled, e.position, e.allow_query_token, \
-                    e.derived_tags, e.derived_hooks, \
-                    (SELECT count(*) FROM catalog_mcp_endpoint_bindings b WHERE b.endpoint_id = e.id) AS binding_count, \
-                    (SELECT count(*) FROM catalog_scripts cs WHERE cs.mcp_endpoint_id = e.id AND NOT cs.is_deleted) AS script_count \
-             FROM catalog_mcp_endpoints e \
-             WHERE NOT e.is_deleted \
-               AND ($1::text IS NULL OR strpos(lower(e.id), lower($1)) > 0 OR strpos(lower(e.slug), lower($1)) > 0 OR strpos(lower(e.name), lower($1)) > 0) \
-             ORDER BY e.position ASC NULLS LAST, e.id ASC \
-             LIMIT $2 OFFSET $3",
-        )
-        .bind(search)
-        .bind(size + 1)
-        .bind(offset)
-        .fetch_all(pool)
-        .await
-        .map_err(|e| err_internal(e.to_string()))?;
-
-        let has_next = rows.len() > usize::try_from(size).unwrap_or(20);
-        let items: Vec<Value> = rows
-            .into_iter()
-            .take(usize::try_from(size).unwrap_or(20))
-            .map(|r| {
-                json!({
-                    "id": r.get::<String, _>("id"),
-                    "slug": r.get::<String, _>("slug"),
-                    "name": r.get::<String, _>("name"),
-                    "icon": r.get::<String, _>("icon"),
-                    "enabled": r.get::<bool, _>("enabled"),
-                    "position": r.get::<Option<i64>, _>("position"),
-                    "allowQueryToken": r.get::<bool, _>("allow_query_token"),
-                    "derivedTags": r.get::<Vec<String>, _>("derived_tags"),
-                    "derivedHooks": r.get::<Vec<String>, _>("derived_hooks"),
-                    "bindingCount": r.get::<i64, _>("binding_count"),
-                    "scriptCount": r.get::<i64, _>("script_count"),
-                })
-            })
-            .collect();
-
-        Ok(json!({
-            "items": items,
-            "page": page,
-            "pageSize": size,
-            "total": total,
-            "hasNext": has_next,
-            "revision": revision,
-        }))
-    }
-    .await;
-    to_resp(res)
+    Ok(json!({
+        "revision": revision,
+        "item": {
+            "id": row.get::<String, _>("id"),
+            "slug": row.get::<String, _>("slug"),
+            "name": row.get::<String, _>("name"),
+            "icon": row.get::<String, _>("icon"),
+            "enabled": row.get::<bool, _>("enabled"),
+            "position": row.get::<Option<i64>, _>("position"),
+            "apiKey": row.get::<Option<String>, _>("api_key").unwrap_or_default(),
+            "previousApiKeyExpiresAt": row.get::<Option<DateTime<Utc>>, _>("previous_api_key_expires_at"),
+            "allowQueryToken": row.get::<bool, _>("allow_query_token"),
+            "derivedTags": row.get::<Vec<String>, _>("derived_tags"),
+            "derivedHooks": row.get::<Vec<String>, _>("derived_hooks"),
+            "bindings": bindings,
+            "scripts": scripts,
+        }
+    }))
 }
 
-/// Fetches full detail for one MCP endpoint (API key, bindings, scripts).
+/// HTTP handler for fetching MCP endpoint details.
 async fn detail_endpoint(State(state): State<AppState>, Query(p): Query<ListParams>) -> Response {
-    let Some(pool) = state.db_pool.as_ref() else {
-        return err_unavailable("PostgreSQL is not configured").into_response();
-    };
-    let Some(id) = p.id.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+    let Some(id) = p.id.as_deref() else {
         return err_bad_request("Missing 'id'").into_response();
     };
-
-    let res: Result<Value, ApiError> = async {
-        let row = sqlx::query(
-            "SELECT id, slug, name, icon, enabled, position, api_key, previous_api_key_expires_at, allow_query_token, derived_tags, derived_hooks \
-             FROM catalog_mcp_endpoints WHERE id = $1 AND NOT is_deleted",
-        )
-        .bind(id)
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| err_internal(e.to_string()))?
-        .ok_or_else(|| err_not_found("MCP endpoint not found"))?;
-
-        let bindings = sqlx::query(
-            "SELECT b.id, b.mcp_server_id, s.slug AS server_slug, s.name AS server_name, s.icon AS server_icon, s.transport_type, \
-                    b.fallback_server_id, b.position, b.enabled, b.namespace_prefix, b.allow_tools, b.deny_tools, b.read_only_only \
-             FROM catalog_mcp_endpoint_bindings b \
-             JOIN catalog_mcp_servers s ON s.id = b.mcp_server_id \
-             WHERE b.endpoint_id = $1 ORDER BY b.position ASC",
-        )
-        .bind(id)
-        .fetch_all(pool)
-        .await
-        .map_err(|e| err_internal(e.to_string()))?
-        .into_iter()
-        .map(|b| {
-            json!({
-                "id": b.get::<String, _>("id"),
-                "mcpServerId": b.get::<String, _>("mcp_server_id"),
-                "serverSlug": b.get::<String, _>("server_slug"),
-                "serverName": b.get::<String, _>("server_name"),
-                "serverIcon": b.get::<String, _>("server_icon"),
-                "transportType": b.get::<String, _>("transport_type"),
-                "fallbackServerId": b.get::<Option<String>, _>("fallback_server_id"),
-                "position": b.get::<i64, _>("position"),
-                "enabled": b.get::<bool, _>("enabled"),
-                "namespacePrefix": b.get::<String, _>("namespace_prefix"),
-                "allowTools": b.get::<Option<Vec<String>>, _>("allow_tools"),
-                "denyTools": b.get::<Vec<String>, _>("deny_tools"),
-                "readOnlyOnly": b.get::<bool, _>("read_only_only"),
-            })
-        })
-        .collect::<Vec<_>>();
-
-        let scripts: Vec<ScriptItem> = sqlx::query_as::<_, (String, String, String, bool, String)>(
-            "SELECT id, slug, name, enabled, code FROM catalog_scripts \
-             WHERE mcp_endpoint_id = $1 AND NOT is_deleted ORDER BY position ASC",
-        )
-        .bind(id)
-        .fetch_all(pool)
-        .await
-        .map_err(|e| err_internal(e.to_string()))?
-        .into_iter()
-        .map(|(sid, slug, name, enabled, code)| ScriptItem {
-            id: sid,
-            slug,
-            name,
-            enabled,
-            code,
-        })
-        .collect();
-
-        let revision: i64 = sqlx::query_scalar("SELECT revision FROM catalog_state WHERE singleton")
-            .fetch_one(pool)
-            .await
-            .map_err(|e| err_internal(e.to_string()))?;
-
-        Ok(json!({
-            "revision": revision,
-            "item": {
-                "id": row.get::<String, _>("id"),
-                "slug": row.get::<String, _>("slug"),
-                "name": row.get::<String, _>("name"),
-                "icon": row.get::<String, _>("icon"),
-                "enabled": row.get::<bool, _>("enabled"),
-                "position": row.get::<Option<i64>, _>("position"),
-                "apiKey": row.get::<Option<String>, _>("api_key").unwrap_or_default(),
-                "previousApiKeyExpiresAt": row.get::<Option<DateTime<Utc>>, _>("previous_api_key_expires_at"),
-                "allowQueryToken": row.get::<bool, _>("allow_query_token"),
-                "derivedTags": row.get::<Vec<String>, _>("derived_tags"),
-                "derivedHooks": row.get::<Vec<String>, _>("derived_hooks"),
-                "bindings": bindings,
-                "scripts": scripts,
-            }
-        }))
-    }
-    .await;
-    to_resp(res)
+    to_resp(query_endpoint_detail(&state, id).await)
 }
 
 /// Creates a new MCP endpoint with generated API key and forwarding bindings.
+pub(crate) async fn create_endpoint_value(
+    state: &AppState,
+    input: EndpointWriteInput,
+) -> Result<Value, ApiError> {
+    let Some(pool) = state.db_pool.as_ref() else {
+        return Err(err_unavailable("PostgreSQL is not configured"));
+    };
+    let scripts = input.scripts.unwrap_or_default();
+    let compiled = state
+        .engine
+        .compile_chain(&scripts, ScriptScope::McpEndpoint)
+        .map_err(|e| err_bad_request(e.to_string()))?;
+    let id = generate_random(EntityKind::McpEndpoint)
+        .map_err(|e| err_internal(e.to_string()))?;
+    let api_key = match input.api_key.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(k) => k.to_string(),
+        None => generate_mcp_api_key().map_err(|e| err_internal(e.to_string()))?,
+    };
+
+    let mut tx = pool.begin().await.map_err(|e| err_internal(e.to_string()))?;
+    let pos: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(position), -1) + 1 FROM catalog_mcp_endpoints WHERE NOT is_deleted",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| err_internal(e.to_string()))?;
+
+    sqlx::query(
+        "INSERT INTO catalog_mcp_endpoints \
+         (id, slug, position, name, icon, enabled, api_key, allow_query_token, derived_tags, derived_meta, derived_hooks) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+    )
+    .bind(&id)
+    .bind(input.slug.trim())
+    .bind(pos)
+    .bind(input.name.trim())
+    .bind(input.icon.trim())
+    .bind(input.enabled)
+    .bind(&api_key)
+    .bind(input.allow_query_token)
+    .bind(&compiled.tags)
+    .bind(Value::Object(compiled.meta))
+    .bind(&compiled.hooks)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| err_bad_request(e.to_string()))?;
+
+    if let Some(ref bindings) = input.bindings {
+        replace_bindings(&mut tx, &id, bindings)
+            .await
+            .map_err(|e| err_bad_request(e.to_string()))?;
+    }
+    replace_scripts(
+        &mut tx,
+        &state.engine,
+        ScriptScope::McpEndpoint,
+        "mcp_endpoint",
+        "mcp_endpoint_id",
+        &id,
+        &scripts,
+    )
+    .await
+    .map_err(|e| err_internal(e.to_string()))?;
+    let revision = bump_revision(&mut tx)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+    tx.commit().await.map_err(|e| err_internal(e.to_string()))?;
+
+    notify_catalog_changed(state, revision).await;
+    Ok(json!({ "id": id, "apiKey": api_key, "revision": revision }))
+}
+
+/// HTTP handler for creating an MCP endpoint.
 async fn create_endpoint(
     State(state): State<AppState>,
     Json(input): Json<EndpointWriteInput>,
 ) -> Response {
-    let Some(pool) = state.db_pool.as_ref() else {
-        return err_unavailable("PostgreSQL is not configured").into_response();
-    };
-    let res: Result<Value, ApiError> = async {
-        let compiled = state
-            .engine
-            .compile_chain(&input.scripts, ScriptScope::McpEndpoint)
-            .map_err(|e| err_bad_request(e.to_string()))?;
-        let id = generate_random(EntityKind::McpEndpoint)
-            .map_err(|e| err_internal(e.to_string()))?;
-        let api_key = input
-            .api_key
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map_or_else(generate_mcp_api_key, str::to_string);
-
-        let mut tx = pool.begin().await.map_err(|e| err_internal(e.to_string()))?;
-        let pos: i64 = sqlx::query_scalar(
-            "SELECT COALESCE(MAX(position), -1) + 1 FROM catalog_mcp_endpoints WHERE NOT is_deleted",
-        )
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(|e| err_internal(e.to_string()))?;
-
-        sqlx::query(
-            "INSERT INTO catalog_mcp_endpoints \
-             (id, slug, position, name, icon, enabled, api_key, allow_query_token, derived_tags, derived_meta, derived_hooks) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
-        )
-        .bind(&id)
-        .bind(input.slug.trim())
-        .bind(pos)
-        .bind(input.name.trim())
-        .bind(input.icon.trim())
-        .bind(input.enabled)
-        .bind(&api_key)
-        .bind(input.allow_query_token)
-        .bind(&compiled.tags)
-        .bind(Value::Object(compiled.meta))
-        .bind(&compiled.hooks)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| err_bad_request(e.to_string()))?;
-
-        replace_bindings(&mut tx, &id, &input.bindings)
-            .await
-            .map_err(|e| err_bad_request(e.to_string()))?;
-        replace_scripts(&mut tx, "mcp_endpoint", "mcp_endpoint_id", &id, &input.scripts)
-            .await
-            .map_err(|e| err_internal(e.to_string()))?;
-        let revision = bump_revision(&mut tx)
-            .await
-            .map_err(|e| err_internal(e.to_string()))?;
-        tx.commit().await.map_err(|e| err_internal(e.to_string()))?;
-
-        notify_catalog_changed(&state, revision).await;
-        Ok(json!({ "id": id, "apiKey": api_key, "revision": revision }))
-    }
-    .await;
-    to_resp(res)
+    to_resp(create_endpoint_value(&state, input).await)
 }
 
 /// Updates an MCP endpoint, its bindings, and scripts.
-async fn update_endpoint(
-    State(state): State<AppState>,
-    Json(input): Json<EndpointWriteInput>,
-) -> Response {
+pub(crate) async fn update_endpoint_value(
+    state: &AppState,
+    input: EndpointWriteInput,
+) -> Result<Value, ApiError> {
     let Some(pool) = state.db_pool.as_ref() else {
-        return err_unavailable("PostgreSQL is not configured").into_response();
+        return Err(err_unavailable("PostgreSQL is not configured"));
     };
     let Some(id) = input.id.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
-        return err_bad_request("Missing 'id'").into_response();
+        return Err(err_bad_request("Missing 'id'"));
     };
     let id = id.to_string();
 
-    let res: Result<Value, ApiError> = async {
-        let compiled = state
-            .engine
-            .compile_chain(&input.scripts, ScriptScope::McpEndpoint)
-            .map_err(|e| err_bad_request(e.to_string()))?;
-        let mut tx = pool.begin().await.map_err(|e| err_internal(e.to_string()))?;
-        let updated = sqlx::query(
+    let compiled = match input.scripts.as_deref() {
+        Some(scripts) => Some(
+            state
+                .engine
+                .compile_chain(scripts, ScriptScope::McpEndpoint)
+                .map_err(|e| err_bad_request(e.to_string()))?,
+        ),
+        None => None,
+    };
+    let mut tx = pool.begin().await.map_err(|e| err_internal(e.to_string()))?;
+    let updated = if let Some(ref c) = compiled {
+        sqlx::query(
             "UPDATE catalog_mcp_endpoints SET slug = $2, name = $3, icon = $4, enabled = $5, \
              allow_query_token = $6, derived_tags = $7, derived_meta = $8, derived_hooks = $9, updated_at = NOW() \
              WHERE id = $1 AND NOT is_deleted",
@@ -938,141 +1175,222 @@ async fn update_endpoint(
         .bind(input.icon.trim())
         .bind(input.enabled)
         .bind(input.allow_query_token)
-        .bind(&compiled.tags)
-        .bind(Value::Object(compiled.meta))
-        .bind(&compiled.hooks)
+        .bind(&c.tags)
+        .bind(Value::Object(c.meta.clone()))
+        .bind(&c.hooks)
         .execute(&mut *tx)
         .await
-        .map_err(|e| err_bad_request(e.to_string()))?;
-        if updated.rows_affected() == 0 {
-            return Err(err_not_found("MCP endpoint not found"));
-        }
-
-        if let Some(new_key) = input
-            .api_key
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            sqlx::query("UPDATE catalog_mcp_endpoints SET api_key = $2 WHERE id = $1")
-                .bind(&id)
-                .bind(new_key)
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| err_internal(e.to_string()))?;
-        }
-
-        replace_bindings(&mut tx, &id, &input.bindings)
-            .await
-            .map_err(|e| err_bad_request(e.to_string()))?;
-        replace_scripts(&mut tx, "mcp_endpoint", "mcp_endpoint_id", &id, &input.scripts)
-            .await
-            .map_err(|e| err_internal(e.to_string()))?;
-        let revision = bump_revision(&mut tx)
-            .await
-            .map_err(|e| err_internal(e.to_string()))?;
-        tx.commit().await.map_err(|e| err_internal(e.to_string()))?;
-
-        notify_catalog_changed(&state, revision).await;
-        Ok(json!({ "id": id, "revision": revision }))
+        .map_err(|e| err_bad_request(e.to_string()))?
+    } else {
+        sqlx::query(
+            "UPDATE catalog_mcp_endpoints SET slug = $2, name = $3, icon = $4, enabled = $5, \
+             allow_query_token = $6, updated_at = NOW() \
+             WHERE id = $1 AND NOT is_deleted",
+        )
+        .bind(&id)
+        .bind(input.slug.trim())
+        .bind(input.name.trim())
+        .bind(input.icon.trim())
+        .bind(input.enabled)
+        .bind(input.allow_query_token)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| err_bad_request(e.to_string()))?
+    };
+    if updated.rows_affected() == 0 {
+        return Err(err_not_found("MCP endpoint not found"));
     }
-    .await;
-    to_resp(res)
-}
 
-/// Soft-deletes an MCP endpoint.
-async fn delete_endpoint(State(state): State<AppState>, Query(p): Query<ListParams>) -> Response {
-    let Some(pool) = state.db_pool.as_ref() else {
-        return err_unavailable("PostgreSQL is not configured").into_response();
-    };
-    let Some(id) = p.id.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
-        return err_bad_request("Missing 'id'").into_response();
-    };
-    let res: Result<Value, ApiError> = async {
-        let mut tx = pool.begin().await.map_err(|e| err_internal(e.to_string()))?;
-        sqlx::query("DELETE FROM catalog_mcp_endpoint_bindings WHERE endpoint_id = $1")
-            .bind(id)
+    if let Some(new_key) = input
+        .api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        sqlx::query("UPDATE catalog_mcp_endpoints SET api_key = $2 WHERE id = $1")
+            .bind(&id)
+            .bind(new_key)
             .execute(&mut *tx)
             .await
             .map_err(|e| err_internal(e.to_string()))?;
-        sqlx::query(
-            "UPDATE catalog_mcp_endpoints SET is_deleted = TRUE, deleted_at = NOW(), position = NULL, updated_at = NOW() WHERE id = $1",
+    }
+
+    if let Some(ref bindings) = input.bindings {
+        replace_bindings(&mut tx, &id, bindings)
+            .await
+            .map_err(|e| err_bad_request(e.to_string()))?;
+    }
+    if let Some(scripts) = input.scripts.as_deref() {
+        replace_scripts(
+            &mut tx,
+            &state.engine,
+            ScriptScope::McpEndpoint,
+            "mcp_endpoint",
+            "mcp_endpoint_id",
+            &id,
+            scripts,
         )
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+    }
+    let revision = bump_revision(&mut tx)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+    tx.commit().await.map_err(|e| err_internal(e.to_string()))?;
+
+    notify_catalog_changed(state, revision).await;
+    Ok(json!({ "id": id, "revision": revision }))
+}
+
+/// HTTP handler for updating an MCP endpoint.
+async fn update_endpoint(
+    State(state): State<AppState>,
+    Json(input): Json<EndpointWriteInput>,
+) -> Response {
+    to_resp(update_endpoint_value(&state, input).await)
+}
+
+/// Soft-deletes an MCP endpoint.
+pub(crate) async fn delete_endpoint_value(state: &AppState, id: &str) -> Result<Value, ApiError> {
+    let Some(pool) = state.db_pool.as_ref() else {
+        return Err(err_unavailable("PostgreSQL is not configured"));
+    };
+    let id = id.trim();
+    if id.is_empty() {
+        return Err(err_bad_request("Missing 'id'"));
+    }
+    let mut tx = pool.begin().await.map_err(|e| err_internal(e.to_string()))?;
+    sqlx::query("DELETE FROM catalog_mcp_endpoint_bindings WHERE endpoint_id = $1")
         .bind(id)
         .execute(&mut *tx)
         .await
         .map_err(|e| err_internal(e.to_string()))?;
-        let revision = bump_revision(&mut tx)
-            .await
-            .map_err(|e| err_internal(e.to_string()))?;
-        tx.commit().await.map_err(|e| err_internal(e.to_string()))?;
-        notify_catalog_changed(&state, revision).await;
-        Ok(json!({ "ok": true, "revision": revision }))
-    }
-    .await;
-    to_resp(res)
+    sqlx::query(
+        "UPDATE catalog_mcp_endpoints SET is_deleted = TRUE, deleted_at = NOW(), position = NULL, updated_at = NOW() WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| err_internal(e.to_string()))?;
+    let revision = bump_revision(&mut tx)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+    tx.commit().await.map_err(|e| err_internal(e.to_string()))?;
+    notify_catalog_changed(state, revision).await;
+    Ok(json!({ "ok": true, "revision": revision }))
+}
+
+/// HTTP handler for soft-deleting an MCP endpoint.
+async fn delete_endpoint(State(state): State<AppState>, Query(p): Query<ListParams>) -> Response {
+    let Some(id) = p.id.as_deref() else {
+        return err_bad_request("Missing 'id'").into_response();
+    };
+    to_resp(delete_endpoint_value(&state, id).await)
 }
 
 /// Rotates an MCP endpoint's API key with a 10-minute grace window for the previous key.
-async fn rotate_endpoint_key(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+pub(crate) async fn rotate_endpoint_key_value(
+    state: &AppState,
+    id: &str,
+) -> Result<Value, ApiError> {
     let Some(pool) = state.db_pool.as_ref() else {
-        return err_unavailable("PostgreSQL is not configured").into_response();
+        return Err(err_unavailable("PostgreSQL is not configured"));
     };
-    let res: Result<Value, ApiError> = async {
-        let new_key = generate_mcp_api_key();
-        let mut tx = pool.begin().await.map_err(|e| err_internal(e.to_string()))?;
-        let row = sqlx::query(
-            "UPDATE catalog_mcp_endpoints \
-             SET previous_api_key = api_key, previous_api_key_expires_at = NOW() + interval '10 minutes', \
-                 api_key = $2, updated_at = NOW() \
-             WHERE id = $1 AND NOT is_deleted \
-             RETURNING previous_api_key_expires_at",
-        )
-        .bind(&id)
-        .bind(&new_key)
-        .fetch_optional(&mut *tx)
+    let new_key = generate_mcp_api_key().map_err(|e| err_internal(e.to_string()))?;
+    let mut tx = pool.begin().await.map_err(|e| err_internal(e.to_string()))?;
+    let row = sqlx::query(
+        "UPDATE catalog_mcp_endpoints \
+         SET previous_api_key = api_key, previous_api_key_expires_at = NOW() + interval '10 minutes', \
+             api_key = $2, updated_at = NOW() \
+         WHERE id = $1 AND NOT is_deleted \
+         RETURNING previous_api_key_expires_at",
+    )
+    .bind(id)
+    .bind(&new_key)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| err_internal(e.to_string()))?
+    .ok_or_else(|| err_not_found("MCP endpoint not found"))?;
+    let revision = bump_revision(&mut tx)
         .await
-        .map_err(|e| err_internal(e.to_string()))?
-        .ok_or_else(|| err_not_found("MCP endpoint not found"))?;
-        let revision = bump_revision(&mut tx)
-            .await
-            .map_err(|e| err_internal(e.to_string()))?;
-        tx.commit().await.map_err(|e| err_internal(e.to_string()))?;
-        notify_catalog_changed(&state, revision).await;
-        Ok(json!({
-            "apiKey": new_key,
-            "previousApiKeyExpiresAt": row.get::<Option<DateTime<Utc>>, _>("previous_api_key_expires_at"),
-            "revision": revision,
-        }))
-    }
-    .await;
-    to_resp(res)
+        .map_err(|e| err_internal(e.to_string()))?;
+    tx.commit().await.map_err(|e| err_internal(e.to_string()))?;
+    notify_catalog_changed(state, revision).await;
+    Ok(json!({
+        "apiKey": new_key,
+        "previousApiKeyExpiresAt": row.get::<Option<DateTime<Utc>>, _>("previous_api_key_expires_at"),
+        "revision": revision,
+    }))
+}
+
+/// HTTP handler for rotating an MCP endpoint API key.
+async fn rotate_endpoint_key(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    to_resp(rotate_endpoint_key_value(&state, &id).await)
 }
 
 /// Built-in Linguist Admin MCP sandbox & security settings DTO.
-#[derive(Debug, Serialize, Deserialize, FromRow)]
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
 #[serde(rename_all = "camelCase")]
-struct McpAdminSettingsDto {
+pub(crate) struct McpAdminSettingsDto {
     /// Global enabled switch.
-    enabled: bool,
+    pub enabled: bool,
     /// Redact secrets in responses.
-    redact_secrets: bool,
-    /// Allow mutating operations.
-    allow_write_operations: bool,
+    pub redact_secrets: bool,
+    /// Allow mutating operations (create/update/reorder/batch/test/rotate/resume).
+    pub allow_write_operations: bool,
+    /// Allow destructive delete operations when writes are enabled.
+    #[serde(default = "default_true")]
+    pub allow_destructive_operations: bool,
+    /// Allow Boa sandbox Code Mode (`search({code})` / `execute({code})`).
+    #[serde(default = "default_true")]
+    pub allow_code_mode: bool,
+    /// Allow accessing model catalog & routes.
+    #[serde(default = "default_true")]
+    pub allow_model_catalog: bool,
+    /// Allow accessing MCP gateway servers & endpoints.
+    #[serde(default = "default_true")]
+    pub allow_mcp_catalog: bool,
+    /// Allow accessing model request logs & telemetry.
+    #[serde(default = "default_true")]
+    pub allow_model_telemetry: bool,
+    /// Allow accessing MCP call logs & telemetry.
+    #[serde(default = "default_true")]
+    pub allow_mcp_telemetry: bool,
+    /// Allow accessing core health, runtime & script logs.
+    #[serde(default = "default_true")]
+    pub allow_core_monitoring: bool,
+    /// Allow accessing billing & cost analytics.
+    #[serde(default = "default_true")]
+    pub allow_billing: bool,
     /// Max concurrency.
-    max_concurrency: i32,
+    pub max_concurrency: i32,
     /// CPU timeout in ms.
-    cpu_timeout_ms: i32,
+    pub cpu_timeout_ms: i32,
     /// Wall timeout in ms.
-    wall_timeout_ms: i32,
+    pub wall_timeout_ms: i32,
     /// Memory limit in MiB.
-    memory_limit_mb: i32,
+    pub memory_limit_mb: i32,
     /// Loop iteration limit.
-    loop_iteration_limit: i32,
+    pub loop_iteration_limit: i32,
     /// Max API calls per execution.
-    max_api_calls: i32,
+    pub max_api_calls: i32,
     /// Max output chars.
-    max_output_chars: i32,
+    pub max_output_chars: i32,
+}
+
+/// Loads the singleton built-in Admin MCP settings row.
+pub(crate) async fn load_admin_settings_dto(pool: &PgPool) -> Result<McpAdminSettingsDto, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT enabled, redact_secrets, allow_write_operations, allow_destructive_operations, \
+                allow_code_mode, allow_model_catalog, allow_mcp_catalog, allow_model_telemetry, \
+                allow_mcp_telemetry, allow_core_monitoring, allow_billing, \
+                max_concurrency, cpu_timeout_ms, wall_timeout_ms, memory_limit_mb, \
+                loop_iteration_limit, max_api_calls, max_output_chars \
+         FROM mcp_admin_settings WHERE singleton",
+    )
+    .fetch_one(pool)
+    .await
 }
 
 /// Returns built-in Admin MCP settings and all bound downstream MCP endpoints.
@@ -1081,38 +1399,73 @@ async fn get_admin_settings(State(state): State<AppState>) -> Response {
         return err_unavailable("PostgreSQL is not configured").into_response();
     };
     let res: Result<Value, ApiError> = async {
-        let settings: McpAdminSettingsDto = sqlx::query_as(
-            "SELECT enabled, redact_secrets, allow_write_operations, max_concurrency, cpu_timeout_ms, \
-                    wall_timeout_ms, memory_limit_mb, loop_iteration_limit, max_api_calls, max_output_chars \
-             FROM mcp_admin_settings WHERE singleton",
-        )
-        .fetch_one(pool)
-        .await
-        .map_err(|e| err_internal(e.to_string()))?;
+        let settings = load_admin_settings_dto(pool)
+            .await
+            .map_err(|e| err_internal(e.to_string()))?;
 
-        let bound_endpoints: Vec<Value> = sqlx::query(
-            "SELECT e.id, e.slug, e.name, e.icon, e.enabled, b.allow_tools, b.read_only_only \
-             FROM catalog_mcp_endpoint_bindings b \
-             JOIN catalog_mcp_endpoints e ON e.id = b.endpoint_id \
-             WHERE b.mcp_server_id = 'msv_00000000' AND NOT e.is_deleted \
-             ORDER BY e.position ASC",
-        )
-        .fetch_all(pool)
-        .await
-        .map_err(|e| err_internal(e.to_string()))?
-        .into_iter()
-        .map(|r| {
-            json!({
-                "id": r.get::<String, _>("id"),
-                "slug": r.get::<String, _>("slug"),
-                "name": r.get::<String, _>("name"),
-                "icon": r.get::<String, _>("icon"),
-                "enabled": r.get::<bool, _>("enabled"),
-                "allowTools": r.get::<Option<Vec<String>>, _>("allow_tools"),
-                "readOnlyOnly": r.get::<bool, _>("read_only_only"),
+        let catalog = state.catalog.load_full();
+        let mut bound_endpoints: Vec<Value> = Vec::new();
+        let mut seen_ep_ids = std::collections::HashSet::new();
+        for route in catalog.mcp_routes.iter().filter(|r| r.enabled) {
+            for decl in &route.compiled.mcp_bindings {
+                if !decl.enabled {
+                    continue;
+                }
+                let targets_admin = decl.server == "msv_00000000"
+                    || decl.server == "linguist-admin"
+                    || catalog
+                        .resolve_mcp_server(&decl.server)
+                        .is_some_and(|s| s.id == "msv_00000000");
+                if !targets_admin {
+                    continue;
+                }
+                for ep in &catalog.mcp_endpoints {
+                    if decl
+                        .endpoints
+                        .iter()
+                        .any(|t| t == "*" || t == &ep.id || t == &ep.slug)
+                        && seen_ep_ids.insert(ep.id.clone())
+                    {
+                        bound_endpoints.push(json!({
+                            "id": ep.id,
+                            "slug": ep.slug,
+                            "name": ep.name,
+                            "icon": ep.icon,
+                            "enabled": ep.enabled,
+                            "allowTools": decl.allow_tools,
+                            "readOnlyOnly": decl.read_only_only,
+                            "routeId": route.id,
+                            "routeName": route.name,
+                        }));
+                    }
+                }
+            }
+        }
+        if bound_endpoints.is_empty() {
+            bound_endpoints = sqlx::query(
+                "SELECT e.id, e.slug, e.name, e.icon, e.enabled, b.allow_tools, b.read_only_only \
+                 FROM catalog_mcp_endpoint_bindings b \
+                 JOIN catalog_mcp_endpoints e ON e.id = b.endpoint_id \
+                 WHERE b.mcp_server_id = 'msv_00000000' AND NOT e.is_deleted \
+                 ORDER BY e.position ASC",
+            )
+            .fetch_all(pool)
+            .await
+            .map_err(|e| err_internal(e.to_string()))?
+            .into_iter()
+            .map(|r| {
+                json!({
+                    "id": r.get::<String, _>("id"),
+                    "slug": r.get::<String, _>("slug"),
+                    "name": r.get::<String, _>("name"),
+                    "icon": r.get::<String, _>("icon"),
+                    "enabled": r.get::<bool, _>("enabled"),
+                    "allowTools": r.get::<Option<Vec<String>>, _>("allow_tools"),
+                    "readOnlyOnly": r.get::<bool, _>("read_only_only"),
+                })
             })
-        })
-        .collect();
+            .collect();
+        }
 
         Ok(json!({
             "settings": settings,
@@ -1134,13 +1487,24 @@ async fn update_admin_settings(
     let res: Result<Value, ApiError> = async {
         sqlx::query(
             "UPDATE mcp_admin_settings SET enabled = $1, redact_secrets = $2, allow_write_operations = $3, \
-             max_concurrency = $4, cpu_timeout_ms = $5, wall_timeout_ms = $6, memory_limit_mb = $7, \
-             loop_iteration_limit = $8, max_api_calls = $9, max_output_chars = $10, updated_at = NOW() \
+             allow_destructive_operations = $4, allow_code_mode = $5, allow_model_catalog = $6, \
+             allow_mcp_catalog = $7, allow_model_telemetry = $8, allow_mcp_telemetry = $9, \
+             allow_core_monitoring = $10, allow_billing = $11, \
+             max_concurrency = $12, cpu_timeout_ms = $13, wall_timeout_ms = $14, memory_limit_mb = $15, \
+             loop_iteration_limit = $16, max_api_calls = $17, max_output_chars = $18, updated_at = NOW() \
              WHERE singleton",
         )
         .bind(input.enabled)
         .bind(input.redact_secrets)
         .bind(input.allow_write_operations)
+        .bind(input.allow_destructive_operations)
+        .bind(input.allow_code_mode)
+        .bind(input.allow_model_catalog)
+        .bind(input.allow_mcp_catalog)
+        .bind(input.allow_model_telemetry)
+        .bind(input.allow_mcp_telemetry)
+        .bind(input.allow_core_monitoring)
+        .bind(input.allow_billing)
         .bind(input.max_concurrency.clamp(1, 64))
         .bind(input.cpu_timeout_ms.clamp(50, 30_000))
         .bind(input.wall_timeout_ms.clamp(500, 120_000))
@@ -1160,38 +1524,41 @@ async fn update_admin_settings(
 /// Query params for `GET /api/v1/stats/mcp-recent-requests`.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct McpLogsQuery {
+pub(crate) struct McpLogsQuery {
     /// Filter by endpoint ID.
     #[serde(default)]
-    endpoint_id: Option<String>,
+    pub endpoint_id: Option<String>,
     /// Filter by server ID.
     #[serde(default)]
-    server_id: Option<String>,
+    pub server_id: Option<String>,
     /// Filter by error layer (`transport`, `jsonrpc`, `tool`) or `ok` / `error`.
     #[serde(default)]
-    error_layer: Option<String>,
+    pub error_layer: Option<String>,
     /// Optional ISO-8601 start time bound (inclusive).
     #[serde(default)]
-    start_time: Option<String>,
+    pub start_time: Option<String>,
     /// Optional ISO-8601 end time bound (exclusive/inclusive).
     #[serde(default)]
-    end_time: Option<String>,
+    pub end_time: Option<String>,
     /// Include protocol frames (`initialize`, `tools/list`, `ping`).
     #[serde(default)]
-    include_protocol: Option<bool>,
+    pub include_protocol: Option<bool>,
     /// 1-based page.
     #[serde(default)]
-    page: Option<i64>,
+    pub page: Option<i64>,
     /// Page size.
     #[serde(default)]
-    page_size: Option<i64>,
+    pub page_size: Option<i64>,
 }
 
 /// Returns paginated MCP request logs plus entity filter metadata.
 #[allow(clippy::too_many_lines)]
-async fn recent_mcp_logs(State(state): State<AppState>, Query(q): Query<McpLogsQuery>) -> Response {
+pub(crate) async fn query_recent_mcp_logs_value(
+    state: &AppState,
+    q: &McpLogsQuery,
+) -> Result<Value, ApiError> {
     let Some(pool) = state.db_pool.as_ref() else {
-        return err_unavailable("PostgreSQL is not configured").into_response();
+        return Err(err_unavailable("PostgreSQL is not configured"));
     };
     let catalog = state.catalog.load_full();
     let page = q.page.unwrap_or(1).max(1);
@@ -1224,134 +1591,586 @@ async fn recent_mcp_logs(State(state): State<AppState>, Query(q): Query<McpLogsQ
         .map(|d| d.with_timezone(&Utc));
     let include_protocol = q.include_protocol.unwrap_or(false);
 
-    let res: Result<Value, ApiError> = async {
-        let total: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM mcp_request_logs \
-             WHERE mcp_endpoint_id IS NOT NULL \
-               AND ($1::boolean OR call_kind = 'business') \
-               AND ($2::text IS NULL OR mcp_endpoint_id = $2) \
-               AND ($3::text IS NULL OR mcp_server_id = $3) \
-               AND ($4::text IS NULL \
-                    OR ($4 = 'ok' AND error_layer IS NULL) \
-                    OR ($4 = 'error' AND error_layer IS NOT NULL) \
-                    OR error_layer = $4) \
-               AND ($5::timestamptz IS NULL OR created_at >= $5) \
-               AND ($6::timestamptz IS NULL OR created_at <= $6)",
-        )
-        .bind(include_protocol)
-        .bind(endpoint_id)
-        .bind(server_id)
-        .bind(error_layer)
-        .bind(start_dt)
-        .bind(end_dt)
+    let total: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM mcp_request_logs \
+         WHERE (mcp_endpoint_id IS NOT NULL OR ($1::boolean AND call_kind = 'probe')) \
+           AND ($1::boolean OR call_kind = 'business') \
+           AND ($2::text IS NULL OR mcp_endpoint_id = $2) \
+           AND ($3::text IS NULL OR mcp_server_id = $3) \
+           AND ($4::text IS NULL \
+                OR ($4 = 'ok' AND error_layer IS NULL) \
+                OR ($4 = 'error' AND error_layer IS NOT NULL) \
+                OR error_layer = $4) \
+           AND ($5::timestamptz IS NULL OR created_at >= $5) \
+           AND ($6::timestamptz IS NULL OR created_at <= $6)",
+    )
+    .bind(include_protocol)
+    .bind(endpoint_id)
+    .bind(server_id)
+    .bind(error_layer)
+    .bind(start_dt)
+    .bind(end_dt)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| err_internal(e.to_string()))?;
+
+    let rows = sqlx::query(
+        "SELECT request_uid, parent_request_uid, attempt_index, is_fallback, created_at, \
+                mcp_endpoint_id, mcp_server_id, call_kind, transport_type, is_stream, \
+                rpc_method, tool_name, upstream_tool_name, status_code, rpc_error_code, \
+                tool_is_error, error_layer, request_bytes, response_bytes, total_duration_ms, \
+                gateway_overhead_ms, session_init_ms, billing_amount::DOUBLE PRECISION AS billing_amount, \
+                billing_currency, billing_status \
+         FROM mcp_request_logs \
+         WHERE (mcp_endpoint_id IS NOT NULL OR ($1::boolean AND call_kind = 'probe')) \
+           AND ($1::boolean OR call_kind = 'business') \
+           AND ($2::text IS NULL OR mcp_endpoint_id = $2) \
+           AND ($3::text IS NULL OR mcp_server_id = $3) \
+           AND ($4::text IS NULL \
+                OR ($4 = 'ok' AND error_layer IS NULL) \
+                OR ($4 = 'error' AND error_layer IS NOT NULL) \
+                OR error_layer = $4) \
+           AND ($5::timestamptz IS NULL OR created_at >= $5) \
+           AND ($6::timestamptz IS NULL OR created_at <= $6) \
+         ORDER BY created_at DESC, id DESC \
+         LIMIT $7 OFFSET $8",
+    )
+    .bind(include_protocol)
+    .bind(endpoint_id)
+    .bind(server_id)
+    .bind(error_layer)
+    .bind(start_dt)
+    .bind(end_dt)
+    .bind(size)
+    .bind(offset)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| err_internal(e.to_string()))?;
+
+    let items: Vec<Value> = rows
+        .into_iter()
+        .map(|r| {
+            let ep_id_opt = r.get::<Option<String>, _>("mcp_endpoint_id");
+            let ep_id = ep_id_opt.as_deref().unwrap_or_default().to_string();
+            let srv_id = r.get::<String, _>("mcp_server_id");
+            let (ep_slug, ep_name, ep_icon) = if ep_id.is_empty() {
+                ("system".to_string(), "System".to_string(), "system".to_string())
+            } else {
+                let (s, n, i, _) = catalog.directory.mcp_endpoint_display(&ep_id);
+                (s, n, i)
+            };
+            let (srv_slug, srv_name, srv_icon, _) = catalog.directory.mcp_server_display(&srv_id);
+            json!({
+                "requestUid": r.get::<uuid::Uuid, _>("request_uid"),
+                "parentRequestUid": r.get::<Option<uuid::Uuid>, _>("parent_request_uid"),
+                "attemptIndex": r.get::<i16, _>("attempt_index"),
+                "isFallback": r.get::<bool, _>("is_fallback"),
+                "createdAt": r.get::<DateTime<Utc>, _>("created_at"),
+                "mcpEndpointId": ep_id,
+                "mcpEndpointSlug": ep_slug,
+                "mcpEndpointName": ep_name,
+                "mcpEndpointIcon": ep_icon,
+                "mcpServerId": srv_id,
+                "mcpServerSlug": srv_slug,
+                "mcpServerName": srv_name,
+                "mcpServerIcon": srv_icon,
+                "callKind": r.get::<String, _>("call_kind"),
+                "transportType": r.get::<String, _>("transport_type"),
+                "isStream": r.get::<bool, _>("is_stream"),
+                "rpcMethod": r.get::<String, _>("rpc_method"),
+                "toolName": r.get::<Option<String>, _>("tool_name"),
+                "upstreamToolName": r.get::<Option<String>, _>("upstream_tool_name"),
+                "statusCode": r.get::<i32, _>("status_code"),
+                "rpcErrorCode": r.get::<Option<i32>, _>("rpc_error_code"),
+                "toolIsError": r.get::<bool, _>("tool_is_error"),
+                "errorLayer": r.get::<Option<String>, _>("error_layer"),
+                "requestBytes": r.get::<i64, _>("request_bytes"),
+                "responseBytes": r.get::<i64, _>("response_bytes"),
+                "totalDurationMs": r.get::<f64, _>("total_duration_ms"),
+                "gatewayOverheadMs": r.get::<f64, _>("gateway_overhead_ms"),
+                "sessionInitMs": r.get::<f64, _>("session_init_ms"),
+                "billingAmount": r.get::<Option<f64>, _>("billing_amount"),
+                "billingCurrency": r.get::<Option<String>, _>("billing_currency"),
+                "billingStatus": r.get::<Option<String>, _>("billing_status"),
+            })
+        })
+        .collect();
+
+    let endpoints: Vec<Value> = catalog
+        .mcp_endpoints
+        .iter()
+        .map(|e| json!({ "id": e.id, "slug": e.slug, "name": e.name, "icon": e.icon }))
+        .collect();
+    let servers: Vec<Value> = catalog
+        .mcp_servers
+        .iter()
+        .map(|s| json!({ "id": s.id, "slug": s.slug, "name": s.name, "icon": s.icon }))
+        .collect();
+
+    Ok(json!({
+        "items": items,
+        "page": page,
+        "pageSize": size,
+        "total": total,
+        "hasNext": offset + size < total,
+        "endpoints": endpoints,
+        "servers": servers,
+    }))
+}
+
+/// HTTP handler for listing recent MCP call logs.
+async fn recent_mcp_logs(State(state): State<AppState>, Query(q): Query<McpLogsQuery>) -> Response {
+    to_resp(query_recent_mcp_logs_value(&state, &q).await)
+}
+
+/// Lists active MCP routes ordered by `position ASC`.
+pub(crate) async fn query_mcp_routes_list(
+    state: &AppState,
+    p: &ListParams,
+) -> Result<Value, ApiError> {
+    let Some(pool) = state.db_pool.as_ref() else {
+        return Err(err_unavailable("PostgreSQL is not configured"));
+    };
+    let page = p.page.unwrap_or(1).max(1);
+    let size = p.page_size.unwrap_or(50).clamp(1, 100);
+    let offset = (page - 1) * size;
+    let search = p.q.as_deref().map(str::trim).filter(|s| !s.is_empty());
+
+    let revision: i64 = sqlx::query_scalar("SELECT revision FROM catalog_state WHERE singleton")
+        .fetch_one(pool)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+    let total: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM catalog_mcp_routes WHERE NOT is_deleted \
+         AND ($1::text IS NULL OR strpos(lower(id), lower($1)) > 0 OR strpos(lower(slug), lower($1)) > 0 OR strpos(lower(name), lower($1)) > 0)",
+    )
+    .bind(search)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| err_internal(e.to_string()))?;
+
+    let rows = sqlx::query(
+        "SELECT r.id, r.slug, r.name, r.icon, r.enabled, r.position, \
+                r.derived_tags, r.derived_hooks, r.derived_bindings, \
+                (SELECT count(*) FROM catalog_scripts cs WHERE cs.mcp_route_id = r.id AND NOT cs.is_deleted) AS script_count, \
+                COALESCE((SELECT jsonb_agg(jsonb_build_object('id', cs.id, 'slug', cs.slug, 'name', cs.name, 'enabled', cs.enabled) ORDER BY cs.position ASC, cs.id ASC) FROM catalog_scripts cs WHERE cs.mcp_route_id = r.id AND NOT cs.is_deleted), '[]'::jsonb) AS scripts_summary \
+         FROM catalog_mcp_routes r \
+         WHERE NOT r.is_deleted \
+           AND ($1::text IS NULL OR strpos(lower(r.id), lower($1)) > 0 OR strpos(lower(r.slug), lower($1)) > 0 OR strpos(lower(r.name), lower($1)) > 0) \
+         ORDER BY r.position ASC NULLS LAST, r.id ASC \
+         LIMIT $2 OFFSET $3",
+    )
+    .bind(search)
+    .bind(size + 1)
+    .bind(offset)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| err_internal(e.to_string()))?;
+
+    let has_next = rows.len() > usize::try_from(size).unwrap_or(50);
+    let items: Vec<Value> = rows
+        .into_iter()
+        .take(usize::try_from(size).unwrap_or(50))
+        .map(|r| {
+            let derived_bindings: Value = r.get("derived_bindings");
+            let binding_count = derived_bindings.as_array().map_or(0, Vec::len);
+            json!({
+                "id": r.get::<String, _>("id"),
+                "slug": r.get::<String, _>("slug"),
+                "name": r.get::<String, _>("name"),
+                "icon": r.get::<String, _>("icon"),
+                "enabled": r.get::<bool, _>("enabled"),
+                "position": r.get::<Option<i64>, _>("position"),
+                "derivedTags": r.get::<Vec<String>, _>("derived_tags"),
+                "derivedHooks": r.get::<Vec<String>, _>("derived_hooks"),
+                "derivedBindings": derived_bindings,
+                "bindingCount": binding_count,
+                "scriptCount": r.get::<i64, _>("script_count"),
+                "scriptsSummary": r.get::<Value, _>("scripts_summary"),
+            })
+        })
+        .collect();
+
+    Ok(json!({
+        "items": items,
+        "page": page,
+        "pageSize": size,
+        "total": total,
+        "hasNext": has_next,
+        "revision": revision,
+    }))
+}
+
+/// HTTP handler for listing MCP routes.
+async fn list_mcp_routes(State(state): State<AppState>, Query(p): Query<ListParams>) -> Response {
+    to_resp(query_mcp_routes_list(&state, &p).await)
+}
+
+/// Fetches full detail for one MCP route including scripts and compiled bindings.
+pub(crate) async fn query_mcp_route_detail(state: &AppState, id: &str) -> Result<Value, ApiError> {
+    let Some(pool) = state.db_pool.as_ref() else {
+        return Err(err_unavailable("PostgreSQL is not configured"));
+    };
+    let id = id.trim();
+    if id.is_empty() {
+        return Err(err_bad_request("Missing 'id'"));
+    }
+
+    let row = sqlx::query(
+        "SELECT id, slug, name, icon, enabled, position, derived_tags, derived_hooks, derived_bindings \
+         FROM catalog_mcp_routes WHERE id = $1 AND NOT is_deleted",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| err_internal(e.to_string()))?
+    .ok_or_else(|| err_not_found("MCP route not found"))?;
+
+    let scripts: Vec<ScriptItem> = sqlx::query_as::<_, (String, String, String, bool, String)>(
+        "SELECT id, slug, name, enabled, code FROM catalog_scripts \
+         WHERE mcp_route_id = $1 AND NOT is_deleted ORDER BY position ASC",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| err_internal(e.to_string()))?
+    .into_iter()
+    .map(|(sid, slug, name, enabled, code)| ScriptItem {
+        id: sid,
+        slug,
+        name,
+        enabled,
+        code,
+    })
+    .collect();
+
+    let revision: i64 = sqlx::query_scalar("SELECT revision FROM catalog_state WHERE singleton")
         .fetch_one(pool)
         .await
         .map_err(|e| err_internal(e.to_string()))?;
 
-        let rows = sqlx::query(
-            "SELECT request_uid, parent_request_uid, attempt_index, is_fallback, created_at, \
-                    mcp_endpoint_id, mcp_server_id, call_kind, transport_type, is_stream, \
-                    rpc_method, tool_name, upstream_tool_name, status_code, rpc_error_code, \
-                    tool_is_error, error_layer, request_bytes, response_bytes, total_duration_ms, \
-                    gateway_overhead_ms, session_init_ms, billing_amount::DOUBLE PRECISION AS billing_amount, \
-                    billing_currency, billing_status \
-             FROM mcp_request_logs \
-             WHERE mcp_endpoint_id IS NOT NULL \
-               AND ($1::boolean OR call_kind = 'business') \
-               AND ($2::text IS NULL OR mcp_endpoint_id = $2) \
-               AND ($3::text IS NULL OR mcp_server_id = $3) \
-               AND ($4::text IS NULL \
-                    OR ($4 = 'ok' AND error_layer IS NULL) \
-                    OR ($4 = 'error' AND error_layer IS NOT NULL) \
-                    OR error_layer = $4) \
-               AND ($5::timestamptz IS NULL OR created_at >= $5) \
-               AND ($6::timestamptz IS NULL OR created_at <= $6) \
-             ORDER BY created_at DESC, id DESC \
-             LIMIT $7 OFFSET $8",
-        )
-        .bind(include_protocol)
-        .bind(endpoint_id)
-        .bind(server_id)
-        .bind(error_layer)
-        .bind(start_dt)
-        .bind(end_dt)
-        .bind(size)
-        .bind(offset)
-        .fetch_all(pool)
-        .await
-        .map_err(|e| err_internal(e.to_string()))?;
-
-        let items: Vec<Value> = rows
-            .into_iter()
-            .map(|r| {
-                let ep_id = r.get::<Option<String>, _>("mcp_endpoint_id").unwrap_or_default();
-                let srv_id = r.get::<String, _>("mcp_server_id");
-                let (ep_slug, ep_name, ep_icon, _) = catalog.directory.mcp_endpoint_display(&ep_id);
-                let (srv_slug, srv_name, srv_icon, _) = catalog.directory.mcp_server_display(&srv_id);
-                json!({
-                    "requestUid": r.get::<uuid::Uuid, _>("request_uid"),
-                    "parentRequestUid": r.get::<Option<uuid::Uuid>, _>("parent_request_uid"),
-                    "attemptIndex": r.get::<i16, _>("attempt_index"),
-                    "isFallback": r.get::<bool, _>("is_fallback"),
-                    "createdAt": r.get::<DateTime<Utc>, _>("created_at"),
-                    "mcpEndpointId": ep_id,
-                    "mcpEndpointSlug": ep_slug,
-                    "mcpEndpointName": ep_name,
-                    "mcpEndpointIcon": ep_icon,
-                    "mcpServerId": srv_id,
-                    "mcpServerSlug": srv_slug,
-                    "mcpServerName": srv_name,
-                    "mcpServerIcon": srv_icon,
-                    "callKind": r.get::<String, _>("call_kind"),
-                    "transportType": r.get::<String, _>("transport_type"),
-                    "isStream": r.get::<bool, _>("is_stream"),
-                    "rpcMethod": r.get::<String, _>("rpc_method"),
-                    "toolName": r.get::<Option<String>, _>("tool_name"),
-                    "upstreamToolName": r.get::<Option<String>, _>("upstream_tool_name"),
-                    "statusCode": r.get::<i32, _>("status_code"),
-                    "rpcErrorCode": r.get::<Option<i32>, _>("rpc_error_code"),
-                    "toolIsError": r.get::<bool, _>("tool_is_error"),
-                    "errorLayer": r.get::<Option<String>, _>("error_layer"),
-                    "requestBytes": r.get::<i64, _>("request_bytes"),
-                    "responseBytes": r.get::<i64, _>("response_bytes"),
-                    "totalDurationMs": r.get::<f64, _>("total_duration_ms"),
-                    "gatewayOverheadMs": r.get::<f64, _>("gateway_overhead_ms"),
-                    "sessionInitMs": r.get::<f64, _>("session_init_ms"),
-                    "billingAmount": r.get::<Option<f64>, _>("billing_amount"),
-                    "billingCurrency": r.get::<Option<String>, _>("billing_currency"),
-                    "billingStatus": r.get::<Option<String>, _>("billing_status"),
-                })
-            })
-            .collect();
-
-        let endpoints: Vec<Value> = catalog
-            .mcp_endpoints
-            .iter()
-            .map(|e| json!({ "id": e.id, "slug": e.slug, "name": e.name, "icon": e.icon }))
-            .collect();
-        let servers: Vec<Value> = catalog
-            .mcp_servers
-            .iter()
-            .map(|s| json!({ "id": s.id, "slug": s.slug, "name": s.name, "icon": s.icon }))
-            .collect();
-
-        Ok(json!({
-            "items": items,
-            "page": page,
-            "pageSize": size,
-            "total": total,
-            "hasNext": offset + size < total,
-            "endpoints": endpoints,
-            "servers": servers,
-        }))
-    }
-    .await;
-    to_resp(res)
+    Ok(json!({
+        "revision": revision,
+        "item": {
+            "id": row.get::<String, _>("id"),
+            "slug": row.get::<String, _>("slug"),
+            "name": row.get::<String, _>("name"),
+            "icon": row.get::<String, _>("icon"),
+            "enabled": row.get::<bool, _>("enabled"),
+            "position": row.get::<Option<i64>, _>("position"),
+            "derivedTags": row.get::<Vec<String>, _>("derived_tags"),
+            "derivedHooks": row.get::<Vec<String>, _>("derived_hooks"),
+            "derivedBindings": row.get::<Value, _>("derived_bindings"),
+            "scripts": scripts,
+        }
+    }))
 }
 
-/// Generates a random `lmcp_<32hex>` endpoint API key.
-fn generate_mcp_api_key() -> String {
-    format!("lmcp_{}", uuid::Uuid::new_v4().simple())
+/// HTTP handler for fetching MCP route details.
+async fn detail_mcp_route(State(state): State<AppState>, Query(p): Query<ListParams>) -> Response {
+    let Some(id) = p.id.as_deref() else {
+        return err_bad_request("Missing 'id'").into_response();
+    };
+    to_resp(query_mcp_route_detail(&state, id).await)
+}
+
+/// Creates a new MCP route with compiled declarative bindings and lifecycle hooks.
+pub(crate) async fn create_mcp_route_value(
+    state: &AppState,
+    input: McpRouteWriteInput,
+) -> Result<Value, ApiError> {
+    let Some(pool) = state.db_pool.as_ref() else {
+        return Err(err_unavailable("PostgreSQL is not configured"));
+    };
+    let slug = input.slug.trim();
+    let name = input.name.trim();
+    if slug.is_empty() || name.is_empty() {
+        return Err(err_bad_request("MCP route slug and name must not be blank"));
+    }
+    let scripts = input.scripts.unwrap_or_default();
+    let compiled = state
+        .engine
+        .compile_chain(&scripts, ScriptScope::McpRoute)
+        .map_err(|e| err_bad_request(e.to_string()))?;
+    let derived_bindings =
+        serde_json::to_value(&compiled.mcp_bindings).map_err(|e| err_internal(e.to_string()))?;
+    let id =
+        generate_random(EntityKind::McpRoute).map_err(|e| err_internal(e.to_string()))?;
+
+    let mut tx = pool.begin().await.map_err(|e| err_internal(e.to_string()))?;
+    let pos: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(position), -1) + 1 FROM catalog_mcp_routes WHERE NOT is_deleted",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| err_internal(e.to_string()))?;
+
+    sqlx::query(
+        "INSERT INTO catalog_mcp_routes \
+         (id, slug, position, name, icon, enabled, derived_tags, derived_meta, derived_hooks, derived_bindings) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+    )
+    .bind(&id)
+    .bind(slug)
+    .bind(pos)
+    .bind(name)
+    .bind(input.icon.trim())
+    .bind(input.enabled)
+    .bind(&compiled.tags)
+    .bind(Value::Object(compiled.meta))
+    .bind(&compiled.hooks)
+    .bind(&derived_bindings)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| err_bad_request(e.to_string()))?;
+
+    replace_scripts(
+        &mut tx,
+        &state.engine,
+        ScriptScope::McpRoute,
+        "mcp_route",
+        "mcp_route_id",
+        &id,
+        &scripts,
+    )
+    .await
+    .map_err(|e| err_internal(e.to_string()))?;
+    let revision = bump_revision(&mut tx)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+    tx.commit().await.map_err(|e| err_internal(e.to_string()))?;
+
+    notify_catalog_changed(state, revision).await;
+    Ok(json!({ "id": id, "revision": revision }))
+}
+
+/// HTTP handler for creating an MCP route.
+async fn create_mcp_route(
+    State(state): State<AppState>,
+    Json(input): Json<McpRouteWriteInput>,
+) -> Response {
+    to_resp(create_mcp_route_value(&state, input).await)
+}
+
+/// Updates an existing MCP route and optionally recompiles its script chain.
+pub(crate) async fn update_mcp_route_value(
+    state: &AppState,
+    input: McpRouteWriteInput,
+) -> Result<Value, ApiError> {
+    let Some(pool) = state.db_pool.as_ref() else {
+        return Err(err_unavailable("PostgreSQL is not configured"));
+    };
+    let Some(id) = input.id.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+        return Err(err_bad_request("Missing 'id'"));
+    };
+    let slug = input.slug.trim();
+    let name = input.name.trim();
+    if slug.is_empty() || name.is_empty() {
+        return Err(err_bad_request("MCP route slug and name must not be blank"));
+    }
+    let id = id.to_string();
+
+    let compiled = match input.scripts.as_deref() {
+        Some(scripts) => Some(
+            state
+                .engine
+                .compile_chain(scripts, ScriptScope::McpRoute)
+                .map_err(|e| err_bad_request(e.to_string()))?,
+        ),
+        None => None,
+    };
+
+    let mut tx = pool.begin().await.map_err(|e| err_internal(e.to_string()))?;
+    let updated = if let Some(ref c) = compiled {
+        let derived_bindings =
+            serde_json::to_value(&c.mcp_bindings).map_err(|e| err_internal(e.to_string()))?;
+        sqlx::query(
+            "UPDATE catalog_mcp_routes SET slug = $2, name = $3, icon = $4, enabled = $5, \
+             derived_tags = $6, derived_meta = $7, derived_hooks = $8, derived_bindings = $9, updated_at = NOW() \
+             WHERE id = $1 AND NOT is_deleted",
+        )
+        .bind(&id)
+        .bind(slug)
+        .bind(name)
+        .bind(input.icon.trim())
+        .bind(input.enabled)
+        .bind(&c.tags)
+        .bind(Value::Object(c.meta.clone()))
+        .bind(&c.hooks)
+        .bind(&derived_bindings)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| err_bad_request(e.to_string()))?
+    } else {
+        sqlx::query(
+            "UPDATE catalog_mcp_routes SET slug = $2, name = $3, icon = $4, enabled = $5, updated_at = NOW() \
+             WHERE id = $1 AND NOT is_deleted",
+        )
+        .bind(&id)
+        .bind(slug)
+        .bind(name)
+        .bind(input.icon.trim())
+        .bind(input.enabled)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| err_bad_request(e.to_string()))?
+    };
+
+    if updated.rows_affected() == 0 {
+        return Err(err_not_found("MCP route not found"));
+    }
+
+    if let Some(scripts) = input.scripts.as_deref() {
+        replace_scripts(
+            &mut tx,
+            &state.engine,
+            ScriptScope::McpRoute,
+            "mcp_route",
+            "mcp_route_id",
+            &id,
+            scripts,
+        )
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+    }
+    let revision = bump_revision(&mut tx)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+    tx.commit().await.map_err(|e| err_internal(e.to_string()))?;
+
+    notify_catalog_changed(state, revision).await;
+    Ok(json!({ "id": id, "revision": revision }))
+}
+
+/// HTTP handler for updating an MCP route.
+async fn update_mcp_route(
+    State(state): State<AppState>,
+    Json(input): Json<McpRouteWriteInput>,
+) -> Response {
+    to_resp(update_mcp_route_value(&state, input).await)
+}
+
+/// Soft-deletes an MCP route rule.
+pub(crate) async fn delete_mcp_route_value(state: &AppState, id: &str) -> Result<Value, ApiError> {
+    let Some(pool) = state.db_pool.as_ref() else {
+        return Err(err_unavailable("PostgreSQL is not configured"));
+    };
+    let id = id.trim();
+    if id.is_empty() {
+        return Err(err_bad_request("Missing 'id'"));
+    }
+    let mut tx = pool.begin().await.map_err(|e| err_internal(e.to_string()))?;
+    sqlx::query(
+        "UPDATE catalog_scripts SET is_deleted = TRUE, deleted_at = NOW(), position = NULL, updated_at = NOW() \
+         WHERE mcp_route_id = $1 AND NOT is_deleted",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| err_internal(e.to_string()))?;
+    let res = sqlx::query(
+        "UPDATE catalog_mcp_routes SET is_deleted = TRUE, deleted_at = NOW(), position = NULL, updated_at = NOW() \
+         WHERE id = $1 AND NOT is_deleted",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| err_internal(e.to_string()))?;
+    if res.rows_affected() == 0 {
+        return Err(err_not_found("MCP route not found"));
+    }
+    let revision = bump_revision(&mut tx)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+    tx.commit().await.map_err(|e| err_internal(e.to_string()))?;
+
+    notify_catalog_changed(state, revision).await;
+    Ok(json!({ "ok": true, "revision": revision }))
+}
+
+/// HTTP handler for soft-deleting an MCP route.
+async fn delete_mcp_route(State(state): State<AppState>, Query(p): Query<ListParams>) -> Response {
+    let Some(id) = p.id.as_deref() else {
+        return err_bad_request("Missing 'id'").into_response();
+    };
+    to_resp(delete_mcp_route_value(&state, id).await)
+}
+
+/// Reorders active MCP routes by assigning sequential `position` values matching `input.ids`.
+pub(crate) async fn reorder_mcp_routes_value(
+    state: &AppState,
+    input: &McpRouteReorderInput,
+) -> Result<Value, ApiError> {
+    let Some(pool) = state.db_pool.as_ref() else {
+        return Err(err_unavailable("PostgreSQL is not configured"));
+    };
+    if input.ids.is_empty() {
+        return Err(err_bad_request("ids must not be empty"));
+    }
+    let mut tx = pool.begin().await.map_err(|e| err_internal(e.to_string()))?;
+    let active_ids: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM catalog_mcp_routes WHERE NOT is_deleted ORDER BY position ASC, id ASC",
+    )
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(|e| err_internal(e.to_string()))?;
+
+    let mut ordered: Vec<String> = Vec::with_capacity(active_ids.len());
+    let mut seen = std::collections::HashSet::new();
+    for id in &input.ids {
+        if active_ids.contains(id) && seen.insert(id.clone()) {
+            ordered.push(id.clone());
+        }
+    }
+    for id in active_ids {
+        if seen.insert(id.clone()) {
+            ordered.push(id);
+        }
+    }
+
+    // Offset positions first to avoid unique index violations during swap
+    for (idx, id) in ordered.iter().enumerate() {
+        let tmp_pos = 1_000_000i64 + i64::try_from(idx).unwrap_or(0);
+        sqlx::query("UPDATE catalog_mcp_routes SET position = $2 WHERE id = $1 AND NOT is_deleted")
+            .bind(id)
+            .bind(tmp_pos)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| err_internal(e.to_string()))?;
+    }
+    for (idx, id) in ordered.iter().enumerate() {
+        let final_pos = i64::try_from(idx).unwrap_or(0);
+        sqlx::query(
+            "UPDATE catalog_mcp_routes SET position = $2, updated_at = NOW() WHERE id = $1 AND NOT is_deleted",
+        )
+        .bind(id)
+        .bind(final_pos)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+    }
+
+    let revision = bump_revision(&mut tx)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+    tx.commit().await.map_err(|e| err_internal(e.to_string()))?;
+
+    notify_catalog_changed(state, revision).await;
+    Ok(json!({ "ok": true, "revision": revision }))
+}
+
+/// HTTP handler for reordering MCP routes.
+async fn reorder_mcp_routes(
+    State(state): State<AppState>,
+    Json(input): Json<McpRouteReorderInput>,
+) -> Response {
+    to_resp(reorder_mcp_routes_value(&state, &input).await)
+}
+
+/// Generates a random `lin-mcp-<base64url>` endpoint API key (256-bit CSPRNG entropy).
+fn generate_mcp_api_key() -> anyhow::Result<String> {
+    let suffix = crate::auth::jwt::random_token_b64(32)?;
+    Ok(format!("lin-mcp-{suffix}"))
 }
 
 /// Replaces all bindings for an MCP endpoint inside a transaction.
@@ -1388,9 +2207,11 @@ async fn replace_bindings(
     Ok(())
 }
 
-/// Replaces scripts for an MCP entity inside a transaction.
+/// Replaces scripts for an MCP entity inside a transaction, persisting per-unit derived tags, meta, and hooks.
 async fn replace_scripts(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    engine: &crate::script_engine::ScriptEngine,
+    scope: ScriptScope,
     owner_type: &str,
     fk_col: &str,
     owner_id: &str,
@@ -1412,10 +2233,11 @@ async fn replace_scripts(
         } else {
             s.slug.trim().to_string()
         };
+        let unit_compiled = engine.compile_chain(std::slice::from_ref(s), scope)?;
         let pos = i64::try_from(idx).unwrap_or(0);
         let ins_sql = format!(
-            "INSERT INTO catalog_scripts (id, owner_type, {fk_col}, slug, position, name, enabled, code) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)"
+            "INSERT INTO catalog_scripts (id, owner_type, {fk_col}, slug, position, name, enabled, code, derived_tags, derived_meta, derived_hooks, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())"
         );
         sqlx::query(&ins_sql)
             .bind(&sid)
@@ -1426,6 +2248,9 @@ async fn replace_scripts(
             .bind(s.name.trim())
             .bind(s.enabled)
             .bind(&s.code)
+            .bind(&unit_compiled.tags)
+            .bind(Value::Object(unit_compiled.meta))
+            .bind(&unit_compiled.hooks)
             .execute(&mut **tx)
             .await?;
     }

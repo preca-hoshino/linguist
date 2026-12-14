@@ -76,6 +76,35 @@ pub struct ScriptOwnerEntity {
     pub icon: String,
 }
 
+/// Declarative endpoint-to-server binding extracted at compile time from an MCP route script
+/// (`export const bindings = [...]`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct McpRouteBindingDecl {
+    /// Target MCP endpoint slugs, IDs (`mep_...`), or `"*"` for all endpoints.
+    pub endpoints: Vec<String>,
+    /// Primary upstream MCP server slug or ID (`msv_...`).
+    pub server: String,
+    /// Optional ordered fallback upstream MCP server slugs or IDs.
+    #[serde(default)]
+    pub fallbacks: Vec<String>,
+    /// Whether this binding entry is active.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// Optional tool-name namespace prefix (e.g. `"gh__"`).
+    #[serde(default)]
+    pub namespace_prefix: String,
+    /// Optional allowlist of tool name patterns (supports trailing `*`).
+    #[serde(default)]
+    pub allow_tools: Option<Vec<String>>,
+    /// Denylist of tool name patterns (supports trailing `*`).
+    #[serde(default)]
+    pub deny_tools: Vec<String>,
+    /// When true, only tools marked `readOnlyHint` are exposed/callable.
+    #[serde(default)]
+    pub read_only_only: bool,
+}
+
 /// Aggregated compile-time metadata extracted from an entity's ordered `scripts[]`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CompiledScriptChain {
@@ -85,6 +114,8 @@ pub struct CompiledScriptChain {
     pub meta: Map<String, Value>,
     /// Distinct registered hook names exported in lifecycle order.
     pub hooks: Vec<String>,
+    /// Declarative MCP route bindings extracted from `export const bindings` (`mcpRoute` scope only).
+    pub mcp_bindings: Vec<McpRouteBindingDecl>,
     /// Ordered compiled units for enabled scripts that export at least one runtime hook.
     pub units: Vec<CompiledScriptUnit>,
 }
@@ -243,6 +274,7 @@ impl McpTransportType {
 
 /// Normalized supply-side MCP server configuration loaded into `RuntimeCatalog`.
 #[derive(Debug, Clone)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct McpServerConfig {
     /// Immutable short-hash identifier (`msv_<8hex>`).
     pub id: String,
@@ -262,6 +294,14 @@ pub struct McpServerConfig {
     pub transport_config: Value,
     /// Decrypted upstream credentials JSON object (never logged).
     pub credentials: Value,
+    /// Whether scheduled health probes are enabled for this MCP server.
+    pub health_enabled: bool,
+    /// Configured health probe mode (`ping`, `list_tools`, `call_tool`).
+    pub health_mode: String,
+    /// Optional tool name when `health_mode == "call_tool"`.
+    pub health_tool_name: Option<String>,
+    /// Optional tool arguments JSON when `health_mode == "call_tool"`.
+    pub health_tool_args: Option<Value>,
     /// Ordered script chain.
     pub scripts: Vec<ScriptItem>,
     /// Pre-compiled declarations and hooks extracted from `scripts`.
@@ -343,8 +383,29 @@ pub struct McpEndpointConfig {
     pub scripts: Vec<ScriptItem>,
     /// Pre-compiled declarations and hooks extracted from `scripts`.
     pub compiled: CompiledScriptChain,
-    /// Ordered upstream server forwarding bindings.
+    /// Ordered upstream server forwarding bindings (legacy fallback).
     pub bindings: Vec<McpEndpointBindingConfig>,
+}
+
+/// Ordered script-driven MCP routing rule stored in `RuntimeCatalog` (evaluated in `position` order).
+#[derive(Debug, Clone)]
+pub struct McpRouteConfig {
+    /// Immutable short-hash identifier (`mrt_<8hex>`).
+    pub id: String,
+    /// Editable MCP route slug (unique among active MCP routes).
+    pub slug: String,
+    /// Display name.
+    pub name: String,
+    /// Gateway-managed icon slug.
+    pub icon: String,
+    /// Whether this route rule is enabled.
+    pub enabled: bool,
+    /// Ascending evaluation order.
+    pub position: i64,
+    /// Ordered script chain.
+    pub scripts: Vec<ScriptItem>,
+    /// Pre-compiled declarations (`tags`, `meta`, `bindings`) and runtime hooks (`onMcpListTools`, `onMcpRoute`, ...).
+    pub compiled: CompiledScriptChain,
 }
 
 /// Lightweight metadata entry for both active and soft-deleted catalog entities.
@@ -385,4 +446,6 @@ pub struct EntityDirectory {
     pub mcp_tools: std::collections::HashMap<String, DirectoryEntry>,
     /// All MCP endpoints keyed by short-hash `id`.
     pub mcp_endpoints: std::collections::HashMap<String, DirectoryEntry>,
+    /// All MCP route rules keyed by short-hash `id`.
+    pub mcp_routes: std::collections::HashMap<String, DirectoryEntry>,
 }

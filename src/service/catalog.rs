@@ -350,6 +350,7 @@ pub(crate) fn validate_scripts_value(
             "tags": chain.tags,
             "meta": chain.meta,
             "hooks": chain.hooks,
+            "bindings": chain.mcp_bindings,
         })),
         Err(err) => Err(ApiError::with_message(
             StatusCode::BAD_REQUEST,
