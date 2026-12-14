@@ -23,6 +23,7 @@ use crate::state::AppState;
 /// Builds the full Linguist router from public, administrative, MCP and frontend adapters.
 pub fn build_router(state: AppState) -> Router {
     let public = proxy::router()
+        .merge(crate::mcp_gateway::router())
         .merge(static_files::router())
         .layer(CorsLayer::permissive());
 

@@ -12,7 +12,11 @@ use sqlx::{FromRow, PgPool, Postgres, Transaction};
 
 use crate::catalog::secrets::CatalogSecrets;
 use crate::catalog::{CatalogProvider, RuntimeCatalog, validation};
-use crate::models::{CallModelConfig, ModelConfig, ProjectConfig, ProviderConfig, RouteRuleConfig};
+use crate::models::{
+    CallModelConfig, McpEndpointBindingConfig, McpEndpointConfig, McpServerConfig,
+    McpToolOverrideConfig, McpTransportType, ModelConfig, ProjectConfig, ProviderConfig,
+    RouteRuleConfig,
+};
 use crate::script_engine::ScriptEngine;
 use crate::script_engine::compiler::ScriptScope;
 
@@ -207,7 +211,108 @@ impl CatalogProvider for PgCatalogProvider {
                 });
             }
 
+            let mut mcp_servers = Vec::with_capacity(raw.mcp_servers.len());
+            for s in raw.mcp_servers {
+                let mut compiled = engine
+                    .compile_chain(&s.scripts, ScriptScope::McpServer)
+                    .with_context(|| {
+                        format!("invalid scripts on mcpServer '{}' ({})", s.slug, s.id)
+                    })?;
+                let parent = script_entity(&s.id, &s.name, &s.slug, &s.icon);
+                set_script_owner(&mut compiled, "mcpServer", &parent, None);
+                let mut tool_overrides = Vec::with_capacity(s.tool_overrides.len());
+                for t in s.tool_overrides {
+                    let mut t_comp = engine
+                        .compile_chain(&t.scripts, ScriptScope::McpTool)
+                        .with_context(|| {
+                            format!(
+                                "invalid scripts on mcpTool '{}/{}' ({})",
+                                s.slug, t.slug, t.id
+                            )
+                        })?;
+                    set_script_owner(
+                        &mut t_comp,
+                        "mcpTool",
+                        &script_entity(&t.id, &t.name, &t.slug, &t.icon),
+                        Some(&parent),
+                    );
+                    tool_overrides.push(McpToolOverrideConfig {
+                        id: t.id,
+                        mcp_server_id: t.mcp_server_id,
+                        slug: t.slug,
+                        name: t.name,
+                        icon: t.icon,
+                        enabled: t.enabled,
+                        description: t.description,
+                        scripts: t.scripts,
+                        compiled: t_comp,
+                    });
+                }
+                let transport_type = McpTransportType::parse(&s.transport_type)
+                    .unwrap_or(McpTransportType::StreamableHttp);
+                mcp_servers.push(McpServerConfig {
+                    id: s.id,
+                    slug: s.slug,
+                    name: s.name,
+                    icon: s.icon,
+                    enabled: s.enabled,
+                    is_system: s.is_system,
+                    transport_type,
+                    transport_config: s.transport_config,
+                    credentials: s.credentials,
+                    scripts: s.scripts,
+                    compiled,
+                    tool_overrides,
+                });
+            }
+
+            let mut mcp_endpoints = Vec::with_capacity(raw.mcp_endpoints.len());
+            for e in raw.mcp_endpoints {
+                let mut compiled = engine
+                    .compile_chain(&e.scripts, ScriptScope::McpEndpoint)
+                    .with_context(|| {
+                        format!("invalid scripts on mcpEndpoint '{}' ({})", e.slug, e.id)
+                    })?;
+                set_script_owner(
+                    &mut compiled,
+                    "mcpEndpoint",
+                    &script_entity(&e.id, &e.name, &e.slug, &e.icon),
+                    None,
+                );
+                let bindings = e
+                    .bindings
+                    .into_iter()
+                    .map(|b| McpEndpointBindingConfig {
+                        id: b.id,
+                        endpoint_id: b.endpoint_id,
+                        mcp_server_id: b.mcp_server_id,
+                        fallback_server_id: b.fallback_server_id,
+                        position: b.position,
+                        enabled: b.enabled,
+                        namespace_prefix: b.namespace_prefix,
+                        allow_tools: b.allow_tools,
+                        deny_tools: b.deny_tools,
+                        read_only_only: b.read_only_only,
+                    })
+                    .collect();
+                mcp_endpoints.push(McpEndpointConfig {
+                    id: e.id,
+                    slug: e.slug,
+                    name: e.name,
+                    icon: e.icon,
+                    enabled: e.enabled,
+                    api_key: e.api_key,
+                    previous_api_key: e.previous_api_key,
+                    previous_api_key_expires_at: e.previous_api_key_expires_at,
+                    allow_query_token: e.allow_query_token,
+                    scripts: e.scripts,
+                    compiled,
+                    bindings,
+                });
+            }
+
             let catalog = RuntimeCatalog::new(providers, projects, routes)
+                .with_mcp(mcp_servers, mcp_endpoints)
                 .with_directory(raw.directory)
                 .with_revision(raw.revision);
             validation::validate(&catalog)?;

@@ -79,6 +79,12 @@ pub enum ScriptScope {
     Model,
     /// Provider-wide upstream adapter.
     Provider,
+    /// Downstream MCP HTTP endpoint policy.
+    McpEndpoint,
+    /// Upstream MCP server adapter.
+    McpServer,
+    /// Per-tool MCP override adapter.
+    McpTool,
 }
 
 impl ScriptScope {
@@ -91,12 +97,15 @@ impl ScriptScope {
             Self::Route => "route",
             Self::Model => "model",
             Self::Provider => "provider",
+            Self::McpEndpoint => "mcpEndpoint",
+            Self::McpServer => "mcpServer",
+            Self::McpTool => "mcpTool",
         }
     }
 }
 
-/// Canonical registry of the lifecycle hooks accepted by the v2 compiler.
-pub const HOOK_SPECS: [HookSpec; 10] = [
+/// Canonical registry of the lifecycle hooks accepted by the compiler.
+pub const HOOK_SPECS: [HookSpec; 18] = [
     HookSpec {
         name: "onIngress",
         allowed_scope: &["project", "callModel"],
@@ -172,6 +181,70 @@ pub const HOOK_SPECS: [HookSpec; 10] = [
     HookSpec {
         name: "onHealthCheck",
         allowed_scope: &["provider"],
+        is_async: true,
+        required_capability: None,
+        has_decision: true,
+        phase: HookPhase::HealthCheck,
+    },
+    HookSpec {
+        name: "onMcpIngress",
+        allowed_scope: &["mcpEndpoint"],
+        is_async: true,
+        required_capability: None,
+        has_decision: true,
+        phase: HookPhase::Ingress,
+    },
+    HookSpec {
+        name: "onMcpPrepareAttempt",
+        allowed_scope: &["mcpTool", "mcpServer"],
+        is_async: true,
+        required_capability: None,
+        has_decision: true,
+        phase: HookPhase::PrepareAttempt,
+    },
+    HookSpec {
+        name: "onMcpResponse",
+        allowed_scope: &["mcpServer", "mcpTool", "mcpEndpoint"],
+        is_async: false,
+        required_capability: None,
+        has_decision: true,
+        phase: HookPhase::Response,
+    },
+    HookSpec {
+        name: "onMcpStreamEvent",
+        allowed_scope: &["mcpServer", "mcpTool", "mcpEndpoint"],
+        is_async: false,
+        required_capability: None,
+        has_decision: true,
+        phase: HookPhase::StreamEvent,
+    },
+    HookSpec {
+        name: "onMcpUpstreamError",
+        allowed_scope: &["mcpServer", "mcpTool", "mcpEndpoint"],
+        is_async: true,
+        required_capability: None,
+        has_decision: true,
+        phase: HookPhase::UpstreamError,
+    },
+    HookSpec {
+        name: "onMcpBilling",
+        allowed_scope: &["mcpServer", "mcpTool"],
+        is_async: true,
+        required_capability: None,
+        has_decision: false,
+        phase: HookPhase::Billing,
+    },
+    HookSpec {
+        name: "onMcpFinalize",
+        allowed_scope: &["mcpEndpoint"],
+        is_async: true,
+        required_capability: None,
+        has_decision: true,
+        phase: HookPhase::Finalize,
+    },
+    HookSpec {
+        name: "onMcpHealthCheck",
+        allowed_scope: &["mcpServer"],
         is_async: true,
         required_capability: None,
         has_decision: true,
@@ -873,6 +946,14 @@ mod v2_contract_tests {
                 "onBilling",
                 "onFinalize",
                 "onHealthCheck",
+                "onMcpIngress",
+                "onMcpPrepareAttempt",
+                "onMcpResponse",
+                "onMcpStreamEvent",
+                "onMcpUpstreamError",
+                "onMcpBilling",
+                "onMcpFinalize",
+                "onMcpHealthCheck",
             ]
         );
     }
@@ -981,6 +1062,9 @@ mod v2_contract_tests {
             "route" => Some(ScriptScope::Route),
             "model" => Some(ScriptScope::Model),
             "provider" => Some(ScriptScope::Provider),
+            "mcpEndpoint" => Some(ScriptScope::McpEndpoint),
+            "mcpServer" => Some(ScriptScope::McpServer),
+            "mcpTool" => Some(ScriptScope::McpTool),
             _ => None,
         };
 

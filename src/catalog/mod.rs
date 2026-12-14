@@ -10,7 +10,9 @@ pub mod validation;
 
 use std::collections::{BTreeSet, HashMap};
 
-use directory::{build_directory_from_active, collect_currency_from_meta};
+use directory::{
+    build_directory_from_active, collect_currency_from_meta, extend_directory_with_mcp,
+};
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -18,8 +20,9 @@ use serde_json::{Value, json};
 
 use crate::catalog::secrets::tokens_equal;
 use crate::models::{
-    CallModelConfig, CandidateItem, CandidateMetrics, EntityDirectory, ModelConfig, ProjectConfig,
-    ProviderConfig, RouteRuleConfig,
+    CallModelConfig, CandidateItem, CandidateMetrics, EntityDirectory, McpEndpointConfig,
+    McpServerConfig, McpToolOverrideConfig, ModelConfig, ProjectConfig, ProviderConfig,
+    RouteRuleConfig,
 };
 
 /// Loads a complete runtime snapshot, independent of the storage backend.
@@ -51,6 +54,20 @@ pub struct RuntimeCatalog {
     pub routes: Vec<RouteRuleConfig>,
     /// Lookup index `route_id -> index in routes`.
     route_by_id: HashMap<String, usize>,
+    /// Active supply-side MCP servers ordered by `position`.
+    pub mcp_servers: Vec<McpServerConfig>,
+    /// Lookup index `mcp_server_id -> index in mcp_servers`.
+    mcp_server_by_id: HashMap<String, usize>,
+    /// Lookup index `mcp_server_slug -> index in mcp_servers`.
+    mcp_server_by_slug: HashMap<String, usize>,
+    /// Lookup index `mcp_tool_id -> (server_idx, tool_idx)`.
+    mcp_tool_by_id: HashMap<String, (usize, usize)>,
+    /// Active downstream MCP endpoints ordered by `position`.
+    pub mcp_endpoints: Vec<McpEndpointConfig>,
+    /// Lookup index `mcp_endpoint_id -> index in mcp_endpoints`.
+    mcp_endpoint_by_id: HashMap<String, usize>,
+    /// Lookup index `mcp_endpoint_slug -> index in mcp_endpoints`.
+    mcp_endpoint_by_slug: HashMap<String, usize>,
     /// Full entity directory (active + soft-deleted) for telemetry/billing/monitoring resolution.
     pub directory: EntityDirectory,
     /// Committed PostgreSQL revision; zero for an empty cold-start or test snapshot.
@@ -103,9 +120,116 @@ impl RuntimeCatalog {
             call_model_by_id,
             routes,
             route_by_id,
+            mcp_servers: Vec::new(),
+            mcp_server_by_id: HashMap::new(),
+            mcp_server_by_slug: HashMap::new(),
+            mcp_tool_by_id: HashMap::new(),
+            mcp_endpoints: Vec::new(),
+            mcp_endpoint_by_id: HashMap::new(),
+            mcp_endpoint_by_slug: HashMap::new(),
             directory,
             revision: 0,
         }
+    }
+
+    /// Attaches active MCP servers and endpoints to this snapshot and rebuilds lookup indexes.
+    #[must_use]
+    pub fn with_mcp(
+        mut self,
+        mcp_servers: Vec<McpServerConfig>,
+        mcp_endpoints: Vec<McpEndpointConfig>,
+    ) -> Self {
+        let mut mcp_server_by_id = HashMap::with_capacity(mcp_servers.len());
+        let mut mcp_server_by_slug = HashMap::with_capacity(mcp_servers.len());
+        let mut mcp_tool_by_id = HashMap::new();
+        for (s_idx, s) in mcp_servers.iter().enumerate() {
+            mcp_server_by_id.insert(s.id.clone(), s_idx);
+            mcp_server_by_slug.insert(s.slug.clone(), s_idx);
+            for (t_idx, t) in s.tool_overrides.iter().enumerate() {
+                mcp_tool_by_id.insert(t.id.clone(), (s_idx, t_idx));
+            }
+        }
+        let mut mcp_endpoint_by_id = HashMap::with_capacity(mcp_endpoints.len());
+        let mut mcp_endpoint_by_slug = HashMap::with_capacity(mcp_endpoints.len());
+        for (e_idx, e) in mcp_endpoints.iter().enumerate() {
+            mcp_endpoint_by_id.insert(e.id.clone(), e_idx);
+            mcp_endpoint_by_slug.insert(e.slug.clone(), e_idx);
+        }
+        extend_directory_with_mcp(&mut self.directory, &mcp_servers, &mcp_endpoints);
+        self.mcp_servers = mcp_servers;
+        self.mcp_server_by_id = mcp_server_by_id;
+        self.mcp_server_by_slug = mcp_server_by_slug;
+        self.mcp_tool_by_id = mcp_tool_by_id;
+        self.mcp_endpoints = mcp_endpoints;
+        self.mcp_endpoint_by_id = mcp_endpoint_by_id;
+        self.mcp_endpoint_by_slug = mcp_endpoint_by_slug;
+        self
+    }
+
+    /// Looks up an active MCP server by immutable short-hash ID.
+    #[must_use]
+    pub fn find_mcp_server(&self, server_id: &str) -> Option<&McpServerConfig> {
+        self.mcp_server_by_id
+            .get(server_id)
+            .and_then(|&idx| self.mcp_servers.get(idx))
+    }
+
+    /// Looks up an active MCP server by slug.
+    #[must_use]
+    pub fn find_mcp_server_by_slug(&self, slug: &str) -> Option<&McpServerConfig> {
+        self.mcp_server_by_slug
+            .get(slug)
+            .and_then(|&idx| self.mcp_servers.get(idx))
+    }
+
+    /// Looks up an active MCP tool override by ID.
+    #[must_use]
+    pub fn find_mcp_tool(
+        &self,
+        tool_id: &str,
+    ) -> Option<(&McpServerConfig, &McpToolOverrideConfig)> {
+        let &(s_idx, t_idx) = self.mcp_tool_by_id.get(tool_id)?;
+        let server = self.mcp_servers.get(s_idx)?;
+        let tool = server.tool_overrides.get(t_idx)?;
+        Some((server, tool))
+    }
+
+    /// Looks up an active MCP endpoint by slug.
+    #[must_use]
+    pub fn find_mcp_endpoint_by_slug(&self, slug: &str) -> Option<&McpEndpointConfig> {
+        self.mcp_endpoint_by_slug
+            .get(slug)
+            .and_then(|&idx| self.mcp_endpoints.get(idx))
+    }
+
+    /// Looks up an active MCP endpoint by ID.
+    #[must_use]
+    pub fn find_mcp_endpoint(&self, endpoint_id: &str) -> Option<&McpEndpointConfig> {
+        self.mcp_endpoint_by_id
+            .get(endpoint_id)
+            .and_then(|&idx| self.mcp_endpoints.get(idx))
+    }
+
+    /// Verifies an MCP endpoint bearer key in constant time (supports 10-min rotation grace window).
+    #[must_use]
+    pub fn verify_mcp_endpoint_key(&self, endpoint_slug: &str, token: &str) -> bool {
+        let now = chrono::Utc::now();
+        self.find_mcp_endpoint_by_slug(endpoint_slug)
+            .filter(|ep| ep.enabled && !ep.api_key.trim().is_empty())
+            .is_some_and(|ep| {
+                if tokens_equal(ep.api_key.as_bytes(), token.as_bytes()) {
+                    return true;
+                }
+                if let (Some(prev), Some(expires_at)) = (
+                    ep.previous_api_key.as_deref(),
+                    ep.previous_api_key_expires_at,
+                ) && !prev.trim().is_empty()
+                    && now < expires_at
+                {
+                    return tokens_equal(prev.as_bytes(), token.as_bytes());
+                }
+                false
+            })
     }
 
     /// Attaches the full database `EntityDirectory` (including soft-deleted records).

@@ -84,6 +84,54 @@ pub struct LiveRequest {
     pub is_stream: bool,
 }
 
+/// Compact non-sensitive snapshot of one in-flight MCP gateway request.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveMcpRequest {
+    /// Root request identifier.
+    pub request_uid: Uuid,
+    /// Current attempt identifier.
+    pub attempt_uid: Option<Uuid>,
+    /// Monotonic revision.
+    pub version: u64,
+    /// Current lifecycle phase.
+    pub phase: String,
+    /// Request creation time.
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    /// Most recent update time.
+    pub updated_at: chrono::DateTime<chrono::Utc>,
+    /// Endpoint ID.
+    pub mcp_endpoint_id: String,
+    /// Endpoint slug.
+    pub mcp_endpoint_slug: String,
+    /// Endpoint name.
+    pub mcp_endpoint_name: String,
+    /// Endpoint icon.
+    pub mcp_endpoint_icon: String,
+    /// Server ID.
+    pub mcp_server_id: String,
+    /// Server slug.
+    pub mcp_server_slug: String,
+    /// Server name.
+    pub mcp_server_name: String,
+    /// Server icon.
+    pub mcp_server_icon: String,
+    /// Transport protocol (`streamable_http`, `sse`, `stdio`, `builtin`).
+    pub transport_type: String,
+    /// JSON-RPC method.
+    pub rpc_method: String,
+    /// Tool name if applicable.
+    pub tool_name: Option<String>,
+    /// 1-based attempt index.
+    pub attempt_index: u16,
+    /// Final HTTP status code.
+    pub status_code: Option<u16>,
+    /// Three-layer error classification.
+    pub error_layer: Option<String>,
+    /// Whether the response used SSE streaming.
+    pub is_stream: bool,
+}
+
 /// Real-time domain signal emitted by gateway subsystems and consumed by active WebSocket sessions.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -93,10 +141,20 @@ pub enum RealtimeSignal {
         /// Number of persisted records in the committed batch.
         count: u64,
     },
+    /// One or more MCP telemetry records were persisted to PostgreSQL.
+    McpLogsPersisted {
+        /// Number of persisted MCP records in the committed batch.
+        count: u64,
+    },
     /// A live request changed phase or target (local instance only).
     RequestLifecycle {
         /// Latest version of the request snapshot.
         item: Box<LiveRequest>,
+    },
+    /// A live MCP request changed phase or target (local instance only).
+    McpRequestLifecycle {
+        /// Latest version of the MCP request snapshot.
+        item: Box<LiveMcpRequest>,
     },
     /// Coalesced script invocation metadata update.
     ScriptLogsChanged,
@@ -122,6 +180,7 @@ impl RealtimeSignal {
         matches!(
             self,
             Self::LogsPersisted { .. }
+                | Self::McpLogsPersisted { .. }
                 | Self::CatalogChanged { .. }
                 | Self::BillingFxUpdated
                 | Self::SessionRevoked { .. }
@@ -155,6 +214,8 @@ pub struct RealtimeHub {
     redis: Mutex<Option<RedisStore>>,
     /// Bounded process-local request snapshots, including recently finished requests.
     requests: StdMutex<HashMap<Uuid, LiveRequest>>,
+    /// Bounded process-local MCP request snapshots.
+    mcp_requests: StdMutex<HashMap<Uuid, LiveMcpRequest>>,
 }
 
 impl Default for RealtimeHub {
@@ -169,6 +230,7 @@ impl Default for RealtimeHub {
             shutdown_rx,
             redis: Mutex::new(None),
             requests: StdMutex::new(HashMap::new()),
+            mcp_requests: StdMutex::new(HashMap::new()),
         }
     }
 }
@@ -255,6 +317,63 @@ impl RealtimeHub {
             .try_update(Ordering::AcqRel, Ordering::Relaxed, |val| {
                 Some(val.saturating_sub(1))
             });
+    }
+
+    /// Returns a bounded snapshot of live MCP requests.
+    #[must_use]
+    pub fn mcp_request_snapshot(&self) -> Vec<LiveMcpRequest> {
+        let Ok(mut map) = self.mcp_requests.lock() else {
+            return Vec::new();
+        };
+        let cutoff = chrono::Utc::now() - chrono::Duration::seconds(60);
+        map.retain(|_, item| {
+            !matches!(item.phase.as_str(), "completed" | "failed") || item.updated_at >= cutoff
+        });
+        let mut items: Vec<LiveMcpRequest> = map.values().cloned().collect();
+        items.sort_by_key(|item| std::cmp::Reverse(item.created_at));
+        items
+    }
+
+    /// Registers a new live MCP request and broadcasts it.
+    pub fn start_mcp_request(self: &Arc<Self>, item: LiveMcpRequest) {
+        if let Ok(mut map) = self.mcp_requests.lock() {
+            if map.len() >= 256
+                && let Some(evict) = map
+                    .iter()
+                    .filter(|(_, v)| matches!(v.phase.as_str(), "completed" | "failed"))
+                    .min_by_key(|(_, v)| v.updated_at)
+                    .map(|(k, _)| *k)
+            {
+                map.remove(&evict);
+            }
+            map.insert(item.request_uid, item.clone());
+        }
+        self.emit(RealtimeSignal::McpRequestLifecycle {
+            item: Box::new(item),
+        });
+    }
+
+    /// Updates an existing live MCP request snapshot and broadcasts it.
+    pub fn update_mcp_request(
+        self: &Arc<Self>,
+        request_uid: Uuid,
+        f: impl FnOnce(&mut LiveMcpRequest),
+    ) {
+        let updated = if let Ok(mut map) = self.mcp_requests.lock()
+            && let Some(item) = map.get_mut(&request_uid)
+        {
+            f(item);
+            item.version = item.version.saturating_add(1);
+            item.updated_at = chrono::Utc::now();
+            Some(item.clone())
+        } else {
+            None
+        };
+        if let Some(item) = updated {
+            self.emit(RealtimeSignal::McpRequestLifecycle {
+                item: Box::new(item),
+            });
+        }
     }
 
     /// Returns a bounded snapshot for new or reconnected subscribers.

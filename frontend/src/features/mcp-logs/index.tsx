@@ -1,0 +1,797 @@
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router";
+import type { ColumnDef } from "@tanstack/react-table";
+import {
+  AlertTriangle,
+  CircleCheck,
+  CircleX,
+  FileText,
+  Layers,
+  MoreVertical,
+  Plug,
+  ShieldAlert,
+  Wrench,
+} from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { usePreferences } from "@/context/preferences-provider";
+import { currencyFlag, formatCompactCurrencyAmount } from "@/lib/currency";
+import { formatShortDateTime } from "@/lib/utils";
+import { DateRangeFilter } from "@/features/logs/components/date-range-filter";
+import { dateRangeBounds, parseLocalDate } from "@/features/logs/date-range";
+import { formatMs } from "@/features/monitoring/api";
+import { DataTable, type DataTableFilterConfig } from "@/components/data-table";
+import { EntityDisplay } from "@/components/entity-display";
+import { GithubLink } from "@/components/github-link";
+import { LanguageSwitch } from "@/components/language-switch";
+import { Header } from "@/components/layout/header";
+import { Main } from "@/components/layout/main";
+import { LobeIcon } from "@/components/lobe-icon";
+import { ProfileDropdown } from "@/components/profile-dropdown";
+import { RealtimeStatusBadge } from "@/components/realtime-status-badge";
+import { Search } from "@/components/search";
+import { ThemeSwitch } from "@/components/theme-switch";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
+import { Switch } from "@/components/ui/switch";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+
+interface McpFilterEntity {
+  id: string;
+  slug: string;
+  name: string;
+  icon: string;
+}
+
+interface McpLogRow {
+  requestUid: string;
+  parentRequestUid: string | null;
+  attemptIndex: number;
+  isFallback: boolean;
+  createdAt: string;
+  mcpEndpointId: string;
+  mcpEndpointSlug: string;
+  mcpEndpointName: string;
+  mcpEndpointIcon: string;
+  mcpServerId: string;
+  mcpServerSlug: string;
+  mcpServerName: string;
+  mcpServerIcon: string;
+  callKind: string;
+  transportType: string;
+  isStream: boolean;
+  rpcMethod: string;
+  toolName: string | null;
+  upstreamToolName: string | null;
+  statusCode: number;
+  rpcErrorCode: number | null;
+  toolIsError: boolean;
+  errorLayer: string | null;
+  requestBytes: number;
+  responseBytes: number;
+  totalDurationMs: number;
+  gatewayOverheadMs: number;
+  sessionInitMs: number;
+  billingAmount: number | null;
+  billingCurrency: string | null;
+  billingStatus: string | null;
+}
+
+interface McpLogsResponse {
+  items: McpLogRow[];
+  page: number;
+  pageSize: number;
+  total: number;
+  hasNext: boolean;
+  endpoints: McpFilterEntity[];
+  servers: McpFilterEntity[];
+}
+
+function formatBytesCompact(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes >= 1_048_576) return `${(bytes / 1_048_576).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${Math.round(bytes)} B`;
+}
+
+function transportShort(t: string): string {
+  switch (t) {
+    case "streamable_http":
+      return "Streamable HTTP";
+    case "sse":
+      return "SSE";
+    case "stdio":
+      return "Stdio";
+    case "builtin":
+      return "Builtin";
+    default:
+      return t;
+  }
+}
+
+function latencyColorClass(ms: number): string {
+  if (ms <= 150) return "text-emerald-600 dark:text-emerald-400";
+  if (ms <= 600) return "text-amber-600 dark:text-amber-400";
+  return "text-red-600 dark:text-red-400";
+}
+
+function formatLogAmount(amount: number): string {
+  if (Number.isFinite(amount) && amount !== 0 && Math.abs(amount) < 0.01) {
+    return amount < 0 ? ">-0.01" : "<0.01";
+  }
+  return formatCompactCurrencyAmount(String(amount));
+}
+
+function makeTimeFormatters(locale: string) {
+  const date = { year: "numeric", month: "2-digit", day: "2-digit" } as const;
+  const time = { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false } as const;
+  return {
+    day: new Intl.DateTimeFormat(locale, date),
+    time: new Intl.DateTimeFormat(locale, time),
+    full: new Intl.DateTimeFormat(locale, { ...date, ...time }),
+  };
+}
+
+const McpLogTime = memo(function McpLogTime({
+  iso,
+  formatters,
+}: {
+  iso: string;
+  formatters: ReturnType<typeof makeTimeFormatters>;
+}) {
+  const date = new Date(iso);
+  const valid = !Number.isNaN(date.getTime());
+  return (
+    <div className="mono text-end tabular-nums" title={valid ? formatters.full.format(date) : iso}>
+      <div className="text-[10px] text-muted-foreground">
+        {valid ? formatters.day.format(date) : "—"}
+      </div>
+      <div className="text-xs font-semibold text-foreground">
+        {valid ? formatters.time.format(date) : iso}
+      </div>
+    </div>
+  );
+});
+
+function McpStatusCell({ item }: { item: McpLogRow }) {
+  const failed = Boolean(item.errorLayer) || item.statusCode >= 400 || item.toolIsError;
+  const errorTag =
+    item.errorLayer === "transport"
+      ? item.statusCode >= 400
+        ? `HTTP ${item.statusCode}`
+        : "transport"
+      : item.errorLayer === "jsonrpc"
+        ? item.rpcErrorCode != null
+          ? `RPC ${item.rpcErrorCode}`
+          : "jsonrpc"
+        : item.errorLayer === "tool" || item.toolIsError
+          ? "isError"
+          : null;
+
+  const tooltip = `${failed ? "失败" : "成功"} · HTTP ${item.statusCode}${
+    item.errorLayer ? ` · ${item.errorLayer}` : ""
+  }${item.rpcErrorCode != null ? ` (${item.rpcErrorCode})` : ""} · ${formatShortDateTime(
+    item.createdAt,
+  )}`;
+
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span
+          tabIndex={0}
+          aria-label={tooltip}
+          className="inline-flex items-center gap-1 rounded-md p-1 focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {failed ? (
+            <CircleX className="size-4 text-destructive" />
+          ) : (
+            <CircleCheck className="size-4 text-emerald-500" />
+          )}
+          {errorTag ? (
+            <span className="mono rounded bg-destructive/10 px-1.5 py-0.5 text-[11px] font-medium text-destructive">
+              {errorTag}
+            </span>
+          ) : null}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent>{tooltip}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+const McpLogsHeader = memo(function McpLogsHeader() {
+  return (
+    <Header fixed>
+      <Search className="me-auto min-w-0" />
+      <div className="flex items-center gap-2">
+        <RealtimeStatusBadge />
+        <GithubLink />
+        <LanguageSwitch />
+        <ThemeSwitch />
+        <ProfileDropdown />
+      </div>
+    </Header>
+  );
+});
+
+export function McpLogsPage() {
+  const { i18n } = useTranslation();
+  const { preferences } = usePreferences();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const formatters = useMemo(() => makeTimeFormatters(i18n.language), [i18n.language]);
+
+  const selectedEndpoint = searchParams.get("endpoint") ?? "";
+  const selectedServer = searchParams.get("server") ?? "";
+  const selectedErrorLayer = searchParams.get("status") ?? "";
+  const includeProtocol = searchParams.get("protocol") === "1";
+  const rawFrom = searchParams.get("from") ?? "";
+  const rawTo = searchParams.get("to") ?? "";
+  const dateFrom = parseLocalDate(rawFrom) ? rawFrom : "";
+  const dateTo = parseLocalDate(rawTo) && (!dateFrom || rawTo >= dateFrom) ? rawTo : "";
+  const dateBounds = useMemo(() => dateRangeBounds(dateFrom, dateTo), [dateFrom, dateTo]);
+  const page = Math.max(1, Number(searchParams.get("page") ?? "1") || 1);
+  const rawPageSize = Number(searchParams.get("page_size") ?? "");
+  const pageSize =
+    rawPageSize === 20 || rawPageSize === 50 || rawPageSize === 100
+      ? rawPageSize
+      : preferences.defaultLogsPageSize;
+
+  const [resp, setResp] = useState<McpLogsResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [selectedRow, setSelectedRow] = useState<McpLogRow | null>(null);
+
+  const updateParams = useCallback(
+    (mutator: (next: URLSearchParams) => void) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          mutator(next);
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
+
+  useEffect(() => {
+    const c = new AbortController();
+    setLoading(true);
+    const qs = new URLSearchParams({
+      page: String(page),
+      pageSize: String(pageSize),
+      includeProtocol: String(includeProtocol),
+    });
+    if (selectedEndpoint) qs.set("endpointId", selectedEndpoint);
+    if (selectedServer) qs.set("serverId", selectedServer);
+    if (selectedErrorLayer) qs.set("errorLayer", selectedErrorLayer);
+    if (dateBounds.startTime) qs.set("startTime", dateBounds.startTime);
+    if (dateBounds.endTime) qs.set("endTime", dateBounds.endTime);
+
+    fetch(`/api/v1/stats/mcp-recent-requests?${qs.toString()}`, {
+      credentials: "same-origin",
+      signal: c.signal,
+    })
+      .then((r) => (r.ok ? (r.json() as Promise<McpLogsResponse>) : null))
+      .then((d) => {
+        if (d) setResp(d);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!c.signal.aborted) setLoading(false);
+      });
+    return () => { c.abort(); };
+  }, [
+    page,
+    pageSize,
+    includeProtocol,
+    selectedEndpoint,
+    selectedServer,
+    selectedErrorLayer,
+    dateBounds,
+  ]);
+
+  const items = resp?.items ?? [];
+  const total = resp?.total ?? 0;
+  const totalPages = Math.max(1, Math.ceil(total / Math.max(1, pageSize)));
+  const endpoints = resp?.endpoints ?? [];
+  const servers = resp?.servers ?? [];
+
+  const columns = useMemo<ColumnDef<McpLogRow>[]>(
+    () => [
+      {
+        id: "status",
+        meta: { label: "状态" },
+        header: () => "状态",
+        cell: ({ row }) => <McpStatusCell item={row.original} />,
+      },
+      {
+        id: "attempt",
+        meta: { label: "备选/重试" },
+        header: () => <div className="text-center">备选</div>,
+        cell: ({ row: { original: item } }) =>
+          item.attemptIndex > 1 || item.isFallback ? (
+            <div className="text-center">
+              <span className="mono inline-block rounded bg-violet-500/10 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-violet-700 dark:text-violet-300">
+                {item.isFallback ? `FB #${item.attemptIndex}` : `#${item.attemptIndex}`}
+              </span>
+            </div>
+          ) : null,
+      },
+      {
+        id: "endpoint",
+        accessorKey: "mcpEndpointName",
+        meta: { label: "MCP 入口" },
+        header: () => "MCP 入口",
+        cell: ({ row: { original: item } }) => (
+          <div className="max-w-48">
+            <EntityDisplay
+              id={item.mcpEndpointSlug || item.mcpEndpointId}
+              name={item.mcpEndpointName || item.mcpEndpointId}
+              icon={item.mcpEndpointIcon}
+              subtitle={item.mcpEndpointSlug ? `/mcp/${item.mcpEndpointSlug}` : undefined}
+              size={18}
+              className="gap-1.5"
+            />
+          </div>
+        ),
+      },
+      {
+        id: "server",
+        accessorKey: "mcpServerName",
+        meta: { label: "MCP 服务" },
+        header: () => "MCP 服务",
+        cell: ({ row: { original: item } }) => (
+          <div className="max-w-48">
+            <EntityDisplay
+              id={item.mcpServerSlug || item.mcpServerId}
+              name={item.mcpServerName || item.mcpServerId}
+              icon={item.mcpServerIcon}
+              subtitle={item.mcpServerSlug}
+              size={18}
+              className="gap-1.5"
+            />
+          </div>
+        ),
+      },
+      {
+        id: "tool",
+        accessorKey: "toolName",
+        meta: { label: "工具 / 方法" },
+        header: () => "工具 / 方法",
+        cell: ({ row: { original: item } }) => (
+          <div className="min-w-0 max-w-56">
+            <div className="mono truncate text-xs font-semibold text-foreground">
+              {item.toolName || item.rpcMethod}
+            </div>
+            <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+              <span className="mono truncate">{item.rpcMethod}</span>
+              {item.callKind === "protocol" ? (
+                <Badge variant="outline" className="h-4 px-1 py-0 text-[10px]">
+                  协议帧
+                </Badge>
+              ) : null}
+            </div>
+          </div>
+        ),
+      },
+      {
+        id: "transport",
+        accessorKey: "transportType",
+        meta: { label: "传输协议" },
+        header: () => "传输协议",
+        cell: ({ row: { original: item } }) => (
+          <Badge variant="secondary" className="mono px-1.5 py-0 text-[11px] font-normal">
+            {transportShort(item.transportType)}
+          </Badge>
+        ),
+      },
+      {
+        id: "payload",
+        accessorKey: "responseBytes",
+        meta: { label: "载荷" },
+        header: () => "载荷",
+        cell: ({ row: { original: item } }) => {
+          const totalBytes = item.requestBytes + item.responseBytes;
+          return (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <div tabIndex={0} className="flex w-fit items-center gap-2 tabular-nums">
+                  <span className="mono text-xs font-semibold">
+                    {formatBytesCompact(totalBytes)}
+                  </span>
+                  <span className="mono flex flex-col text-[10px] leading-3.5 text-muted-foreground">
+                    <span className="text-sky-600 dark:text-sky-400">
+                      ↑ {formatBytesCompact(item.requestBytes)}
+                    </span>
+                    <span className="text-emerald-600 dark:text-emerald-400">
+                      ↓ {formatBytesCompact(item.responseBytes)}
+                    </span>
+                  </span>
+                </div>
+              </TooltipTrigger>
+              <TooltipContent side="top" className="mono space-y-0.5 text-xs">
+                <div>请求载荷: {item.requestBytes.toLocaleString()} B</div>
+                <div>响应载荷: {item.responseBytes.toLocaleString()} B</div>
+              </TooltipContent>
+            </Tooltip>
+          );
+        },
+      },
+      {
+        id: "billing",
+        accessorKey: "billingAmount",
+        meta: { label: "费用" },
+        header: () => "费用",
+        cell: ({ row: { original: item } }) => {
+          if (item.billingAmount == null) {
+            return <span className="mono text-xs text-muted-foreground">—</span>;
+          }
+          const currency = item.billingCurrency ?? "CNY";
+          const flag = currencyFlag(currency);
+          return (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span
+                  tabIndex={0}
+                  className="mono inline-flex flex-col items-start rounded-sm text-xs font-medium"
+                >
+                  <span>{formatLogAmount(item.billingAmount)}</span>
+                  <span className="inline-flex items-center gap-1 text-[11px] leading-4 text-muted-foreground">
+                    {flag ? (
+                      <span className="text-xs leading-none" aria-hidden="true">
+                        {flag}
+                      </span>
+                    ) : null}
+                    {currency}
+                  </span>
+                </span>
+              </TooltipTrigger>
+              <TooltipContent sideOffset={4} className="mono">
+                {currency} {item.billingAmount.toFixed(4)}
+              </TooltipContent>
+            </Tooltip>
+          );
+        },
+      },
+      {
+        id: "latency",
+        accessorKey: "totalDurationMs",
+        meta: { label: "耗时" },
+        header: () => <div className="text-end">耗时</div>,
+        cell: ({ row: { original: item } }) => (
+          <div className="text-end tabular-nums">
+            <div className={`mono text-xs font-semibold ${latencyColorClass(item.totalDurationMs)}`}>
+              {formatMs(item.totalDurationMs)}
+            </div>
+            <div className="mono text-[11px] text-muted-foreground">
+              网关 {formatMs(item.gatewayOverheadMs)}
+            </div>
+          </div>
+        ),
+      },
+      {
+        id: "time",
+        accessorKey: "createdAt",
+        enableHiding: false,
+        meta: { label: "时间" },
+        header: () => <div className="text-end">时间</div>,
+        cell: ({ row: { original: item } }) => (
+          <div className="flex items-center justify-end gap-1">
+            <McpLogTime iso={item.createdAt} formatters={formatters} />
+            <DropdownMenu modal={false}>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="size-8 shrink-0"
+                  aria-label="操作"
+                >
+                  <MoreVertical className="size-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem
+                  onSelect={() => {
+                    setSelectedRow(item);
+                  }}
+                >
+                  <FileText className="size-4" />
+                  查看调用详情
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        ),
+      },
+    ],
+    [formatters],
+  );
+
+  const filters = useMemo<ReadonlyArray<DataTableFilterConfig>>(
+    () => [
+      {
+        columnId: "endpoint",
+        title: "MCP 入口",
+        singleSelect: true,
+        value: selectedEndpoint ? [selectedEndpoint] : [],
+        onChange: (vals) => {
+          updateParams((next) => {
+            if (vals[0]) next.set("endpoint", vals[0]);
+            else next.delete("endpoint");
+            next.delete("page");
+          });
+        },
+        options: endpoints.map((e) => ({
+          label: e.name,
+          sublabel: e.slug || e.id,
+          value: e.id,
+          renderIcon: () =>
+            e.icon ? (
+              <LobeIcon key={`${e.id}:${e.icon}`} slug={e.icon} label={e.name} size={16} />
+            ) : (
+              <Plug className="size-4 shrink-0 text-muted-foreground" />
+            ),
+        })),
+      },
+      {
+        columnId: "server",
+        title: "MCP 服务",
+        singleSelect: true,
+        value: selectedServer ? [selectedServer] : [],
+        onChange: (vals) => {
+          updateParams((next) => {
+            if (vals[0]) next.set("server", vals[0]);
+            else next.delete("server");
+            next.delete("page");
+          });
+        },
+        options: servers.map((s) => ({
+          label: s.name,
+          sublabel: s.slug || s.id,
+          value: s.id,
+          renderIcon: () =>
+            s.icon ? (
+              <LobeIcon key={`${s.id}:${s.icon}`} slug={s.icon} label={s.name} size={16} />
+            ) : (
+              <Wrench className="size-4 shrink-0 text-muted-foreground" />
+            ),
+        })),
+      },
+      {
+        columnId: "status",
+        title: "状态 / 错误层",
+        singleSelect: true,
+        value: selectedErrorLayer ? [selectedErrorLayer] : [],
+        onChange: (vals) => {
+          updateParams((next) => {
+            if (vals[0]) next.set("status", vals[0]);
+            else next.delete("status");
+            next.delete("page");
+          });
+        },
+        options: [
+          { label: "成功", value: "ok", icon: CircleCheck },
+          { label: "全部失败", value: "error", icon: CircleX },
+          { label: "Layer 1 · 传输/网关", value: "transport", icon: ShieldAlert },
+          { label: "Layer 2 · JSON-RPC", value: "jsonrpc", icon: AlertTriangle },
+          { label: "Layer 3 · Tool isError", value: "tool", icon: Wrench },
+        ],
+      },
+    ],
+    [endpoints, servers, selectedEndpoint, selectedServer, selectedErrorLayer, updateParams],
+  );
+
+  const isFiltered = Boolean(
+    selectedEndpoint || selectedServer || selectedErrorLayer || includeProtocol || dateFrom || dateTo,
+  );
+
+  return (
+    <>
+      <McpLogsHeader />
+
+      <Main className="flex min-w-0 flex-1 flex-col gap-4 sm:gap-6">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">MCP 调用日志</h1>
+          <p className="text-sm text-muted-foreground">
+            追踪 MCP 工具调用明细、三层错误归因（传输 / JSON-RPC / 工具 isError）、耗时拆解与账单核算
+          </p>
+        </div>
+
+        <DataTable
+          columns={columns}
+          data={items}
+          isLoading={loading && !resp}
+          isFetching={loading && Boolean(resp)}
+          hideSearch
+          filters={filters}
+          extraFilters={
+            <>
+              <DateRangeFilter
+                from={dateFrom}
+                to={dateTo}
+                onChange={(from, to) => {
+                  updateParams((next) => {
+                    if (from) next.set("from", from);
+                    else next.delete("from");
+                    if (to) next.set("to", to);
+                    else next.delete("to");
+                    next.delete("page");
+                  });
+                }}
+              />
+              <label className="inline-flex h-8 cursor-pointer items-center gap-2 rounded-md border border-dashed px-2.5 text-xs text-muted-foreground hover:bg-accent/50 hover:text-foreground">
+                <Layers className="size-3.5" />
+                <span>协议帧</span>
+                <Switch
+                  checked={includeProtocol}
+                  onCheckedChange={(checked) => {
+                    updateParams((next) => {
+                      if (checked) next.set("protocol", "1");
+                      else next.delete("protocol");
+                      next.delete("page");
+                    });
+                  }}
+                />
+              </label>
+            </>
+          }
+          isFiltered={isFiltered}
+          onResetFilters={() => {
+            updateParams((next) => {
+              next.delete("endpoint");
+              next.delete("server");
+              next.delete("status");
+              next.delete("protocol");
+              next.delete("from");
+              next.delete("to");
+              next.delete("page");
+            });
+          }}
+          emptyMessage="暂无符合条件的 MCP 调用日志"
+          manualPagination
+          pageIndex={Math.max(0, page - 1)}
+          pageSize={pageSize}
+          pageCount={totalPages}
+          totalRows={total}
+          pageSizeOptions={[20, 50, 100]}
+          onPaginationChange={(next) => {
+            updateParams((params) => {
+              if (next.pageSize !== pageSize) {
+                params.set("page_size", String(next.pageSize));
+                params.delete("page");
+              } else if (next.pageIndex > 0) {
+                params.set("page", String(next.pageIndex + 1));
+              } else {
+                params.delete("page");
+              }
+            });
+          }}
+          getRowId={(item) => item.requestUid}
+          onRowClick={(row) => {
+            setSelectedRow(row.original);
+          }}
+        />
+      </Main>
+
+      <Sheet
+        open={Boolean(selectedRow)}
+        onOpenChange={(open) => {
+          if (!open) setSelectedRow(null);
+        }}
+      >
+        <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
+          {selectedRow ? (
+            <>
+              <SheetHeader>
+                <SheetTitle className="mono text-base">
+                  {selectedRow.toolName || selectedRow.rpcMethod}
+                </SheetTitle>
+                <SheetDescription className="mono text-xs">
+                  {selectedRow.requestUid}
+                </SheetDescription>
+              </SheetHeader>
+              <div className="space-y-4 px-4 pb-6 text-sm">
+                <div className="grid grid-cols-2 gap-3 rounded-lg border p-3 text-xs">
+                  <div>
+                    <div className="text-muted-foreground">调用时间</div>
+                    <div className="mono mt-0.5 font-medium">
+                      {formatShortDateTime(selectedRow.createdAt)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-muted-foreground">状态 / 错误层</div>
+                    <div className="mt-0.5">
+                      <McpStatusCell item={selectedRow} />
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-muted-foreground">MCP 入口</div>
+                    <div className="mt-0.5 font-medium">{selectedRow.mcpEndpointName}</div>
+                  </div>
+                  <div>
+                    <div className="text-muted-foreground">上游 MCP 服务</div>
+                    <div className="mt-0.5 font-medium">{selectedRow.mcpServerName}</div>
+                  </div>
+                  <div>
+                    <div className="text-muted-foreground">JSON-RPC 方法</div>
+                    <div className="mono mt-0.5">{selectedRow.rpcMethod}</div>
+                  </div>
+                  <div>
+                    <div className="text-muted-foreground">传输协议</div>
+                    <div className="mono mt-0.5">{transportShort(selectedRow.transportType)}</div>
+                  </div>
+                  <div>
+                    <div className="text-muted-foreground">上游工具原名</div>
+                    <div className="mono mt-0.5">
+                      {selectedRow.upstreamToolName ?? selectedRow.toolName ?? "—"}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-muted-foreground">尝试 / 主备切换</div>
+                    <div className="mono mt-0.5">
+                      #{selectedRow.attemptIndex}
+                      {selectedRow.isFallback ? " (Fallback)" : ""}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 rounded-lg border p-3 text-xs">
+                  <div>
+                    <div className="text-muted-foreground">总耗时</div>
+                    <div className="mono mt-0.5 font-semibold">
+                      {formatMs(selectedRow.totalDurationMs)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-muted-foreground">网关开销</div>
+                    <div className="mono mt-0.5 font-semibold">
+                      {formatMs(selectedRow.gatewayOverheadMs)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-muted-foreground">会话建连</div>
+                    <div className="mono mt-0.5 font-semibold">
+                      {formatMs(selectedRow.sessionInitMs)}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 rounded-lg border p-3 text-xs">
+                  <div>
+                    <div className="text-muted-foreground">请求 / 响应载荷</div>
+                    <div className="mono mt-0.5 font-medium">
+                      ↑ {formatBytesCompact(selectedRow.requestBytes)} · ↓{" "}
+                      {formatBytesCompact(selectedRow.responseBytes)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-muted-foreground">核算费用</div>
+                    <div className="mono mt-0.5 font-medium">
+                      {selectedRow.billingAmount != null
+                        ? `${selectedRow.billingCurrency ?? "CNY"} ${selectedRow.billingAmount.toFixed(4)}`
+                        : "免费 / 未计费"}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </>
+          ) : null}
+        </SheetContent>
+      </Sheet>
+    </>
+  );
+}

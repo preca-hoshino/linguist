@@ -15,6 +15,7 @@ pub(super) fn router(state: &AppState) -> Router<AppState> {
         .merge(catalog_api::router())
         .merge(billing_api::router())
         .merge(crate::mcp::admin_router())
+        .merge(crate::mcp_gateway::admin_router())
         .merge(auth_api::protected_router())
         .merge(ws_api::router())
         .route_layer(from_fn_with_state(

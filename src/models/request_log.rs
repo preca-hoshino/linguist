@@ -101,3 +101,97 @@ pub struct RequestLogRecord {
     /// Optional response body JSON.
     pub response_body: Option<Value>,
 }
+
+/// Completed MCP gateway request log record persisted asynchronously to PostgreSQL.
+#[derive(Debug, Clone)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct McpRequestLogRecord {
+    /// Unique UID for this attempt.
+    pub request_uid: Uuid,
+    /// Root request UID shared across primary + fallback attempts.
+    pub parent_request_uid: Option<Uuid>,
+    /// 1-based attempt index.
+    pub attempt_index: i16,
+    /// Whether this attempt used the binding's fallback server.
+    pub is_fallback: bool,
+    /// Timestamp when the request started.
+    pub started_at: DateTime<Utc>,
+    /// Timestamp when the request completed.
+    pub created_at: DateTime<Utc>,
+    /// Downstream MCP endpoint short-hash ID (`None` for background probes).
+    pub mcp_endpoint_id: Option<String>,
+    /// Upstream MCP server short-hash ID.
+    pub mcp_server_id: String,
+    /// Optional MCP tool override short-hash ID.
+    pub mcp_tool_id: Option<String>,
+    /// Traffic classification (`business`, `protocol`, `probe`).
+    pub call_kind: String,
+    /// Upstream transport protocol (`streamable_http`, `sse`, `stdio`, `builtin`).
+    pub transport_type: String,
+    /// Whether the response used SSE streaming.
+    pub is_stream: bool,
+    /// Downstream or upstream MCP session identifier.
+    pub mcp_session_id: Option<String>,
+    /// Negotiated MCP protocol version.
+    pub protocol_version: Option<String>,
+    /// Downstream JSON-RPC request ID as string.
+    pub jsonrpc_id: Option<String>,
+    /// JSON-RPC method name (e.g. `tools/call`, `tools/list`, `initialize`).
+    pub rpc_method: String,
+    /// Downstream tool name (including namespace prefix if aggregated).
+    pub tool_name: Option<String>,
+    /// Upstream tool name (after stripping namespace prefix).
+    pub upstream_tool_name: Option<String>,
+    /// Resource URI for `resources/read`.
+    pub resource_uri: Option<String>,
+    /// Prompt name for `prompts/get`.
+    pub prompt_name: Option<String>,
+    /// Composite HTTP-equivalent status code.
+    pub status_code: i32,
+    /// Upstream HTTP status code if applicable.
+    pub upstream_status_code: Option<i32>,
+    /// JSON-RPC `error.code` if an RPC error occurred.
+    pub rpc_error_code: Option<i32>,
+    /// Whether the MCP tool returned `result.isError == true`.
+    pub tool_is_error: bool,
+    /// Three-layer error classification (`transport`, `jsonrpc`, `tool`, `gateway`).
+    pub error_layer: Option<String>,
+    /// Upstream outcome classification.
+    pub upstream_outcome: Option<String>,
+    /// Downstream HTTP status code.
+    pub downstream_status_code: Option<i32>,
+    /// Downstream delivery outcome.
+    pub downstream_outcome: Option<String>,
+    /// Inbound request payload bytes.
+    pub request_bytes: i64,
+    /// Outbound response payload bytes.
+    pub response_bytes: i64,
+    /// Number of SSE events forwarded.
+    pub stream_event_count: i32,
+    /// Total elapsed duration in milliseconds.
+    pub total_duration_ms: f64,
+    /// Gateway internal pre-send overhead in milliseconds.
+    pub gateway_overhead_ms: f64,
+    /// Binding resolution + ingress duration in milliseconds.
+    pub binding_ms: f64,
+    /// Upstream attempt preparation duration in milliseconds.
+    pub attempt_prep_ms: f64,
+    /// Lazy upstream session initialization latency in milliseconds.
+    pub session_init_ms: f64,
+    /// Upstream first-byte latency in milliseconds.
+    pub upstream_first_byte_ms: f64,
+    /// Cross-stage script state snapshot.
+    pub script_state: Value,
+    /// Optional error message for `mcp_request_payloads`.
+    pub error_message: Option<String>,
+    /// Optional sanitized request headers JSON.
+    pub request_headers: Option<Value>,
+    /// Optional request body JSON.
+    pub request_body: Option<Value>,
+    /// Optional response body JSON.
+    pub response_body: Option<Value>,
+    /// Optional captured stderr tail for `stdio` failures.
+    pub stderr_excerpt: Option<String>,
+    /// Whether request/response payloads were truncated.
+    pub truncated: bool,
+}

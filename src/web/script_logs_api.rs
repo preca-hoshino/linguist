@@ -87,7 +87,12 @@ impl From<Row> for ScriptLog {
                 },
                 parent,
             },
-            hook: r.hook,
+            hook: r.hook.clone(),
+            domain: if r.hook.starts_with("onMcp") {
+                "mcp".to_string()
+            } else {
+                "model".to_string()
+            },
             decision: r.decision,
             request_uid: r.request_uid,
             error_detail_suppressed: matches!(

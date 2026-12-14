@@ -17,6 +17,14 @@ pub enum EntityKind {
     ProjectModel,
     /// Ordered routing rule (`rte_<8hex>`).
     RouteRule,
+    /// Upstream MCP server (`msv_<8hex>`).
+    McpServer,
+    /// Optional MCP tool override (`mtl_<8hex>`).
+    McpTool,
+    /// Downstream MCP HTTP endpoint (`mep_<8hex>`).
+    McpEndpoint,
+    /// MCP endpoint-to-server forwarding binding (`meb_<8hex>`).
+    McpEndpointBinding,
     /// Individual script unit (`scr_<8hex>`).
     Script,
 }
@@ -31,6 +39,10 @@ impl EntityKind {
             Self::Project => "prj",
             Self::ProjectModel => "cml",
             Self::RouteRule => "rte",
+            Self::McpServer => "msv",
+            Self::McpTool => "mtl",
+            Self::McpEndpoint => "mep",
+            Self::McpEndpointBinding => "meb",
             Self::Script => "scr",
         }
     }
@@ -44,6 +56,10 @@ impl EntityKind {
             Self::Project => "project",
             Self::ProjectModel => "project_model",
             Self::RouteRule => "route_rule",
+            Self::McpServer => "mcp_server",
+            Self::McpTool => "mcp_tool",
+            Self::McpEndpoint => "mcp_endpoint",
+            Self::McpEndpointBinding => "mcp_endpoint_binding",
             Self::Script => "script",
         }
     }
@@ -110,6 +126,10 @@ mod tests {
             EntityKind::Project,
             EntityKind::ProjectModel,
             EntityKind::RouteRule,
+            EntityKind::McpServer,
+            EntityKind::McpTool,
+            EntityKind::McpEndpoint,
+            EntityKind::McpEndpointBinding,
             EntityKind::Script,
         ] {
             let rnd = generate_random(kind).unwrap();

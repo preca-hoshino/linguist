@@ -1,0 +1,1163 @@
+//! Dual-domain overview, Core 5-dim monitoring, and MCP 6-dim monitoring HTTP APIs.
+
+use std::collections::HashMap;
+
+use axum::extract::{Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sqlx::Row;
+
+use crate::db::{local_stat_date, timezone_offset_secs};
+use crate::service::api_error::ApiError;
+use crate::state::AppState;
+
+/// Registers dual-domain overview, Core monitoring, and MCP monitoring routes.
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/api/v1/stats/overview/mcp", get(mcp_overview_handler))
+        .route(
+            "/api/v1/stats/mcp-leaderboard",
+            get(mcp_leaderboard_handler),
+        )
+        .route("/api/v1/stats/daily-mcp", get(daily_mcp_handler))
+        .route(
+            "/api/v1/stats/monitoring/core/usage",
+            get(core_usage_handler),
+        )
+        .route("/api/v1/stats/monitoring/core/cost", get(core_cost_handler))
+        .route(
+            "/api/v1/stats/monitoring/core/errors",
+            get(core_errors_handler),
+        )
+        .route("/api/v1/stats/monitoring/mcp/usage", get(mcp_usage_handler))
+        .route(
+            "/api/v1/stats/monitoring/mcp/performance",
+            get(mcp_performance_handler),
+        )
+        .route(
+            "/api/v1/stats/monitoring/mcp/forwarding",
+            get(mcp_forwarding_handler),
+        )
+        .route(
+            "/api/v1/stats/monitoring/mcp/errors",
+            get(mcp_errors_handler),
+        )
+        .route("/api/v1/stats/monitoring/mcp/cost", get(mcp_cost_handler))
+        .route(
+            "/api/v1/stats/monitoring/mcp/sessions",
+            get(mcp_sessions_handler),
+        )
+}
+
+/// Time range query parameters matching `TimeRangePicker`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RangeQuery {
+    /// Preset range (`1h`, `6h`, `24h`, `7d`, `30d`, `90d`).
+    #[serde(default)]
+    range: Option<String>,
+    /// Custom window start (RFC 3339).
+    #[serde(default)]
+    start_time: Option<DateTime<Utc>>,
+    /// Custom window end (RFC 3339).
+    #[serde(default)]
+    end_time: Option<DateTime<Utc>>,
+    /// Days window for overview/daily charts.
+    #[serde(default)]
+    days: Option<i64>,
+    /// Leaderboard sort key.
+    #[serde(default)]
+    sort: Option<String>,
+}
+
+/// Resolves `(start_utc, end_utc, pg_trunc_unit)` from `RangeQuery`.
+fn resolve_bounds(q: &RangeQuery) -> (DateTime<Utc>, DateTime<Utc>, &'static str) {
+    let now = Utc::now();
+    if let (Some(s), Some(e)) = (q.start_time, q.end_time)
+        && s < e
+    {
+        let secs = (e - s).num_seconds();
+        let unit = if secs <= 6 * 3600 {
+            "minute"
+        } else if secs <= 14 * 86_400 {
+            "hour"
+        } else {
+            "day"
+        };
+        return (s, e, unit);
+    }
+    let (secs, unit) = match q.range.as_deref() {
+        Some("1h") => (3600, "minute"),
+        Some("6h") => (6 * 3600, "hour"),
+        Some("24h") => (86_400, "hour"),
+        Some("7d") => (7 * 86_400, "hour"),
+        Some("90d") => (90 * 86_400, "day"),
+        _ => (30 * 86_400, "day"),
+    };
+    (now - Duration::seconds(secs), now, unit)
+}
+
+/// Converts a `Result<Value, ApiError>` into an HTTP JSON response.
+fn to_resp(res: Result<Value, ApiError>) -> Response {
+    match res {
+        Ok(val) => Json(val).into_response(),
+        Err(err) => err.into_response(),
+    }
+}
+
+/// Internal error helper.
+fn err_internal(msg: impl Into<String>) -> ApiError {
+    ApiError::with_message(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", msg)
+}
+
+/// `GET /api/v1/stats/overview/mcp`: MCP summary KPIs, 53-week daily calls, and cost totals.
+#[allow(clippy::too_many_lines)]
+async fn mcp_overview_handler(
+    State(state): State<AppState>,
+    Query(q): Query<RangeQuery>,
+) -> Response {
+    let Some(pool) = state.db_pool.as_ref() else {
+        return ApiError::with_message(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "service_unavailable",
+            "PostgreSQL is not configured",
+        )
+        .into_response();
+    };
+    let tz_offset = timezone_offset_secs(&state.config.ui.timezone);
+    let today = local_stat_date(Utc::now(), tz_offset);
+    let days = q.days.unwrap_or(365).clamp(1, 371);
+    let start_date = today - Duration::days(days - 1);
+
+    let res: Result<Value, ApiError> = async {
+        let sum_row = sqlx::query(
+            "SELECT COALESCE(SUM(call_count), 0)::BIGINT AS total_calls, \
+                    COALESCE(SUM(success_count), 0)::BIGINT AS success_calls, \
+                    COALESCE(SUM(transport_error_count), 0)::BIGINT AS transport_errors, \
+                    COALESCE(SUM(rpc_error_count), 0)::BIGINT AS rpc_errors, \
+                    COALESCE(SUM(tool_error_count), 0)::BIGINT AS tool_errors, \
+                    COALESCE(SUM(request_bytes + response_bytes), 0)::BIGINT AS total_bytes, \
+                    COALESCE(SUM(sum_duration_ms), 0)::DOUBLE PRECISION AS sum_duration_ms \
+             FROM daily_mcp_stats WHERE stat_date >= $1",
+        )
+        .bind(start_date)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+
+        let today_calls: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(SUM(call_count), 0)::BIGINT FROM daily_mcp_stats WHERE stat_date = $1",
+        )
+        .bind(today)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+
+        let recent_calls: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*)::BIGINT FROM business_mcp_request_logs WHERE created_at >= NOW() - INTERVAL '5 minutes'",
+        )
+        .fetch_one(pool)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+
+        let cost_rows = sqlx::query(
+            "SELECT currency, COALESCE(SUM(total_amount), 0)::DOUBLE PRECISION AS amount \
+             FROM daily_mcp_cost_stats WHERE stat_date >= $1 GROUP BY currency ORDER BY amount DESC",
+        )
+        .bind(start_date)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+
+        let daily_rows = sqlx::query(
+            "SELECT stat_date, COALESCE(SUM(call_count), 0)::BIGINT AS calls, \
+                    COALESCE(SUM(success_count), 0)::BIGINT AS success_calls \
+             FROM daily_mcp_stats WHERE stat_date >= $1 GROUP BY stat_date ORDER BY stat_date ASC",
+        )
+        .bind(start_date)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+
+        let total_calls: i64 = sum_row.get("total_calls");
+        let success_calls: i64 = sum_row.get("success_calls");
+        let sum_dur: f64 = sum_row.get("sum_duration_ms");
+        #[allow(clippy::cast_precision_loss)]
+        let avg_duration_ms = if total_calls > 0 {
+            sum_dur / total_calls as f64
+        } else {
+            0.0
+        };
+        #[allow(clippy::cast_precision_loss)]
+        let current_rpm = (recent_calls as f64) / 5.0;
+
+        let cost_totals: Vec<Value> = cost_rows
+            .into_iter()
+            .map(|r| {
+                json!({
+                    "currency": r.get::<String, _>("currency"),
+                    "amount": r.get::<f64, _>("amount"),
+                })
+            })
+            .collect();
+
+        let days_data: Vec<Value> = daily_rows
+            .into_iter()
+            .map(|r| {
+                json!({
+                    "date": r.get::<NaiveDate, _>("stat_date"),
+                    "callCount": r.get::<i64, _>("calls"),
+                    "successCount": r.get::<i64, _>("success_calls"),
+                })
+            })
+            .collect();
+
+        Ok(json!({
+            "summary": {
+                "totalCalls": total_calls,
+                "todayCalls": today_calls,
+                "successCalls": success_calls,
+                "errorCalls": total_calls - success_calls,
+                "transportErrors": sum_row.get::<i64, _>("transport_errors"),
+                "rpcErrors": sum_row.get::<i64, _>("rpc_errors"),
+                "toolErrors": sum_row.get::<i64, _>("tool_errors"),
+                "totalBytes": sum_row.get::<i64, _>("total_bytes"),
+                "avgDurationMs": avg_duration_ms,
+                "currentRpm": current_rpm,
+                "costTotals": cost_totals,
+            },
+            "days": days_data,
+        }))
+    }
+    .await;
+    to_resp(res)
+}
+
+/// `GET /api/v1/stats/mcp-leaderboard`: Top MCP servers and tools.
+async fn mcp_leaderboard_handler(
+    State(state): State<AppState>,
+    Query(q): Query<RangeQuery>,
+) -> Response {
+    let Some(pool) = state.db_pool.as_ref() else {
+        return ApiError::with_message(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "service_unavailable",
+            "PostgreSQL is not configured",
+        )
+        .into_response();
+    };
+    let catalog = state.catalog.load_full();
+    let tz_offset = timezone_offset_secs(&state.config.ui.timezone);
+    let today = local_stat_date(Utc::now(), tz_offset);
+    let days = q.days.unwrap_or(30).clamp(1, 365);
+    let start_date = today - Duration::days(days - 1);
+    let order_by = match q.sort.as_deref() {
+        Some("latency") => "avg_duration_ms ASC",
+        Some("success_rate") => "success_rate DESC, call_count DESC",
+        _ => "call_count DESC",
+    };
+
+    let res: Result<Value, ApiError> = async {
+        let sql = format!(
+            "SELECT mcp_server_id, tool_name, \
+                    COALESCE(SUM(call_count), 0)::BIGINT AS call_count, \
+                    COALESCE(SUM(success_count), 0)::BIGINT AS success_count, \
+                    COALESCE(SUM(request_bytes + response_bytes), 0)::BIGINT AS total_bytes, \
+                    CASE WHEN SUM(call_count) > 0 THEN SUM(sum_duration_ms) / SUM(call_count) ELSE 0 END AS avg_duration_ms, \
+                    CASE WHEN SUM(call_count) > 0 THEN (SUM(success_count)::DOUBLE PRECISION * 100.0 / SUM(call_count)) ELSE 100.0 END AS success_rate \
+             FROM daily_mcp_stats \
+             WHERE stat_date >= $1 \
+             GROUP BY mcp_server_id, tool_name \
+             ORDER BY {order_by} \
+             LIMIT 12"
+        );
+        let rows = sqlx::query(&sql)
+            .bind(start_date)
+            .fetch_all(pool)
+            .await
+            .map_err(|e| err_internal(e.to_string()))?;
+
+        let items: Vec<Value> = rows
+            .into_iter()
+            .map(|r| {
+                let srv_id = r.get::<String, _>("mcp_server_id");
+                let (srv_slug, srv_name, srv_icon, _) = catalog.directory.mcp_server_display(&srv_id);
+                json!({
+                    "mcpServerId": srv_id,
+                    "mcpServerSlug": srv_slug,
+                    "mcpServerName": srv_name,
+                    "mcpServerIcon": srv_icon,
+                    "toolName": r.get::<String, _>("tool_name"),
+                    "callCount": r.get::<i64, _>("call_count"),
+                    "successCount": r.get::<i64, _>("success_count"),
+                    "totalBytes": r.get::<i64, _>("total_bytes"),
+                    "avgDurationMs": r.get::<f64, _>("avg_duration_ms"),
+                    "successRate": r.get::<f64, _>("success_rate"),
+                })
+            })
+            .collect();
+        Ok(json!(items))
+    }
+    .await;
+    to_resp(res)
+}
+
+/// `GET /api/v1/stats/daily-mcp`: Daily MCP call counts stacked by server.
+async fn daily_mcp_handler(State(state): State<AppState>, Query(q): Query<RangeQuery>) -> Response {
+    let Some(pool) = state.db_pool.as_ref() else {
+        return ApiError::with_message(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "service_unavailable",
+            "PostgreSQL is not configured",
+        )
+        .into_response();
+    };
+    let catalog = state.catalog.load_full();
+    let tz_offset = timezone_offset_secs(&state.config.ui.timezone);
+    let today = local_stat_date(Utc::now(), tz_offset);
+    let days = q.days.unwrap_or(30).clamp(1, 365);
+    let start_date = today - Duration::days(days - 1);
+
+    let res: Result<Value, ApiError> = async {
+        let rows = sqlx::query(
+            "SELECT stat_date, mcp_server_id, COALESCE(SUM(call_count), 0)::BIGINT AS calls \
+             FROM daily_mcp_stats WHERE stat_date >= $1 \
+             GROUP BY stat_date, mcp_server_id ORDER BY stat_date ASC, calls DESC",
+        )
+        .bind(start_date)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+
+        let mut by_date: HashMap<NaiveDate, Vec<Value>> = HashMap::new();
+        for r in rows {
+            let d = r.get::<NaiveDate, _>("stat_date");
+            let srv_id = r.get::<String, _>("mcp_server_id");
+            let (_, srv_name, srv_icon, _) = catalog.directory.mcp_server_display(&srv_id);
+            by_date.entry(d).or_default().push(json!({
+                "serverId": srv_id,
+                "serverName": srv_name,
+                "serverIcon": srv_icon,
+                "calls": r.get::<i64, _>("calls"),
+            }));
+        }
+
+        let mut out = Vec::new();
+        for offset in 0..days {
+            let d = start_date + Duration::days(offset);
+            let servers = by_date.remove(&d).unwrap_or_default();
+            let total: i64 = servers
+                .iter()
+                .filter_map(|v| v.get("calls").and_then(Value::as_i64))
+                .sum();
+            out.push(json!({
+                "date": d,
+                "totalCalls": total,
+                "servers": servers,
+            }));
+        }
+        Ok(json!(out))
+    }
+    .await;
+    to_resp(res)
+}
+
+/// `GET /api/v1/stats/monitoring/core/usage`: Cross-domain Core traffic & gateway overhead.
+#[allow(clippy::too_many_lines)]
+async fn core_usage_handler(
+    State(state): State<AppState>,
+    Query(q): Query<RangeQuery>,
+) -> Response {
+    let Some(pool) = state.db_pool.as_ref() else {
+        return ApiError::with_message(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "service_unavailable",
+            "PostgreSQL is not configured",
+        )
+        .into_response();
+    };
+    let (start_utc, end_utc, unit) = resolve_bounds(&q);
+    let catalog = state.catalog.load_full();
+
+    let res: Result<Value, ApiError> = async {
+        let model_rows = sqlx::query(
+            "SELECT date_trunc($1, created_at) AS bucket, COUNT(*)::BIGINT AS cnt, \
+                    COALESCE(AVG(gateway_overhead_ms), 0)::DOUBLE PRECISION AS overhead \
+             FROM business_request_logs WHERE created_at >= $2 AND created_at < $3 GROUP BY bucket ORDER BY bucket ASC",
+        )
+        .bind(unit)
+        .bind(start_utc)
+        .bind(end_utc)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+
+        let mcp_rows = sqlx::query(
+            "SELECT date_trunc($1, created_at) AS bucket, COUNT(*)::BIGINT AS cnt, \
+                    COALESCE(AVG(gateway_overhead_ms), 0)::DOUBLE PRECISION AS overhead \
+             FROM business_mcp_request_logs WHERE created_at >= $2 AND created_at < $3 GROUP BY bucket ORDER BY bucket ASC",
+        )
+        .bind(unit)
+        .bind(start_utc)
+        .bind(end_utc)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+
+        let mut map: std::collections::BTreeMap<DateTime<Utc>, (i64, i64, f64, f64)> =
+            std::collections::BTreeMap::new();
+        let mut total_model = 0i64;
+        let mut total_mcp = 0i64;
+        for r in model_rows {
+            let b: DateTime<Utc> = r.get("bucket");
+            let c: i64 = r.get("cnt");
+            let o: f64 = r.get("overhead");
+            total_model += c;
+            let entry = map.entry(b).or_insert((0, 0, 0.0, 0.0));
+            entry.0 = c;
+            entry.2 = o;
+        }
+        for r in mcp_rows {
+            let b: DateTime<Utc> = r.get("bucket");
+            let c: i64 = r.get("cnt");
+            let o: f64 = r.get("overhead");
+            total_mcp += c;
+            let entry = map.entry(b).or_insert((0, 0, 0.0, 0.0));
+            entry.1 = c;
+            entry.3 = o;
+        }
+
+        let buckets: Vec<Value> = map
+            .into_iter()
+            .map(|(ts, (m, c, mo, co))| {
+                json!({
+                    "label": ts.format(if unit == "day" { "%m-%d" } else { "%m-%d %H:%M" }).to_string(),
+                    "modelRequests": m,
+                    "mcpCalls": c,
+                    "totalRequests": m + c,
+                    "modelOverheadMs": mo,
+                    "mcpOverheadMs": co,
+                })
+            })
+            .collect();
+
+        let top_consumers_model = sqlx::query(
+            "SELECT project_id AS id, COUNT(*)::BIGINT AS cnt FROM business_request_logs \
+             WHERE created_at >= $1 AND created_at < $2 GROUP BY project_id ORDER BY cnt DESC LIMIT 6",
+        )
+        .bind(start_utc)
+        .bind(end_utc)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+
+        let top_consumers_mcp = sqlx::query(
+            "SELECT mcp_endpoint_id AS id, COUNT(*)::BIGINT AS cnt FROM business_mcp_request_logs \
+             WHERE created_at >= $1 AND created_at < $2 GROUP BY mcp_endpoint_id ORDER BY cnt DESC LIMIT 6",
+        )
+        .bind(start_utc)
+        .bind(end_utc)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+
+        let mut consumers = Vec::new();
+        for r in top_consumers_model {
+            let id: String = r.get("id");
+            let (_, name, icon, _) = catalog.directory.project_display(&id);
+            consumers.push(json!({
+                "id": id, "name": name, "icon": icon, "domain": "model", "count": r.get::<i64, _>("cnt")
+            }));
+        }
+        for r in top_consumers_mcp {
+            let id: String = r.get("id");
+            let (_, name, icon, _) = catalog.directory.mcp_endpoint_display(&id);
+            consumers.push(json!({
+                "id": id, "name": name, "icon": icon, "domain": "mcp", "count": r.get::<i64, _>("cnt")
+            }));
+        }
+        consumers.sort_by(|a, b| {
+            b.get("count")
+                .and_then(Value::as_i64)
+                .cmp(&a.get("count").and_then(Value::as_i64))
+        });
+
+        Ok(json!({
+            "summary": {
+                "totalRequests": total_model + total_mcp,
+                "modelRequests": total_model,
+                "mcpCalls": total_mcp,
+            },
+            "buckets": buckets,
+            "topConsumers": consumers,
+        }))
+    }
+    .await;
+    to_resp(res)
+}
+
+/// `GET /api/v1/stats/monitoring/core/cost`: Cross-domain Core cost breakdown.
+async fn core_cost_handler(State(state): State<AppState>, Query(q): Query<RangeQuery>) -> Response {
+    let Some(pool) = state.db_pool.as_ref() else {
+        return ApiError::with_message(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "service_unavailable",
+            "PostgreSQL is not configured",
+        )
+        .into_response();
+    };
+    let (start_utc, end_utc, _) = resolve_bounds(&q);
+    let tz_offset = timezone_offset_secs(&state.config.ui.timezone);
+    let start_date = local_stat_date(start_utc, tz_offset);
+    let end_date = local_stat_date(end_utc, tz_offset);
+
+    let res: Result<Value, ApiError> = async {
+        let rows = sqlx::query(
+            "SELECT stat_date, domain, currency, COALESCE(SUM(total_amount), 0)::DOUBLE PRECISION AS amount \
+             FROM daily_gateway_cost_v \
+             WHERE stat_date >= $1 AND stat_date <= $2 \
+             GROUP BY stat_date, domain, currency ORDER BY stat_date ASC",
+        )
+        .bind(start_date)
+        .bind(end_date)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+
+        let mut map: std::collections::BTreeMap<NaiveDate, (f64, f64)> =
+            std::collections::BTreeMap::new();
+        let mut total_model = 0.0f64;
+        let mut total_mcp = 0.0f64;
+        for r in rows {
+            let d: NaiveDate = r.get("stat_date");
+            let dom: String = r.get("domain");
+            let amt: f64 = r.get("amount");
+            let e = map.entry(d).or_insert((0.0, 0.0));
+            if dom == "model" {
+                e.0 += amt;
+                total_model += amt;
+            } else {
+                e.1 += amt;
+                total_mcp += amt;
+            }
+        }
+
+        let buckets: Vec<Value> = map
+            .into_iter()
+            .map(|(d, (m, c))| {
+                json!({
+                    "label": d.format("%m-%d").to_string(),
+                    "modelCost": m,
+                    "mcpCost": c,
+                    "totalCost": m + c,
+                })
+            })
+            .collect();
+
+        Ok(json!({
+            "summary": {
+                "totalCost": total_model + total_mcp,
+                "modelCost": total_model,
+                "mcpCost": total_mcp,
+            },
+            "buckets": buckets,
+        }))
+    }
+    .await;
+    to_resp(res)
+}
+
+/// `GET /api/v1/stats/monitoring/core/errors`: Cross-domain Core error comparison.
+async fn core_errors_handler(
+    State(state): State<AppState>,
+    Query(q): Query<RangeQuery>,
+) -> Response {
+    let Some(pool) = state.db_pool.as_ref() else {
+        return ApiError::with_message(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "service_unavailable",
+            "PostgreSQL is not configured",
+        )
+        .into_response();
+    };
+    let (start_utc, end_utc, unit) = resolve_bounds(&q);
+
+    let res: Result<Value, ApiError> = async {
+        let model_rows = sqlx::query(
+            "SELECT date_trunc($1, created_at) AS bucket, \
+                    COUNT(*)::BIGINT AS total, \
+                    COUNT(*) FILTER (WHERE status_code >= 400)::BIGINT AS errs \
+             FROM business_request_logs WHERE created_at >= $2 AND created_at < $3 GROUP BY bucket ORDER BY bucket ASC",
+        )
+        .bind(unit)
+        .bind(start_utc)
+        .bind(end_utc)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+
+        let mcp_rows = sqlx::query(
+            "SELECT date_trunc($1, created_at) AS bucket, \
+                    COUNT(*)::BIGINT AS total, \
+                    COUNT(*) FILTER (WHERE error_layer IS NOT NULL)::BIGINT AS errs \
+             FROM business_mcp_request_logs WHERE created_at >= $2 AND created_at < $3 GROUP BY bucket ORDER BY bucket ASC",
+        )
+        .bind(unit)
+        .bind(start_utc)
+        .bind(end_utc)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+
+        let mut map: std::collections::BTreeMap<DateTime<Utc>, (i64, i64, i64, i64)> =
+            std::collections::BTreeMap::new();
+        let (mut m_tot, mut m_err, mut c_tot, mut c_err) = (0, 0, 0, 0);
+        for r in model_rows {
+            let b: DateTime<Utc> = r.get("bucket");
+            let t: i64 = r.get("total");
+            let e: i64 = r.get("errs");
+            m_tot += t;
+            m_err += e;
+            let entry = map.entry(b).or_insert((0, 0, 0, 0));
+            entry.0 = t;
+            entry.1 = e;
+        }
+        for r in mcp_rows {
+            let b: DateTime<Utc> = r.get("bucket");
+            let t: i64 = r.get("total");
+            let e: i64 = r.get("errs");
+            c_tot += t;
+            c_err += e;
+            let entry = map.entry(b).or_insert((0, 0, 0, 0));
+            entry.2 = t;
+            entry.3 = e;
+        }
+
+        let buckets: Vec<Value> = map
+            .into_iter()
+            .map(|(ts, (_, me, _, ce))| {
+                json!({
+                    "label": ts.format(if unit == "day" { "%m-%d" } else { "%m-%d %H:%M" }).to_string(),
+                    "modelErrors": me,
+                    "mcpErrors": ce,
+                    "totalErrors": me + ce,
+                })
+            })
+            .collect();
+
+        Ok(json!({
+            "summary": {
+                "totalRequests": m_tot + c_tot,
+                "totalErrors": m_err + c_err,
+                "modelErrors": m_err,
+                "mcpErrors": c_err,
+            },
+            "buckets": buckets,
+        }))
+    }
+    .await;
+    to_resp(res)
+}
+
+/// `GET /api/v1/stats/monitoring/mcp/usage`: MCP Calls, Protocols, Hot Tools, and Payload Bytes.
+#[allow(clippy::too_many_lines)]
+async fn mcp_usage_handler(State(state): State<AppState>, Query(q): Query<RangeQuery>) -> Response {
+    let Some(pool) = state.db_pool.as_ref() else {
+        return ApiError::with_message(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "service_unavailable",
+            "PostgreSQL is not configured",
+        )
+        .into_response();
+    };
+    let (start_utc, end_utc, unit) = resolve_bounds(&q);
+    let catalog = state.catalog.load_full();
+
+    let res: Result<Value, ApiError> = async {
+        let rows = sqlx::query(
+            "SELECT date_trunc($1, created_at) AS bucket, \
+                    COUNT(*) FILTER (WHERE call_kind = 'business')::BIGINT AS biz_calls, \
+                    COUNT(*) FILTER (WHERE call_kind = 'protocol')::BIGINT AS proto_calls, \
+                    COALESCE(SUM(request_bytes), 0)::BIGINT AS req_bytes, \
+                    COALESCE(SUM(response_bytes), 0)::BIGINT AS resp_bytes \
+             FROM mcp_request_logs \
+             WHERE mcp_endpoint_id IS NOT NULL AND created_at >= $2 AND created_at < $3 \
+             GROUP BY bucket ORDER BY bucket ASC",
+        )
+        .bind(unit)
+        .bind(start_utc)
+        .bind(end_utc)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+
+        let mut total_biz = 0i64;
+        let mut total_proto = 0i64;
+        let mut total_bytes = 0i64;
+        let buckets: Vec<Value> = rows
+            .into_iter()
+            .map(|r| {
+                let ts: DateTime<Utc> = r.get("bucket");
+                let biz: i64 = r.get("biz_calls");
+                let proto: i64 = r.get("proto_calls");
+                let rq: i64 = r.get("req_bytes");
+                let rp: i64 = r.get("resp_bytes");
+                total_biz += biz;
+                total_proto += proto;
+                total_bytes += rq + rp;
+                json!({
+                    "label": ts.format(if unit == "day" { "%m-%d" } else { "%m-%d %H:%M" }).to_string(),
+                    "businessCalls": biz,
+                    "protocolCalls": proto,
+                    "requestBytes": rq,
+                    "responseBytes": rp,
+                })
+            })
+            .collect();
+
+        let by_transport = sqlx::query(
+            "SELECT transport_type AS name, COUNT(*)::BIGINT AS cnt FROM business_mcp_request_logs \
+             WHERE created_at >= $1 AND created_at < $2 GROUP BY transport_type ORDER BY cnt DESC",
+        )
+        .bind(start_utc)
+        .bind(end_utc)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?
+        .into_iter()
+        .map(|r| json!({ "name": r.get::<String, _>("name"), "count": r.get::<i64, _>("cnt") }))
+        .collect::<Vec<_>>();
+
+        let by_method = sqlx::query(
+            "SELECT rpc_method AS name, COUNT(*)::BIGINT AS cnt FROM mcp_request_logs \
+             WHERE mcp_endpoint_id IS NOT NULL AND created_at >= $1 AND created_at < $2 GROUP BY rpc_method ORDER BY cnt DESC",
+        )
+        .bind(start_utc)
+        .bind(end_utc)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?
+        .into_iter()
+        .map(|r| json!({ "name": r.get::<String, _>("name"), "count": r.get::<i64, _>("cnt") }))
+        .collect::<Vec<_>>();
+
+        let top_tools = sqlx::query(
+            "SELECT mcp_server_id, COALESCE(upstream_tool_name, rpc_method) AS tool, \
+                    COUNT(*)::BIGINT AS cnt, COALESCE(AVG(response_bytes), 0)::DOUBLE PRECISION AS avg_resp_bytes \
+             FROM business_mcp_request_logs \
+             WHERE created_at >= $1 AND created_at < $2 \
+             GROUP BY mcp_server_id, tool ORDER BY cnt DESC LIMIT 10",
+        )
+        .bind(start_utc)
+        .bind(end_utc)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?
+        .into_iter()
+        .map(|r| {
+            let srv_id: String = r.get("mcp_server_id");
+            let (_, srv_name, srv_icon, _) = catalog.directory.mcp_server_display(&srv_id);
+            json!({
+                "serverId": srv_id,
+                "serverName": srv_name,
+                "serverIcon": srv_icon,
+                "toolName": r.get::<String, _>("tool"),
+                "count": r.get::<i64, _>("cnt"),
+                "avgResponseBytes": r.get::<f64, _>("avg_resp_bytes"),
+            })
+        })
+        .collect::<Vec<_>>();
+
+        Ok(json!({
+            "summary": {
+                "businessCalls": total_biz,
+                "protocolCalls": total_proto,
+                "totalBytes": total_bytes,
+            },
+            "buckets": buckets,
+            "byTransport": by_transport,
+            "byMethod": by_method,
+            "topTools": top_tools,
+        }))
+    }
+    .await;
+    to_resp(res)
+}
+
+/// `GET /api/v1/stats/monitoring/mcp/performance`: Latency percentiles & stage breakdown.
+async fn mcp_performance_handler(
+    State(state): State<AppState>,
+    Query(q): Query<RangeQuery>,
+) -> Response {
+    let Some(pool) = state.db_pool.as_ref() else {
+        return ApiError::with_message(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "service_unavailable",
+            "PostgreSQL is not configured",
+        )
+        .into_response();
+    };
+    let (start_utc, end_utc, unit) = resolve_bounds(&q);
+    let catalog = state.catalog.load_full();
+
+    let res: Result<Value, ApiError> = async {
+        let rows = sqlx::query(
+            "SELECT date_trunc($1, created_at) AS bucket, \
+                    COALESCE(PERCENTILE_CONT(0.50) WITHIN GROUP (ORDER BY total_duration_ms), 0)::DOUBLE PRECISION AS p50, \
+                    COALESCE(PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY total_duration_ms), 0)::DOUBLE PRECISION AS p95, \
+                    COALESCE(AVG(session_init_ms), 0)::DOUBLE PRECISION AS init_ms, \
+                    COALESCE(AVG(gateway_overhead_ms), 0)::DOUBLE PRECISION AS gw_ms, \
+                    COALESCE(AVG(upstream_first_byte_ms), 0)::DOUBLE PRECISION AS fb_ms \
+             FROM business_mcp_request_logs WHERE created_at >= $2 AND created_at < $3 GROUP BY bucket ORDER BY bucket ASC",
+        )
+        .bind(unit)
+        .bind(start_utc)
+        .bind(end_utc)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+
+        let buckets: Vec<Value> = rows
+            .into_iter()
+            .map(|r| {
+                let ts: DateTime<Utc> = r.get("bucket");
+                json!({
+                    "label": ts.format(if unit == "day" { "%m-%d" } else { "%m-%d %H:%M" }).to_string(),
+                    "p50Ms": r.get::<f64, _>("p50"),
+                    "p95Ms": r.get::<f64, _>("p95"),
+                    "sessionInitMs": r.get::<f64, _>("init_ms"),
+                    "gatewayOverheadMs": r.get::<f64, _>("gw_ms"),
+                    "upstreamFirstByteMs": r.get::<f64, _>("fb_ms"),
+                })
+            })
+            .collect();
+
+        let by_server = sqlx::query(
+            "SELECT mcp_server_id, COUNT(*)::BIGINT AS cnt, \
+                    COALESCE(PERCENTILE_CONT(0.50) WITHIN GROUP (ORDER BY total_duration_ms), 0)::DOUBLE PRECISION AS p50, \
+                    COALESCE(PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY total_duration_ms), 0)::DOUBLE PRECISION AS p95 \
+             FROM business_mcp_request_logs WHERE created_at >= $1 AND created_at < $2 GROUP BY mcp_server_id ORDER BY cnt DESC",
+        )
+        .bind(start_utc)
+        .bind(end_utc)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?
+        .into_iter()
+        .map(|r| {
+            let srv_id: String = r.get("mcp_server_id");
+            let (_, name, icon, _) = catalog.directory.mcp_server_display(&srv_id);
+            json!({
+                "serverId": srv_id,
+                "serverName": name,
+                "serverIcon": icon,
+                "calls": r.get::<i64, _>("cnt"),
+                "p50Ms": r.get::<f64, _>("p50"),
+                "p95Ms": r.get::<f64, _>("p95"),
+            })
+        })
+        .collect::<Vec<_>>();
+
+        Ok(json!({ "buckets": buckets, "byServer": by_server }))
+    }
+    .await;
+    to_resp(res)
+}
+
+/// `GET /api/v1/stats/monitoring/mcp/forwarding`: Endpoint -> Server mappings & fallback stats.
+async fn mcp_forwarding_handler(
+    State(state): State<AppState>,
+    Query(q): Query<RangeQuery>,
+) -> Response {
+    let Some(pool) = state.db_pool.as_ref() else {
+        return ApiError::with_message(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "service_unavailable",
+            "PostgreSQL is not configured",
+        )
+        .into_response();
+    };
+    let (start_utc, end_utc, _) = resolve_bounds(&q);
+    let catalog = state.catalog.load_full();
+
+    let res: Result<Value, ApiError> = async {
+        let rows = sqlx::query(
+            "SELECT mcp_endpoint_id, mcp_server_id, COUNT(*)::BIGINT AS calls, \
+                    COUNT(*) FILTER (WHERE is_fallback)::BIGINT AS fallbacks, \
+                    COUNT(*) FILTER (WHERE error_layer IS NULL)::BIGINT AS successes \
+             FROM business_mcp_request_logs \
+             WHERE created_at >= $1 AND created_at < $2 \
+             GROUP BY mcp_endpoint_id, mcp_server_id ORDER BY calls DESC",
+        )
+        .bind(start_utc)
+        .bind(end_utc)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+
+        let mut total_calls = 0i64;
+        let mut total_fallbacks = 0i64;
+        let mappings: Vec<Value> = rows
+            .into_iter()
+            .map(|r| {
+                let ep_id: String = r.get("mcp_endpoint_id");
+                let srv_id: String = r.get("mcp_server_id");
+                let calls: i64 = r.get("calls");
+                let fb: i64 = r.get("fallbacks");
+                let ok: i64 = r.get("successes");
+                total_calls += calls;
+                total_fallbacks += fb;
+                let (_, ep_name, ep_icon, _) = catalog.directory.mcp_endpoint_display(&ep_id);
+                let (_, srv_name, srv_icon, _) = catalog.directory.mcp_server_display(&srv_id);
+                json!({
+                    "endpointId": ep_id, "endpointName": ep_name, "endpointIcon": ep_icon,
+                    "serverId": srv_id, "serverName": srv_name, "serverIcon": srv_icon,
+                    "calls": calls, "fallbacks": fb, "successes": ok,
+                })
+            })
+            .collect();
+
+        Ok(json!({
+            "summary": {
+                "totalCalls": total_calls,
+                "fallbackCalls": total_fallbacks,
+                "activeBindings": catalog.mcp_endpoints.iter().map(|e| e.bindings.len()).sum::<usize>(),
+            },
+            "mappings": mappings,
+        }))
+    }
+    .await;
+    to_resp(res)
+}
+
+/// `GET /api/v1/stats/monitoring/mcp/errors`: Three-layer error model (transport / jsonrpc / tool).
+async fn mcp_errors_handler(
+    State(state): State<AppState>,
+    Query(q): Query<RangeQuery>,
+) -> Response {
+    let Some(pool) = state.db_pool.as_ref() else {
+        return ApiError::with_message(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "service_unavailable",
+            "PostgreSQL is not configured",
+        )
+        .into_response();
+    };
+    let (start_utc, end_utc, unit) = resolve_bounds(&q);
+    let catalog = state.catalog.load_full();
+
+    let res: Result<Value, ApiError> = async {
+        let rows = sqlx::query(
+            "SELECT date_trunc($1, created_at) AS bucket, \
+                    COUNT(*) FILTER (WHERE error_layer IN ('transport', 'gateway'))::BIGINT AS transport_err, \
+                    COUNT(*) FILTER (WHERE error_layer = 'jsonrpc')::BIGINT AS rpc_err, \
+                    COUNT(*) FILTER (WHERE error_layer = 'tool')::BIGINT AS tool_err \
+             FROM business_mcp_request_logs WHERE created_at >= $2 AND created_at < $3 GROUP BY bucket ORDER BY bucket ASC",
+        )
+        .bind(unit)
+        .bind(start_utc)
+        .bind(end_utc)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+
+        let (mut tr_sum, mut rpc_sum, mut tool_sum) = (0i64, 0i64, 0i64);
+        let buckets: Vec<Value> = rows
+            .into_iter()
+            .map(|r| {
+                let ts: DateTime<Utc> = r.get("bucket");
+                let tr: i64 = r.get("transport_err");
+                let rpc: i64 = r.get("rpc_err");
+                let tl: i64 = r.get("tool_err");
+                tr_sum += tr;
+                rpc_sum += rpc;
+                tool_sum += tl;
+                json!({
+                    "label": ts.format(if unit == "day" { "%m-%d" } else { "%m-%d %H:%M" }).to_string(),
+                    "transportErrors": tr,
+                    "rpcErrors": rpc,
+                    "toolErrors": tl,
+                })
+            })
+            .collect();
+
+        let top_failing_tools = sqlx::query(
+            "SELECT mcp_server_id, COALESCE(upstream_tool_name, rpc_method) AS tool, error_layer, COUNT(*)::BIGINT AS cnt \
+             FROM business_mcp_request_logs \
+             WHERE error_layer IS NOT NULL AND created_at >= $1 AND created_at < $2 \
+             GROUP BY mcp_server_id, tool, error_layer ORDER BY cnt DESC LIMIT 10",
+        )
+        .bind(start_utc)
+        .bind(end_utc)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?
+        .into_iter()
+        .map(|r| {
+            let srv_id: String = r.get("mcp_server_id");
+            let (_, srv_name, srv_icon, _) = catalog.directory.mcp_server_display(&srv_id);
+            json!({
+                "serverId": srv_id,
+                "serverName": srv_name,
+                "serverIcon": srv_icon,
+                "toolName": r.get::<String, _>("tool"),
+                "errorLayer": r.get::<String, _>("error_layer"),
+                "count": r.get::<i64, _>("cnt"),
+            })
+        })
+        .collect::<Vec<_>>();
+
+        Ok(json!({
+            "summary": {
+                "transportErrors": tr_sum,
+                "rpcErrors": rpc_sum,
+                "toolErrors": tool_sum,
+                "totalErrors": tr_sum + rpc_sum + tool_sum,
+            },
+            "buckets": buckets,
+            "topFailingTools": top_failing_tools,
+        }))
+    }
+    .await;
+    to_resp(res)
+}
+
+/// `GET /api/v1/stats/monitoring/mcp/cost`: MCP cost by day, server, and endpoint.
+async fn mcp_cost_handler(State(state): State<AppState>, Query(q): Query<RangeQuery>) -> Response {
+    let Some(pool) = state.db_pool.as_ref() else {
+        return ApiError::with_message(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "service_unavailable",
+            "PostgreSQL is not configured",
+        )
+        .into_response();
+    };
+    let (start_utc, end_utc, _) = resolve_bounds(&q);
+    let tz_offset = timezone_offset_secs(&state.config.ui.timezone);
+    let start_date = local_stat_date(start_utc, tz_offset);
+    let end_date = local_stat_date(end_utc, tz_offset);
+    let catalog = state.catalog.load_full();
+
+    let res: Result<Value, ApiError> = async {
+        let daily_rows = sqlx::query(
+            "SELECT stat_date, currency, COALESCE(SUM(total_amount), 0)::DOUBLE PRECISION AS amount \
+             FROM daily_mcp_cost_stats WHERE stat_date >= $1 AND stat_date <= $2 \
+             GROUP BY stat_date, currency ORDER BY stat_date ASC",
+        )
+        .bind(start_date)
+        .bind(end_date)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+
+        let mut total_amount = 0.0f64;
+        let buckets: Vec<Value> = daily_rows
+            .into_iter()
+            .map(|r| {
+                let amt: f64 = r.get("amount");
+                total_amount += amt;
+                json!({
+                    "label": r.get::<NaiveDate, _>("stat_date").format("%m-%d").to_string(),
+                    "currency": r.get::<String, _>("currency"),
+                    "amount": amt,
+                })
+            })
+            .collect();
+
+        let by_endpoint = sqlx::query(
+            "SELECT mcp_endpoint_id, currency, COALESCE(SUM(total_amount), 0)::DOUBLE PRECISION AS amount \
+             FROM daily_mcp_cost_stats WHERE stat_date >= $1 AND stat_date <= $2 \
+             GROUP BY mcp_endpoint_id, currency ORDER BY amount DESC LIMIT 10",
+        )
+        .bind(start_date)
+        .bind(end_date)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?
+        .into_iter()
+        .map(|r| {
+            let ep_id: String = r.get("mcp_endpoint_id");
+            let (_, name, icon, _) = catalog.directory.mcp_endpoint_display(&ep_id);
+            json!({
+                "endpointId": ep_id,
+                "endpointName": name,
+                "endpointIcon": icon,
+                "currency": r.get::<String, _>("currency"),
+                "amount": r.get::<f64, _>("amount"),
+            })
+        })
+        .collect::<Vec<_>>();
+
+        Ok(json!({
+            "summary": { "totalAmount": total_amount },
+            "buckets": buckets,
+            "byEndpoint": by_endpoint,
+        }))
+    }
+    .await;
+    to_resp(res)
+}
+
+/// `GET /api/v1/stats/monitoring/mcp/sessions`: MCP transport pools, live sessions, and capabilities.
+async fn mcp_sessions_handler(
+    State(state): State<AppState>,
+    Query(_q): Query<RangeQuery>,
+) -> Response {
+    let Some(pool) = state.db_pool.as_ref() else {
+        return ApiError::with_message(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "service_unavailable",
+            "PostgreSQL is not configured",
+        )
+        .into_response();
+    };
+    let catalog = state.catalog.load_full();
+    let live_requests = state.realtime.mcp_request_snapshot();
+
+    let res: Result<Value, ApiError> = async {
+        let caps = sqlx::query(
+            "SELECT mcp_server_id, protocol_version, COALESCE(jsonb_array_length(tools_json), 0) AS tool_count, synced_at, last_error \
+             FROM mcp_server_capabilities ORDER BY synced_at DESC",
+        )
+        .fetch_all(pool)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?
+        .into_iter()
+        .map(|r| {
+            let srv_id: String = r.get("mcp_server_id");
+            let (_, name, icon, _) = catalog.directory.mcp_server_display(&srv_id);
+            json!({
+                "serverId": srv_id,
+                "serverName": name,
+                "serverIcon": icon,
+                "protocolVersion": r.get::<Option<String>, _>("protocol_version"),
+                "toolCount": r.get::<i32, _>("tool_count"),
+                "syncedAt": r.get::<DateTime<Utc>, _>("synced_at"),
+                "lastError": r.get::<Option<String>, _>("last_error"),
+            })
+        })
+        .collect::<Vec<_>>();
+
+        let active_sessions = live_requests
+            .iter()
+            .filter(|r| !matches!(r.phase.as_str(), "completed" | "failed"))
+            .count();
+
+        Ok(json!({
+            "summary": {
+                "totalServers": catalog.mcp_servers.len(),
+                "totalEndpoints": catalog.mcp_endpoints.len(),
+                "activeInflight": active_sessions,
+                "cachedCapabilities": caps.len(),
+            },
+            "capabilities": caps,
+        }))
+    }
+    .await;
+    to_resp(res)
+}

@@ -177,3 +177,69 @@ export async function fetchRecentRequests(
       fetchJson<RecentRequestsResponse>(`/api/v1/stats/recent-requests${qs}`, sig),
   });
 }
+
+export interface McpOverviewResponse {
+  summary: {
+    totalCalls: number;
+    todayCalls: number;
+    successCalls: number;
+    errorCalls: number;
+    transportErrors: number;
+    rpcErrors: number;
+    toolErrors: number;
+    totalBytes: number;
+    avgDurationMs: number;
+    currentRpm: number;
+    costTotals: { currency: string; amount: number }[];
+  };
+  days: { date: string; callCount: number; successCount: number }[];
+}
+
+export interface McpLeaderboardItem {
+  mcpServerId: string;
+  mcpServerSlug: string;
+  mcpServerName: string;
+  mcpServerIcon: string;
+  toolName: string;
+  callCount: number;
+  successCount: number;
+  totalBytes: number;
+  avgDurationMs: number;
+  successRate: number;
+}
+
+export interface DailyMcpDay {
+  date: string;
+  totalCalls: number;
+  servers: {
+    serverId: string;
+    serverName: string;
+    serverIcon: string;
+    calls: number;
+  }[];
+}
+
+export function fetchMcpOverview(
+  days: number,
+  signal?: AbortSignal,
+): Promise<McpOverviewResponse> {
+  return fetchJson<McpOverviewResponse>(`/api/v1/stats/overview/mcp?days=${days}`, signal);
+}
+
+export function fetchMcpLeaderboard(
+  days: number,
+  sort = "calls",
+  signal?: AbortSignal,
+): Promise<McpLeaderboardItem[]> {
+  return fetchJson<McpLeaderboardItem[]>(
+    `/api/v1/stats/mcp-leaderboard?days=${days}&sort=${encodeURIComponent(sort)}`,
+    signal,
+  );
+}
+
+export function fetchDailyMcp(
+  days: number,
+  signal?: AbortSignal,
+): Promise<DailyMcpDay[]> {
+  return fetchJson<DailyMcpDay[]>(`/api/v1/stats/daily-mcp?days=${days}`, signal);
+}

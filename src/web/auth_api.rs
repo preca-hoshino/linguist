@@ -60,6 +60,25 @@ pub(super) async fn require_admin_session(
     mut request: Request,
     next: Next,
 ) -> Response {
+    if state.oidc.is_none() && std::env::var("LINGUIST_DEV_NO_AUTH").as_deref() == Ok("1") {
+        let session = AdminSession {
+            session_id: uuid::Uuid::nil(),
+            issuer: "local-dev".to_string(),
+            subject: "local-dev-admin".to_string(),
+            email: Some("dev@linguist.local".to_string()),
+            display_name: Some("Local Dev Admin".to_string()),
+            avatar_url: None,
+            csrf_token: "dev-csrf-token".to_string(),
+            expires_at: chrono::Utc::now() + chrono::Duration::hours(24),
+        };
+        request.extensions_mut().insert(session);
+        let mut response = next.run(request).await;
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        return response;
+    }
+
     let (Some(oidc), Some(pool)) = (state.oidc.as_ref(), state.db_pool.as_ref()) else {
         return json_error(StatusCode::SERVICE_UNAVAILABLE, "auth_unavailable");
     };

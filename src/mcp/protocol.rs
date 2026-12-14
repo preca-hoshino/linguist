@@ -131,7 +131,7 @@ pub(super) async fn method_not_allowed_handler() -> Response {
 }
 
 /// Processes a single JSON-RPC 2.0 request or notification; returns `None` for notifications.
-async fn handle_single_message(
+pub(crate) async fn handle_single_message(
     mcp: &crate::mcp::McpRuntime,
     policy: McpAccessPolicy,
     raw: Value,

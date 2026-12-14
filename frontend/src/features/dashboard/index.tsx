@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { usePreferences } from "@/context/preferences-provider";
 import { useErrorToast } from "@/hooks/use-error-toast";
 import { useRealtimeSubscription } from "@/hooks/use-realtime-subscription";
@@ -11,8 +11,15 @@ import { Main } from "@/components/layout/main";
 import { ProfileDropdown } from "@/components/profile-dropdown";
 import { Search } from "@/components/search";
 import { ThemeSwitch } from "@/components/theme-switch";
-import { fetchDailyModels, fetchLeaderboard, fetchOverview } from "./api";
+import {
+  fetchDailyMcp,
+  fetchDailyModels,
+  fetchLeaderboard,
+  fetchOverview,
+  type DailyMcpDay,
+} from "./api";
 import { ContributionWall } from "./components/contribution-wall";
+import { McpDailyCallsChart } from "./components/dual-overview-panels";
 import { DashboardKpiCards } from "./components/kpi-cards";
 import { ModelLeaderboard } from "./components/model-leaderboard";
 import { TokenStackedChart } from "./components/token-stacked-chart";
@@ -29,12 +36,27 @@ export function DashboardPage() {
   const [leaderboardSort, setLeaderboardSort] = useState<LeaderboardSort>("p50_decode_tps");
   const leaderboardDays = 30;
   const [dailyDays, setDailyDays] = useState(30);
+  const [mcpDailyDays, setMcpDailyDays] = useState(30);
 
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [leaderboard, setLeaderboard] = useState<LeaderboardItem[] | null>(null);
   const [dailyModels, setDailyModels] = useState<DailyModelDay[] | null>(null);
   const [billing, setBilling] = useState<BillingDashboard | null>(null);
   const [billingErrorMessage, setBillingErrorMessage] = useState("");
+  const [mcpLoading, setMcpLoading] = useState(true);
+  const [dailyMcp, setDailyMcp] = useState<DailyMcpDay[]>([]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setMcpLoading(true);
+    void fetchDailyMcp(mcpDailyDays, controller.signal)
+      .then(setDailyMcp)
+      .catch(() => {})
+      .finally(() => {
+        if (!controller.signal.aborted) setMcpLoading(false);
+      });
+    return () => { controller.abort(); };
+  }, [overview, mcpDailyDays]);
 
   const effectivePollMs =
     preferences.pollingIntervalMs > 0 ? preferences.pollingIntervalMs : 5000;
@@ -164,6 +186,13 @@ export function DashboardPage() {
           daysWindow={dailyDays}
           loading={!dailyModels && dailySub.isRefreshing}
           onDaysWindowChange={setDailyDays}
+        />
+
+        <McpDailyCallsChart
+          daysData={dailyMcp}
+          daysWindow={mcpDailyDays}
+          loading={mcpLoading && dailyMcp.length === 0}
+          onDaysWindowChange={setMcpDailyDays}
         />
       </Main>
     </>

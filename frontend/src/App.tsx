@@ -13,6 +13,9 @@ import { CatalogPage } from "@/features/catalog";
 import { catalogPath, catalogTitles, type CatalogResource } from "@/features/catalog/types";
 import { DashboardPage } from "@/features/dashboard";
 import { RequestLogsPage } from "@/features/logs";
+import { McpEndpointsPage } from "@/features/mcp-gateway/endpoints-page";
+import { McpServersPage } from "@/features/mcp-gateway/servers-page";
+import { McpLogsPage } from "@/features/mcp-logs";
 import { ScriptLogsPage } from "@/features/script-logs";
 import { DataMonitoringPage } from "@/features/monitoring";
 import { SettingsPage } from "@/features/settings";
@@ -110,6 +113,9 @@ export function App() {
                     <Route path="/" element={<DashboardPage />} />
                     <Route path="/data" element={<DataMonitoringPage />} />
                     <Route path="/model-logs" element={<RequestLogsPage />} />
+                    <Route path="/mcp-logs" element={<McpLogsPage />} />
+                    <Route path="/mcp-servers" element={<McpServersPage />} />
+                    <Route path="/mcp-endpoints" element={<McpEndpointsPage />} />
                     <Route path="/script-logs" element={<ScriptLogsPage />} />
                     {resources.map((resource) => (
                       <Route

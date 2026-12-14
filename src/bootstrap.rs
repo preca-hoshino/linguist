@@ -86,12 +86,16 @@ pub async fn run() -> Result<()> {
             let secrets = CatalogSecrets::from_env()?;
             let pool = db::init_db_pool(&cfg.database).await?;
             let engine = ScriptEngine::new(cfg.script_engine.clone());
-            let provider = PgCatalogProvider::new(pool.clone(), secrets, engine.clone());
+            let provider = PgCatalogProvider::new(pool.clone(), secrets.clone(), engine.clone());
             provider.seed_demo_catalog_if_empty().await?;
             let catalog = provider.load_catalog().await?;
             let tz_offset = db::timezone_offset_secs(&cfg.ui.timezone);
             let inserted = db::seed_demo(&pool, &catalog, &engine, tz_offset, days).await?;
-            println!("Seeded {inserted} demo requests across {days} days into PostgreSQL");
+            let mcp_inserted =
+                crate::mcp_gateway::seed::seed_mcp_demo(&pool, &secrets, tz_offset, days).await?;
+            println!(
+                "Seeded {inserted} model requests and {mcp_inserted} MCP calls across {days} days into PostgreSQL"
+            );
         }
         Commands::Serve => {
             run_serve(cfg).await?;
@@ -139,9 +143,17 @@ async fn load_for_cli(cfg: &AppConfig, pool: Option<sqlx::PgPool>) -> Result<Run
 #[allow(clippy::too_many_lines)]
 async fn run_serve(cfg: AppConfig) -> Result<()> {
     let secrets = CatalogSecrets::from_env()?;
-    let admin_sub = std::env::var("LINGUIST_OIDC_ADMIN_SUB").ok();
-    let oidc_config = cfg.oidc.validate_for_serve(admin_sub.as_deref())?;
-    let oidc_client = OidcClient::new(oidc_config)?;
+    let dev_no_auth = std::env::var("LINGUIST_DEV_NO_AUTH").as_deref() == Ok("1");
+    let oidc_client = if dev_no_auth {
+        warn!(
+            "LINGUIST_DEV_NO_AUTH=1 is active: admin console authentication is bypassed for local development"
+        );
+        None
+    } else {
+        let admin_sub = std::env::var("LINGUIST_OIDC_ADMIN_SUB").ok();
+        let oidc_config = cfg.oidc.validate_for_serve(admin_sub.as_deref())?;
+        Some(OidcClient::new(oidc_config)?)
+    };
     let pool = db::init_db_pool(&cfg.database).await?;
     let redis_store = RedisStore::connect(&cfg.redis).await?;
     let realtime = RealtimeHub::new();
@@ -171,6 +183,13 @@ async fn run_serve(cfg: AppConfig) -> Result<()> {
         Some(std::sync::Arc::clone(&realtime)),
     );
     let log_writer_shutdown = log_writer.clone();
+    let mcp_log_writer = crate::mcp_gateway::McpLogWriterHandle::spawn(
+        pool.clone(),
+        cfg.database.clone(),
+        tz_offset,
+        std::sync::Arc::clone(&realtime),
+    );
+    let mcp_log_writer_shutdown = mcp_log_writer.clone();
     let realtime_shutdown = std::sync::Arc::clone(&realtime);
 
     db::log_system_event(
@@ -190,9 +209,12 @@ async fn run_serve(cfg: AppConfig) -> Result<()> {
         Some(pool.clone()),
         Some(log_writer),
     )?
-    .with_oidc(oidc_client)
+    .with_mcp_log_writer(Some(mcp_log_writer))
     .with_redis(redis_store.clone())
     .with_realtime(realtime);
+    if let Some(oidc) = oidc_client {
+        state = state.with_oidc(oidc);
+    }
 
     if cfg.mcp.enabled {
         let mcp_runtime = McpRuntime::init(
@@ -243,6 +265,9 @@ async fn run_serve(cfg: AppConfig) -> Result<()> {
         "HTTP server drained; flushing telemetry log writer"
     );
     log_writer_shutdown
+        .flush_and_shutdown(Duration::from_secs(graceful_secs.min(15)))
+        .await;
+    mcp_log_writer_shutdown
         .flush_and_shutdown(Duration::from_secs(graceful_secs.min(15)))
         .await;
     script_logs_shutdown

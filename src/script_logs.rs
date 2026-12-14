@@ -40,6 +40,9 @@ pub struct ScriptLog {
     pub owner: ScriptOwner,
     /// Actual invoked entry point.
     pub hook: String,
+    /// Execution domain (`model` or `mcp`).
+    #[serde(default = "default_domain")]
+    pub domain: String,
     /// Validated probe action only, never arbitrary script output.
     #[serde(default)]
     pub decision: Option<String>,
@@ -51,6 +54,11 @@ pub struct ScriptLog {
     pub error_message: Option<String>,
     /// Whether the original thrown exception was intentionally suppressed.
     pub error_detail_suppressed: bool,
+}
+
+/// Default domain for deserialized script logs.
+fn default_domain() -> String {
+    "model".to_string()
 }
 
 /// Nonblocking handle shared with gateway workers.
@@ -155,6 +163,11 @@ impl ScriptLogSink {
             script_slug: unit.slug.clone(),
             owner,
             hook: hook.to_string(),
+            domain: if hook.starts_with("onMcp") {
+                "mcp".to_string()
+            } else {
+                "model".to_string()
+            },
             decision: None,
             request_uid,
             error_category: None,
@@ -410,10 +423,15 @@ async fn persist_or_count(pool: &PgPool, batch: &[ScriptLog], inner: &Inner) {
 /// Inserts one terminal batch idempotently.
 async fn persist_batch(pool: &PgPool, batch: &[ScriptLog]) -> Result<(), sqlx::Error> {
     let mut q = QueryBuilder::<Postgres>::new(
-        "INSERT INTO script_execution_logs (invocation_id, started_at, completed_at, status, duration_ms, script_id, script_name, script_slug, owner_type, owner_id, owner_name, owner_slug, owner_icon, parent_id, parent_name, parent_slug, parent_icon, hook, request_uid, error_category, error_message, decision) ",
+        "INSERT INTO script_execution_logs (invocation_id, started_at, completed_at, status, duration_ms, script_id, script_name, script_slug, owner_type, owner_id, owner_name, owner_slug, owner_icon, parent_id, parent_name, parent_slug, parent_icon, hook, domain, request_uid, error_category, error_message, decision) ",
     );
     q.push_values(batch, |mut b, v| {
         let parent = v.owner.parent.as_ref();
+        let domain = if v.hook.starts_with("onMcp") {
+            "mcp"
+        } else {
+            v.domain.as_str()
+        };
         b.push_bind(v.invocation_id)
             .push_bind(v.started_at)
             .push_bind(v.completed_at)
@@ -432,6 +450,7 @@ async fn persist_batch(pool: &PgPool, batch: &[ScriptLog]) -> Result<(), sqlx::E
             .push_bind(parent.map(|p| &p.slug))
             .push_bind(parent.map(|p| &p.icon))
             .push_bind(&v.hook)
+            .push_bind(domain)
             .push_bind(v.request_uid)
             .push_bind(&v.error_category)
             .push_bind(&v.error_message)

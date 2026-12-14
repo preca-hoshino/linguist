@@ -10,6 +10,7 @@ pub mod db;
 mod health;
 pub mod icons;
 pub mod mcp;
+pub mod mcp_gateway;
 pub mod metrics_cache;
 pub mod models;
 pub mod monitoring_db;

@@ -202,6 +202,151 @@ pub struct RouteRuleConfig {
     pub compiled: CompiledScriptChain,
 }
 
+/// Supported upstream MCP server transport protocols.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum McpTransportType {
+    /// Latest standard single-endpoint Streamable HTTP (2025 stateful & 2026 stateless).
+    StreamableHttp,
+    /// Legacy dual-endpoint HTTP + SSE transport.
+    Sse,
+    /// Local child subprocess communicating via newline-delimited JSON-RPC over stdio.
+    Stdio,
+    /// Built-in in-process Linguist Admin MCP server.
+    Builtin,
+}
+
+impl McpTransportType {
+    /// Parses a database or API transport string into [`McpTransportType`].
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "streamable_http" => Some(Self::StreamableHttp),
+            "sse" => Some(Self::Sse),
+            "stdio" => Some(Self::Stdio),
+            "builtin" => Some(Self::Builtin),
+            _ => None,
+        }
+    }
+
+    /// Canonical `snake_case` representation.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::StreamableHttp => "streamable_http",
+            Self::Sse => "sse",
+            Self::Stdio => "stdio",
+            Self::Builtin => "builtin",
+        }
+    }
+}
+
+/// Normalized supply-side MCP server configuration loaded into `RuntimeCatalog`.
+#[derive(Debug, Clone)]
+pub struct McpServerConfig {
+    /// Immutable short-hash identifier (`msv_<8hex>`).
+    pub id: String,
+    /// Editable server slug (unique among active MCP servers).
+    pub slug: String,
+    /// Display name.
+    pub name: String,
+    /// Gateway-managed icon slug.
+    pub icon: String,
+    /// Whether this MCP server is enabled.
+    pub enabled: bool,
+    /// Whether this is the protected built-in system MCP server.
+    pub is_system: bool,
+    /// Upstream transport protocol.
+    pub transport_type: McpTransportType,
+    /// Non-sensitive transport configuration JSON object.
+    pub transport_config: Value,
+    /// Decrypted upstream credentials JSON object (never logged).
+    pub credentials: Value,
+    /// Ordered script chain.
+    pub scripts: Vec<ScriptItem>,
+    /// Pre-compiled declarations and hooks extracted from `scripts`.
+    pub compiled: CompiledScriptChain,
+    /// Optional per-tool script overrides under this server.
+    pub tool_overrides: Vec<McpToolOverrideConfig>,
+}
+
+/// Optional per-tool override and script chain under an [`McpServerConfig`].
+#[derive(Debug, Clone)]
+pub struct McpToolOverrideConfig {
+    /// Immutable short-hash identifier (`mtl_<8hex>`).
+    pub id: String,
+    /// Owning MCP server short-hash identifier (`msv_<8hex>`).
+    pub mcp_server_id: String,
+    /// Upstream original tool name.
+    pub slug: String,
+    /// Display name.
+    pub name: String,
+    /// Icon slug.
+    pub icon: String,
+    /// Whether this tool is enabled.
+    pub enabled: bool,
+    /// Optional description override.
+    pub description: String,
+    /// Ordered script chain.
+    pub scripts: Vec<ScriptItem>,
+    /// Pre-compiled declarations and hooks extracted from `scripts`.
+    pub compiled: CompiledScriptChain,
+}
+
+/// Forwarding mapping binding an [`McpEndpointConfig`] to an upstream [`McpServerConfig`].
+#[derive(Debug, Clone)]
+pub struct McpEndpointBindingConfig {
+    /// Immutable short-hash identifier (`meb_<8hex>`).
+    pub id: String,
+    /// Owning endpoint short-hash identifier (`mep_<8hex>`).
+    pub endpoint_id: String,
+    /// Primary upstream MCP server (`msv_<8hex>`).
+    pub mcp_server_id: String,
+    /// Optional fallback upstream MCP server (`msv_<8hex>`).
+    pub fallback_server_id: Option<String>,
+    /// Ascending evaluation order.
+    pub position: i64,
+    /// Whether this binding is active.
+    pub enabled: bool,
+    /// Optional tool-name namespace prefix (used when aggregating multiple servers).
+    pub namespace_prefix: String,
+    /// Optional allowlist of tool name patterns.
+    pub allow_tools: Option<Vec<String>>,
+    /// Denylist of tool name patterns.
+    pub deny_tools: Vec<String>,
+    /// When true, only tools marked `readOnlyHint` are exposed/callable.
+    pub read_only_only: bool,
+}
+
+/// Normalized downstream MCP HTTP endpoint configuration (`/mcp/{slug}`).
+#[derive(Debug, Clone)]
+pub struct McpEndpointConfig {
+    /// Immutable short-hash identifier (`mep_<8hex>`).
+    pub id: String,
+    /// Editable URL path slug (`/mcp/{slug}`).
+    pub slug: String,
+    /// Display name.
+    pub name: String,
+    /// Icon slug.
+    pub icon: String,
+    /// Whether this endpoint is enabled.
+    pub enabled: bool,
+    /// Plaintext endpoint authentication key.
+    pub api_key: String,
+    /// Previously active endpoint API key kept valid during a 10-minute rotation grace window.
+    pub previous_api_key: Option<String>,
+    /// Expiration timestamp of `previous_api_key`.
+    pub previous_api_key_expires_at: Option<DateTime<Utc>>,
+    /// Whether `?token=` query parameter auth is accepted for legacy clients.
+    pub allow_query_token: bool,
+    /// Ordered script chain.
+    pub scripts: Vec<ScriptItem>,
+    /// Pre-compiled declarations and hooks extracted from `scripts`.
+    pub compiled: CompiledScriptChain,
+    /// Ordered upstream server forwarding bindings.
+    pub bindings: Vec<McpEndpointBindingConfig>,
+}
+
 /// Lightweight metadata entry for both active and soft-deleted catalog entities.
 #[derive(Debug, Clone, Default)]
 pub struct DirectoryEntry {
@@ -234,4 +379,10 @@ pub struct EntityDirectory {
     pub call_models: std::collections::HashMap<String, DirectoryEntry>,
     /// All routing rules keyed by short-hash `id`.
     pub routes: std::collections::HashMap<String, DirectoryEntry>,
+    /// All MCP servers keyed by short-hash `id`.
+    pub mcp_servers: std::collections::HashMap<String, DirectoryEntry>,
+    /// All MCP tool overrides keyed by short-hash `id`.
+    pub mcp_tools: std::collections::HashMap<String, DirectoryEntry>,
+    /// All MCP endpoints keyed by short-hash `id`.
+    pub mcp_endpoints: std::collections::HashMap<String, DirectoryEntry>,
 }

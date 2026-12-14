@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 
 use crate::models::{
-    DirectoryEntry, EntityDirectory, ProjectConfig, ProviderConfig, RouteRuleConfig,
-    infer_model_icon, infer_provider_icon,
+    DirectoryEntry, EntityDirectory, McpEndpointConfig, McpServerConfig, ProjectConfig,
+    ProviderConfig, RouteRuleConfig, infer_model_icon, infer_provider_icon,
 };
 
 /// Builds a fallback `EntityDirectory` from active in-memory entities (used by unit/e2e tests).
@@ -87,6 +87,56 @@ pub(super) fn build_directory_from_active(
         );
     }
     dir
+}
+
+/// Populates MCP directory entries from active MCP servers and endpoints.
+pub(super) fn extend_directory_with_mcp(
+    dir: &mut EntityDirectory,
+    mcp_servers: &[McpServerConfig],
+    mcp_endpoints: &[McpEndpointConfig],
+) {
+    for s in mcp_servers {
+        dir.mcp_servers.insert(
+            s.id.clone(),
+            DirectoryEntry {
+                id: s.id.clone(),
+                slug: s.slug.clone(),
+                name: s.name.clone(),
+                icon: s.icon.clone(),
+                parent_id: None,
+                is_deleted: false,
+                deleted_at: None,
+            },
+        );
+        for t in &s.tool_overrides {
+            dir.mcp_tools.insert(
+                t.id.clone(),
+                DirectoryEntry {
+                    id: t.id.clone(),
+                    slug: t.slug.clone(),
+                    name: t.name.clone(),
+                    icon: t.icon.clone(),
+                    parent_id: Some(s.id.clone()),
+                    is_deleted: false,
+                    deleted_at: None,
+                },
+            );
+        }
+    }
+    for e in mcp_endpoints {
+        dir.mcp_endpoints.insert(
+            e.id.clone(),
+            DirectoryEntry {
+                id: e.id.clone(),
+                slug: e.slug.clone(),
+                name: e.name.clone(),
+                icon: e.icon.clone(),
+                parent_id: None,
+                is_deleted: false,
+                deleted_at: None,
+            },
+        );
+    }
 }
 
 impl EntityDirectory {
@@ -184,6 +234,54 @@ impl EntityDirectory {
             Some((entry.slug.clone(), entry.name.clone(), entry.is_deleted))
         } else {
             Some((id.to_string(), id.to_string(), false))
+        }
+    }
+
+    /// Resolves `(slug, name, icon, is_deleted)` for an MCP server short-hash ID.
+    #[must_use]
+    pub fn mcp_server_display(&self, id: &str) -> (String, String, String, bool) {
+        if let Some(entry) = self.mcp_servers.get(id) {
+            (
+                entry.slug.clone(),
+                entry.name.clone(),
+                entry.icon.clone(),
+                entry.is_deleted,
+            )
+        } else {
+            (id.to_string(), id.to_string(), "plug".to_string(), false)
+        }
+    }
+
+    /// Resolves `(slug, name, icon, is_deleted)` for an MCP endpoint short-hash ID.
+    #[must_use]
+    pub fn mcp_endpoint_display(&self, id: &str) -> (String, String, String, bool) {
+        if id == "system" {
+            return (id.into(), "系统".into(), String::new(), false);
+        }
+        if let Some(entry) = self.mcp_endpoints.get(id) {
+            (
+                entry.slug.clone(),
+                entry.name.clone(),
+                entry.icon.clone(),
+                entry.is_deleted,
+            )
+        } else {
+            (id.to_string(), id.to_string(), "webhook".to_string(), false)
+        }
+    }
+
+    /// Resolves `(slug, name, icon, is_deleted)` for an MCP tool override short-hash ID.
+    #[must_use]
+    pub fn mcp_tool_display(&self, id: &str) -> (String, String, String, bool) {
+        if let Some(entry) = self.mcp_tools.get(id) {
+            (
+                entry.slug.clone(),
+                entry.name.clone(),
+                entry.icon.clone(),
+                entry.is_deleted,
+            )
+        } else {
+            (id.to_string(), id.to_string(), "wrench".to_string(), false)
         }
     }
 }

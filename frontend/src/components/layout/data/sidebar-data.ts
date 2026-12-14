@@ -7,10 +7,12 @@ import {
   FolderKanban,
   GitBranch,
   LayoutDashboard,
+  Plug,
   ScrollText,
   Server,
   FileCode2,
   Settings,
+  Webhook,
 } from "lucide-react";
 import type { NavGroupData } from "../types";
 
@@ -65,6 +67,22 @@ export function getSidebarData(t: TFunction): { navGroups: NavGroupData[] } {
         ],
       },
       {
+        id: "mcp-gateway",
+        title: "MCP 网关",
+        items: [
+          {
+            title: "MCP 服务",
+            url: "/mcp-servers",
+            icon: Plug,
+          },
+          {
+            title: "MCP 入口",
+            url: "/mcp-endpoints",
+            icon: Webhook,
+          },
+        ],
+      },
+      {
         id: "orchestration",
         title: t("nav.groups.orchestration"),
         items: [
@@ -76,6 +94,11 @@ export function getSidebarData(t: TFunction): { navGroups: NavGroupData[] } {
           {
             title: t("nav.items.logs"),
             url: "/model-logs",
+            icon: ScrollText,
+          },
+          {
+            title: "MCP 日志",
+            url: "/mcp-logs",
             icon: ScrollText,
           },
           {

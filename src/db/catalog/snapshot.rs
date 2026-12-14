@@ -34,6 +34,10 @@ impl PgCatalogProvider {
             .await?;
         let projects = read_projects(&mut tx, &scripts_by_owner, &mut directory).await?;
         let routes = read_routes(&mut tx, &scripts_by_owner, &mut directory).await?;
+        let mcp_servers = self
+            .read_mcp_servers(&mut tx, &scripts_by_owner, &mut directory)
+            .await?;
+        let mcp_endpoints = read_mcp_endpoints(&mut tx, &scripts_by_owner, &mut directory).await?;
         tx.commit().await?;
 
         Ok(RawLoadedCatalog {
@@ -41,6 +45,8 @@ impl PgCatalogProvider {
             providers,
             projects,
             routes,
+            mcp_servers,
+            mcp_endpoints,
             directory,
         })
     }
@@ -132,6 +138,110 @@ impl PgCatalogProvider {
         }
         Ok(active)
     }
+
+    /// Loads supply-side MCP servers and tool overrides.
+    async fn read_mcp_servers(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        scripts: &ScriptsByOwner,
+        directory: &mut EntityDirectory,
+    ) -> Result<Vec<RawMcpServer>> {
+        let mut tools_by_server: HashMap<String, Vec<RawMcpToolOverride>> = HashMap::new();
+        for row in sqlx::query_as::<_, McpToolRow>(
+            "SELECT id, mcp_server_id, slug, name, icon, enabled, description, is_deleted, deleted_at \
+             FROM catalog_mcp_tool_overrides \
+             ORDER BY mcp_server_id, is_deleted ASC, position ASC NULLS LAST, id ASC",
+        )
+        .fetch_all(&mut **tx)
+        .await?
+        {
+            directory.mcp_tools.insert(
+                row.id.clone(),
+                DirectoryEntry {
+                    id: row.id.clone(),
+                    slug: row.slug.clone(),
+                    name: row.name.clone(),
+                    icon: row.icon.clone(),
+                    parent_id: Some(row.mcp_server_id.clone()),
+                    is_deleted: row.is_deleted,
+                    deleted_at: row.deleted_at,
+                },
+            );
+            if row.is_deleted {
+                continue;
+            }
+            let unit_scripts = scripts.mcp_tools.get(&row.id).cloned().unwrap_or_default();
+            tools_by_server
+                .entry(row.mcp_server_id.clone())
+                .or_default()
+                .push(RawMcpToolOverride {
+                    id: row.id,
+                    mcp_server_id: row.mcp_server_id,
+                    slug: row.slug,
+                    name: row.name,
+                    icon: row.icon,
+                    enabled: row.enabled,
+                    description: row.description,
+                    scripts: unit_scripts,
+                });
+        }
+
+        let rows = sqlx::query_as::<_, McpServerRow>(
+            "SELECT id, slug, name, icon, enabled, is_system, transport_type, transport_config, encrypted_credentials, is_deleted, deleted_at \
+             FROM catalog_mcp_servers \
+             ORDER BY is_deleted ASC, is_system DESC, position ASC NULLS LAST, id ASC",
+        )
+        .fetch_all(&mut **tx)
+        .await?;
+
+        let mut active = Vec::new();
+        for row in rows {
+            directory.mcp_servers.insert(
+                row.id.clone(),
+                DirectoryEntry {
+                    id: row.id.clone(),
+                    slug: row.slug.clone(),
+                    name: row.name.clone(),
+                    icon: row.icon.clone(),
+                    parent_id: None,
+                    is_deleted: row.is_deleted,
+                    deleted_at: row.deleted_at,
+                },
+            );
+            if row.is_deleted {
+                continue;
+            }
+            let raw_creds = self
+                .secrets
+                .open_provider(&row.id, row.encrypted_credentials)?;
+            let credentials = if raw_creds.trim().is_empty() {
+                serde_json::json!({ "authType": "none" })
+            } else {
+                serde_json::from_str(&raw_creds)
+                    .unwrap_or_else(|_| serde_json::json!({ "authType": "none" }))
+            };
+            let tool_overrides = tools_by_server.remove(&row.id).unwrap_or_default();
+            let unit_scripts = scripts
+                .mcp_servers
+                .get(&row.id)
+                .cloned()
+                .unwrap_or_default();
+            active.push(RawMcpServer {
+                id: row.id,
+                slug: row.slug,
+                name: row.name,
+                icon: row.icon,
+                enabled: row.enabled,
+                is_system: row.is_system,
+                transport_type: row.transport_type,
+                transport_config: row.transport_config,
+                credentials,
+                scripts: unit_scripts,
+                tool_overrides,
+            });
+        }
+        Ok(active)
+    }
 }
 
 /// Active scripts grouped by owning entity short-hash ID.
@@ -143,12 +253,16 @@ struct ScriptsByOwner {
     projects: HashMap<String, Vec<ScriptItem>>,
     call_models: HashMap<String, Vec<ScriptItem>>,
     routes: HashMap<String, Vec<ScriptItem>>,
+    mcp_servers: HashMap<String, Vec<ScriptItem>>,
+    mcp_tools: HashMap<String, Vec<ScriptItem>>,
+    mcp_endpoints: HashMap<String, Vec<ScriptItem>>,
 }
 
 /// Loads all non-deleted scripts ordered by `position ASC`.
 async fn read_active_scripts(tx: &mut Transaction<'_, Postgres>) -> Result<ScriptsByOwner> {
     let rows = sqlx::query_as::<_, ScriptRow>(
         "SELECT id, owner_type, provider_id, provider_model_id, project_id, project_model_id, route_rule_id, \
+         mcp_server_id, mcp_tool_id, mcp_endpoint_id, \
          slug, name, enabled, code \
          FROM catalog_scripts \
          WHERE NOT is_deleted \
@@ -190,6 +304,21 @@ async fn read_active_scripts(tx: &mut Transaction<'_, Postgres>) -> Result<Scrip
             "route" => {
                 if let Some(id) = row.route_rule_id {
                     out.routes.entry(id).or_default().push(item);
+                }
+            }
+            "mcp_server" => {
+                if let Some(id) = row.mcp_server_id {
+                    out.mcp_servers.entry(id).or_default().push(item);
+                }
+            }
+            "mcp_tool" => {
+                if let Some(id) = row.mcp_tool_id {
+                    out.mcp_tools.entry(id).or_default().push(item);
+                }
+            }
+            "mcp_endpoint" => {
+                if let Some(id) = row.mcp_endpoint_id {
+                    out.mcp_endpoints.entry(id).or_default().push(item);
                 }
             }
             _ => {}
@@ -335,6 +464,86 @@ async fn read_routes(
     Ok(active)
 }
 
+/// Loads downstream MCP endpoints and their ordered forwarding bindings.
+async fn read_mcp_endpoints(
+    tx: &mut Transaction<'_, Postgres>,
+    scripts: &ScriptsByOwner,
+    directory: &mut EntityDirectory,
+) -> Result<Vec<RawMcpEndpoint>> {
+    let mut bindings_by_endpoint: HashMap<String, Vec<RawMcpBinding>> = HashMap::new();
+    for row in sqlx::query_as::<_, McpBindingRow>(
+        "SELECT id, endpoint_id, mcp_server_id, fallback_server_id, position, enabled, namespace_prefix, allow_tools, deny_tools, read_only_only \
+         FROM catalog_mcp_endpoint_bindings \
+         ORDER BY endpoint_id, position ASC, id ASC",
+    )
+    .fetch_all(&mut **tx)
+    .await?
+    {
+        bindings_by_endpoint
+            .entry(row.endpoint_id.clone())
+            .or_default()
+            .push(RawMcpBinding {
+                id: row.id,
+                endpoint_id: row.endpoint_id,
+                mcp_server_id: row.mcp_server_id,
+                fallback_server_id: row.fallback_server_id,
+                position: row.position,
+                enabled: row.enabled,
+                namespace_prefix: row.namespace_prefix,
+                allow_tools: row.allow_tools,
+                deny_tools: row.deny_tools,
+                read_only_only: row.read_only_only,
+            });
+    }
+
+    let rows = sqlx::query_as::<_, McpEndpointRow>(
+        "SELECT id, slug, name, icon, enabled, api_key, previous_api_key, previous_api_key_expires_at, allow_query_token, is_deleted, deleted_at \
+         FROM catalog_mcp_endpoints \
+         ORDER BY is_deleted ASC, position ASC NULLS LAST, id ASC",
+    )
+    .fetch_all(&mut **tx)
+    .await?;
+
+    let mut active = Vec::new();
+    for row in rows {
+        directory.mcp_endpoints.insert(
+            row.id.clone(),
+            DirectoryEntry {
+                id: row.id.clone(),
+                slug: row.slug.clone(),
+                name: row.name.clone(),
+                icon: row.icon.clone(),
+                parent_id: None,
+                is_deleted: row.is_deleted,
+                deleted_at: row.deleted_at,
+            },
+        );
+        if row.is_deleted {
+            continue;
+        }
+        let bindings = bindings_by_endpoint.remove(&row.id).unwrap_or_default();
+        let unit_scripts = scripts
+            .mcp_endpoints
+            .get(&row.id)
+            .cloned()
+            .unwrap_or_default();
+        active.push(RawMcpEndpoint {
+            id: row.id,
+            slug: row.slug,
+            name: row.name,
+            icon: row.icon,
+            enabled: row.enabled,
+            api_key: row.api_key.unwrap_or_default(),
+            previous_api_key: row.previous_api_key,
+            previous_api_key_expires_at: row.previous_api_key_expires_at,
+            allow_query_token: row.allow_query_token,
+            scripts: unit_scripts,
+            bindings,
+        });
+    }
+    Ok(active)
+}
+
 /// Uncompiled catalog snapshot read from PostgreSQL.
 pub(super) struct RawLoadedCatalog {
     /// Committed revision.
@@ -345,6 +554,10 @@ pub(super) struct RawLoadedCatalog {
     pub(super) projects: Vec<RawProject>,
     /// Active routes.
     pub(super) routes: Vec<RawRoute>,
+    /// Active MCP servers.
+    pub(super) mcp_servers: Vec<RawMcpServer>,
+    /// Active MCP endpoints.
+    pub(super) mcp_endpoints: Vec<RawMcpEndpoint>,
     /// Full entity directory (active + soft-deleted).
     pub(super) directory: EntityDirectory,
 }
@@ -411,6 +624,66 @@ pub(super) struct RawRoute {
     pub(super) enabled: bool,
     pub(super) position: i64,
     pub(super) scripts: Vec<ScriptItem>,
+}
+
+/// Uncompiled MCP server row.
+#[allow(clippy::missing_docs_in_private_items)]
+pub(super) struct RawMcpServer {
+    pub(super) id: String,
+    pub(super) slug: String,
+    pub(super) name: String,
+    pub(super) icon: String,
+    pub(super) enabled: bool,
+    pub(super) is_system: bool,
+    pub(super) transport_type: String,
+    pub(super) transport_config: serde_json::Value,
+    pub(super) credentials: serde_json::Value,
+    pub(super) scripts: Vec<ScriptItem>,
+    pub(super) tool_overrides: Vec<RawMcpToolOverride>,
+}
+
+/// Uncompiled MCP tool override row.
+#[allow(clippy::missing_docs_in_private_items)]
+pub(super) struct RawMcpToolOverride {
+    pub(super) id: String,
+    pub(super) mcp_server_id: String,
+    pub(super) slug: String,
+    pub(super) name: String,
+    pub(super) icon: String,
+    pub(super) enabled: bool,
+    pub(super) description: String,
+    pub(super) scripts: Vec<ScriptItem>,
+}
+
+/// Uncompiled MCP endpoint row.
+#[allow(clippy::missing_docs_in_private_items)]
+pub(super) struct RawMcpEndpoint {
+    pub(super) id: String,
+    pub(super) slug: String,
+    pub(super) name: String,
+    pub(super) icon: String,
+    pub(super) enabled: bool,
+    pub(super) api_key: String,
+    pub(super) previous_api_key: Option<String>,
+    pub(super) previous_api_key_expires_at: Option<DateTime<Utc>>,
+    pub(super) allow_query_token: bool,
+    pub(super) scripts: Vec<ScriptItem>,
+    pub(super) bindings: Vec<RawMcpBinding>,
+}
+
+/// Uncompiled MCP endpoint binding row.
+#[allow(clippy::missing_docs_in_private_items)]
+pub(super) struct RawMcpBinding {
+    pub(super) id: String,
+    pub(super) endpoint_id: String,
+    pub(super) mcp_server_id: String,
+    pub(super) fallback_server_id: Option<String>,
+    pub(super) position: i64,
+    pub(super) enabled: bool,
+    pub(super) namespace_prefix: String,
+    pub(super) allow_tools: Option<Vec<String>>,
+    pub(super) deny_tools: Vec<String>,
+    pub(super) read_only_only: bool,
 }
 
 /// Typed SQL row projections.
@@ -489,11 +762,74 @@ mod rows {
         pub(super) project_id: Option<String>,
         pub(super) project_model_id: Option<String>,
         pub(super) route_rule_id: Option<String>,
+        pub(super) mcp_server_id: Option<String>,
+        pub(super) mcp_tool_id: Option<String>,
+        pub(super) mcp_endpoint_id: Option<String>,
         pub(super) slug: String,
         pub(super) name: String,
         pub(super) enabled: bool,
         pub(super) code: String,
     }
+
+    #[derive(FromRow)]
+    pub(super) struct McpServerRow {
+        pub(super) id: String,
+        pub(super) slug: String,
+        pub(super) name: String,
+        pub(super) icon: String,
+        pub(super) enabled: bool,
+        pub(super) is_system: bool,
+        pub(super) transport_type: String,
+        pub(super) transport_config: serde_json::Value,
+        pub(super) encrypted_credentials: Option<Vec<u8>>,
+        pub(super) is_deleted: bool,
+        pub(super) deleted_at: Option<DateTime<Utc>>,
+    }
+
+    #[derive(FromRow)]
+    pub(super) struct McpToolRow {
+        pub(super) id: String,
+        pub(super) mcp_server_id: String,
+        pub(super) slug: String,
+        pub(super) name: String,
+        pub(super) icon: String,
+        pub(super) enabled: bool,
+        pub(super) description: String,
+        pub(super) is_deleted: bool,
+        pub(super) deleted_at: Option<DateTime<Utc>>,
+    }
+
+    #[derive(FromRow)]
+    pub(super) struct McpEndpointRow {
+        pub(super) id: String,
+        pub(super) slug: String,
+        pub(super) name: String,
+        pub(super) icon: String,
+        pub(super) enabled: bool,
+        pub(super) api_key: Option<String>,
+        pub(super) previous_api_key: Option<String>,
+        pub(super) previous_api_key_expires_at: Option<DateTime<Utc>>,
+        pub(super) allow_query_token: bool,
+        pub(super) is_deleted: bool,
+        pub(super) deleted_at: Option<DateTime<Utc>>,
+    }
+
+    #[derive(FromRow)]
+    pub(super) struct McpBindingRow {
+        pub(super) id: String,
+        pub(super) endpoint_id: String,
+        pub(super) mcp_server_id: String,
+        pub(super) fallback_server_id: Option<String>,
+        pub(super) position: i64,
+        pub(super) enabled: bool,
+        pub(super) namespace_prefix: String,
+        pub(super) allow_tools: Option<Vec<String>>,
+        pub(super) deny_tools: Vec<String>,
+        pub(super) read_only_only: bool,
+    }
 }
 
-use rows::{ModelRow, ProjectModelRow, ProjectRow, ProviderRow, RuleRow, ScriptRow};
+use rows::{
+    McpBindingRow, McpEndpointRow, McpServerRow, McpToolRow, ModelRow, ProjectModelRow, ProjectRow,
+    ProviderRow, RuleRow, ScriptRow,
+};

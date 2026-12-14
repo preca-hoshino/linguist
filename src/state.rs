@@ -38,6 +38,8 @@ pub struct AppState {
     pub db_pool: Option<PgPool>,
     /// Optional async log writer handle.
     pub log_writer: Option<LogWriterHandle>,
+    /// Optional async MCP gateway log writer handle.
+    pub mcp_log_writer: Option<crate::mcp_gateway::McpLogWriterHandle>,
     /// OIDC client and validated admin identity configuration.
     pub oidc: Option<OidcClient>,
     /// Optional Redis store for caching, sessions, and multi-instance coordination.
@@ -80,6 +82,7 @@ impl AppState {
             http_client,
             db_pool,
             log_writer,
+            mcp_log_writer: None,
             oidc: None,
             redis: None,
             runtime: Arc::new(RuntimeMetrics::new()),
@@ -113,6 +116,16 @@ impl AppState {
     #[must_use]
     pub fn with_mcp(mut self, mcp: Option<Arc<McpRuntime>>) -> Self {
         self.mcp = mcp;
+        self
+    }
+
+    /// Configures the optional [`crate::mcp_gateway::McpLogWriterHandle`] instance.
+    #[must_use]
+    pub fn with_mcp_log_writer(
+        mut self,
+        writer: Option<crate::mcp_gateway::McpLogWriterHandle>,
+    ) -> Self {
+        self.mcp_log_writer = writer;
         self
     }
 

@@ -34,7 +34,12 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { fetchScriptLogs } from "./api";
 import type { ScriptEntity, ScriptLog, ScriptLogsResponse } from "./types";
 
-const HOOKS = ["onIngress", "onRoute", "onPrepareAttempt", "onResponseHeaders", "onResponse", "onStreamEvent", "onUpstreamError", "onBilling", "onFinalize", "onHealthCheck"];
+const HOOKS = [
+  "onIngress", "onRoute", "onPrepareAttempt", "onResponseHeaders", "onResponse",
+  "onStreamEvent", "onUpstreamError", "onBilling", "onFinalize", "onHealthCheck",
+  "onMcpIngress", "onMcpPrepareAttempt", "onMcpResponse", "onMcpStreamEvent",
+  "onMcpUpstreamError", "onMcpBilling", "onMcpFinalize", "onMcpHealthCheck",
+];
 const EMPTY: ScriptLog[] = [];
 
 function entityLink(entity: ScriptEntity, resource: CatalogResource, available: boolean, parentId?: string) {
@@ -64,6 +69,9 @@ const OWNER_TYPES = {
   project: { Icon: FolderKanban, zh: "项目", en: "Project" },
   callModel: { Icon: Boxes, zh: "项目模型", en: "Project model" },
   route: { Icon: GitBranch, zh: "路由规则", en: "Route" },
+  mcpEndpoint: { Icon: Server, zh: "MCP 入口", en: "MCP Endpoint" },
+  mcpServer: { Icon: Server, zh: "MCP 服务", en: "MCP Server" },
+  mcpTool: { Icon: Boxes, zh: "MCP 工具", en: "MCP Tool" },
 } as const;
 
 function ownerCell(item: ScriptLog, available: Record<string, string[]>) {
