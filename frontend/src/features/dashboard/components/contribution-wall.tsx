@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { useTheme } from "@/context/theme-provider";
 import { money, type BillingDashboard } from "@/features/logs/api";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -13,11 +14,12 @@ interface ContributionWallProps {
   loading?: boolean;
 }
 
-const WALL_DESC: Record<WallMetric, string> = {
-  totalTokens: "近 53 周按日总 Token 消耗热力分布",
-  requestCount: "近 53 周按日请求量与成功率热力分布",
-  cost: "近 53 周按日消费金额热力分布",
-};
+interface TooltipState {
+  x: number;
+  y: number;
+  dateStr: string;
+  data: ContributionDayCell | null;
+}
 
 interface GridCell {
   dateStr: string;
@@ -26,16 +28,8 @@ interface GridCell {
   data: ContributionDayCell | null;
 }
 
-interface TooltipState {
-  x: number;
-  y: number;
-  dateStr: string;
-  data: ContributionDayCell | null;
-}
-
 const LIGHT_WALL_COLORS = ["#EEF2F6", "#BFDBFE", "#60A5FA", "#4B7FFF", "#1E40AF"] as const;
 const DARK_WALL_COLORS = ["#1E293B", "#1E3A8A", "#1D4ED8", "#3B82F6", "#60A5FA"] as const;
-const WEEKDAY_LABELS = ["", "Mon", "", "Wed", "", "Fri", ""] as const;
 
 function toIsoDate(d: Date): string {
   const y = d.getFullYear();
@@ -63,11 +57,26 @@ export function ContributionWall({
   billing,
   loading = false,
 }: ContributionWallProps) {
+  const { t, i18n } = useTranslation();
   const { resolvedTheme } = useTheme();
   const wallColors = resolvedTheme === "dark" ? DARK_WALL_COLORS : LIGHT_WALL_COLORS;
 
   const [metric, setMetric] = useState<WallMetric>("totalTokens");
   const [tooltip, setTooltip] = useState<TooltipState | null>(null);
+
+  const weekdayLabels = useMemo(() => {
+    const fmt = new Intl.DateTimeFormat(i18n.language, { weekday: "short" });
+    return [1, 3, 5].map((dayIdx) => ({
+      idx: dayIdx,
+      label: fmt.format(new Date(2023, 0, 1 + dayIdx)),
+    }));
+  }, [i18n.language]);
+
+  const wallDesc: Record<WallMetric, string> = {
+    totalTokens: t("dashboard.wall.descTotalTokens"),
+    requestCount: t("dashboard.wall.descRequestCount"),
+    cost: t("dashboard.wall.descCost"),
+  };
 
   const currency =
     billing?.displayCurrency || billing?.wallCurrency || billing?.totals[0]?.currency || "";
@@ -116,7 +125,7 @@ export function ContributionWall({
           prevMonth = cur.getMonth();
           months.push({
             weekIndex: w,
-            label: cur.toLocaleDateString("zh-CN", { month: "short" }),
+            label: cur.toLocaleDateString(i18n.language, { month: "short" }),
           });
         }
 
@@ -135,7 +144,7 @@ export function ContributionWall({
       maxMetric: peak,
       rangeStart: toIsoDate(firstDay),
     };
-  }, [days, metric, billingDays, currency, billing?.today]);
+  }, [days, metric, billingDays, currency, billing?.today, i18n.language]);
 
   const cellSize = 12;
   const cellGap = 3;
@@ -151,8 +160,8 @@ export function ContributionWall({
       <Card className="gap-4 py-5">
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 px-5 py-0">
           <div>
-            <CardTitle className="text-base font-semibold">统计墙</CardTitle>
-            <CardDescription className="text-xs">{WALL_DESC[metric]}</CardDescription>
+            <CardTitle className="text-base font-semibold">{t("dashboard.wall.title")}</CardTitle>
+            <CardDescription className="text-xs">{wallDesc[metric]}</CardDescription>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Tabs
@@ -163,13 +172,13 @@ export function ContributionWall({
             >
               <TabsList className="h-8">
                 <TabsTrigger value="totalTokens" className="text-xs">
-                  Token
+                  {t("dashboard.wall.tabTokens")}
                 </TabsTrigger>
                 <TabsTrigger value="requestCount" className="text-xs">
-                  请求数
+                  {t("dashboard.wall.tabRequests")}
                 </TabsTrigger>
                 <TabsTrigger value="cost" className="text-xs">
-                  消费金额
+                  {t("dashboard.wall.tabCost")}
                 </TabsTrigger>
               </TabsList>
             </Tabs>
@@ -189,8 +198,8 @@ export function ContributionWall({
                   role="img"
                   aria-label={
                     metric === "cost"
-                      ? `53 周费用热力图 ${currency}`
-                      : "53-week token contribution heatmap"
+                      ? t("dashboard.wall.ariaCost", { currency })
+                      : t("dashboard.wall.ariaTokens")
                   }
                 >
                   {monthTicks.map((tick) => (
@@ -205,19 +214,17 @@ export function ContributionWall({
                     </text>
                   ))}
 
-                  {WEEKDAY_LABELS.map((label, idx) =>
-                    label ? (
-                      <text
-                        key={label}
-                        x={0}
-                        y={topPad + idx * step + 10}
-                        fontSize={10}
-                        fill={tickColor}
-                      >
-                        {label}
-                      </text>
-                    ) : null,
-                  )}
+                  {weekdayLabels.map((item) => (
+                    <text
+                      key={item.idx}
+                      x={0}
+                      y={topPad + item.idx * step + 10}
+                      fontSize={10}
+                      fill={tickColor}
+                    >
+                      {item.label}
+                    </text>
+                  ))}
 
                   {cells.map((cell) => {
                     const costDay = billingDays.get(cell.dateStr);
@@ -265,9 +272,11 @@ export function ContributionWall({
               </div>
 
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                <span className="mono">{rangeStart} ~ 近 53 周</span>
+                <span className="mono">
+                  {t("dashboard.wall.range53Weeks", { start: rangeStart })}
+                </span>
                 <div className="flex items-center gap-1.5">
-                  <span>Less</span>
+                  <span>{t("dashboard.wall.less")}</span>
                   {wallColors.map((color) => (
                     <span
                       key={color}
@@ -275,7 +284,7 @@ export function ContributionWall({
                       style={{ backgroundColor: color }}
                     />
                   ))}
-                  <span>More</span>
+                  <span>{t("dashboard.wall.more")}</span>
                 </div>
               </div>
             </>
@@ -293,48 +302,68 @@ export function ContributionWall({
         >
           <div className="mono mb-1 font-semibold">{tooltip.dateStr}</div>
           {tooltip.dateStr < rangeStart ? (
-            <div className="text-muted-foreground">不在统计范围</div>
+            <div className="text-muted-foreground">{t("dashboard.wall.outOfRange")}</div>
           ) : metric === "totalTokens" ? (
             tooltip.data && tooltip.data.totalTokens > 0 ? (
               <div className="mono space-y-0.5 text-[11px]">
-                <div>总数: {formatTokens(tooltip.data.totalTokens)}</div>
-                <div>输入: {formatTokens(tooltip.data.inputTokens)}</div>
-                <div>输出: {formatTokens(tooltip.data.outputTokens)}</div>
                 <div>
-                  缓存率:{" "}
+                  {t("dashboard.wall.total")}: {formatTokens(tooltip.data.totalTokens)}
+                </div>
+                <div>
+                  {t("dashboard.wall.input")}: {formatTokens(tooltip.data.inputTokens)}
+                </div>
+                <div>
+                  {t("dashboard.wall.output")}: {formatTokens(tooltip.data.outputTokens)}
+                </div>
+                <div>
+                  {t("dashboard.wall.cacheRate")}:{" "}
                   {tooltip.data.inputTokens > 0
                     ? `${Math.min(100, (tooltip.data.cacheReadTokens / tooltip.data.inputTokens) * 100).toFixed(1)}%`
                     : "0.0%"}
                 </div>
               </div>
             ) : (
-              <div className="text-[11px] text-muted-foreground">当日无 Token 消耗</div>
+              <div className="text-[11px] text-muted-foreground">
+                {t("dashboard.wall.noTokenUsage")}
+              </div>
             )
           ) : metric === "requestCount" ? (
             tooltip.data && tooltip.data.requestCount > 0 ? (
               <div className="mono space-y-0.5 text-[11px]">
-                <div>请求数: {formatInteger(tooltip.data.requestCount)}</div>
                 <div>
-                  成功率:{" "}
+                  {t("dashboard.wall.requests")}: {formatInteger(tooltip.data.requestCount)}
+                </div>
+                <div>
+                  {t("dashboard.wall.successRate")}:{" "}
                   {typeof tooltip.data.successCount === "number"
                     ? `${Math.min(100, (tooltip.data.successCount / tooltip.data.requestCount) * 100).toFixed(1)}%`
                     : "—"}
                 </div>
               </div>
             ) : (
-              <div className="text-[11px] text-muted-foreground">当日无请求记录</div>
+              <div className="text-[11px] text-muted-foreground">
+                {t("dashboard.wall.noRequestRecords")}
+              </div>
             )
           ) : (
             (() => {
               const costDay = billingDays.get(tooltip.dateStr);
               if (!costDay || (costDay.totals.length === 0 && !costDay.wallAmount)) {
-                return <div className="text-[11px] text-muted-foreground">当日无消费记录</div>;
+                return (
+                  <div className="text-[11px] text-muted-foreground">
+                    {t("dashboard.wall.noCostRecords")}
+                  </div>
+                );
               }
               const costText =
                 costDay.wallAmount && currency
                   ? money(costDay.wallAmount, currency)
-                  : costDay.totals.map((t) => money(t.amount, t.currency)).join(" · ");
-              return <div className="mono text-[11px]">消费金额: {costText || "—"}</div>;
+                  : costDay.totals.map((ct) => money(ct.amount, ct.currency)).join(" · ");
+              return (
+                <div className="mono text-[11px]">
+                  {t("dashboard.wall.costAmount", { amount: costText || "—" })}
+                </div>
+              );
             })()
           )}
         </div>

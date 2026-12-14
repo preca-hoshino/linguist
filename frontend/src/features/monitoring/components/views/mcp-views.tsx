@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   Activity,
   AlertTriangle,
@@ -43,34 +44,6 @@ function formatBytes(bytes: number): string {
   return `${Math.round(bytes)} B`;
 }
 
-function transportLabel(raw: string): string {
-  switch (raw) {
-    case "streamable_http":
-      return "Streamable HTTP";
-    case "sse":
-      return "Legacy SSE";
-    case "stdio":
-      return "Stdio";
-    case "builtin":
-      return "Builtin Admin";
-    default:
-      return raw;
-  }
-}
-
-function errorLayerLabel(layer: string): string {
-  switch (layer) {
-    case "transport":
-      return "Layer 1 · 传输/网关";
-    case "jsonrpc":
-      return "Layer 2 · JSON-RPC";
-    case "tool":
-      return "Layer 3 · Tool isError";
-    default:
-      return layer;
-  }
-}
-
 interface McpUsageResponse {
   summary: { businessCalls: number; protocolCalls: number; totalBytes: number };
   buckets: { label: string; businessCalls: number; protocolCalls: number }[];
@@ -86,6 +59,7 @@ interface McpUsageResponse {
 }
 
 export function McpUsageView({ queryParams }: { queryParams: MonitoringQueryParams }) {
+  const { t } = useTranslation();
   const colors = useMonitoringColors();
   const [data, setData] = useState<McpUsageResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -129,21 +103,21 @@ export function McpUsageView({ queryParams }: { queryParams: MonitoringQueryPara
 
   const transportSlices = useMemo(
     () =>
-      (data?.byTransport ?? []).map((t) => ({
-        key: t.name,
-        label: transportLabel(t.name),
-        subLabel: t.name,
-        value: t.count,
+      (data?.byTransport ?? []).map((tr) => ({
+        key: tr.name,
+        label: t(`monitoring.mcp.transports.${tr.name}` as never, { defaultValue: tr.name }),
+        subLabel: tr.name,
+        value: tr.count,
         color:
-          t.name === "streamable_http"
+          tr.name === "streamable_http"
             ? colors.token("blue")
-            : t.name === "sse"
+            : tr.name === "sse"
               ? colors.token("amber")
-              : t.name === "stdio"
+              : tr.name === "stdio"
                 ? colors.token("violet")
                 : colors.token("emerald"),
       })),
-    [data, colors],
+    [data, colors, t],
   );
 
   const methodSlices = useMemo(
@@ -159,14 +133,17 @@ export function McpUsageView({ queryParams }: { queryParams: MonitoringQueryPara
 
   const topToolItems = useMemo(
     () =>
-      (data?.topTools ?? []).slice(0, 10).map((t, i) => ({
-        key: `${t.serverId}-${t.toolName}-${i}`,
-        label: t.toolName || "(protocol)",
-        subLabel: `${t.serverName} · 均回包 ${formatBytes(t.avgResponseBytes)}`,
-        value: t.count,
-        color: colors.entity(t.serverId),
+      (data?.topTools ?? []).slice(0, 10).map((tool, i) => ({
+        key: `${tool.serverId}-${tool.toolName}-${i}`,
+        label: tool.toolName || "(protocol)",
+        subLabel: t("monitoring.mcp.usage.avgResponseSub", {
+          server: tool.serverName,
+          bytes: formatBytes(tool.avgResponseBytes),
+        }),
+        value: tool.count,
+        color: colors.entity(tool.serverId),
       })),
-    [data, colors],
+    [data, colors, t],
   );
 
   return (
@@ -174,53 +151,57 @@ export function McpUsageView({ queryParams }: { queryParams: MonitoringQueryPara
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatKpiCard
           loading={loading && !data}
-          title="MCP 业务调用"
+          title={t("monitoring.mcp.usage.kpiBusiness")}
           value={formatCompactNumber(businessCalls)}
           exactValue={`${businessCalls.toLocaleString("en-US")} calls`}
-          subValue={`总调用 ${totalCalls.toLocaleString("en-US")} 次`}
-          helpText="剔除 initialize / tools/list / ping 等控制帧后的实际工具与资源调用"
+          subValue={t("monitoring.mcp.usage.kpiBusinessSub", {
+            total: totalCalls.toLocaleString("en-US"),
+          })}
+          helpText={t("monitoring.mcp.usage.kpiBusinessHelp")}
           icon={<Plug className="size-4" />}
         />
         <StatKpiCard
           loading={loading && !data}
-          title="协议控制帧"
+          title={t("monitoring.mcp.usage.kpiProtocol")}
           value={formatCompactNumber(protocolCalls)}
           exactValue={`${protocolCalls.toLocaleString("en-US")} frames`}
-          subValue="initialize · tools/list · ping"
-          helpText="MCP 握手、能力探测与保活心跳帧数量"
+          subValue={t("monitoring.mcp.usage.kpiProtocolSub")}
+          helpText={t("monitoring.mcp.usage.kpiProtocolHelp")}
           icon={<Layers className="size-4" />}
         />
         <StatKpiCard
           loading={loading && !data}
-          title="总载荷吞吐"
+          title={t("monitoring.mcp.usage.kpiThroughput")}
           value={formatBytes(totalBytes)}
-          subValue={`单次平均 ${formatBytes(avgPayloadBytes)}`}
-          helpText="MCP 请求与响应 JSON-RPC 载荷字节总和"
+          subValue={t("monitoring.mcp.usage.kpiThroughputSub", {
+            avg: formatBytes(avgPayloadBytes),
+          })}
+          helpText={t("monitoring.mcp.usage.kpiThroughputHelp")}
           icon={<Database className="size-4" />}
         />
         <StatKpiCard
           loading={loading && !data}
-          title="业务调用占比"
+          title={t("monitoring.mcp.usage.kpiBusinessRatio")}
           value={businessRatio.toFixed(1)}
           unit="%"
           progress={{
             value: businessRatio,
             tone: "green",
-            leftLabel: `业务 ${formatCompactNumber(businessCalls)}`,
-            rightLabel: `协议 ${formatCompactNumber(protocolCalls)}`,
+            leftLabel: `${t("monitoring.mcp.callsShort")} ${formatCompactNumber(businessCalls)}`,
+            rightLabel: `${t("monitoring.mcp.protocolShort")} ${formatCompactNumber(protocolCalls)}`,
           }}
-          helpText="业务调用占全部 MCP 帧的比例，比例越高代表长连接复用效率越好"
+          helpText={t("monitoring.mcp.usage.kpiBusinessRatioHelp")}
           icon={<Activity className="size-4" />}
         />
       </div>
 
       <SectionGroup
-        title="① 调用趋势与传输协议分布"
-        subtitle="追踪业务工具调用与协议控制帧变化，对比 4 种上游传输格式流量占比"
+        title={t("monitoring.mcp.usage.secTrendTitle")}
+        subtitle={t("monitoring.mcp.usage.secTrendSub")}
       >
         <ChartCard
-          title="MCP 调用趋势（业务调用 vs 协议帧）"
-          description="按时间桶统计工具业务调用与协议握手/探测帧"
+          title={t("monitoring.mcp.usage.chartTrendTitle")}
+          description={t("monitoring.mcp.usage.chartTrendDesc")}
           span={2}
           loading={loading && !data}
           empty={bucketPoints.length === 0 || totalCalls === 0}
@@ -228,57 +209,73 @@ export function McpUsageView({ queryParams }: { queryParams: MonitoringQueryPara
           <StackedBarChart
             data={bucketPoints}
             series={[
-              { key: "business", label: "业务调用", color: colors.token("emerald") },
-              { key: "protocol", label: "协议控制帧", color: colors.token("sky") },
+              {
+                key: "business",
+                label: t("monitoring.mcp.usage.seriesBusiness"),
+                color: colors.token("emerald"),
+              },
+              {
+                key: "protocol",
+                label: t("monitoring.mcp.usage.seriesProtocol"),
+                color: colors.token("sky"),
+              },
             ]}
-            formatValue={(v) => `${Math.round(v).toLocaleString()} 次`}
+            formatValue={(v) =>
+              t("monitoring.mcp.callsUnit", {
+                count: Math.round(v).toLocaleString() as never,
+              })
+            }
             height={230}
             syncId="mcp-usage"
           />
         </ChartCard>
 
         <ChartCard
-          title="上游传输协议分布"
-          description="Streamable HTTP / Legacy SSE / Stdio / Builtin"
+          title={t("monitoring.mcp.usage.chartTransportTitle")}
+          description={t("monitoring.mcp.usage.chartTransportDesc")}
           loading={loading && !data}
           empty={transportSlices.length === 0}
         >
           <DonutChart
             slices={transportSlices}
-            centerLabel="总调用"
+            centerLabel={t("monitoring.mcp.usage.centerTotal")}
             formatValue={(v) => formatCompactNumber(v)}
           />
         </ChartCard>
       </SectionGroup>
 
       <SectionGroup
-        title="② 工具热点排行与 JSON-RPC 方法构成"
-        subtitle="识别高频工具及其平均回包体积，洞察客户端方法调用偏好"
+        title={t("monitoring.mcp.usage.secHotTitle")}
+        subtitle={t("monitoring.mcp.usage.secHotSub")}
       >
         <ChartCard
-          title="热门 MCP 工具 Top 10"
-          description="按业务调用次数排序，附带所属服务与平均响应字节"
+          title={t("monitoring.mcp.usage.chartTopToolsTitle")}
+          description={t("monitoring.mcp.usage.chartTopToolsDesc")}
           span={2}
           loading={loading && !data}
           empty={topToolItems.length === 0}
         >
           <HorizontalBarChart
             items={topToolItems}
-            formatValue={(v) => `${Math.round(v).toLocaleString()} 次`}
+            formatValue={(v) =>
+              t("monitoring.mcp.callsUnit", {
+                count: Math.round(v).toLocaleString() as never,
+              })
+            }
             showRank
             showShare
           />
         </ChartCard>
 
         <ChartCard
-          title="JSON-RPC 方法分布"
-          description="tools/call、resources/read、tools/list 等方法占比"
+          title={t("monitoring.mcp.usage.chartMethodsTitle")}
+          description={t("monitoring.mcp.usage.chartMethodsDesc")}
           loading={loading && !data}
           empty={methodSlices.length === 0}
         >
           <DonutChart
             slices={methodSlices}
-            centerLabel="RPC"
+            centerLabel={t("monitoring.mcp.usage.centerRpc")}
             formatValue={(v) => formatCompactNumber(v)}
           />
         </ChartCard>
@@ -322,6 +319,7 @@ export function McpPerformanceForwardingView({
 }: {
   queryParams: MonitoringQueryParams;
 }) {
+  const { t } = useTranslation();
   const colors = useMonitoringColors();
   const [perf, setPerf] = useState<McpPerformanceResponse | null>(null);
   const [fwd, setFwd] = useState<McpForwardingResponse | null>(null);
@@ -394,28 +392,35 @@ export function McpPerformanceForwardingView({
       (perf?.byServer ?? []).map((s) => ({
         key: s.serverId,
         label: s.serverName,
-        subLabel: `${s.calls.toLocaleString()} 次调用`,
+        subLabel: t("monitoring.mcp.callsUnit", { count: s.calls.toLocaleString() as never }),
         x: s.p50Ms,
         y: s.p95Ms,
         size: s.calls,
         color: colors.entity(s.serverId),
       })),
-    [perf, colors],
+    [perf, colors, t],
   );
 
   const mappingBarItems = useMemo(
     () =>
       (fwd?.mappings ?? []).slice(0, 10).map((m, i) => {
         const rate = m.calls > 0 ? (m.successes / m.calls) * 100 : 100;
+        const fallbackPart =
+          m.fallbacks > 0
+            ? t("monitoring.mcp.perf.mappingFallback", { count: m.fallbacks })
+            : "";
         return {
           key: `${m.endpointId}-${m.serverId}-${i}`,
           label: `${m.endpointName} → ${m.serverName}`,
-          subLabel: `成功率 ${rate.toFixed(1)}%${m.fallbacks > 0 ? ` · 备选切换 ${m.fallbacks} 次` : ""}`,
+          subLabel: t("monitoring.mcp.perf.mappingSub", {
+            rate: rate.toFixed(1),
+            fallback: fallbackPart,
+          }),
           value: m.calls,
           color: colors.entity(m.endpointId),
         };
       }),
-    [fwd, colors],
+    [fwd, colors, t],
   );
 
   const totalFwdCalls = fwd?.summary.totalCalls ?? 0;
@@ -427,47 +432,49 @@ export function McpPerformanceForwardingView({
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatKpiCard
           loading={loading && !perf}
-          title="端到端延迟 P50"
+          title={t("monitoring.mcp.perf.kpiP50")}
           value={formatMs(avgP50)}
-          subValue={`网关平均开销 ${avgOverhead.toFixed(1)} ms`}
-          helpText="时间窗口内 MCP 工具执行的 P50 中位耗时"
+          subValue={t("monitoring.mcp.perf.kpiP50Sub", { overhead: avgOverhead.toFixed(1) })}
+          helpText={t("monitoring.mcp.perf.kpiP50Help")}
           icon={<Timer className="size-4" />}
         />
         <StatKpiCard
           loading={loading && !perf}
-          title="端到端尾延迟 P95"
+          title={t("monitoring.mcp.perf.kpiP95")}
           value={formatMs(avgP95)}
-          subValue={`覆盖 ${perf?.byServer.length ?? 0} 个上游服务`}
+          subValue={t("monitoring.mcp.perf.kpiP95Sub", { count: perf?.byServer.length ?? 0 })}
           tone={avgP95 > 1000 ? "amber" : "default"}
-          helpText="时间窗口内 95% 分位耗时，用于发现慢工具与长尾抖动"
+          helpText={t("monitoring.mcp.perf.kpiP95Help")}
           icon={<Activity className="size-4" />}
         />
         <StatKpiCard
           loading={loading && !fwd}
-          title="活跃转发绑定"
+          title={t("monitoring.mcp.perf.kpiBindings")}
           value={(fwd?.summary.activeBindings ?? 0).toLocaleString()}
-          subValue={`转发总调用 ${formatCompactNumber(totalFwdCalls)} 次`}
-          helpText="当前已启用的 MCP 入口 → 上游服务直转/聚合映射条目数"
+          subValue={t("monitoring.mcp.perf.kpiBindingsSub", {
+            calls: formatCompactNumber(totalFwdCalls),
+          })}
+          helpText={t("monitoring.mcp.perf.kpiBindingsHelp")}
           icon={<GitCompareArrows className="size-4" />}
         />
         <StatKpiCard
           loading={loading && !fwd}
-          title="主备切换 (Fallback)"
+          title={t("monitoring.mcp.perf.kpiFallback")}
           value={fallbackCalls.toLocaleString()}
-          subValue={`切换占比 ${fallbackRate.toFixed(2)}%`}
+          subValue={t("monitoring.mcp.perf.kpiFallbackSub", { rate: fallbackRate.toFixed(2) })}
           tone={fallbackCalls > 0 ? "amber" : "green"}
-          helpText="主上游异常时自动切换至绑定备用 MCP 服务的次数"
+          helpText={t("monitoring.mcp.perf.kpiFallbackHelp")}
           icon={<Network className="size-4" />}
         />
       </div>
 
       <SectionGroup
-        title="① 工具执行延迟与网关开销拆解"
-        subtitle="区分上游工具执行耗时、网关脚本处理开销与会话初始化耗时"
+        title={t("monitoring.mcp.perf.secLatencyTitle")}
+        subtitle={t("monitoring.mcp.perf.secLatencySub")}
       >
         <ChartCard
-          title="端到端执行延迟趋势（P50 / P95）"
-          description="P50 中位耗时与 P95 长尾耗时曲线"
+          title={t("monitoring.mcp.perf.chartLatencyTitle")}
+          description={t("monitoring.mcp.perf.chartLatencyDesc")}
           span={2}
           loading={loading && !perf}
           empty={latencyLinePoints.length === 0}
@@ -475,8 +482,18 @@ export function McpPerformanceForwardingView({
           <LineAreaChart
             data={latencyLinePoints}
             series={[
-              { key: "p50", label: "P50 延迟", color: colors.token("teal"), area: true },
-              { key: "p95", label: "P95 延迟", color: colors.token("amber"), dashed: true },
+              {
+                key: "p50",
+                label: t("monitoring.mcp.perf.seriesP50"),
+                color: colors.token("teal"),
+                area: true,
+              },
+              {
+                key: "p95",
+                label: t("monitoring.mcp.perf.seriesP95"),
+                color: colors.token("amber"),
+                dashed: true,
+              },
             ]}
             formatValue={(v) => formatMs(v)}
             height={230}
@@ -485,16 +502,24 @@ export function McpPerformanceForwardingView({
         </ChartCard>
 
         <ChartCard
-          title="网关附加开销拆解"
-          description="网关调度/脚本耗时 vs 上游会话建连耗时"
+          title={t("monitoring.mcp.perf.chartOverheadTitle")}
+          description={t("monitoring.mcp.perf.chartOverheadDesc")}
           loading={loading && !perf}
           empty={overheadPoints.length === 0}
         >
           <StackedBarChart
             data={overheadPoints}
             series={[
-              { key: "gatewayOverhead", label: "网关开销", color: colors.token("indigo") },
-              { key: "sessionInit", label: "会话初始化", color: colors.token("pink") },
+              {
+                key: "gatewayOverhead",
+                label: t("monitoring.mcp.perf.seriesGateway"),
+                color: colors.token("indigo"),
+              },
+              {
+                key: "sessionInit",
+                label: t("monitoring.mcp.perf.seriesSessionInit"),
+                color: colors.token("pink"),
+              },
             ]}
             formatValue={(v) => formatMs(v)}
             height={230}
@@ -504,36 +529,44 @@ export function McpPerformanceForwardingView({
       </SectionGroup>
 
       <SectionGroup
-        title="② 上游服务延迟画像与入口转发映射"
-        subtitle="散点气泡对比各 MCP 服务 P50/P95 性能表现与调用量级，右侧展示入口到服务的单层映射流量"
+        title={t("monitoring.mcp.perf.secBenchTitle")}
+        subtitle={t("monitoring.mcp.perf.secBenchSub")}
         columns={2}
       >
         <ChartCard
-          title="各 MCP 服务延迟散点（P50 vs P95）"
-          description="气泡大小代表调用量，越靠近左下角响应越快越稳"
+          title={t("monitoring.mcp.perf.chartScatterTitle")}
+          description={t("monitoring.mcp.perf.chartScatterDesc")}
           loading={loading && !perf}
           empty={serverScatterPoints.length === 0}
         >
           <ScatterChart
             points={serverScatterPoints}
-            xLabel="P50 延迟"
-            yLabel="P95 延迟"
+            xLabel={t("monitoring.mcp.perf.xLabel")}
+            yLabel={t("monitoring.mcp.perf.yLabel")}
             formatX={(v) => formatMs(v)}
             formatY={(v) => formatMs(v)}
-            formatSize={(v) => `${Math.round(v).toLocaleString()} 次`}
+            formatSize={(v) =>
+              t("monitoring.mcp.callsUnit", {
+                count: Math.round(v).toLocaleString() as never,
+              })
+            }
             height={250}
           />
         </ChartCard>
 
         <ChartCard
-          title="MCP 入口 → 上游服务转发流量"
-          description="直转（1:1）与聚合（1:N）绑定调用分布及成功率"
+          title={t("monitoring.mcp.perf.chartForwardingTitle")}
+          description={t("monitoring.mcp.perf.chartForwardingDesc")}
           loading={loading && !fwd}
           empty={mappingBarItems.length === 0}
         >
           <HorizontalBarChart
             items={mappingBarItems}
-            formatValue={(v) => `${Math.round(v).toLocaleString()} 次`}
+            formatValue={(v) =>
+              t("monitoring.mcp.callsUnit", {
+                count: Math.round(v).toLocaleString() as never,
+              })
+            }
             showRank
             showShare
           />
@@ -566,6 +599,7 @@ interface McpErrorsResponse {
 }
 
 export function McpErrorsView({ queryParams }: { queryParams: MonitoringQueryParams }) {
+  const { t } = useTranslation();
   const colors = useMonitoringColors();
   const [data, setData] = useState<McpErrorsResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -611,44 +645,52 @@ export function McpErrorsView({ queryParams }: { queryParams: MonitoringQueryPar
       [
         {
           key: "transport",
-          label: "传输 / 网关错误",
+          label: t("monitoring.mcp.errors.seriesL1"),
           subLabel: "Layer 1",
           value: transportErrors,
           color: colors.token("rose"),
         },
         {
           key: "jsonrpc",
-          label: "JSON-RPC 协议错误",
+          label: t("monitoring.mcp.errors.seriesL2"),
           subLabel: "Layer 2",
           value: rpcErrors,
           color: colors.token("amber"),
         },
         {
           key: "tool",
-          label: "工具业务 isError",
+          label: t("monitoring.mcp.errors.seriesL3"),
           subLabel: "Layer 3",
           value: toolErrors,
           color: colors.token("violet"),
         },
       ].filter((s) => s.value > 0),
-    [transportErrors, rpcErrors, toolErrors, colors],
+    [transportErrors, rpcErrors, toolErrors, colors, t],
   );
 
   const failingToolItems = useMemo(
     () =>
-      (data?.topFailingTools ?? []).slice(0, 10).map((t, i) => ({
-        key: `${t.serverId}-${t.toolName}-${t.errorLayer}-${i}`,
-        label: t.toolName || "(protocol)",
-        subLabel: `${t.serverName} · ${errorLayerLabel(t.errorLayer)}`,
-        value: t.count,
+      (data?.topFailingTools ?? []).slice(0, 10).map((tool, i) => ({
+        key: `${tool.serverId}-${tool.toolName}-${tool.errorLayer}-${i}`,
+        label: tool.toolName || "(protocol)",
+        subLabel: `${tool.serverName} · ${
+          tool.errorLayer === "transport"
+            ? t("monitoring.mcp.errorLayers.transport")
+            : tool.errorLayer === "jsonrpc"
+              ? t("monitoring.mcp.errorLayers.jsonrpc")
+              : tool.errorLayer === "tool"
+                ? t("monitoring.mcp.errorLayers.tool")
+                : tool.errorLayer
+        }`,
+        value: tool.count,
         color:
-          t.errorLayer === "transport"
+          tool.errorLayer === "transport"
             ? colors.token("rose")
-            : t.errorLayer === "jsonrpc"
+            : tool.errorLayer === "jsonrpc"
               ? colors.token("amber")
               : colors.token("violet"),
       })),
-    [data, colors],
+    [data, colors, t],
   );
 
   return (
@@ -656,44 +698,44 @@ export function McpErrorsView({ queryParams }: { queryParams: MonitoringQueryPar
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatKpiCard
           loading={loading && !data}
-          title="MCP 异常总数"
+          title={t("monitoring.mcp.errors.kpiTotal")}
           value={totalErrors.toLocaleString()}
           tone={totalErrors > 0 ? "red" : "green"}
-          subValue="三层错误汇总（传输 + RPC + 工具）"
+          subValue={t("monitoring.mcp.errors.kpiTotalSub")}
           icon={<AlertTriangle className="size-4" />}
         />
         <StatKpiCard
           loading={loading && !data}
-          title="Layer 1 · 传输/网关"
+          title={t("monitoring.mcp.errors.kpiL1")}
           value={transportErrors.toLocaleString()}
-          subValue="HTTP 4xx/5xx · 超时 · 子进程退出"
+          subValue={t("monitoring.mcp.errors.kpiL1Sub")}
           tone={transportErrors > 0 ? "red" : "default"}
           icon={<ShieldAlert className="size-4" />}
         />
         <StatKpiCard
           loading={loading && !data}
-          title="Layer 2 · JSON-RPC"
+          title={t("monitoring.mcp.errors.kpiL2")}
           value={rpcErrors.toLocaleString()}
-          subValue="协议解析失败 · -32601 / -32602"
+          subValue={t("monitoring.mcp.errors.kpiL2Sub")}
           tone={rpcErrors > 0 ? "amber" : "default"}
           icon={<XCircle className="size-4" />}
         />
         <StatKpiCard
           loading={loading && !data}
-          title="Layer 3 · Tool isError"
+          title={t("monitoring.mcp.errors.kpiL3")}
           value={toolErrors.toLocaleString()}
-          subValue="HTTP 200 但工具返回 isError: true"
+          subValue={t("monitoring.mcp.errors.kpiL3Sub")}
           icon={<Wrench className="size-4" />}
         />
       </div>
 
       <SectionGroup
-        title="① 三层错误趋势与占比"
-        subtitle="区分基础设施故障（Layer 1）、协议不兼容（Layer 2）与工具业务拒答（Layer 3）"
+        title={t("monitoring.mcp.errors.secTrendTitle")}
+        subtitle={t("monitoring.mcp.errors.secTrendSub")}
       >
         <ChartCard
-          title="MCP 三层错误时间分布"
-          description="按时间桶堆叠展示传输层、JSON-RPC 层与工具业务层报错"
+          title={t("monitoring.mcp.errors.chartTrendTitle")}
+          description={t("monitoring.mcp.errors.chartTrendDesc")}
           span={2}
           loading={loading && !data}
           empty={bucketPoints.length === 0 || totalErrors === 0}
@@ -701,43 +743,67 @@ export function McpErrorsView({ queryParams }: { queryParams: MonitoringQueryPar
           <StackedBarChart
             data={bucketPoints}
             series={[
-              { key: "transport", label: "传输 / 网关", color: colors.token("rose") },
-              { key: "jsonrpc", label: "JSON-RPC", color: colors.token("amber") },
-              { key: "tool", label: "Tool isError", color: colors.token("violet") },
+              {
+                key: "transport",
+                label: t("monitoring.mcp.errors.seriesL1"),
+                color: colors.token("rose"),
+              },
+              {
+                key: "jsonrpc",
+                label: t("monitoring.mcp.errors.seriesL2"),
+                color: colors.token("amber"),
+              },
+              {
+                key: "tool",
+                label: t("monitoring.mcp.errors.seriesL3"),
+                color: colors.token("violet"),
+              },
             ]}
-            formatValue={(v) => `${Math.round(v).toLocaleString()} 次`}
+            formatValue={(v) =>
+              t("monitoring.mcp.callsUnit", {
+                count: Math.round(v).toLocaleString() as never,
+              })
+            }
             height={230}
           />
         </ChartCard>
 
         <ChartCard
-          title="三层错误构成"
-          description="各错误层占比统计"
+          title={t("monitoring.mcp.errors.chartDonutTitle")}
+          description={t("monitoring.mcp.errors.chartDonutDesc")}
           loading={loading && !data}
           empty={layerSlices.length === 0}
         >
           <DonutChart
             slices={layerSlices}
-            centerLabel="异常"
-            formatValue={(v) => `${Math.round(v).toLocaleString()} 次`}
+            centerLabel={t("monitoring.mcp.errors.centerErrors")}
+            formatValue={(v) =>
+              t("monitoring.mcp.callsUnit", {
+                count: Math.round(v).toLocaleString() as never,
+              })
+            }
           />
         </ChartCard>
       </SectionGroup>
 
       <SectionGroup
-        title="② 高频报错工具排行"
-        subtitle="快速定位报错最集中的工具、所属上游服务与错误层归因"
+        title={t("monitoring.mcp.errors.secTopTitle")}
+        subtitle={t("monitoring.mcp.errors.secTopSub")}
       >
         <ChartCard
-          title="高频报错工具 Top 10"
-          description="按报错次数排序，柱色对应三层错误归因"
+          title={t("monitoring.mcp.errors.chartTopTitle")}
+          description={t("monitoring.mcp.errors.chartTopDesc")}
           fullWidth
           loading={loading && !data}
           empty={failingToolItems.length === 0}
         >
           <HorizontalBarChart
             items={failingToolItems}
-            formatValue={(v) => `${Math.round(v).toLocaleString()} 次`}
+            formatValue={(v) =>
+              t("monitoring.mcp.callsUnit", {
+                count: Math.round(v).toLocaleString() as never,
+              })
+            }
             showRank
             showShare
           />
@@ -780,6 +846,7 @@ export function McpCostSessionsView({
 }: {
   queryParams: MonitoringQueryParams;
 }) {
+  const { t } = useTranslation();
   const colors = useMonitoringColors();
   const [cost, setCost] = useState<McpCostResponse | null>(null);
   const [sessions, setSessions] = useState<McpSessionsResponse | null>(null);
@@ -847,60 +914,74 @@ export function McpCostSessionsView({
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatKpiCard
           loading={loading && !cost}
-          title="MCP 窗口累计费用"
+          title={t("monitoring.mcp.cost.kpiTotal")}
           value={`${primaryCurrency} ${totalAmount.toFixed(2)}`}
-          subValue="按次 / Credits / 时长脚本核算"
-          helpText="由 onMcpCost 脚本或工具单价核算出的 MCP 调用账单总额"
+          subValue={t("monitoring.mcp.cost.kpiTotalSub")}
+          helpText={t("monitoring.mcp.cost.kpiTotalHelp")}
           icon={<Coins className="size-4" />}
         />
         <StatKpiCard
           loading={loading && !sessions}
-          title="在途 MCP 会话"
+          title={t("monitoring.mcp.cost.kpiInflight")}
           value={(sessions?.summary.activeInflight ?? 0).toLocaleString()}
-          subValue="实时执行中的工具/协议请求"
+          subValue={t("monitoring.mcp.cost.kpiInflightSub")}
           icon={<Network className="size-4" />}
         />
         <StatKpiCard
           loading={loading && !sessions}
-          title="MCP 拓扑规模"
+          title={t("monitoring.mcp.cost.kpiTopology")}
           value={((sessions?.summary.totalServers ?? 0) + (sessions?.summary.totalEndpoints ?? 0)).toLocaleString()}
           splitItems={[
-            { label: "上游服务", value: String(sessions?.summary.totalServers ?? 0) },
-            { label: "下游入口", value: String(sessions?.summary.totalEndpoints ?? 0) },
+            {
+              label: t("monitoring.mcp.cost.kpiServers"),
+              value: String(sessions?.summary.totalServers ?? 0),
+            },
+            {
+              label: t("monitoring.mcp.cost.kpiEndpoints"),
+              value: String(sessions?.summary.totalEndpoints ?? 0),
+            },
           ]}
           icon={<Plug className="size-4" />}
         />
         <StatKpiCard
           loading={loading && !sessions}
-          title="能力发现缓存"
+          title={t("monitoring.mcp.cost.kpiCapabilities")}
           value={(sessions?.summary.cachedCapabilities ?? 0).toLocaleString()}
-          subValue={`共发现 ${capabilities.reduce((acc, cap) => acc + cap.toolCount, 0)} 个工具`}
+          subValue={t("monitoring.mcp.cost.kpiCapabilitiesSub", {
+            tools: capabilities.reduce((acc, cap) => acc + cap.toolCount, 0),
+          })}
           icon={<Timer className="size-4" />}
         />
       </div>
 
       <SectionGroup
-        title="① MCP 费用趋势与入口成本归因"
-        subtitle="追踪每日工具调用费用走势，并按 MCP 入口分摊核算"
+        title={t("monitoring.mcp.cost.secCostTitle")}
+        subtitle={t("monitoring.mcp.cost.secCostSub")}
       >
         <ChartCard
-          title="MCP 费用趋势"
-          description={`窗口内按日汇总（${primaryCurrency}）`}
+          title={t("monitoring.mcp.cost.chartCostTitle")}
+          description={t("monitoring.mcp.cost.chartCostDesc", { currency: primaryCurrency })}
           span={2}
           loading={loading && !cost}
           empty={costBucketPoints.length === 0 || totalAmount <= 0}
         >
           <StackedBarChart
             data={costBucketPoints}
-            series={[{ key: "cost", label: "MCP 费用", color: colors.token("emerald") }]}
+            series={[
+              {
+                key: "cost",
+                label: t("monitoring.mcp.cost.seriesCost"),
+                color: colors.token("emerald"),
+              },
+            ]}
             formatValue={(v) => `${primaryCurrency} ${v.toFixed(3)}`}
             height={230}
           />
         </ChartCard>
 
         <ChartCard
-          title="按 MCP 入口归因"
-          description="各下游接入点消耗占比"
+          title={t("monitoring.mcp.cost.chartByEndpointTitle")}
+          description={t("monitoring.mcp.cost.chartByEndpointDesc")}
           loading={loading && !cost}
           empty={endpointCostItems.length === 0}
         >
@@ -914,12 +995,12 @@ export function McpCostSessionsView({
       </SectionGroup>
 
       <SectionGroup
-        title="② 上游能力发现快照"
-        subtitle="独立于目录版本号（catalog_state.revision）维护的工具列表与协议握手状态"
+        title={t("monitoring.mcp.cost.secCapTitle")}
+        subtitle={t("monitoring.mcp.cost.secCapSub")}
       >
         <ChartCard
-          title="上游 MCP 服务能力清单"
-          description="展示协议版本、已同步工具数量与最近同步状态"
+          title={t("monitoring.mcp.cost.chartCapTitle")}
+          description={t("monitoring.mcp.cost.chartCapDesc")}
           fullWidth
           expandable={false}
           loading={loading && !sessions}
@@ -940,15 +1021,19 @@ export function McpCostSessionsView({
                   <div className="min-w-0">
                     <div className="truncate font-medium text-foreground">{cap.serverName}</div>
                     <div className="mono truncate text-xs text-muted-foreground">
-                      {cap.serverId} · 协议 {cap.protocolVersion ?? "未协商"} · 同步于{" "}
-                      {formatShortDateTime(cap.syncedAt)}
+                      {t("monitoring.mcp.cost.capMeta", {
+                        id: cap.serverId,
+                        protocol:
+                          cap.protocolVersion ?? t("monitoring.mcp.cost.protocolUnnegotiated"),
+                        time: formatShortDateTime(cap.syncedAt),
+                      })}
                     </div>
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-2.5">
                   <Badge variant="secondary" className="mono text-xs">
                     <Wrench className="mr-1 size-3" />
-                    {cap.toolCount} tools
+                    {t("monitoring.mcp.cost.toolsBadge", { count: cap.toolCount })}
                   </Badge>
                   <Badge
                     variant={cap.lastError ? "destructive" : "outline"}
@@ -957,7 +1042,9 @@ export function McpCostSessionsView({
                       !cap.lastError && "text-emerald-600 dark:text-emerald-400",
                     )}
                   >
-                    {cap.lastError ? "同步异常" : "已就绪"}
+                    {cap.lastError
+                      ? t("monitoring.mcp.cost.syncError")
+                      : t("monitoring.mcp.cost.syncReady")}
                   </Badge>
                 </div>
               </div>

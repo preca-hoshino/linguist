@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { ChevronLeft, ChevronRight, Receipt } from "lucide-react";
 import { useErrorToast } from "@/hooks/use-error-toast";
 import { Badge } from "@/components/ui/badge";
@@ -52,6 +53,7 @@ function receiptItems(details: Record<string, unknown> | null): ReceiptLineItem[
 }
 
 function AttemptCard({ item }: { item: BillingAttempt }) {
+  const { t } = useTranslation();
   const tier = tierDetails(item.details);
   const items = receiptItems(item.details);
   const statusOk = item.statusCode >= 200 && item.statusCode < 400;
@@ -61,7 +63,11 @@ function AttemptCard({ item }: { item: BillingAttempt }) {
       <CardHeader className="px-4 py-0">
         <div className="flex items-center justify-between gap-2">
           <CardTitle className="text-sm font-semibold">
-            尝试 #{item.attemptIndex} · {item.providerName} / {item.modelName}
+            {t("logsExtras.sheet.attemptTitle", {
+              index: item.attemptIndex,
+              provider: item.providerName,
+              model: item.modelName,
+            })}
           </CardTitle>
           <Badge variant={statusOk ? "success" : "destructive"} className="mono text-[11px]">
             HTTP {item.statusCode}
@@ -70,13 +76,17 @@ function AttemptCard({ item }: { item: BillingAttempt }) {
         <CardDescription className="mono text-xs">
           {item.amount === null
             ? billingStatus(item.billingStatus)
-            : `${item.billingStatus === "estimated" ? "估算 " : ""}${money(item.amount, item.currency)}`}
+            : `${item.billingStatus === "estimated" ? t("logsExtras.sheet.estimatedPrefix") : ""}${money(item.amount, item.currency)}`}
         </CardDescription>
       </CardHeader>
 
       <CardContent className="space-y-3 px-4 py-0 text-xs">
         {item.billingStatus === "estimated" && item.details?.source ? (
-          <p className="text-muted-foreground">估算依据：{detailValue(item.details, "source")}</p>
+          <p className="text-muted-foreground">
+            {t("logsExtras.sheet.estimatedSource", {
+              source: detailValue(item.details, "source"),
+            })}
+          </p>
         ) : null}
 
         {item.details?.error ? (
@@ -92,7 +102,9 @@ function AttemptCard({ item }: { item: BillingAttempt }) {
                 <div className="font-medium">{line.label}</div>
                 <div className="mono mt-1 text-muted-foreground">{line.quantity ?? "—"}</div>
                 <div className="text-muted-foreground">
-                  {line.unitPrice ? `单价：${line.unitPrice}` : (line.category ?? "—")}
+                  {line.unitPrice
+                    ? t("logsExtras.sheet.unitPrice", { price: line.unitPrice })
+                    : (line.category ?? "—")}
                 </div>
                 <div className="mono mt-1 font-semibold">{money(line.amount, item.currency)}</div>
               </div>
@@ -103,16 +115,18 @@ function AttemptCard({ item }: { item: BillingAttempt }) {
         {items.length === 0 && tier ? (
           <div className="space-y-2">
             <p className="text-muted-foreground">
-              价格分档：{detailValue(tier, "minInputTokens")} Token 起 · 单位 {item.currency} / 百万
-              Token
+              {t("logsExtras.sheet.tierDesc", {
+                min: detailValue(tier, "minInputTokens"),
+                currency: item.currency ?? "",
+              })}
             </p>
             <div className="grid grid-cols-2 gap-2">
               {(
                 [
-                  ["普通输入", "inputTokens", "inputAmount", "inputPrice"],
-                  ["输出", "outputTokens", "outputAmount", "outputPrice"],
-                  ["缓存读取", "cacheReadTokens", "cacheReadAmount", "cacheReadPrice"],
-                  ["缓存写入", "cacheWriteTokens", "cacheWriteAmount", "cacheWritePrice"],
+                  [t("logsExtras.sheet.inputTokens"), "inputTokens", "inputAmount", "inputPrice"],
+                  [t("logsExtras.sheet.outputTokens"), "outputTokens", "outputAmount", "outputPrice"],
+                  [t("logsExtras.sheet.cacheReadTokens"), "cacheReadTokens", "cacheReadAmount", "cacheReadPrice"],
+                  [t("logsExtras.sheet.cacheWriteTokens"), "cacheWriteTokens", "cacheWriteAmount", "cacheWritePrice"],
                 ] as const
               ).map(([label, tokens, amount, price]) => {
                 const resolvedPrice =
@@ -126,9 +140,11 @@ function AttemptCard({ item }: { item: BillingAttempt }) {
                   <div key={label} className="rounded-md border bg-muted/30 p-2.5">
                     <div className="font-medium">{label}</div>
                     <div className="mono text-muted-foreground">
-                      {detailValue(item.details, tokens)} Token
+                      {t("logsExtras.sheet.tokenUnit", { count: detailValue(item.details, tokens) as never })}
                     </div>
-                    <div className="text-muted-foreground">单价：{resolvedPrice}</div>
+                    <div className="text-muted-foreground">
+                      {t("logsExtras.sheet.unitPrice", { price: resolvedPrice })}
+                    </div>
                     <div className="mono mt-0.5 font-semibold">
                       {money(rawAmount === "—" ? null : rawAmount, item.currency)}
                     </div>
@@ -143,10 +159,6 @@ function AttemptCard({ item }: { item: BillingAttempt }) {
   );
 }
 
-const reasons: Record<string, string> = {
-  slow: "响应过慢", wrong_answer: "回答错误", empty: "回答为空", http: "HTTP 错误",
-  protocol: "响应协议异常", network: "网络异常", timeout: "请求超时", script: "请求准备失败",
-};
 interface RequestBillingSheetProps {
   probe?: import("@/features/dashboard/types").RecentRequestItem["probe"];
   requestUid: string | null;
@@ -154,6 +166,7 @@ interface RequestBillingSheetProps {
 }
 
 export function RequestBillingSheet({ requestUid, probe, onClose }: RequestBillingSheetProps) {
+  const { t } = useTranslation();
   const [result, setResult] = useState<{
     uid: string;
     page: number;
@@ -189,7 +202,11 @@ export function RequestBillingSheet({ requestUid, probe, onClose }: RequestBilli
   const group =
     requestUid && result?.uid === requestUid && result.page === page ? result.group : null;
 
-  useErrorToast("加载失败", error);
+  useErrorToast(t("logsExtras.sheet.loadFailed"), error);
+
+  const probeStatusLabel = probe
+    ? t(`catalogExtras.health.${probe.status}` as never)
+    : "";
 
   return (
     <Sheet
@@ -202,7 +219,7 @@ export function RequestBillingSheet({ requestUid, probe, onClose }: RequestBilli
         <SheetHeader className="border-b pb-4">
           <SheetTitle className="flex items-center gap-2">
             <Receipt className="size-4 text-primary" />
-            {probe ? "系统检测与计价明细" : "请求计价明细"}
+            {probe ? t("logsExtras.sheet.probeTitle") : t("logsExtras.sheet.billingTitle")}
           </SheetTitle>
           <SheetDescription className="mono text-xs break-all">
             {requestUid ?? ""}
@@ -213,16 +230,39 @@ export function RequestBillingSheet({ requestUid, probe, onClose }: RequestBilli
           <div className="space-y-4">
             {probe && (
               <section className="space-y-2 rounded-lg border p-4 text-sm">
-                <p className="font-medium">系统 · 定时健康检测</p>
-                <p>检测结果：{{ healthy: "正常", degraded: "降级", error: "错误" }[probe.status]}</p>
-                {probe.reasons.length > 0 && <p>判定原因：{probe.reasons.map(k => reasons[k] ?? k).join("、")}</p>}
-                {probe.decision && <p>脚本决策：{probe.decision.scriptName} {probe.decision.failed ? "执行失败，保持原状态" : probe.decision.kind}
-                  {probe.decision.applied === false && "（未应用）"} {probe.decision.reason}</p>}
+                <p className="font-medium">{t("logsExtras.sheet.systemProbeHeading")}</p>
+                <p>{t("logsExtras.sheet.probeResult", { status: probeStatusLabel })}</p>
+                {probe.reasons.length > 0 && (
+                  <p>
+                    {t("logsExtras.sheet.probeReasons", {
+                      reasons: probe.reasons
+                        .map((k) =>
+                          t(`logsExtras.sheet.reasons.${k}` as never, { defaultValue: k }),
+                        )
+                        .join(" · "),
+                    })}
+                  </p>
+                )}
+                {probe.decision && (
+                  <p>
+                    {t("logsExtras.sheet.scriptDecision", {
+                      name: probe.decision.scriptName ?? "",
+                      result: probe.decision.failed
+                        ? t("logsExtras.sheet.decisionFailed")
+                        : probe.decision.kind,
+                      unapplied:
+                        probe.decision.applied === false
+                          ? t("logsExtras.sheet.decisionUnapplied")
+                          : "",
+                      reason: probe.decision.reason ?? "",
+                    })}
+                  </p>
+                )}
               </section>
             )}
             {error && !group ? (
               <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
-                暂无计价详情
+                {t("logsExtras.sheet.noBillingDetails")}
               </div>
             ) : null}
 
@@ -236,14 +276,14 @@ export function RequestBillingSheet({ requestUid, probe, onClose }: RequestBilli
             {group ? (
               <>
                 <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/30 p-3 text-sm">
-                  <span className="text-muted-foreground">已计价汇总：</span>
+                  <span className="text-muted-foreground">{t("logsExtras.sheet.pricedSummary")}</span>
                   <span className="mono font-semibold">
                     {group.totals.length
                       ? group.totals.map((total) => money(total.amount, total.currency)).join(" · ")
                       : "—"}
                   </span>
                   <Badge variant="outline" className="ms-auto text-xs">
-                    未计价 {group.unpriced}
+                    {t("logsExtras.sheet.unpricedBadge", { count: group.unpriced })}
                   </Badge>
                 </div>
 
@@ -267,9 +307,11 @@ export function RequestBillingSheet({ requestUid, probe, onClose }: RequestBilli
                       }}
                     >
                       <ChevronLeft className="size-4" />
-                      上一页
+                      {t("common.prevPage")}
                     </Button>
-                    <span className="text-xs text-muted-foreground">第 {page} 页</span>
+                    <span className="text-xs text-muted-foreground">
+                      {t("common.pageNumber", { page })}
+                    </span>
                     <Button
                       variant="outline"
                       size="sm"
@@ -278,7 +320,7 @@ export function RequestBillingSheet({ requestUid, probe, onClose }: RequestBilli
                         setPage(page + 1);
                       }}
                     >
-                      下一页
+                      {t("common.nextPage")}
                       <ChevronRight className="size-4" />
                     </Button>
                   </div>

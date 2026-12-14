@@ -68,15 +68,15 @@ export function getSidebarData(t: TFunction): { navGroups: NavGroupData[] } {
       },
       {
         id: "mcp-gateway",
-        title: "MCP 网关",
+        title: t("nav.items.mcpGateway"),
         items: [
           {
-            title: "MCP 服务",
+            title: t("nav.items.mcpServers"),
             url: "/mcp-servers",
             icon: Plug,
           },
           {
-            title: "MCP 入口",
+            title: t("nav.items.mcpEndpoints"),
             url: "/mcp-endpoints",
             icon: Webhook,
           },
@@ -97,7 +97,7 @@ export function getSidebarData(t: TFunction): { navGroups: NavGroupData[] } {
             icon: ScrollText,
           },
           {
-            title: "MCP 日志",
+            title: t("nav.items.mcpLogs"),
             url: "/mcp-logs",
             icon: ScrollText,
           },

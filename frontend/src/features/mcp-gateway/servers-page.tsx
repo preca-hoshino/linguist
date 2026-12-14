@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import type { ColumnDef, SortingState } from "@tanstack/react-table";
 import {
@@ -79,6 +80,7 @@ function transportTarget(item: McpServerListItem): string {
 }
 
 export function McpServersPage() {
+  const { t } = useTranslation();
   const { csrfToken } = useAuth();
   const [items, setItems] = useState<McpServerListItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -137,16 +139,16 @@ export function McpServersPage() {
           }),
         });
         if (!res.ok) {
-          toast.error("更新状态失败");
+          toast.error(t("mcpGateway.servers.toastStateErr"));
           return;
         }
-        toast.success(!item.enabled ? "已启用 MCP 服务" : "已停用 MCP 服务");
+        toast.success(!item.enabled ? t("mcpGateway.servers.toastEnabled") : t("mcpGateway.servers.toastDisabled"));
         void load();
       } finally {
         setBusyId(null);
       }
     },
-    [csrfToken, load],
+    [csrfToken, load, t],
   );
 
   const handleTest = useCallback(
@@ -160,16 +162,16 @@ export function McpServersPage() {
         });
         const data = (await res.json()) as { ok: boolean; toolCount?: number; error?: string };
         if (res.ok && data.ok) {
-          toast.success(`连接成功，已同步 ${data.toolCount ?? 0} 个工具`);
+          toast.success(t("mcpGateway.servers.toastTestOk", { count: data.toolCount ?? 0 }));
           void load();
         } else {
-          toast.error(data.error ?? "连接测试失败");
+          toast.error(data.error ?? t("mcpGateway.servers.toastTestFail"));
         }
       } finally {
         setBusyId(null);
       }
     },
-    [csrfToken, load],
+    [csrfToken, load, t],
   );
 
   const handleDelete = useCallback(
@@ -183,16 +185,16 @@ export function McpServersPage() {
           headers: { "x-csrf-token": csrfToken },
         });
         if (!res.ok) {
-          toast.error("删除失败");
+          toast.error(t("mcpGateway.servers.toastDeleteErr"));
           return;
         }
-        toast.success(`已删除 MCP 服务 ${item.name}`);
+        toast.success(t("mcpGateway.servers.toastDeleted", { name: item.name }));
         void load();
       } finally {
         setBusyId(null);
       }
     },
-    [csrfToken, load],
+    [csrfToken, load, t],
   );
 
   const filteredItems = useMemo(() => {
@@ -217,7 +219,7 @@ export function McpServersPage() {
     () => [
       {
         columnId: "transportType",
-        title: "传输协议",
+        title: t("mcpGateway.servers.filterTransport"),
         value: transportFilter,
         onChange: setTransportFilter,
         options: [
@@ -229,17 +231,17 @@ export function McpServersPage() {
       },
       {
         columnId: "enabled",
-        title: "状态",
+        title: t("mcpGateway.servers.filterStatus"),
         singleSelect: true,
         value: statusFilter,
         onChange: setStatusFilter,
         options: [
-          { label: "已启用", value: "enabled" },
-          { label: "已停用", value: "disabled" },
+          { label: t("common.enabled"), value: "enabled" },
+          { label: t("common.disabled"), value: "disabled" },
         ],
       },
     ],
-    [transportFilter, statusFilter],
+    [transportFilter, statusFilter, t],
   );
 
   const isFiltered =
@@ -260,7 +262,7 @@ export function McpServersPage() {
             onCheckedChange={(value) => {
               table.toggleAllPageRowsSelected(!!value);
             }}
-            aria-label="全选"
+            aria-label={t("mcpGateway.common.selectAll")}
             className="translate-y-[2px]"
           />
         ),
@@ -270,7 +272,7 @@ export function McpServersPage() {
             onCheckedChange={(value) => {
               row.toggleSelected(!!value);
             }}
-            aria-label="选择行"
+            aria-label={t("mcpGateway.common.selectRow")}
             className="translate-y-[2px]"
           />
         ),
@@ -285,8 +287,8 @@ export function McpServersPage() {
       {
         id: "entity",
         accessorFn: (row) => `${row.name} ${row.slug} ${row.id}`,
-        meta: { label: "MCP 服务" },
-        header: ({ column }) => <DataTableColumnHeader column={column} title="MCP 服务" />,
+        meta: { label: t("mcpGateway.servers.colServer") },
+        header: ({ column }) => <DataTableColumnHeader column={column} title={t("mcpGateway.servers.colServer")} />,
         cell: ({ row }) => {
           const item = row.original;
           return (
@@ -313,7 +315,7 @@ export function McpServersPage() {
                   className="shrink-0 border-emerald-500/40 bg-emerald-500/10 text-[11px] text-emerald-600 dark:text-emerald-400"
                 >
                   <Lock className="mr-1 size-3" />
-                  内置
+                  {t("mcpGateway.common.builtinBadge")}
                 </Badge>
               ) : null}
             </div>
@@ -323,8 +325,8 @@ export function McpServersPage() {
       {
         id: "transportType",
         accessorKey: "transportType",
-        meta: { label: "传输协议" },
-        header: ({ column }) => <DataTableColumnHeader column={column} title="传输协议" />,
+        meta: { label: t("mcpGateway.servers.colTransport") },
+        header: ({ column }) => <DataTableColumnHeader column={column} title={t("mcpGateway.servers.colTransport")} />,
         cell: ({ row }) => {
           const item = row.original;
           const target = transportTarget(item);
@@ -335,7 +337,7 @@ export function McpServersPage() {
                   {transportLabel(item.transportType)}
                 </Badge>
                 {item.hasCredentials ? (
-                  <KeyRound className="size-3.5 text-muted-foreground" aria-label="凭据已加密" />
+                  <KeyRound className="size-3.5 text-muted-foreground" aria-label={t("mcpGateway.common.credentialsEncrypted")} />
                 ) : null}
               </div>
               <div
@@ -351,20 +353,20 @@ export function McpServersPage() {
       {
         id: "toolCount",
         accessorKey: "toolCount",
-        meta: { label: "已发现工具" },
-        header: ({ column }) => <DataTableColumnHeader column={column} title="已发现工具" />,
+        meta: { label: t("mcpGateway.servers.colTools") },
+        header: ({ column }) => <DataTableColumnHeader column={column} title={t("mcpGateway.servers.colTools")} />,
         cell: ({ row }) => (
           <span className="mono inline-flex items-center gap-1.5 text-xs font-medium tabular-nums">
             <Wrench className="size-3.5 text-muted-foreground" />
-            {row.original.toolCount} 个
+            {t("mcpGateway.common.toolsCount", { count: row.original.toolCount })}
           </span>
         ),
       },
       {
         id: "scriptCount",
         accessorKey: "scriptCount",
-        meta: { label: "脚本" },
-        header: ({ column }) => <DataTableColumnHeader column={column} title="脚本" />,
+        meta: { label: t("mcpGateway.servers.colScripts") },
+        header: ({ column }) => <DataTableColumnHeader column={column} title={t("mcpGateway.servers.colScripts")} />,
         cell: ({ row }) => (
           <Button
             variant="ghost"
@@ -378,22 +380,22 @@ export function McpServersPage() {
             }
           >
             <Code2 className="size-3.5" />
-            <span>{row.original.scriptCount} 个脚本</span>
+            <span>{t("mcpGateway.common.scriptsCount", { count: row.original.scriptCount })}</span>
           </Button>
         ),
       },
       {
         id: "enabled",
         accessorKey: "enabled",
-        meta: { label: "状态" },
-        header: ({ column }) => <DataTableColumnHeader column={column} title="状态" />,
+        meta: { label: t("mcpGateway.common.status") },
+        header: ({ column }) => <DataTableColumnHeader column={column} title={t("mcpGateway.common.status")} />,
         cell: ({ row }) => <CatalogStatusBadge enabled={row.original.enabled} />,
       },
       {
         id: "actions",
         enableSorting: false,
         enableHiding: false,
-        header: () => <span className="sr-only">操作</span>,
+        header: () => <span className="sr-only">{t("mcpGateway.common.actions")}</span>,
         cell: ({ row }) => {
           const item = row.original;
           const isRowBusy = busyId === item.id;
@@ -407,7 +409,7 @@ export function McpServersPage() {
                     size="icon"
                     className="size-8"
                     disabled={isRowBusy}
-                    aria-label="操作"
+                    aria-label={t("mcpGateway.common.actions")}
                   >
                     <MoreVertical className="size-4" />
                   </Button>
@@ -418,17 +420,17 @@ export function McpServersPage() {
                     }
                   >
                     <Pencil className="size-4" />
-                    编辑配置与脚本
+                    {t("mcpGateway.common.editConfigScripts")}
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => void handleTest(item.id)}>
                     <Play className="size-4" />
-                    测试连接 & 同步工具
+                    {t("mcpGateway.servers.actionTestSync")}
                   </DropdownMenuItem>
                   {item.isSystem ? (
                     <DropdownMenuItem asChild>
                       <Link to="/settings/mcp">
                         <Settings2 className="size-4" />
-                        引擎与沙箱设置
+                        {t("mcpGateway.servers.actionAdminSettings")}
                       </Link>
                     </DropdownMenuItem>
                   ) : null}
@@ -436,12 +438,12 @@ export function McpServersPage() {
                     {item.enabled ? (
                       <>
                         <Ban className="size-4 text-amber-500" />
-                        停用服务
+                        {t("mcpGateway.servers.actionDisable")}
                       </>
                     ) : (
                       <>
                         <CheckCircle2 className="size-4 text-emerald-500" />
-                        启用服务
+                        {t("mcpGateway.servers.actionEnable")}
                       </>
                     )}
                   </DropdownMenuItem>
@@ -453,7 +455,7 @@ export function McpServersPage() {
                         onSelect={() => void handleDelete(item)}
                       >
                         <Trash2 className="size-4" />
-                        删除服务
+                        {t("mcpGateway.servers.actionDelete")}
                       </DropdownMenuItem>
                     </>
                   ) : null}
@@ -464,7 +466,7 @@ export function McpServersPage() {
         },
       },
     ],
-    [busyId, handleDelete, handleTest, handleToggleEnabled],
+    [busyId, handleDelete, handleTest, handleToggleEnabled, t],
   );
 
   return (
@@ -483,19 +485,19 @@ export function McpServersPage() {
       <Main className="flex min-w-0 flex-1 flex-col gap-4 sm:gap-6">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">MCP 服务</h1>
+            <h1 className="text-2xl font-bold tracking-tight">{t("mcpGateway.servers.title")}</h1>
             <p className="text-sm text-muted-foreground">
-              管理上游 MCP 供给（Streamable HTTP / Legacy SSE / Stdio 及内置 Linguist 管理端 MCP）
+              {t("mcpGateway.servers.subtitle")}
             </p>
           </div>
           <div className="flex items-center gap-2">
             <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
               <RefreshCw className={`size-4 ${loading ? "animate-spin" : ""}`} />
-              刷新
+              {t("common.refresh")}
             </Button>
             <Button size="sm" onClick={() => { setEditorState({ mode: "create" }); }}>
               <Plus className="size-4" />
-              新建 MCP 服务
+              {t("mcpGateway.servers.newBtn")}
             </Button>
           </div>
         </div>
@@ -507,7 +509,7 @@ export function McpServersPage() {
           isFetching={loading && items.length > 0}
           searchValue={searchValue}
           onSearchChange={setSearchValue}
-          searchPlaceholder="搜索名称、Slug、ID 或地址…"
+          searchPlaceholder={t("mcpGateway.servers.searchPlaceholder")}
           filters={filters}
           isFiltered={isFiltered}
           onResetFilters={() => {
@@ -515,7 +517,7 @@ export function McpServersPage() {
             setTransportFilter([]);
             setStatusFilter([]);
           }}
-          emptyMessage="暂无符合条件的 MCP 服务"
+          emptyMessage={t("mcpGateway.servers.empty")}
           sorting={sorting}
           onSortingChange={setSorting}
           enableRowSelection

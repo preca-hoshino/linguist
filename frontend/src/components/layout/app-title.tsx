@@ -1,4 +1,5 @@
 import { Link } from "react-router";
+import { useTranslation } from "react-i18next";
 import { LinguistLogo } from "@/assets/logo";
 import {
   SidebarMenu,
@@ -8,6 +9,7 @@ import {
 } from "@/components/ui/sidebar";
 
 export function AppTitle() {
+  const { t } = useTranslation();
   const { setOpenMobile } = useSidebar();
 
   return (
@@ -28,8 +30,10 @@ export function AppTitle() {
               <LinguistLogo className="size-4" />
             </div>
             <div className="grid flex-1 text-start text-sm leading-tight">
-              <span className="truncate font-semibold tracking-tight">Linguist</span>
-              <span className="truncate text-xs text-muted-foreground">AI Gateway Console</span>
+              <span className="truncate font-semibold tracking-tight">{t("brand.name")}</span>
+              <span className="truncate text-xs text-muted-foreground">
+                {t("brand.consoleSubtitle")}
+              </span>
             </div>
           </Link>
         </SidebarMenuButton>

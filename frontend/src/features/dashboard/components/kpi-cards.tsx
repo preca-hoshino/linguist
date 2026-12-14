@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { Activity, Coins, ShieldCheck, Wallet } from "lucide-react";
 import { currencyFlag, formatCompactCurrencyAmount } from "@/lib/currency";
 import { money, type BillingDashboard } from "@/features/logs/api";
@@ -60,6 +61,7 @@ export function DashboardKpiCards({
   billingError,
   billingLoading,
 }: DashboardKpiCardsProps) {
+  const { t } = useTranslation();
   const showOverviewSkeleton = loading && !summary;
 
   const totalRequests = summary?.totalRequests ?? 0;
@@ -80,13 +82,15 @@ export function DashboardKpiCards({
       {/* 1. 今日请求卡 (吸收老项目 RequestCard) */}
       {showOverviewSkeleton ? (
         <KpiCardSkeleton
-          title="今日请求"
+          title={t("dashboard.kpi.todayRequests")}
           icon={<Activity className="size-4 text-muted-foreground" />}
         />
       ) : (
         <Card className="gap-4 py-5">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-0">
-            <CardTitle className="text-sm font-medium text-muted-foreground">今日请求</CardTitle>
+            <CardTitle className="text-sm font-medium text-muted-foreground">
+              {t("dashboard.kpi.todayRequests")}
+            </CardTitle>
             <Activity className="size-4 text-muted-foreground" />
           </CardHeader>
           <CardContent className="pt-0">
@@ -111,7 +115,11 @@ export function DashboardKpiCards({
                   </span>
                 </span>
               ) : (
-                <span>近 53 周累计 {formatInteger(totalRequests)}</span>
+                <span>
+                  {t("dashboard.kpi.total53Weeks", {
+                    count: formatInteger(totalRequests) as never,
+                  })}
+                </span>
               )}
             </div>
           </CardContent>
@@ -121,13 +129,15 @@ export function DashboardKpiCards({
       {/* 2. Token 消耗卡 (吸收老项目 TokenCard 三栏竖线分隔布局) */}
       {showOverviewSkeleton ? (
         <KpiCardSkeleton
-          title="Token 总消耗"
+          title={t("dashboard.kpi.totalTokens")}
           icon={<Coins className="size-4 text-muted-foreground" />}
         />
       ) : (
         <Card className="gap-4 py-5">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-0">
-            <CardTitle className="text-sm font-medium text-muted-foreground">Token 总消耗</CardTitle>
+            <CardTitle className="text-sm font-medium text-muted-foreground">
+              {t("dashboard.kpi.totalTokens")}
+            </CardTitle>
             <Coins className="size-4 text-muted-foreground" />
           </CardHeader>
           <CardContent className="pt-0">
@@ -144,14 +154,18 @@ export function DashboardKpiCards({
 
             <div className="mt-4 flex items-center gap-3.5 text-left">
               <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
-                <span className="text-[10px] text-muted-foreground">输入</span>
+                <span className="text-[10px] text-muted-foreground">
+                  {t("dashboard.kpi.input")}
+                </span>
                 <span className="mono text-sm font-bold">
                   {formatTokens(summary?.inputTokens ?? 0)}
                 </span>
               </div>
               <div className="h-6 w-px shrink-0 bg-border" />
               <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
-                <span className="text-[10px] text-muted-foreground">输出</span>
+                <span className="text-[10px] text-muted-foreground">
+                  {t("dashboard.kpi.output")}
+                </span>
                 <span className="mono text-sm font-bold">
                   {formatTokens(summary?.outputTokens ?? 0)}
                 </span>
@@ -161,7 +175,9 @@ export function DashboardKpiCards({
                 className="flex min-w-0 flex-col gap-0.5 leading-tight"
                 title={`${formatTokens(summary?.cacheReadTokens ?? 0)} tokens`}
               >
-                <span className="text-[10px] text-muted-foreground">缓存命中</span>
+                <span className="text-[10px] text-muted-foreground">
+                  {t("dashboard.kpi.cacheHit")}
+                </span>
                 <span className="mono text-sm font-bold">
                   {(summary?.cacheHitRate ?? 0).toFixed(1)}%
                 </span>
@@ -174,13 +190,15 @@ export function DashboardKpiCards({
       {/* 3. 请求成功率卡 (吸收老项目 SuccessRateCard) */}
       {showOverviewSkeleton ? (
         <KpiCardSkeleton
-          title="请求成功率"
+          title={t("dashboard.kpi.successRate")}
           icon={<ShieldCheck className="size-4 text-muted-foreground" />}
         />
       ) : (
         <Card className="gap-4 py-5">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-0">
-            <CardTitle className="text-sm font-medium text-muted-foreground">请求成功率</CardTitle>
+            <CardTitle className="text-sm font-medium text-muted-foreground">
+              {t("dashboard.kpi.successRate")}
+            </CardTitle>
             <ShieldCheck className="size-4 text-muted-foreground" />
           </CardHeader>
           <CardContent className="pt-0">
@@ -203,13 +221,13 @@ export function DashboardKpiCards({
                   <span className="mono font-medium text-foreground">
                     {formatInteger(errorRequests)}
                   </span>{" "}
-                  异常
+                  {t("dashboard.kpi.errors")}
                 </span>
                 <span>
                   <span className="mono font-medium text-foreground">
                     {formatInteger(totalRequests)}
                   </span>{" "}
-                  总请求
+                  {t("dashboard.kpi.totalReqs")}
                 </span>
               </div>
             </div>
@@ -220,13 +238,15 @@ export function DashboardKpiCards({
       {/* 4. 周期消费卡 */}
       {billingLoading && !billing ? (
         <KpiCardSkeleton
-          title="周期消费"
+          title={t("dashboard.kpi.periodSpend")}
           icon={<Wallet className="size-4 text-muted-foreground" />}
         />
       ) : (
         <Card className="gap-4 py-5">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-0">
-            <CardTitle className="text-sm font-medium text-muted-foreground">周期消费</CardTitle>
+            <CardTitle className="text-sm font-medium text-muted-foreground">
+              {t("dashboard.kpi.periodSpend")}
+            </CardTitle>
             <Wallet className="size-4 text-muted-foreground" />
           </CardHeader>
           <CardContent className="pt-0">
@@ -271,8 +291,10 @@ export function DashboardKpiCards({
             <div className="mt-4 flex items-center justify-between gap-2 text-xs text-muted-foreground">
               <span className="mono">
                 {billing
-                  ? `未计价 ${formatInteger(billing.unpriced)}`
-                  : billingError || "暂无账单数据"}
+                  ? t("dashboard.kpi.unpricedCount", {
+                      count: formatInteger(billing.unpriced) as never,
+                    })
+                  : billingError || t("dashboard.kpi.noBillingData")}
               </span>
             </div>
           </CardContent>

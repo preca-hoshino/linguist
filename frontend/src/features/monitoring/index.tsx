@@ -53,30 +53,30 @@ import type {
 
 type DataScope = "core" | "model" | "mcp";
 
-const SCOPES: { key: DataScope; label: string }[] = [
-  { key: "core", label: "核心" },
-  { key: "model", label: "模型" },
-  { key: "mcp", label: "MCP" },
+const SCOPES: { key: DataScope; labelKey: string }[] = [
+  { key: "core", labelKey: "monitoring.scopes.core" },
+  { key: "model", labelKey: "monitoring.scopes.model" },
+  { key: "mcp", labelKey: "monitoring.scopes.mcp" },
 ];
 
-const CORE_TABS: { key: "scripts" | "runtime"; label: string }[] = [
-  { key: "scripts", label: "脚本" },
-  { key: "runtime", label: "运行时" },
+const CORE_TABS: { key: "scripts" | "runtime"; labelKey: string }[] = [
+  { key: "scripts", labelKey: "nav.items.scripts" },
+  { key: "runtime", labelKey: "nav.items.runtime" },
 ];
 
-const MODEL_TABS: { key: "usage" | "performance" | "routing" | "errors" | "cost"; label: string }[] = [
-  { key: "usage", label: "用量" },
-  { key: "performance", label: "性能" },
-  { key: "routing", label: "路由" },
-  { key: "errors", label: "异常" },
-  { key: "cost", label: "成本" },
+const MODEL_TABS: { key: "usage" | "performance" | "routing" | "errors" | "cost"; labelKey: string }[] = [
+  { key: "usage", labelKey: "nav.items.usage" },
+  { key: "performance", labelKey: "nav.items.performance" },
+  { key: "routing", labelKey: "nav.items.routing" },
+  { key: "errors", labelKey: "nav.items.errors" },
+  { key: "cost", labelKey: "nav.items.cost" },
 ];
 
-const MCP_TABS: { key: "usage" | "performance" | "errors" | "cost"; label: string }[] = [
-  { key: "usage", label: "用量" },
-  { key: "performance", label: "性能与转发" },
-  { key: "errors", label: "异常" },
-  { key: "cost", label: "成本与会话" },
+const MCP_TABS: { key: "usage" | "performance" | "errors" | "cost"; labelKey: string }[] = [
+  { key: "usage", labelKey: "monitoring.mcpTabs.usage" },
+  { key: "performance", labelKey: "monitoring.mcpTabs.performance" },
+  { key: "errors", labelKey: "monitoring.mcpTabs.errors" },
+  { key: "cost", labelKey: "monitoring.mcpTabs.cost" },
 ];
 
 function parseScope(raw: string | null): DataScope {
@@ -120,9 +120,10 @@ const MonitoringHeader = memo(function MonitoringHeader({
   scope: DataScope;
   onScopeChange: (next: DataScope) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <Header fixed>
-      <nav aria-label="数据维度切换" className="flex items-center gap-4 lg:gap-6">
+      <nav aria-label={t("monitoring.scopes.ariaLabel")} className="flex items-center gap-4 lg:gap-6">
         {SCOPES.map((item) => {
           const active = scope === item.key;
           return (
@@ -136,7 +137,7 @@ const MonitoringHeader = memo(function MonitoringHeader({
                 active ? "text-foreground" : "text-muted-foreground",
               )}
             >
-              {item.label}
+              {t(item.labelKey as never)}
             </button>
           );
         })}
@@ -312,17 +313,17 @@ export function DataMonitoringPage() {
           <div className="min-w-0 space-y-1">
             <h1 className="text-2xl font-bold tracking-tight">
               {scope === "core"
-                ? "核心数据监控"
+                ? t("monitoring.scopes.coreTitle")
                 : scope === "model"
-                  ? "模型数据监控"
-                  : "MCP 数据监控"}
+                  ? t("monitoring.scopes.modelTitle")
+                  : t("monitoring.scopes.mcpTitle")}
             </h1>
             <p className="text-sm text-muted-foreground">
               {scope === "core"
-                ? "网关公共底座遥测（全域脚本执行引擎与进程运行时状态）"
+                ? t("monitoring.scopes.coreSubtitle")
                 : scope === "model"
-                  ? "LLM 模型推理用量、Token 消耗、动态路由、异常与成本分析"
-                  : "MCP 工具调用量、执行延迟、转发映射、三层错误与会话能力监控"}
+                  ? t("monitoring.scopes.modelSubtitle")
+                  : t("monitoring.scopes.mcpSubtitle")}
             </p>
           </div>
 
@@ -373,7 +374,7 @@ export function DataMonitoringPage() {
             <TabsList className={tabsListClass}>
               {activeTabs.map((d) => (
                 <TabsTrigger key={d.key} value={d.key}>
-                  {d.label}
+                  {t(d.labelKey as never)}
                 </TabsTrigger>
               ))}
             </TabsList>

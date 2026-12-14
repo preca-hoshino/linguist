@@ -1,12 +1,17 @@
+import { i18n } from "@/i18n";
 import type { CatalogResource } from "./types";
 
-export const catalogTitles: Record<CatalogResource, string> = {
-  providers: "提供商",
-  "provider-models": "提供商模型",
-  projects: "项目",
-  "project-models": "项目模型",
-  routes: "路由规则",
-};
+export const CATALOG_RESOURCES: readonly CatalogResource[] = [
+  "providers",
+  "provider-models",
+  "projects",
+  "project-models",
+  "routes",
+];
+
+export function getCatalogTitle(resource: CatalogResource): string {
+  return i18n.t(`catalog.titles.${resource}`);
+}
 
 export function catalogPath(resource: CatalogResource, filters: Record<string, string> = {}) {
   const search = new URLSearchParams(filters).toString();

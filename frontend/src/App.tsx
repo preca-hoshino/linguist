@@ -10,7 +10,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { fetchAuthMe, postLogout, type AuthSession } from "@/features/auth/api";
 import { SignInPage } from "@/features/auth/sign-in";
 import { CatalogPage } from "@/features/catalog";
-import { catalogPath, catalogTitles, type CatalogResource } from "@/features/catalog/types";
+import { CATALOG_RESOURCES, catalogPath, type CatalogResource } from "@/features/catalog/types";
 import { DashboardPage } from "@/features/dashboard";
 import { RequestLogsPage } from "@/features/logs";
 import { McpEndpointsPage } from "@/features/mcp-gateway/endpoints-page";
@@ -26,7 +26,7 @@ import { McpSettings } from "@/features/settings/mcp";
 import { PreferencesSettings } from "@/features/settings/preferences";
 import { SystemSettings } from "@/features/settings/system";
 
-const resources = Object.keys(catalogTitles) as CatalogResource[];
+const resources: readonly CatalogResource[] = CATALOG_RESOURCES;
 
 type AuthState = "loading" | "authenticated" | "unauthenticated" | "unavailable";
 

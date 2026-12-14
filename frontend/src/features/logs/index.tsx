@@ -162,7 +162,7 @@ export function RequestLogsPage() {
         {Date.parse(start) < Date.parse(end) && (
           <div className="flex flex-wrap gap-2 text-sm text-muted-foreground">
             {new Date(start).toLocaleString()} – {new Date(end).toLocaleString()}
-            <button className="underline" onClick={() => { updateParams(next => { next.delete("start"); next.delete("end"); next.delete("page"); }); }}>清除时间段</button>
+            <button className="underline" onClick={() => { updateParams(next => { next.delete("start"); next.delete("end"); next.delete("page"); }); }}>{t("logsExtras.clearRange")}</button>
           </div>
         )}
 

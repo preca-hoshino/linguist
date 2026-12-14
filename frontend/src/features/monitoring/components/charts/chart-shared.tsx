@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 
 export interface ChartLegendItem {
@@ -103,9 +104,11 @@ export function MonitoringTooltipCard({
   rows,
   showTotal = false,
   totalFormatted,
-  totalLabel = "Total",
+  totalLabel,
   showShare = false,
 }: MonitoringTooltipCardProps) {
+  const { t } = useTranslation();
+  const resolvedTotalLabel = totalLabel ?? t("monitoring.tooltipTotal");
   if (rows.length === 0) return null;
 
   const totalValue = rows.reduce((sum, r) => sum + (Number.isFinite(r.value) ? r.value : 0), 0);
@@ -136,7 +139,7 @@ export function MonitoringTooltipCard({
       </div>
       {showTotal && totalFormatted ? (
         <div className="mono flex items-center justify-between gap-4 border-t border-border/50 pt-1 font-semibold tabular-nums">
-          <span className="text-muted-foreground">{totalLabel}</span>
+          <span className="text-muted-foreground">{resolvedTotalLabel}</span>
           <span>{totalFormatted}</span>
         </div>
       ) : null}

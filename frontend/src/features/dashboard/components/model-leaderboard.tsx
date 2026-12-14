@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { LayoutGrid, List } from "lucide-react";
 import { catalogPath } from "@/features/catalog/navigation";
@@ -130,6 +131,7 @@ export function ModelLeaderboard({
   loading = false,
   onSortChange,
 }: ModelLeaderboardProps) {
+  const { t } = useTranslation();
   const [viewMode, setViewMode] = useState<LeaderboardViewMode>("cards");
   const [displayedSort, setDisplayedSort] = useState<LeaderboardSort>(sort);
   const [lastVariantByGroup, setLastVariantByGroup] = useState<
@@ -187,9 +189,11 @@ export function ModelLeaderboard({
     <Card className="gap-4 py-5">
       <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 px-5 py-0">
         <div>
-          <CardTitle className="text-base font-semibold">模型速率排行榜</CardTitle>
+          <CardTitle className="text-base font-semibold">
+            {t("dashboard.leaderboard.title")}
+          </CardTitle>
           <CardDescription className="text-xs">
-            流式净生成速率 (<span className="mono">tok/s</span>)、首字延迟 (<span className="mono">TTFT</span>) 与请求成功率
+            {t("dashboard.leaderboard.subtitle")}
           </CardDescription>
         </div>
 
@@ -203,7 +207,7 @@ export function ModelLeaderboard({
                 TTFT
               </TabsTrigger>
               <TabsTrigger value="success" className="text-xs">
-                Success
+                {t("dashboard.leaderboard.successTab")}
               </TabsTrigger>
             </TabsList>
           </Tabs>
@@ -217,7 +221,13 @@ export function ModelLeaderboard({
             <TabsList className="h-8">
               {variants.map((variant) => (
                 <TabsTrigger key={variant.value} value={variant.value} className="text-xs">
-                  {variant.label}
+                  {variant.value === "weighted_decode_tps"
+                    ? t("dashboard.leaderboard.weighted")
+                    : variant.value === "success_rate"
+                      ? t("dashboard.leaderboard.delivered")
+                      : variant.value === "avg_ttft_ms"
+                        ? t("dashboard.leaderboard.avg")
+                        : variant.label}
                 </TabsTrigger>
               ))}
             </TabsList>
@@ -231,7 +241,7 @@ export function ModelLeaderboard({
                   variant={viewMode === "cards" ? "secondary" : "ghost"}
                   size="icon-xs"
                   className="size-7"
-                  aria-label="Cards view"
+                  aria-label={t("dashboard.leaderboard.cardsView")}
                   onClick={() => {
                     setViewMode("cards");
                   }}
@@ -239,7 +249,7 @@ export function ModelLeaderboard({
                   <LayoutGrid className="size-3.5" />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent>Cards view</TooltipContent>
+              <TooltipContent>{t("dashboard.leaderboard.cardsView")}</TooltipContent>
             </Tooltip>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -248,7 +258,7 @@ export function ModelLeaderboard({
                   variant={viewMode === "list" ? "secondary" : "ghost"}
                   size="icon-xs"
                   className="size-7"
-                  aria-label="List view"
+                  aria-label={t("dashboard.leaderboard.listView")}
                   onClick={() => {
                     setViewMode("list");
                   }}
@@ -256,7 +266,7 @@ export function ModelLeaderboard({
                   <List className="size-3.5" />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent>List view</TooltipContent>
+              <TooltipContent>{t("dashboard.leaderboard.listView")}</TooltipContent>
             </Tooltip>
           </div>
         </div>
@@ -279,7 +289,7 @@ export function ModelLeaderboard({
           )
         ) : items.length === 0 ? (
           <div className="flex h-32 items-center justify-center rounded-lg border border-dashed text-sm text-muted-foreground">
-            所选时间窗口内暂无测速样本
+            {t("dashboard.leaderboard.noSamples")}
           </div>
         ) : viewMode === "cards" ? (
           <div ref={scrollRef} className="flex snap-x gap-3.5 overflow-x-auto pb-1">
@@ -344,20 +354,24 @@ export function ModelLeaderboard({
                     </TooltipTrigger>
                     <TooltipContent side="top" className="mono space-y-1 text-xs">
                       <div>
-                        Decode: P50 {item.p50DecodeTps.toFixed(1)} / Weighted{" "}
+                        {t("dashboard.leaderboard.decode")}: P50 {item.p50DecodeTps.toFixed(1)} /{" "}
+                        {t("dashboard.leaderboard.weighted")}{" "}
                         {(item.weightedDecodeTps ?? item.avgDecodeTps).toFixed(1)} / P90{" "}
                         {item.p90DecodeTps.toFixed(1)} tok/s
                       </div>
                       <div>E2E: {item.avgE2eTps.toFixed(1)} tok/s</div>
                       <div>
                         TTFT: P50 {formatTtftCompact(item.p50TtftMs ?? item.avgTtftMs)} / P90{" "}
-                        {formatTtftCompact(item.p90TtftMs ?? item.avgTtftMs)} / Avg{" "}
-                        {formatTtftCompact(item.avgTtftMs)}
+                        {formatTtftCompact(item.p90TtftMs ?? item.avgTtftMs)} /{" "}
+                        {t("dashboard.leaderboard.avg")} {formatTtftCompact(item.avgTtftMs)}
                       </div>
                       <div>
-                        Success: Delivered {(item.successRate ?? 0).toFixed(1)}% / HTTP 2xx{" "}
+                        {t("dashboard.leaderboard.successTab")}:{" "}
+                        {t("dashboard.leaderboard.delivered")} {(item.successRate ?? 0).toFixed(1)}% / HTTP 2xx{" "}
                         {(item.httpSuccessRate ?? 0).toFixed(1)}% (
-                        {formatInteger(item.totalRequests ?? item.requestCount)} total)
+                        {t("dashboard.leaderboard.totalShort", {
+                          count: formatInteger(item.totalRequests ?? item.requestCount) as never,
+                        })})
                       </div>
                     </TooltipContent>
                   </Tooltip>

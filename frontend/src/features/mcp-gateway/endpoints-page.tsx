@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import type { ColumnDef, SortingState } from "@tanstack/react-table";
 import {
   Ban,
@@ -52,6 +53,7 @@ import {
 } from "./mcp-editor-dialog";
 
 export function McpEndpointsPage() {
+  const { t } = useTranslation();
   const { csrfToken } = useAuth();
   const [items, setItems] = useState<McpEndpointListItem[]>([]);
   const [servers, setServers] = useState<McpServerListItem[]>([]);
@@ -103,7 +105,7 @@ export function McpEndpointsPage() {
           { credentials: "same-origin" },
         );
         if (!detailRes.ok) {
-          toast.error("读取入口配置失败");
+          toast.error(t("mcpGateway.endpoints.toastLoadErr"));
           return;
         }
         const detail = (await detailRes.json()) as {
@@ -134,16 +136,16 @@ export function McpEndpointsPage() {
           }),
         });
         if (!res.ok) {
-          toast.error("更新状态失败");
+          toast.error(t("mcpGateway.endpoints.toastStateErr"));
           return;
         }
-        toast.success(!item.enabled ? "已启用 MCP 入口" : "已停用 MCP 入口");
+        toast.success(!item.enabled ? t("mcpGateway.endpoints.toastEnabled") : t("mcpGateway.endpoints.toastDisabled"));
         void load();
       } finally {
         setBusyId(null);
       }
     },
-    [csrfToken, load],
+    [csrfToken, load, t],
   );
 
   const handleRotateKey = useCallback(
@@ -156,15 +158,15 @@ export function McpEndpointsPage() {
           headers: { "x-csrf-token": csrfToken },
         });
         if (!res.ok) {
-          toast.error("轮换 API Key 失败");
+          toast.error(t("mcpGateway.endpoints.toastRotateErr"));
           return;
         }
-        toast.success("已生成新 API Key（旧 Key 保留 10 分钟宽限期）");
+        toast.success(t("mcpGateway.endpoints.toastRotated"));
       } finally {
         setBusyId(null);
       }
     },
-    [csrfToken],
+    [csrfToken, t],
   );
 
   const handleDelete = useCallback(
@@ -177,16 +179,16 @@ export function McpEndpointsPage() {
           headers: { "x-csrf-token": csrfToken },
         });
         if (!res.ok) {
-          toast.error("删除失败");
+          toast.error(t("mcpGateway.endpoints.toastDeleteErr"));
           return;
         }
-        toast.success(`已删除 MCP 入口 ${item.name}`);
+        toast.success(t("mcpGateway.endpoints.toastDeleted", { name: item.name }));
         void load();
       } finally {
         setBusyId(null);
       }
     },
-    [csrfToken, load],
+    [csrfToken, load, t],
   );
 
   const filteredItems = useMemo(() => {
@@ -208,17 +210,17 @@ export function McpEndpointsPage() {
     () => [
       {
         columnId: "enabled",
-        title: "状态",
+        title: t("mcpGateway.common.status"),
         singleSelect: true,
         value: statusFilter,
         onChange: setStatusFilter,
         options: [
-          { label: "已启用", value: "enabled" },
-          { label: "已停用", value: "disabled" },
+          { label: t("common.enabled"), value: "enabled" },
+          { label: t("common.disabled"), value: "disabled" },
         ],
       },
     ],
-    [statusFilter],
+    [statusFilter, t],
   );
 
   const isFiltered = searchValue.trim().length > 0 || statusFilter.length > 0;
@@ -238,7 +240,7 @@ export function McpEndpointsPage() {
             onCheckedChange={(value) => {
               table.toggleAllPageRowsSelected(!!value);
             }}
-            aria-label="全选"
+            aria-label={t("mcpGateway.common.selectAll")}
             className="translate-y-[2px]"
           />
         ),
@@ -248,7 +250,7 @@ export function McpEndpointsPage() {
             onCheckedChange={(value) => {
               row.toggleSelected(!!value);
             }}
-            aria-label="选择行"
+            aria-label={t("mcpGateway.common.selectRow")}
             className="translate-y-[2px]"
           />
         ),
@@ -263,8 +265,8 @@ export function McpEndpointsPage() {
       {
         id: "entity",
         accessorFn: (row) => `${row.name} ${row.slug} ${row.id}`,
-        meta: { label: "MCP 入口" },
-        header: ({ column }) => <DataTableColumnHeader column={column} title="MCP 入口" />,
+        meta: { label: t("mcpGateway.endpoints.colEndpoint") },
+        header: ({ column }) => <DataTableColumnHeader column={column} title={t("mcpGateway.endpoints.colEndpoint")} />,
         cell: ({ row }) => {
           const ep = row.original;
           return (
@@ -290,19 +292,19 @@ export function McpEndpointsPage() {
       {
         id: "endpointUrl",
         accessorKey: "slug",
-        meta: { label: "HTTP 接入地址" },
-        header: () => "HTTP 接入地址",
+        meta: { label: t("mcpGateway.endpoints.colUrl") },
+        header: () => t("mcpGateway.endpoints.colUrl"),
         cell: ({ row }) => {
           const fullUrl = `${origin}/mcp/${row.original.slug}`;
           return (
             <button
               type="button"
               className="group mono inline-flex max-w-64 items-center gap-1.5 rounded-md px-1.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground"
-              title="点击复制接入地址"
+              title={t("mcpGateway.endpoints.clickCopyUrl")}
               onClick={(e) => {
                 e.stopPropagation();
                 void navigator.clipboard.writeText(fullUrl);
-                toast.success("已复制接入地址");
+                toast.success(t("mcpGateway.endpoints.copiedUrl"));
               }}
             >
               <span className="truncate">{fullUrl}</span>
@@ -314,20 +316,20 @@ export function McpEndpointsPage() {
       {
         id: "bindingCount",
         accessorKey: "bindingCount",
-        meta: { label: "转发映射" },
-        header: ({ column }) => <DataTableColumnHeader column={column} title="转发映射" />,
+        meta: { label: t("mcpGateway.endpoints.colBindings") },
+        header: ({ column }) => <DataTableColumnHeader column={column} title={t("mcpGateway.endpoints.colBindings")} />,
         cell: ({ row }) => (
           <span className="mono inline-flex items-center gap-1.5 text-xs font-medium tabular-nums">
             <GitCompareArrows className="size-3.5 text-muted-foreground" />
-            {row.original.bindingCount} 个绑定
+            {t("mcpGateway.common.bindingsCount", { count: row.original.bindingCount })}
           </span>
         ),
       },
       {
         id: "scriptCount",
         accessorKey: "scriptCount",
-        meta: { label: "脚本" },
-        header: ({ column }) => <DataTableColumnHeader column={column} title="脚本" />,
+        meta: { label: t("mcpGateway.endpoints.colScripts") },
+        header: ({ column }) => <DataTableColumnHeader column={column} title={t("mcpGateway.endpoints.colScripts")} />,
         cell: ({ row }) => (
           <Button
             variant="ghost"
@@ -341,15 +343,15 @@ export function McpEndpointsPage() {
             }
           >
             <Code2 className="size-3.5" />
-            <span>{row.original.scriptCount} 个脚本</span>
+            <span>{t("mcpGateway.common.scriptsCount", { count: row.original.scriptCount })}</span>
           </Button>
         ),
       },
       {
         id: "authMode",
         accessorKey: "allowQueryToken",
-        meta: { label: "鉴权方式" },
-        header: () => "鉴权方式",
+        meta: { label: t("mcpGateway.endpoints.colAuth") },
+        header: () => t("mcpGateway.endpoints.colAuth"),
         cell: ({ row }) => (
           <Badge variant="outline" className="mono text-[11px] font-normal">
             {row.original.allowQueryToken ? "Bearer / ?token=" : "Bearer"}
@@ -359,15 +361,15 @@ export function McpEndpointsPage() {
       {
         id: "enabled",
         accessorKey: "enabled",
-        meta: { label: "状态" },
-        header: ({ column }) => <DataTableColumnHeader column={column} title="状态" />,
+        meta: { label: t("mcpGateway.common.status") },
+        header: ({ column }) => <DataTableColumnHeader column={column} title={t("mcpGateway.common.status")} />,
         cell: ({ row }) => <CatalogStatusBadge enabled={row.original.enabled} />,
       },
       {
         id: "actions",
         enableSorting: false,
         enableHiding: false,
-        header: () => <span className="sr-only">操作</span>,
+        header: () => <span className="sr-only">{t("mcpGateway.common.actions")}</span>,
         cell: ({ row }) => {
           const ep = row.original;
           const isRowBusy = busyId === ep.id;
@@ -381,7 +383,7 @@ export function McpEndpointsPage() {
                     size="icon"
                     className="size-8"
                     disabled={isRowBusy}
-                    aria-label="操作"
+                    aria-label={t("mcpGateway.common.actions")}
                   >
                     <MoreVertical className="size-4" />
                   </Button>
@@ -392,31 +394,31 @@ export function McpEndpointsPage() {
                     }
                   >
                     <Pencil className="size-4" />
-                    配置映射与脚本
+                    {t("mcpGateway.common.editConfigScripts")}
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onSelect={() => {
                       void navigator.clipboard.writeText(`${origin}/mcp/${ep.slug}`);
-                      toast.success("已复制接入地址");
+                      toast.success(t("mcpGateway.endpoints.copiedUrl"));
                     }}
                   >
                     <Copy className="size-4" />
-                    复制接入 URL
+                    {t("mcpGateway.endpoints.actionCopyUrl")}
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => void handleRotateKey(ep.id)}>
                     <RotateCw className="size-4" />
-                    轮换 API Key
+                    {t("mcpGateway.endpoints.actionRotateKey")}
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => void handleToggleEnabled(ep)}>
                     {ep.enabled ? (
                       <>
                         <Ban className="size-4 text-amber-500" />
-                        停用入口
+                        {t("mcpGateway.endpoints.actionDisable")}
                       </>
                     ) : (
                       <>
                         <CheckCircle2 className="size-4 text-emerald-500" />
-                        启用入口
+                        {t("mcpGateway.endpoints.actionEnable")}
                       </>
                     )}
                   </DropdownMenuItem>
@@ -426,7 +428,7 @@ export function McpEndpointsPage() {
                     onSelect={() => void handleDelete(ep)}
                   >
                     <Trash2 className="size-4" />
-                    删除入口
+                    {t("mcpGateway.endpoints.actionDelete")}
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -435,7 +437,7 @@ export function McpEndpointsPage() {
         },
       },
     ],
-    [busyId, handleDelete, handleRotateKey, handleToggleEnabled, origin],
+    [busyId, handleDelete, handleRotateKey, handleToggleEnabled, origin, t],
   );
 
   return (
@@ -454,19 +456,19 @@ export function McpEndpointsPage() {
       <Main className="flex min-w-0 flex-1 flex-col gap-4 sm:gap-6">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">MCP 入口</h1>
+            <h1 className="text-2xl font-bold tracking-tight">{t("mcpGateway.endpoints.title")}</h1>
             <p className="text-sm text-muted-foreground">
-              管理独立于模型项目的 HTTP 下游接入点（/mcp/&#123;slug&#125;），配置 API Key 与 1:1 / 1:N 转发映射
+              {t("mcpGateway.endpoints.subtitle")}
             </p>
           </div>
           <div className="flex items-center gap-2">
             <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
               <RefreshCw className={`size-4 ${loading ? "animate-spin" : ""}`} />
-              刷新
+              {t("common.refresh")}
             </Button>
             <Button size="sm" onClick={() => { setEditorState({ mode: "create" }); }}>
               <Plus className="size-4" />
-              新建 MCP 入口
+              {t("mcpGateway.endpoints.newBtn")}
             </Button>
           </div>
         </div>
@@ -478,14 +480,14 @@ export function McpEndpointsPage() {
           isFetching={loading && items.length > 0}
           searchValue={searchValue}
           onSearchChange={setSearchValue}
-          searchPlaceholder="搜索入口名称、Slug 或 ID…"
+          searchPlaceholder={t("mcpGateway.endpoints.searchPlaceholder")}
           filters={filters}
           isFiltered={isFiltered}
           onResetFilters={() => {
             setSearchValue("");
             setStatusFilter([]);
           }}
-          emptyMessage="暂无符合条件的 MCP 入口"
+          emptyMessage={t("mcpGateway.endpoints.empty")}
           sorting={sorting}
           onSortingChange={setSorting}
           enableRowSelection

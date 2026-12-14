@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { useTranslation } from "react-i18next";
 import { Plug } from "lucide-react";
 import { StackedBarChart } from "@/features/monitoring/components/charts/stacked-bar-chart";
 import { useMonitoringColors } from "@/features/monitoring/palette";
@@ -24,6 +25,7 @@ export function McpDailyCallsChart({
   loading?: boolean;
   onDaysWindowChange: (days: number) => void;
 }) {
+  const { t } = useTranslation();
   const colors = useMonitoringColors();
 
   const { chartPoints, series, serverTotals, grandTotal } = useMemo(() => {
@@ -58,7 +60,7 @@ export function McpDailyCallsChart({
         } else {
           totals.set("__total__", {
             key: "__total__",
-            label: "MCP 调用",
+            label: t("dashboard.mcpDaily.defaultSeries"),
             color: colors.token("emerald"),
             total: day.totalCalls,
           });
@@ -77,16 +79,18 @@ export function McpDailyCallsChart({
       serverTotals: sorted,
       grandTotal: sum,
     };
-  }, [daysData, colors]);
+  }, [daysData, colors, t]);
 
   return (
     <div className="grid gap-4 lg:grid-cols-7">
       <Card className="min-w-0 gap-4 overflow-hidden py-5 lg:col-span-4">
         <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 px-5 py-0">
           <div className="min-w-0 space-y-1">
-            <CardTitle className="text-base font-semibold">MCP 每日调用趋势</CardTitle>
+            <CardTitle className="text-base font-semibold">
+              {t("dashboard.mcpDaily.title")}
+            </CardTitle>
             <CardDescription className="text-xs">
-              最近 {daysWindow} 天 · 各上游 MCP 服务每日业务调用堆叠分布
+              {t("dashboard.mcpDaily.subtitle", { days: daysWindow })}
             </CardDescription>
           </div>
           <Tabs
@@ -110,13 +114,15 @@ export function McpDailyCallsChart({
           ) : chartPoints.length === 0 || grandTotal === 0 ? (
             <div className="flex h-[240px] flex-col items-center justify-center gap-2 rounded-lg border border-dashed text-sm text-muted-foreground">
               <Plug className="size-5 opacity-40" />
-              <span>所选窗口内暂无 MCP 调用记录</span>
+              <span>{t("dashboard.mcpDaily.empty")}</span>
             </div>
           ) : (
             <StackedBarChart
               data={chartPoints}
               series={series}
-              formatValue={(v) => `${formatInteger(Math.round(v))} 次`}
+              formatValue={(v) =>
+                t("dashboard.mcpDaily.callsUnit", { count: formatInteger(Math.round(v)) as never })
+              }
               height={240}
             />
           )}
@@ -126,9 +132,11 @@ export function McpDailyCallsChart({
       <Card className="min-w-0 gap-4 overflow-hidden py-5 lg:col-span-3">
         <CardHeader className="flex flex-row items-start justify-between gap-2 px-5 py-0">
           <div className="min-w-0 space-y-1">
-            <CardTitle className="text-base font-semibold">MCP 服务占比</CardTitle>
+            <CardTitle className="text-base font-semibold">
+              {t("dashboard.mcpDaily.shareTitle")}
+            </CardTitle>
             <CardDescription className="text-xs">
-              窗口累计 {formatInteger(grandTotal)} 次调用
+              {t("dashboard.mcpDaily.shareSubtitle", { total: formatInteger(grandTotal) })}
             </CardDescription>
           </div>
         </CardHeader>
@@ -141,7 +149,7 @@ export function McpDailyCallsChart({
             </div>
           ) : serverTotals.length === 0 ? (
             <div className="flex h-[240px] items-center justify-center text-sm text-muted-foreground">
-              暂无数据
+              {t("common.noData")}
             </div>
           ) : (
             <div className="space-y-3">

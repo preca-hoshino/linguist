@@ -1,4 +1,5 @@
 import type { JSX } from "react";
+import { useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate } from "react-router";
 import { cn } from "@/lib/utils";
 import { buttonVariants } from "@/components/ui/button";
@@ -20,6 +21,7 @@ interface SidebarNavProps extends React.HTMLAttributes<HTMLElement> {
 }
 
 export function SidebarNav({ className, items, ...props }: SidebarNavProps) {
+  const { t } = useTranslation();
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const activeHref = items.some((item) => item.href === pathname) ? pathname : "/settings";
@@ -33,7 +35,7 @@ export function SidebarNav({ className, items, ...props }: SidebarNavProps) {
       <div className="p-1 lg:hidden">
         <Select value={activeHref} onValueChange={handleSelect}>
           <SelectTrigger className="h-10 w-full">
-            <SelectValue placeholder="选择设置项" />
+            <SelectValue placeholder={t("settings.navPlaceholder")} />
           </SelectTrigger>
           <SelectContent>
             {items.map((item) => (
@@ -50,7 +52,7 @@ export function SidebarNav({ className, items, ...props }: SidebarNavProps) {
 
       <ScrollArea type="always" className="hidden w-full min-w-44 bg-background px-1 py-1 lg:block">
         <nav
-          aria-label="设置导航"
+          aria-label={t("settings.navAria")}
           className={cn("flex space-x-2 lg:flex-col lg:space-y-1 lg:space-x-0", className)}
           {...props}
         >

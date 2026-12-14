@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { HeartPulse } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/auth-provider";
@@ -9,17 +10,30 @@ import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ContentSection } from "../components/content-section";
 
-const defaults = {
-  enabled: false, intervalSecs: 300, degradedMs: 5000, timeoutMs: 15000,
-  prompt: "直接回答1+1是多少，只输出数字，不要解释。", expected: "2",
-};
-type Data = { config: typeof defaults; suspended: number };
+interface HealthConfig {
+  enabled: boolean;
+  intervalSecs: number;
+  degradedMs: number;
+  timeoutMs: number;
+  prompt: string;
+  expected: string;
+}
+type Data = { config: HealthConfig; suspended: number };
 const url = "/api/v1/health/settings";
 
 export function HealthSettings() {
+  const { t } = useTranslation();
+  const defaults: HealthConfig = {
+    enabled: false,
+    intervalSecs: 300,
+    degradedMs: 5000,
+    timeoutMs: 15000,
+    prompt: t("settings.health.defaultPrompt"),
+    expected: "2",
+  };
   const { csrfToken, handleUnauthorized } = useAuth();
   const [data, setData] = useState<Data>();
-  const [draft, setDraft] = useState(defaults);
+  const [draft, setDraft] = useState<HealthConfig>(defaults);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -33,11 +47,11 @@ export function HealthSettings() {
     }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => { controller.abort(); };
   }, [handleUnauthorized]);
-  const change = (patch: Partial<typeof draft>) => { setDraft(prev => ({ ...prev, ...patch })); };
+  const change = (patch: Partial<HealthConfig>) => { setDraft(prev => ({ ...prev, ...patch })); };
   const valid = draft.prompt.trim() && draft.expected.trim() && draft.degradedMs > 0 && draft.timeoutMs > draft.degradedMs && draft.timeoutMs <= 120000;
   const releasing = !draft.enabled && Boolean(data?.suspended);
   async function save() {
-    if (releasing && !window.confirm("关闭监测将解除现有自动熔断，相关提供商将重新接收流量。确认保存？")) return;
+    if (releasing && !window.confirm(t("settings.health.confirmDisable"))) return;
     setSaving(true);
     try {
       const res = await fetch(url, { method: "PUT", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken }, body: JSON.stringify(draft) });
@@ -46,50 +60,50 @@ export function HealthSettings() {
       const result = await res.json() as Data;
       setData(result);
       setDraft(result.config);
-      toast.success("健康监测设置已保存");
-    } catch { toast.error("保存失败，请检查设置后重试"); }
+      toast.success(t("settings.health.toastSaved"));
+    } catch { toast.error(t("settings.health.toastSaveFailed")); }
     finally { setSaving(false); }
   }
   return (
-    <ContentSection title="健康监测" desc="统一设置探测频率和判定条件。检测模型在各提供商的属性中选择。">
-      {!data ? <p className="text-sm text-muted-foreground">{failed ? "无法读取设置，请刷新重试。" : "正在读取设置…"}</p> : (
+    <ContentSection title={t("settings.health.title")} desc={t("settings.health.desc")}>
+      {!data ? <p className="text-sm text-muted-foreground">{failed ? t("settings.health.loadError") : t("settings.health.loading")}</p> : (
         <form className="space-y-6" onSubmit={e => { e.preventDefault(); void save(); }}>
           <section className="rounded-xl border bg-card p-4">
             <div className="flex items-center justify-between gap-3">
-              <Label htmlFor="global-probes"><HeartPulse className="size-4" />启用健康监测</Label>
+              <Label htmlFor="global-probes"><HeartPulse className="size-4" />{t("settings.health.enableLabel")}</Label>
               <Switch id="global-probes" checked={draft.enabled} onCheckedChange={enabled => { change({ enabled }); }} />
             </div>
-  
-            {releasing && <p className="mt-2 text-sm text-amber-600">保存后将解除 {data.suspended} 个提供商的熔断。</p>}
+
+            {releasing && <p className="mt-2 text-sm text-amber-600">{t("settings.health.releasingHint", { count: data.suspended })}</p>}
           </section>
           <div className="grid gap-4 sm:grid-cols-3">
             <div className="space-y-2">
-              <Label htmlFor="interval">检测间隔</Label>
+              <Label htmlFor="interval">{t("settings.health.intervalLabel")}</Label>
               <Select value={String(draft.intervalSecs)} onValueChange={v => { change({ intervalSecs: Number(v) }); }}>
                 <SelectTrigger id="interval" className="w-full"><SelectValue /></SelectTrigger>
-                <SelectContent>{[1,3,5,10,15,30,60].map(m => <SelectItem key={m} value={String(m * 60)}>{m} 分钟</SelectItem>)}</SelectContent>
+                <SelectContent>{[1,3,5,10,15,30,60].map(m => <SelectItem key={m} value={String(m * 60)}>{t("settings.health.minutesOption", { count: m })}</SelectItem>)}</SelectContent>
               </Select>
             </div>
             {(["degradedMs", "timeoutMs"] as const).map(key => (
               <div key={key} className="space-y-2">
-                <Label htmlFor={key}>{key === "degradedMs" ? "降级阈值" : "超时阈值"}（秒）</Label>
+                <Label htmlFor={key}>{key === "degradedMs" ? t("settings.health.degradedLabel") : t("settings.health.timeoutLabel")}</Label>
                 <Input id={key} type="number" min={0.1} step={0.1} max={120} value={draft[key] / 1000 || ""} onChange={e => { change({ [key]: Math.round(Number(e.target.value) * 1000) }); }} />
               </div>
             ))}
           </div>
           <div className="space-y-2">
-            <Label htmlFor="prompt">检测提示词</Label>
+            <Label htmlFor="prompt">{t("settings.health.promptLabel")}</Label>
             <Input id="prompt" maxLength={1024} value={draft.prompt} onChange={e => { change({ prompt: e.target.value }); }} />
           </div>
           <div className="space-y-2">
-            <Label htmlFor="expected">预期回答</Label>
+            <Label htmlFor="expected">{t("settings.health.expectedLabel")}</Label>
             <Input id="expected" maxLength={128} value={draft.expected} onChange={e => { change({ expected: e.target.value }); }} />
-            <p className="text-xs leading-relaxed text-muted-foreground">去除首尾空白后精确匹配。回答不符或耗时超出阈值记为降级；超时、网络或协议异常记为错误。仅提供商的 onHealthCheck 脚本可触发自动熔断。</p>
+            <p className="text-xs leading-relaxed text-muted-foreground">{t("settings.health.ruleHint")}</p>
           </div>
-          {!valid && <p className="text-sm text-destructive">请填写提示词和答案，并确保 0 &lt; 降级阈值 &lt; 超时阈值 ≤ 120 秒。</p>}
+          {!valid && <p className="text-sm text-destructive">{t("settings.health.validationError")}</p>}
           <div className="flex justify-end gap-2 border-t pt-4">
-            <Button variant="outline" type="button" onClick={() => { setDraft(defaults); }}>恢复默认</Button>
-            <Button type="submit" disabled={!valid || saving}>{saving ? "保存中…" : "保存设置"}</Button>
+            <Button variant="outline" type="button" onClick={() => { setDraft(defaults); }}>{t("settings.health.restoreDefaults")}</Button>
+            <Button type="submit" disabled={!valid || saving}>{saving ? t("settings.health.saving") : t("settings.health.saveBtn")}</Button>
           </div>
         </form>
       )}

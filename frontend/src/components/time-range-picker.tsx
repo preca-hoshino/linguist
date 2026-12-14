@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
 import { CalendarDays, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { enUS, zhCN } from "react-day-picker/locale";
+import { enUS, ja, zhCN, zhTW } from "react-day-picker/locale";
+import { getActiveLocale } from "@/i18n";
 import { formatLocalDate, parseLocalDate } from "@/lib/date-range";
 import { cn } from "@/lib/utils";
 import type { TimeRangeKey } from "@/features/monitoring/types";
@@ -33,7 +34,16 @@ export function TimeRangePicker({
   onCustomChange,
   onResetCustom,
 }: TimeRangePickerProps) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
+  const activeLocale = getActiveLocale();
+  const calendarLocale =
+    activeLocale === "zh-TW"
+      ? zhTW
+      : activeLocale === "zh-CN"
+        ? zhCN
+        : activeLocale === "ja"
+          ? ja
+          : enUS;
   const [open, setOpen] = useState(false);
   const [side, setSide] = useState<"from" | "to">("from");
 
@@ -145,7 +155,7 @@ export function TimeRangePicker({
             mode="single"
             selected={selected}
             defaultMonth={selected ?? other ?? today}
-            locale={i18n.language.startsWith("zh") ? zhCN : enUS}
+            locale={calendarLocale}
             disabled={
               other
                 ? side === "from"

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { Search, Sparkles, X } from "lucide-react";
 import { Slot } from "radix-ui";
 import { cn } from "@/lib/utils";
@@ -44,6 +45,7 @@ export function IconPickerPopover({
   onSelect,
   children,
 }: IconPickerPopoverProps) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [selectOpen, setSelectOpen] = useState(false);
   const [packs, setPacks] = useState<IconPack[]>(() => getCachedCatalogIcons()?.packs ?? []);
@@ -294,8 +296,8 @@ export function IconPickerPopover({
             onKeyDown={handleKeyDown}
           >
             <DialogHeader className="sr-only">
-              <DialogTitle>选择图标</DialogTitle>
-              <DialogDescription>从图标库搜索并选择图标</DialogDescription>
+              <DialogTitle>{t("catalogExtras.iconPicker.title")}</DialogTitle>
+              <DialogDescription>{t("catalogExtras.iconPicker.desc")}</DialogDescription>
             </DialogHeader>
 
             {/* Row 1: Standard Tabs for Icon Packs + Close Button */}
@@ -325,7 +327,7 @@ export function IconPickerPopover({
 
               <button
                 type="button"
-                aria-label="关闭图标选择器"
+                aria-label={t("catalogExtras.iconPicker.closeAria")}
                 onClick={closePicker}
                 className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border/70 bg-background/60 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
@@ -343,13 +345,13 @@ export function IconPickerPopover({
                   onChange={(e) => {
                     setQuery(e.target.value);
                   }}
-                  placeholder="搜索图标名、slug 或中文别名（如 deepseek / 千问 / gpt）"
+                  placeholder={t("catalogExtras.iconPicker.searchPlaceholder")}
                   className="h-8.5 border-border/70 bg-background/80 ps-8 pe-7 text-xs"
                 />
                 {query ? (
                   <button
                     type="button"
-                    aria-label="清除搜索"
+                    aria-label={t("catalogExtras.iconPicker.clearSearchAria")}
                     className="absolute end-2 rounded p-0.5 text-muted-foreground hover:text-foreground"
                     onClick={() => {
                       setQuery("");
@@ -379,16 +381,16 @@ export function IconPickerPopover({
                     className="z-[70]"
                   >
                     <SelectItem value="recommended" className="text-xs">
-                      推荐图标
+                      {t("catalogExtras.iconPicker.tabRecommended")}
                     </SelectItem>
                     <SelectItem value="color" className="text-xs">
-                      彩色版
+                      {t("catalogExtras.iconPicker.tabColor")}
                     </SelectItem>
                     <SelectItem value="mono" className="text-xs">
-                      单色版
+                      {t("catalogExtras.iconPicker.tabMono")}
                     </SelectItem>
                     <SelectItem value="all" className="text-xs">
-                      全部 (含文字)
+                      {t("catalogExtras.iconPicker.tabAll")}
                     </SelectItem>
                   </SelectContent>
                 </Select>
@@ -403,7 +405,7 @@ export function IconPickerPopover({
               }}
               className="h-[340px] overflow-y-auto p-3"
               role="listbox"
-              aria-label="图标列表"
+              aria-label={t("catalogExtras.iconPicker.listAria")}
             >
               {loading && packs.length === 0 ? (
                 <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
@@ -413,7 +415,7 @@ export function IconPickerPopover({
                 </div>
               ) : loadError && packs.length === 0 ? (
                 <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-xs text-muted-foreground">
-                  <p>图标清单加载失败</p>
+                  <p>{t("catalogExtras.iconPicker.loadFailed")}</p>
                   <Button
                     type="button"
                     variant="outline"
@@ -423,12 +425,12 @@ export function IconPickerPopover({
                       setReloadNonce((n) => n + 1);
                     }}
                   >
-                    重试
+                    {t("catalogExtras.iconPicker.retry")}
                   </Button>
                 </div>
               ) : filteredIcons.length === 0 ? (
                 <div className="flex h-full flex-col items-center justify-center gap-2.5 px-4 text-center">
-                  <p className="text-xs text-muted-foreground">未找到匹配的内置图标</p>
+                  <p className="text-xs text-muted-foreground">{t("catalogExtras.iconPicker.notFound")}</p>
                   {query.trim() ? (
                     <Button
                       type="button"
@@ -440,7 +442,7 @@ export function IconPickerPopover({
                       }}
                     >
                       <Sparkles className="size-3" />
-                      <span>直接使用「{query.trim().toLowerCase()}」</span>
+                      <span>{t("catalogExtras.iconPicker.useRaw", { slug: query.trim().toLowerCase() })}</span>
                     </Button>
                   ) : null}
                 </div>
@@ -501,12 +503,12 @@ export function IconPickerPopover({
             <div className="flex items-center justify-between border-t border-border/60 bg-muted/20 px-4 py-2 text-[11px] text-muted-foreground">
               <span className="mono truncate">
                 {value.trim()
-                  ? `已选: ${value.trim()}`
+                  ? t("catalogExtras.iconPicker.selected", { slug: value.trim() })
                   : effectiveSlug
-                    ? `自动推断: ${effectiveSlug}`
-                    : "自动推断模式"}
+                    ? t("catalogExtras.iconPicker.inferred", { slug: effectiveSlug })
+                    : t("catalogExtras.iconPicker.autoMode")}
               </span>
-              <span className="shrink-0 opacity-80">↑↓←→ 移动 · Enter 选定 · Esc 返回</span>
+              <span className="shrink-0 opacity-80">{t("catalogExtras.iconPicker.keyboardHint")}</span>
             </div>
           </DialogContent>
         </Dialog>

@@ -1,3 +1,4 @@
+import { i18n } from "@/i18n";
 import { transportRpc } from "@/lib/transport";
 import { WsRpcError } from "@/lib/ws-client";
 import type {
@@ -346,14 +347,14 @@ export function validateScripts(
 export function catalogErrorMessage(error: unknown) {
   if (error instanceof CatalogError) {
     if (error.detail) return error.detail;
-    if (error.code === "revision_conflict") return "配置已被其他会话修改，请刷新后重试";
-    if (error.code === "has_children") return "请先删除下属子模型后再删除该项";
-    if (error.code === "csrf_mismatch") return "CSRF 校验失败，请刷新页面";
-    if (error.code === "catalog_disabled") return "目录服务不可用";
-    if (error.status === 401) return "登录已失效，请重新登录";
-    if (error.status === 404) return "配置项不存在";
-    if (error.status === 503) return "PostgreSQL 暂不可用";
-    if (error.status === 400) return "请求参数或脚本无效";
+    if (error.code === "revision_conflict") return i18n.t("catalogExtras.errors.revisionConflict");
+    if (error.code === "has_children") return i18n.t("catalogExtras.errors.hasChildren");
+    if (error.code === "csrf_mismatch") return i18n.t("catalogExtras.errors.csrfMismatch");
+    if (error.code === "catalog_disabled") return i18n.t("catalogExtras.errors.catalogDisabled");
+    if (error.status === 401) return i18n.t("catalogExtras.errors.unauthorized");
+    if (error.status === 404) return i18n.t("catalogExtras.errors.notFound");
+    if (error.status === 503) return i18n.t("catalogExtras.errors.pgUnavailable");
+    if (error.status === 400) return i18n.t("catalogExtras.errors.badRequest");
   }
-  return "操作失败";
+  return i18n.t("catalogExtras.errors.defaultFailed");
 }

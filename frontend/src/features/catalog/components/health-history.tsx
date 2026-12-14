@@ -22,8 +22,12 @@ type History = {
   seconds: number;
   items: Record<string, { circuit?: Circuit; buckets: Record<number, Bucket> }>;
 };
-const ranges = [[1, "1 小时"], [24, "24 小时"], [168, "7 天"], [720, "30 天"]] as const;
-const labels = { healthy: "正常", degraded: "降级", error: "错误" };
+const rangeKeys = [
+  [1, "catalogExtras.health.range1h"],
+  [24, "catalogExtras.health.range24h"],
+  [168, "catalogExtras.health.range7d"],
+  [720, "catalogExtras.health.range30d"],
+] as const;
 const percent = (n: number, total: number) => total ? (100 * n / total).toFixed(2) + "%" : "—";
 const delay = (ms: number) => ms >= 1000 ? (ms / 1000).toFixed(2) + "s" : `${Math.round(ms)}ms`;
 const format = new Intl.DateTimeFormat(undefined, { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
@@ -59,25 +63,27 @@ export function useHealthHistory(resource: CatalogResource, ids: string, revisio
 }
 export const HistoryContext = createContext<ReturnType<typeof useHealthHistory> | null>(null);
 export function RangeSelect({ history }: { history: ReturnType<typeof useHealthHistory> }) {
+  const { t } = useTranslation();
   if (!history.enabled) return null;
   return <Select value={history.hours} onValueChange={history.setHours}>
-    <SelectTrigger size="sm" aria-label="历史时间范围"><SelectValue /></SelectTrigger>
-    <SelectContent>{ranges.map(([h, title]) => <SelectItem key={h} value={String(h)}>最近 {title}</SelectItem>)}</SelectContent>
+    <SelectTrigger size="sm" aria-label={t("catalogExtras.health.rangeAria")}><SelectValue /></SelectTrigger>
+    <SelectContent>{rangeKeys.map(([h, key]) => <SelectItem key={h} value={String(h)}>{t("catalogExtras.health.recentRange", { label: t(key) })}</SelectItem>)}</SelectContent>
   </Select>;
 }
 
 function useCircuit(id: string) {
+  const { t } = useTranslation();
   const history = useContext(HistoryContext);
   const circuit = history?.data?.items[id]?.circuit;
   const { csrfToken } = useAuth();
   async function resume() {
-    if (!window.confirm("解除熔断后将立即恢复业务流量，并重置连续检测次数。确认继续？")) return;
+    if (!window.confirm(t("catalogExtras.health.resumeConfirm"))) return;
     try {
       const res = await fetch("/api/v1/health/providers/" + id + "/resume", { method: "POST", headers: { "X-CSRF-Token": csrfToken } });
       if (!res.ok) throw new Error();
       history?.reload();
-      toast.success("已解除熔断");
-    } catch { toast.error("解除熔断失败"); }
+      toast.success(t("catalogExtras.health.resumedToast"));
+    } catch { toast.error(t("catalogExtras.health.resumeFailedToast")); }
   }
   return { circuit, resume, failed: history?.failed };
 }
@@ -100,21 +106,22 @@ export function AvailabilityAction({ item, busy, toggle, footer = false }: {
 }
 
 export function CircuitBadge({ id, enabled }: { id: string; enabled: boolean }) {
+  const { t } = useTranslation();
   const { circuit, resume, failed } = useCircuit(id);
-  if (enabled && id.startsWith("prv_") && !circuit) return <span className="text-xs text-muted-foreground">{failed ? "状态未知" : "…"}</span>;
+  if (enabled && id.startsWith("prv_") && !circuit) return <span className="text-xs text-muted-foreground">{failed ? t("catalogExtras.health.statusUnknown") : "…"}</span>;
   if (!enabled || !circuit?.suspendedAt) return <CatalogStatusBadge enabled={enabled} />;
   const info = <div className="space-y-1 text-xs">
     <p className="font-medium">{circuit.scriptName} · {format.format(Date.parse(circuit.suspendedAt))}</p>
-    <p className="break-words">{circuit.reason || "脚本暂停业务流量"}</p>
-    <p>探测仍在运行，等待脚本恢复。</p>
+    <p className="break-words">{circuit.reason || t("catalogExtras.health.scriptPausedFallback")}</p>
+    <p>{t("catalogExtras.health.probeRunningHint")}</p>
   </div>;
   return <Popover><Tooltip>
     <TooltipTrigger asChild><PopoverTrigger asChild>
-      <button type="button" className="inline-flex items-center gap-1.5 rounded-full bg-orange-500/10 px-2 py-0.5 text-xs font-medium text-orange-700 dark:text-orange-300"><CirclePause className="size-3.5" />已熔断</button>
+      <button type="button" className="inline-flex items-center gap-1.5 rounded-full bg-orange-500/10 px-2 py-0.5 text-xs font-medium text-orange-700 dark:text-orange-300"><CirclePause className="size-3.5" />{t("catalogExtras.health.circuitOpen")}</button>
     </PopoverTrigger></TooltipTrigger>
     <TooltipContent className="max-w-64">{info}</TooltipContent>
   </Tooltip><PopoverContent className="space-y-3">{info}
-    <Button size="sm" variant="outline" onClick={() => void resume()}><RotateCcw />手动解除熔断</Button>
+    <Button size="sm" variant="outline" onClick={() => void resume()}><RotateCcw />{t("catalogExtras.health.manualResume")}</Button>
   </PopoverContent></Popover>;
 }
 
@@ -138,7 +145,7 @@ export function HealthBar({ id }: { id: string }) {
   const [index, setIndex] = useState(59);
   const { t } = useTranslation();
   const empty = t("catalog.columns.noSamples");
-  if (!item) return <div className="min-w-48 text-xs text-muted-foreground">{history?.failed ? "统计暂不可用" : "…"}</div>;
+  if (!item) return <div className="min-w-48 text-xs text-muted-foreground">{history?.failed ? t("catalogExtras.health.statsUnavailable") : "…"}</div>;
   const { buckets, circuit } = item;
   const provider = !!circuit;
   const { n, ok, ms } = Object.values(buckets).reduce((acc,b) => ({ n: acc.n+b.total, ok: acc.ok+b.healthy, ms: acc.ms+(b.ms ?? 0) }), { n: 0, ok: 0, ms: 0 });
@@ -149,14 +156,14 @@ export function HealthBar({ id }: { id: string }) {
   const windowLabel = format.format(start) + " – " + format.format(end);
   const params = new URLSearchParams({ project: provider ? "system" : id, start: new Date(start).toISOString(), end: new Date(end).toISOString() });
   if (provider) params.set("provider", id);
-  const current = circuit ? (!circuit.configured ? "未监测" : !circuit.active ? "暂停" : circuit.current ? labels[circuit.current] : empty) : empty;
+  const current = circuit ? (!circuit.configured ? t("catalogExtras.health.unmonitored") : !circuit.active ? t("catalogExtras.health.paused") : circuit.current ? t(`catalogExtras.health.${circuit.current}`) : empty) : empty;
   return <div className="min-w-52 space-y-1.5 py-0.5 text-xs tabular-nums">
     <div className="flex items-center justify-between gap-4 text-muted-foreground">
-      <span>{provider ? current + (n ? " · " + delay(ms/n) : "") : n ? n.toLocaleString() + " 次请求" : empty}</span>
+      <span>{provider ? current + (n ? " · " + delay(ms/n) : "") : n ? t("catalogExtras.health.requestsCount", { count: n.toLocaleString() as unknown as number }) : empty}</span>
       <span className="font-medium text-foreground">{percent(ok, n)}</span>
     </div>
     <Tooltip><TooltipTrigger asChild>
-      <Link to={"/model-logs?" + params.toString()} aria-label={"查看 " + windowLabel + " 的模型日志"}
+      <Link to={"/model-logs?" + params.toString()} aria-label={t("catalogExtras.health.viewLogsAria", { window: windowLabel })}
         className="flex h-3 w-full overflow-hidden rounded-sm focus-visible:ring-2 focus-visible:ring-ring" onPointerDown={e => {
           const rect=e.currentTarget.getBoundingClientRect();
           setIndex(Math.max(0, Math.min(59, Math.floor((e.clientX-rect.left)*60/rect.width))));
@@ -173,9 +180,9 @@ export function HealthBar({ id }: { id: string }) {
       <p>{windowLabel}</p>
       {b?.total ? <>
         {b.models?.length ? <p>{b.models.join(" · ")}</p> : null}
-        <p>{provider ? "检测" : "请求"} {b.total} 次 · {provider ? "正常率" : "成功率"} {percent(b.healthy,b.total)}</p>
-        <p>{provider ? "正常" : "成功"} {b.healthy} {provider && `· 降级 ${b.total - b.healthy - b.error}`} · 错误 {b.error}</p>
-        {provider && <p>可用率 {percent(b.total-b.error,b.total)} · 平均耗时 {delay((b.ms ?? 0)/b.total)}</p>}
+        <p>{provider ? t("catalogExtras.health.checksLabel") : t("catalogExtras.health.requestsLabel")} {b.total} · {provider ? t("catalogExtras.health.healthyRate") : t("catalogExtras.health.successRate")} {percent(b.healthy,b.total)}</p>
+        <p>{provider ? t("catalogExtras.health.normalLabel") : t("catalogExtras.health.successLabel")} {b.healthy} {provider && t("catalogExtras.health.degradedCount", { count: b.total - b.healthy - b.error })} · {t("catalogExtras.health.errorCount", { count: b.error })}</p>
+        {provider && <p>{t("catalogExtras.health.availability", { rate: percent(b.total-b.error,b.total), latency: delay((b.ms ?? 0)/b.total) })}</p>}
       </> : <p>{empty}</p>}
     </TooltipContent></Tooltip>
   </div>;

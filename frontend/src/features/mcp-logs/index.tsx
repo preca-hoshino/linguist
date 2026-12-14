@@ -166,6 +166,7 @@ const McpLogTime = memo(function McpLogTime({
 });
 
 function McpStatusCell({ item }: { item: McpLogRow }) {
+  const { t } = useTranslation();
   const failed = Boolean(item.errorLayer) || item.statusCode >= 400 || item.toolIsError;
   const errorTag =
     item.errorLayer === "transport"
@@ -180,7 +181,7 @@ function McpStatusCell({ item }: { item: McpLogRow }) {
           ? "isError"
           : null;
 
-  const tooltip = `${failed ? "失败" : "成功"} · HTTP ${item.statusCode}${
+  const tooltip = `${failed ? t("common.failed") : t("common.success")} · HTTP ${item.statusCode}${
     item.errorLayer ? ` · ${item.errorLayer}` : ""
   }${item.rpcErrorCode != null ? ` (${item.rpcErrorCode})` : ""} · ${formatShortDateTime(
     item.createdAt,
@@ -227,7 +228,7 @@ const McpLogsHeader = memo(function McpLogsHeader() {
 });
 
 export function McpLogsPage() {
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { preferences } = usePreferences();
   const [searchParams, setSearchParams] = useSearchParams();
   const formatters = useMemo(() => makeTimeFormatters(i18n.language), [i18n.language]);
@@ -306,21 +307,21 @@ export function McpLogsPage() {
   const items = resp?.items ?? [];
   const total = resp?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / Math.max(1, pageSize)));
-  const endpoints = resp?.endpoints ?? [];
-  const servers = resp?.servers ?? [];
+  const endpoints = useMemo(() => resp?.endpoints ?? [], [resp]);
+  const servers = useMemo(() => resp?.servers ?? [], [resp]);
 
   const columns = useMemo<ColumnDef<McpLogRow>[]>(
     () => [
       {
         id: "status",
-        meta: { label: "状态" },
-        header: () => "状态",
+        meta: { label: t("mcpLogs.columns.status") },
+        header: () => t("mcpLogs.columns.status"),
         cell: ({ row }) => <McpStatusCell item={row.original} />,
       },
       {
         id: "attempt",
-        meta: { label: "备选/重试" },
-        header: () => <div className="text-center">备选</div>,
+        meta: { label: t("mcpLogs.columns.attempt") },
+        header: () => <div className="text-center">{t("mcpLogs.columns.attempt")}</div>,
         cell: ({ row: { original: item } }) =>
           item.attemptIndex > 1 || item.isFallback ? (
             <div className="text-center">
@@ -333,8 +334,8 @@ export function McpLogsPage() {
       {
         id: "endpoint",
         accessorKey: "mcpEndpointName",
-        meta: { label: "MCP 入口" },
-        header: () => "MCP 入口",
+        meta: { label: t("mcpLogs.columns.endpoint") },
+        header: () => t("mcpLogs.columns.endpoint"),
         cell: ({ row: { original: item } }) => (
           <div className="max-w-48">
             <EntityDisplay
@@ -351,8 +352,8 @@ export function McpLogsPage() {
       {
         id: "server",
         accessorKey: "mcpServerName",
-        meta: { label: "MCP 服务" },
-        header: () => "MCP 服务",
+        meta: { label: t("mcpLogs.columns.server") },
+        header: () => t("mcpLogs.columns.server"),
         cell: ({ row: { original: item } }) => (
           <div className="max-w-48">
             <EntityDisplay
@@ -369,8 +370,8 @@ export function McpLogsPage() {
       {
         id: "tool",
         accessorKey: "toolName",
-        meta: { label: "工具 / 方法" },
-        header: () => "工具 / 方法",
+        meta: { label: t("mcpLogs.columns.tool") },
+        header: () => t("mcpLogs.columns.tool"),
         cell: ({ row: { original: item } }) => (
           <div className="min-w-0 max-w-56">
             <div className="mono truncate text-xs font-semibold text-foreground">
@@ -380,7 +381,7 @@ export function McpLogsPage() {
               <span className="mono truncate">{item.rpcMethod}</span>
               {item.callKind === "protocol" ? (
                 <Badge variant="outline" className="h-4 px-1 py-0 text-[10px]">
-                  协议帧
+                  {t("mcpLogs.protocolFrameBadge")}
                 </Badge>
               ) : null}
             </div>
@@ -390,8 +391,8 @@ export function McpLogsPage() {
       {
         id: "transport",
         accessorKey: "transportType",
-        meta: { label: "传输协议" },
-        header: () => "传输协议",
+        meta: { label: t("mcpLogs.columns.transport") },
+        header: () => t("mcpLogs.columns.transport"),
         cell: ({ row: { original: item } }) => (
           <Badge variant="secondary" className="mono px-1.5 py-0 text-[11px] font-normal">
             {transportShort(item.transportType)}
@@ -401,8 +402,8 @@ export function McpLogsPage() {
       {
         id: "payload",
         accessorKey: "responseBytes",
-        meta: { label: "载荷" },
-        header: () => "载荷",
+        meta: { label: t("mcpLogs.columns.payload") },
+        header: () => t("mcpLogs.columns.payload"),
         cell: ({ row: { original: item } }) => {
           const totalBytes = item.requestBytes + item.responseBytes;
           return (
@@ -423,8 +424,8 @@ export function McpLogsPage() {
                 </div>
               </TooltipTrigger>
               <TooltipContent side="top" className="mono space-y-0.5 text-xs">
-                <div>请求载荷: {item.requestBytes.toLocaleString()} B</div>
-                <div>响应载荷: {item.responseBytes.toLocaleString()} B</div>
+                <div>{t("mcpLogs.reqPayload", { bytes: item.requestBytes.toLocaleString() })}</div>
+                <div>{t("mcpLogs.respPayload", { bytes: item.responseBytes.toLocaleString() })}</div>
               </TooltipContent>
             </Tooltip>
           );
@@ -433,8 +434,8 @@ export function McpLogsPage() {
       {
         id: "billing",
         accessorKey: "billingAmount",
-        meta: { label: "费用" },
-        header: () => "费用",
+        meta: { label: t("mcpLogs.columns.billing") },
+        header: () => t("mcpLogs.columns.billing"),
         cell: ({ row: { original: item } }) => {
           if (item.billingAmount == null) {
             return <span className="mono text-xs text-muted-foreground">—</span>;
@@ -469,15 +470,15 @@ export function McpLogsPage() {
       {
         id: "latency",
         accessorKey: "totalDurationMs",
-        meta: { label: "耗时" },
-        header: () => <div className="text-end">耗时</div>,
+        meta: { label: t("mcpLogs.columns.latency") },
+        header: () => <div className="text-end">{t("mcpLogs.columns.latency")}</div>,
         cell: ({ row: { original: item } }) => (
           <div className="text-end tabular-nums">
             <div className={`mono text-xs font-semibold ${latencyColorClass(item.totalDurationMs)}`}>
               {formatMs(item.totalDurationMs)}
             </div>
             <div className="mono text-[11px] text-muted-foreground">
-              网关 {formatMs(item.gatewayOverheadMs)}
+              {t("mcpLogs.gatewayLatency", { ms: formatMs(item.gatewayOverheadMs) })}
             </div>
           </div>
         ),
@@ -486,8 +487,8 @@ export function McpLogsPage() {
         id: "time",
         accessorKey: "createdAt",
         enableHiding: false,
-        meta: { label: "时间" },
-        header: () => <div className="text-end">时间</div>,
+        meta: { label: t("mcpLogs.columns.time") },
+        header: () => <div className="text-end">{t("mcpLogs.columns.time")}</div>,
         cell: ({ row: { original: item } }) => (
           <div className="flex items-center justify-end gap-1">
             <McpLogTime iso={item.createdAt} formatters={formatters} />
@@ -498,7 +499,7 @@ export function McpLogsPage() {
                   variant="ghost"
                   size="icon"
                   className="size-8 shrink-0"
-                  aria-label="操作"
+                  aria-label={t("common.actions")}
                 >
                   <MoreVertical className="size-4" />
                 </Button>
@@ -510,7 +511,7 @@ export function McpLogsPage() {
                   }}
                 >
                   <FileText className="size-4" />
-                  查看调用详情
+                  {t("mcpLogs.viewDetails")}
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -518,14 +519,14 @@ export function McpLogsPage() {
         ),
       },
     ],
-    [formatters],
+    [formatters, t],
   );
 
   const filters = useMemo<ReadonlyArray<DataTableFilterConfig>>(
     () => [
       {
         columnId: "endpoint",
-        title: "MCP 入口",
+        title: t("mcpLogs.filters.endpoint"),
         singleSelect: true,
         value: selectedEndpoint ? [selectedEndpoint] : [],
         onChange: (vals) => {
@@ -549,7 +550,7 @@ export function McpLogsPage() {
       },
       {
         columnId: "server",
-        title: "MCP 服务",
+        title: t("mcpLogs.filters.server"),
         singleSelect: true,
         value: selectedServer ? [selectedServer] : [],
         onChange: (vals) => {
@@ -573,7 +574,7 @@ export function McpLogsPage() {
       },
       {
         columnId: "status",
-        title: "状态 / 错误层",
+        title: t("mcpLogs.filters.status"),
         singleSelect: true,
         value: selectedErrorLayer ? [selectedErrorLayer] : [],
         onChange: (vals) => {
@@ -584,15 +585,15 @@ export function McpLogsPage() {
           });
         },
         options: [
-          { label: "成功", value: "ok", icon: CircleCheck },
-          { label: "全部失败", value: "error", icon: CircleX },
-          { label: "Layer 1 · 传输/网关", value: "transport", icon: ShieldAlert },
-          { label: "Layer 2 · JSON-RPC", value: "jsonrpc", icon: AlertTriangle },
-          { label: "Layer 3 · Tool isError", value: "tool", icon: Wrench },
+          { label: t("mcpLogs.filters.ok"), value: "ok", icon: CircleCheck },
+          { label: t("mcpLogs.filters.allErrors"), value: "error", icon: CircleX },
+          { label: t("mcpLogs.filters.transport"), value: "transport", icon: ShieldAlert },
+          { label: t("mcpLogs.filters.jsonrpc"), value: "jsonrpc", icon: AlertTriangle },
+          { label: t("mcpLogs.filters.tool"), value: "tool", icon: Wrench },
         ],
       },
     ],
-    [endpoints, servers, selectedEndpoint, selectedServer, selectedErrorLayer, updateParams],
+    [endpoints, servers, selectedEndpoint, selectedServer, selectedErrorLayer, updateParams, t],
   );
 
   const isFiltered = Boolean(
@@ -605,10 +606,8 @@ export function McpLogsPage() {
 
       <Main className="flex min-w-0 flex-1 flex-col gap-4 sm:gap-6">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">MCP 调用日志</h1>
-          <p className="text-sm text-muted-foreground">
-            追踪 MCP 工具调用明细、三层错误归因（传输 / JSON-RPC / 工具 isError）、耗时拆解与账单核算
-          </p>
+          <h1 className="text-2xl font-bold tracking-tight">{t("mcpLogs.title")}</h1>
+          <p className="text-sm text-muted-foreground">{t("mcpLogs.subtitle")}</p>
         </div>
 
         <DataTable
@@ -635,7 +634,7 @@ export function McpLogsPage() {
               />
               <label className="inline-flex h-8 cursor-pointer items-center gap-2 rounded-md border border-dashed px-2.5 text-xs text-muted-foreground hover:bg-accent/50 hover:text-foreground">
                 <Layers className="size-3.5" />
-                <span>协议帧</span>
+                <span>{t("mcpLogs.protocolFilterToggle")}</span>
                 <Switch
                   checked={includeProtocol}
                   onCheckedChange={(checked) => {
@@ -661,7 +660,7 @@ export function McpLogsPage() {
               next.delete("page");
             });
           }}
-          emptyMessage="暂无符合条件的 MCP 调用日志"
+          emptyMessage={t("mcpLogs.empty")}
           manualPagination
           pageIndex={Math.max(0, page - 1)}
           pageSize={pageSize}
@@ -707,41 +706,43 @@ export function McpLogsPage() {
               <div className="space-y-4 px-4 pb-6 text-sm">
                 <div className="grid grid-cols-2 gap-3 rounded-lg border p-3 text-xs">
                   <div>
-                    <div className="text-muted-foreground">调用时间</div>
+                    <div className="text-muted-foreground">{t("mcpLogs.sheet.callTime")}</div>
                     <div className="mono mt-0.5 font-medium">
                       {formatShortDateTime(selectedRow.createdAt)}
                     </div>
                   </div>
                   <div>
-                    <div className="text-muted-foreground">状态 / 错误层</div>
+                    <div className="text-muted-foreground">{t("mcpLogs.sheet.statusLayer")}</div>
                     <div className="mt-0.5">
                       <McpStatusCell item={selectedRow} />
                     </div>
                   </div>
                   <div>
-                    <div className="text-muted-foreground">MCP 入口</div>
+                    <div className="text-muted-foreground">{t("mcpLogs.sheet.endpoint")}</div>
                     <div className="mt-0.5 font-medium">{selectedRow.mcpEndpointName}</div>
                   </div>
                   <div>
-                    <div className="text-muted-foreground">上游 MCP 服务</div>
+                    <div className="text-muted-foreground">{t("mcpLogs.sheet.server")}</div>
                     <div className="mt-0.5 font-medium">{selectedRow.mcpServerName}</div>
                   </div>
                   <div>
-                    <div className="text-muted-foreground">JSON-RPC 方法</div>
+                    <div className="text-muted-foreground">{t("mcpLogs.sheet.rpcMethod")}</div>
                     <div className="mono mt-0.5">{selectedRow.rpcMethod}</div>
                   </div>
                   <div>
-                    <div className="text-muted-foreground">传输协议</div>
+                    <div className="text-muted-foreground">{t("mcpLogs.sheet.transport")}</div>
                     <div className="mono mt-0.5">{transportShort(selectedRow.transportType)}</div>
                   </div>
                   <div>
-                    <div className="text-muted-foreground">上游工具原名</div>
+                    <div className="text-muted-foreground">{t("mcpLogs.sheet.upstreamTool")}</div>
                     <div className="mono mt-0.5">
                       {selectedRow.upstreamToolName ?? selectedRow.toolName ?? "—"}
                     </div>
                   </div>
                   <div>
-                    <div className="text-muted-foreground">尝试 / 主备切换</div>
+                    <div className="text-muted-foreground">
+                      {t("mcpLogs.sheet.attemptFallback")}
+                    </div>
                     <div className="mono mt-0.5">
                       #{selectedRow.attemptIndex}
                       {selectedRow.isFallback ? " (Fallback)" : ""}
@@ -751,19 +752,21 @@ export function McpLogsPage() {
 
                 <div className="grid grid-cols-3 gap-2 rounded-lg border p-3 text-xs">
                   <div>
-                    <div className="text-muted-foreground">总耗时</div>
+                    <div className="text-muted-foreground">{t("mcpLogs.sheet.totalDuration")}</div>
                     <div className="mono mt-0.5 font-semibold">
                       {formatMs(selectedRow.totalDurationMs)}
                     </div>
                   </div>
                   <div>
-                    <div className="text-muted-foreground">网关开销</div>
+                    <div className="text-muted-foreground">
+                      {t("mcpLogs.sheet.gatewayOverhead")}
+                    </div>
                     <div className="mono mt-0.5 font-semibold">
                       {formatMs(selectedRow.gatewayOverheadMs)}
                     </div>
                   </div>
                   <div>
-                    <div className="text-muted-foreground">会话建连</div>
+                    <div className="text-muted-foreground">{t("mcpLogs.sheet.sessionInit")}</div>
                     <div className="mono mt-0.5 font-semibold">
                       {formatMs(selectedRow.sessionInitMs)}
                     </div>
@@ -772,18 +775,18 @@ export function McpLogsPage() {
 
                 <div className="grid grid-cols-2 gap-3 rounded-lg border p-3 text-xs">
                   <div>
-                    <div className="text-muted-foreground">请求 / 响应载荷</div>
+                    <div className="text-muted-foreground">{t("mcpLogs.sheet.payloadSizes")}</div>
                     <div className="mono mt-0.5 font-medium">
                       ↑ {formatBytesCompact(selectedRow.requestBytes)} · ↓{" "}
                       {formatBytesCompact(selectedRow.responseBytes)}
                     </div>
                   </div>
                   <div>
-                    <div className="text-muted-foreground">核算费用</div>
+                    <div className="text-muted-foreground">{t("mcpLogs.sheet.billing")}</div>
                     <div className="mono mt-0.5 font-medium">
                       {selectedRow.billingAmount != null
                         ? `${selectedRow.billingCurrency ?? "CNY"} ${selectedRow.billingAmount.toFixed(4)}`
-                        : "免费 / 未计费"}
+                        : t("mcpLogs.sheet.freeOrUnbilled")}
                     </div>
                   </div>
                 </div>

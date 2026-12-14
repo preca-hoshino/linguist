@@ -1,3 +1,4 @@
+import { i18n } from "@/i18n";
 import { transportRpc } from "@/lib/transport";
 import { WsRpcError } from "@/lib/ws-client";
 
@@ -136,22 +137,24 @@ async function statsRequest<T>(path: string, signal: AbortSignal, init?: Request
   return await response.json() as T;
 }
 
-const statusLabels: Record<string, string> = {
-  priced: "已计价",
-  unpriced: "未配置计价",
-  script_error: "脚本计价失败",
-  estimated: "估算",
-  missing_price: "未配置价格",
-  missing_usage: "缺少用量",
-  invalid_usage: "用量异常",
-  unsupported_price: "不支持计价",
-  target_changed: "上游地址或模型已改写",
-  pricing_error: "计价失败",
-  invalid_price: "价格无效",
-};
-
 export function billingStatus(status: string | null): string {
-  return statusLabels[status ?? ""] ?? "未记录费用";
+  const key = status ?? "";
+  const known = [
+    "priced",
+    "unpriced",
+    "script_error",
+    "estimated",
+    "missing_price",
+    "missing_usage",
+    "invalid_usage",
+    "unsupported_price",
+    "target_changed",
+    "pricing_error",
+    "invalid_price",
+  ];
+  return known.includes(key)
+    ? i18n.t(`logsExtras.billingStatuses.${key}` as never)
+    : i18n.t("logsExtras.billingStatuses.unrecorded");
 }
 
 export function money(amount: string | null, currency: string | null): string {
@@ -161,12 +164,14 @@ export function money(amount: string | null, currency: string | null): string {
 
 export function billingError(error: unknown): string {
   const code = error instanceof Error ? error.message : "billing_unavailable";
-  const messages: Record<string, string> = {
-    unauthorized: "登录已失效，请重新登录",
-    catalog_disabled: "目录服务不可用",
-    invalid_price: "价格无效",
-    model_not_found: "模型不存在",
-    invalid_query: "筛选条件无效",
-  };
-  return messages[code] ?? "费用数据加载失败";
+  const known = [
+    "unauthorized",
+    "catalog_disabled",
+    "invalid_price",
+    "model_not_found",
+    "invalid_query",
+  ];
+  return known.includes(code)
+    ? i18n.t(`logsExtras.billingErrors.${code}` as never)
+    : i18n.t("logsExtras.billingErrors.defaultFailed");
 }

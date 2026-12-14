@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { catalogPath } from "@/features/catalog/navigation";
 import { StackedBarChart } from "@/features/monitoring/components/charts/stacked-bar-chart";
@@ -17,25 +18,6 @@ interface TokenStackedChartProps {
   loading?: boolean;
   onDaysWindowChange: (days: number) => void;
 }
-
-const METRIC_META: Record<DailyMetric, { label: string; desc: string }> = {
-  totalTokens: {
-    label: "All",
-    desc: "每日各模型输入、输出与缓存 Token 总量堆叠分布",
-  },
-  inputTokens: {
-    label: "Input",
-    desc: "每日各模型 Prompt 输入 Token 消耗分布",
-  },
-  outputTokens: {
-    label: "Output",
-    desc: "每日各模型 Completion 输出 Token 生成分布",
-  },
-  cacheReadTokens: {
-    label: "Cache",
-    desc: "每日各模型 Prompt Cache 命中 Token 分布",
-  },
-};
 
 interface ModelSeriesInfo {
   key: string;
@@ -56,8 +38,28 @@ export function TokenStackedChart({
   loading = false,
   onDaysWindowChange,
 }: TokenStackedChartProps) {
+  const { t } = useTranslation();
   const [metric, setMetric] = useState<DailyMetric>("totalTokens");
   const [highlightedKey, setHighlightedKey] = useState<string | null>(null);
+
+  const metricMeta: Record<DailyMetric, { label: string; desc: string }> = {
+    totalTokens: {
+      label: t("dashboard.tokenTrend.all"),
+      desc: t("dashboard.tokenTrend.descAll"),
+    },
+    inputTokens: {
+      label: t("dashboard.tokenTrend.input"),
+      desc: t("dashboard.tokenTrend.descInput"),
+    },
+    outputTokens: {
+      label: t("dashboard.tokenTrend.output"),
+      desc: t("dashboard.tokenTrend.descOutput"),
+    },
+    cacheReadTokens: {
+      label: t("dashboard.tokenTrend.cache"),
+      desc: t("dashboard.tokenTrend.descCache"),
+    },
+  };
 
   const { seriesList, chartPoints, maxDayTotal, grandTotal } = useMemo(() => {
     const totals = new Map<string, ModelSeriesInfo>();
@@ -107,9 +109,14 @@ export function TokenStackedChart({
       <Card className="min-w-0 gap-4 overflow-hidden py-5 lg:col-span-4">
         <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 px-5 py-0">
           <div className="min-w-0 space-y-1">
-            <CardTitle className="text-base font-semibold">Token 消耗趋势</CardTitle>
+            <CardTitle className="text-base font-semibold">
+              {t("dashboard.tokenTrend.title")}
+            </CardTitle>
             <CardDescription className="text-xs">
-              最近 {daysWindow} 天 · {METRIC_META[metric].desc}
+              {t("dashboard.tokenTrend.subtitle", {
+                days: daysWindow,
+                desc: metricMeta[metric].desc,
+              })}
             </CardDescription>
           </div>
 
@@ -136,9 +143,9 @@ export function TokenStackedChart({
               }}
             >
               <TabsList className="h-8">
-                {(Object.keys(METRIC_META) as DailyMetric[]).map((key) => (
+                {(Object.keys(metricMeta) as DailyMetric[]).map((key) => (
                   <TabsTrigger key={key} value={key} className="px-2.5 text-xs">
-                    {METRIC_META[key].label}
+                    {metricMeta[key].label}
                   </TabsTrigger>
                 ))}
               </TabsList>
@@ -151,7 +158,7 @@ export function TokenStackedChart({
             <Skeleton className="h-[280px] w-full rounded-lg" />
           ) : daysData.length === 0 || maxDayTotal === 0 ? (
             <div className="flex h-[280px] items-center justify-center rounded-lg border border-dashed text-sm text-muted-foreground">
-              暂无按天消耗数据
+              {t("dashboard.tokenTrend.emptyDaily")}
             </div>
           ) : (
             <StackedBarChart
@@ -173,9 +180,15 @@ export function TokenStackedChart({
       <Card className="min-w-0 gap-4 overflow-hidden py-5 lg:col-span-3">
         <CardHeader className="flex flex-row items-start justify-between gap-2 px-5 py-0">
           <div className="min-w-0 space-y-1">
-            <CardTitle className="text-base font-semibold">模型用量分布</CardTitle>
+            <CardTitle className="text-base font-semibold">
+              {t("dashboard.tokenTrend.distTitle")}
+            </CardTitle>
             <CardDescription className="text-xs">
-              最近 {daysWindow} 天累计 {formatTokens(grandTotal)} Tokens（{METRIC_META[metric].label}）
+              {t("dashboard.tokenTrend.distSubtitle", {
+                days: daysWindow,
+                total: formatTokens(grandTotal),
+                metric: metricMeta[metric].label,
+              })}
             </CardDescription>
           </div>
         </CardHeader>
@@ -189,7 +202,7 @@ export function TokenStackedChart({
             </div>
           ) : seriesList.length === 0 ? (
             <div className="flex h-[280px] items-center justify-center rounded-lg border border-dashed text-sm text-muted-foreground">
-              暂无模型用量数据
+              {t("dashboard.tokenTrend.emptyDist")}
             </div>
           ) : (
             <div className="max-h-[280px] space-y-2 overflow-y-auto pr-2">

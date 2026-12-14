@@ -1,4 +1,5 @@
 import { lazy, Suspense, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   ChevronDown,
   Code2,
@@ -202,6 +203,7 @@ export function McpScriptsPane({
   onSaveShortcut,
   onDismissValidation,
 }: McpScriptsPaneProps) {
+  const { t } = useTranslation();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [dropIdx, setDropIdx] = useState<number | null>(null);
@@ -252,14 +254,14 @@ export function McpScriptsPane({
         {fileDragOver ? (
           <div className="pointer-events-none absolute inset-2 z-20 flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-primary bg-background/90 text-center">
             <Upload className="mb-1.5 size-5 text-primary" />
-            <span className="text-xs font-medium text-foreground">松开导入脚本文件</span>
-            <span className="text-[11px] text-muted-foreground">.ts / .js</span>
+            <span className="text-xs font-medium text-foreground">{t("mcpGateway.scriptsPane.dropTitle")}</span>
+            <span className="text-[11px] text-muted-foreground">{t("mcpGateway.scriptsPane.dropSubtitle")}</span>
           </div>
         ) : null}
 
         <div className="flex items-center justify-between gap-2 border-b border-border/70 px-3.5 py-2.5">
           <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold tracking-wide text-foreground">脚本链</span>
+            <span className="text-xs font-semibold tracking-wide text-foreground">{t("mcpGateway.scriptsPane.chainTitle")}</span>
             <Badge variant="secondary" className="mono h-5 px-1.5 text-[11px]">
               {scripts.length}
             </Badge>
@@ -272,8 +274,8 @@ export function McpScriptsPane({
                 variant="ghost"
                 size="icon"
                 className="size-7 rounded-e-none"
-                title="新建脚本"
-                aria-label="新建脚本"
+                title={t("mcpGateway.scriptsPane.newScript")}
+                aria-label={t("mcpGateway.scriptsPane.newScript")}
                 onClick={() => {
                   onAddScript("default");
                 }}
@@ -287,51 +289,51 @@ export function McpScriptsPane({
                     variant="ghost"
                     size="icon"
                     className="h-7 w-5 rounded-s-none border-s border-border/70"
-                    title="选择 MCP 脚本模板"
-                    aria-label="选择 MCP 脚本模板"
+                    title={t("mcpGateway.scriptsPane.chooseTemplate")}
+                    aria-label={t("mcpGateway.scriptsPane.chooseTemplate")}
                   >
                     <ChevronDown className="size-3" />
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-52 text-xs">
                   <DropdownMenuItem onClick={() => { onAddScript("default"); }}>
-                    默认 MCP 钩子模板
+                    {t("mcpGateway.scriptsPane.tplDefault")}
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
                   {kind === "mcpEndpoint" ? (
                     <>
                       <DropdownMenuItem onClick={() => { onAddScript("onMcpIngress"); }}>
-                        onMcpIngress (入口拦截)
+                        {t("mcpGateway.scriptsPane.tplOnMcpIngress")}
                       </DropdownMenuItem>
                       <DropdownMenuItem onClick={() => { onAddScript("onMcpFinalize"); }}>
-                        onMcpFinalize (审计收尾)
+                        {t("mcpGateway.scriptsPane.tplOnMcpFinalize")}
                       </DropdownMenuItem>
                     </>
                   ) : (
                     <>
                       <DropdownMenuItem onClick={() => { onAddScript("onMcpPrepareAttempt"); }}>
-                        onMcpPrepareAttempt (调用准备)
+                        {t("mcpGateway.scriptsPane.tplOnMcpPrepareAttempt")}
                       </DropdownMenuItem>
                       <DropdownMenuItem onClick={() => { onAddScript("onMcpBilling"); }}>
-                        onMcpBilling (工具计费)
+                        {t("mcpGateway.scriptsPane.tplOnMcpBilling")}
                       </DropdownMenuItem>
                       <DropdownMenuItem onClick={() => { onAddScript("onMcpHealthCheck"); }}>
-                        onMcpHealthCheck (健康探测)
+                        {t("mcpGateway.scriptsPane.tplOnMcpHealthCheck")}
                       </DropdownMenuItem>
                     </>
                   )}
                   <DropdownMenuItem onClick={() => { onAddScript("onMcpResponse"); }}>
-                    onMcpResponse (响应改写)
+                    {t("mcpGateway.scriptsPane.tplOnMcpResponse")}
                   </DropdownMenuItem>
                   <DropdownMenuItem onClick={() => { onAddScript("onMcpStreamEvent"); }}>
-                    onMcpStreamEvent (流式事件)
+                    {t("mcpGateway.scriptsPane.tplOnMcpStreamEvent")}
                   </DropdownMenuItem>
                   <DropdownMenuItem onClick={() => { onAddScript("onMcpUpstreamError"); }}>
-                    onMcpUpstreamError (异常兜底)
+                    {t("mcpGateway.scriptsPane.tplOnMcpUpstreamError")}
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem onClick={() => { onAddScript("blank"); }}>
-                    空白脚本
+                    {t("mcpGateway.scriptsPane.tplBlank")}
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -342,8 +344,8 @@ export function McpScriptsPane({
               variant="outline"
               size="icon"
               className="size-7 border-border/70 bg-background/70"
-              title="上传脚本 (.ts / .js)"
-              aria-label="上传脚本"
+              title={t("mcpGateway.scriptsPane.uploadTitle")}
+              aria-label={t("mcpGateway.scriptsPane.uploadLocal")}
               onClick={() => {
                 fileInputRef.current?.click();
               }}
@@ -356,9 +358,9 @@ export function McpScriptsPane({
         <div className="max-h-44 flex-1 space-y-1 overflow-y-auto p-2 lg:max-h-none">
           {scripts.length === 0 ? (
             <div className="flex h-full min-h-[120px] flex-col items-center justify-center gap-1.5 px-3 py-6 text-center">
-              <p className="text-xs font-medium text-muted-foreground">暂无脚本</p>
+              <p className="text-xs font-medium text-muted-foreground">{t("mcpGateway.scriptsPane.noScripts")}</p>
               <p className="text-[11px] text-muted-foreground/80">
-                点击「+」新建或直接拖入 .ts / .js 文件
+                {t("mcpGateway.scriptsPane.noScriptsHint")}
               </p>
             </div>
           ) : (
@@ -419,7 +421,7 @@ export function McpScriptsPane({
 
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-xs font-medium leading-snug">
-                      {unit.name.trim() || unit.slug.trim() || `脚本 ${idx + 1}`}
+                      {unit.name.trim() || unit.slug.trim() || t("mcpGateway.scriptsPane.unnamedScript", { index: idx + 1 })}
                     </div>
                     <div className="mono truncate text-[11px] text-muted-foreground">
                       {parts.base ? `${parts.base}${parts.ext}` : `unnamed${parts.ext}`}
@@ -435,7 +437,7 @@ export function McpScriptsPane({
                       variant="ghost"
                       size="icon"
                       className="size-6 text-muted-foreground hover:text-foreground"
-                      title="下载此脚本"
+                      title={t("mcpGateway.scriptsPane.downloadTitle")}
                       onClick={() => { downloadScriptFile(unit); }}
                     >
                       <Download className="size-3" />
@@ -445,7 +447,7 @@ export function McpScriptsPane({
                       variant="ghost"
                       size="icon"
                       className="size-6 text-muted-foreground hover:text-destructive"
-                      title="删除此脚本"
+                      title={t("mcpGateway.scriptsPane.deleteTitle")}
                       onClick={() => { onRemoveScript(idx); }}
                     >
                       <Trash2 className="size-3" />
@@ -465,10 +467,9 @@ export function McpScriptsPane({
               <Code2 className="size-6 text-muted-foreground" />
             </div>
             <div className="space-y-1">
-              <h3 className="text-sm font-semibold">当前暂无 MCP 生命周期脚本</h3>
+              <h3 className="text-sm font-semibold">{t("mcpGateway.scriptsPane.emptyHeading")}</h3>
               <p className="max-w-sm text-xs text-muted-foreground">
-                你可以创建 TypeScript 脚本挂载 <code className="mono">onMcp*</code> 钩子，或拖入本地{" "}
-                <code className="mono">.ts</code> / <code className="mono">.js</code> 文件。
+                {t("mcpGateway.scriptsPane.emptyDesc")}
               </p>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-2">
@@ -479,7 +480,7 @@ export function McpScriptsPane({
                 onClick={() => { onAddScript("default"); }}
               >
                 <Plus className="size-3.5" />
-                <span>新建脚本</span>
+                <span>{t("mcpGateway.scriptsPane.newScript")}</span>
               </Button>
               <Button
                 type="button"
@@ -489,7 +490,7 @@ export function McpScriptsPane({
                 onClick={() => fileInputRef.current?.click()}
               >
                 <Upload className="size-3.5" />
-                <span>上传本地脚本</span>
+                <span>{t("mcpGateway.scriptsPane.uploadLocal")}</span>
               </Button>
             </div>
           </div>
@@ -499,8 +500,8 @@ export function McpScriptsPane({
               <div className="flex min-w-0 flex-1 items-center gap-2.5">
                 <Input
                   className="h-8 min-w-[120px] max-w-[210px] flex-1 bg-background/85 text-xs font-medium"
-                  aria-label="脚本名称"
-                  placeholder="脚本名称"
+                  aria-label={t("mcpGateway.scriptsPane.scriptNameLabel")}
+                  placeholder={t("mcpGateway.scriptsPane.scriptNameLabel")}
                   value={activeScript.name}
                   onChange={(e) => { onUpdateScript(activeIdx, { name: e.target.value }); }}
                 />
@@ -509,7 +510,7 @@ export function McpScriptsPane({
                   <input
                     type="text"
                     className="mono min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
-                    aria-label="脚本名 (Slug)"
+                    aria-label={t("mcpGateway.scriptsPane.scriptSlugLabel")}
                     placeholder="script-slug"
                     value={activeSlugParts.base}
                     onChange={(e) => {
@@ -522,7 +523,7 @@ export function McpScriptsPane({
                   />
                   <button
                     type="button"
-                    title="点击切换 .ts / .js"
+                    title={t("mcpGateway.scriptsPane.toggleExtTitle")}
                     onClick={() => {
                       const nextExt = activeSlugParts.ext === ".ts" ? ".js" : ".ts";
                       const base = activeSlugParts.base || "script";
@@ -543,7 +544,7 @@ export function McpScriptsPane({
                     onCheckedChange={(checked) => { onUpdateScript(activeIdx, { enabled: checked }); }}
                   />
                   <span className="text-muted-foreground">
-                    {activeScript.enabled ? "已启用" : "已停用"}
+                    {activeScript.enabled ? t("common.enabled") : t("common.disabled")}
                   </span>
                 </label>
 
@@ -556,7 +557,7 @@ export function McpScriptsPane({
                   onClick={onValidate}
                 >
                   <Play className="size-3" />
-                  <span>{validating ? "校验中…" : "编译校验"}</span>
+                  <span>{validating ? t("mcpGateway.scriptsPane.validatingBtn") : t("mcpGateway.scriptsPane.validateBtn")}</span>
                 </Button>
               </div>
             </div>
@@ -589,12 +590,17 @@ export function McpScriptsPane({
                 >
                   <AlertDescription className="mono text-xs">
                     {validation.ok
-                      ? `编译通过 · hooks: ${validation.hooks?.join(", ") || "—"} · tags: ${validation.tags?.join(", ") || "—"}`
-                      : `编译失败: ${validation.message ?? "未知错误"}`}
+                      ? t("mcpGateway.scriptsPane.validationPassed", {
+                          hooks: validation.hooks?.join(", ") || "—",
+                          tags: validation.tags?.join(", ") || "—",
+                        })
+                      : t("mcpGateway.scriptsPane.validationFailed", {
+                          message: validation.message ?? t("mcpGateway.scriptsPane.unknownError"),
+                        })}
                   </AlertDescription>
                   <button
                     type="button"
-                    aria-label="关闭校验结果"
+                    aria-label={t("mcpGateway.scriptsPane.dismissValidation")}
                     className="absolute top-2 end-2 rounded p-0.5 text-muted-foreground hover:text-foreground"
                     onClick={onDismissValidation}
                   >

@@ -47,7 +47,7 @@ export function SignInPage({ authUnavailable = false }: SignInPageProps) {
       ? t("auth.errors.auth_unavailable")
       : null;
 
-  useErrorToast("认证提示", errorMessage);
+  useErrorToast(t("auth.signInTipTitle"), errorMessage);
 
   function startLogin() {
     const cleanParams = new URLSearchParams(location.search);
@@ -74,21 +74,17 @@ export function SignInPage({ authUnavailable = false }: SignInPageProps) {
 
         <Card className="gap-4">
           <CardHeader className="text-center">
-            <CardTitle className="text-lg tracking-tight">控制台登录</CardTitle>
-            <CardDescription>
-              使用统一身份认证（OIDC）登录网关遥测与配置管理控制台
-            </CardDescription>
+            <CardTitle className="text-lg tracking-tight">{t("auth.signInTitle")}</CardTitle>
+            <CardDescription>{t("auth.signInPageSubtitle")}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <Button type="button" className="w-full gap-2" size="lg" onClick={startLogin}>
               <LogIn className="size-4" />
-              使用统一身份登录
+              {t("auth.signInButton")}
             </Button>
           </CardContent>
           <CardFooter className="justify-center border-t pt-4">
-            <p className="text-center text-xs text-muted-foreground">
-              受 OIDC PKCE 与 CSRF 会话保护 · Programmable OpenAI Chat Gateway
-            </p>
+            <p className="text-center text-xs text-muted-foreground">{t("auth.signInFooter")}</p>
           </CardFooter>
         </Card>
       </div>

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { usePreferences } from "@/context/preferences-provider";
 import { useErrorToast } from "@/hooks/use-error-toast";
 import { useRealtimeSubscription } from "@/hooks/use-realtime-subscription";
@@ -31,6 +32,7 @@ import type {
 } from "./types";
 
 export function DashboardPage() {
+  const { t } = useTranslation();
   const { preferences } = usePreferences();
 
   const [leaderboardSort, setLeaderboardSort] = useState<LeaderboardSort>("p50_decode_tps");
@@ -132,7 +134,7 @@ export function DashboardPage() {
   const lastUpdated =
     overviewSub.lastUpdated ?? leaderboardSub.lastUpdated ?? dailySub.lastUpdated;
 
-  useErrorToast("数据加载失败", errorMsg);
+  useErrorToast(t("dashboard.loadFailed"), errorMsg);
 
   return (
     <>
@@ -151,11 +153,11 @@ export function DashboardPage() {
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold tracking-tight">
-              {overview?.title ?? "统计总览"}
+              {overview?.title ?? t("dashboard.title")}
             </h1>
             <p className="text-sm text-muted-foreground">
-              Programmable OpenAI Chat Gateway &amp; Token Telemetry
-              {lastUpdated ? ` · 更新于 ${lastUpdated}` : ""}
+              {t("dashboard.subtitle")}
+              {lastUpdated ? ` · ${t("dashboard.updatedAt", { time: lastUpdated })}` : ""}
             </p>
           </div>
         </div>

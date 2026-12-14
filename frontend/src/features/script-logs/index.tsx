@@ -11,7 +11,7 @@ import { wsClient } from "@/lib/ws-client";
 import { catalogPath } from "@/features/catalog/navigation";
 import type { CatalogResource } from "@/features/catalog/types";
 import { splitScriptSlug } from "@/features/catalog/script-io";
-import { SCRIPT_HOOK_DESCRIPTIONS, scriptHookIcon } from "@/features/catalog/script-hook-icon";
+import { scriptHookIcon } from "@/features/catalog/script-hook-icon";
 import { REQUEST_PHASES, isActivePhase, parseRequestPhase } from "@/features/logs/lifecycle";
 import { dateRangeBounds, isWithinDateRange, parseLocalDate } from "@/features/logs/date-range";
 import { DateRangeFilter } from "@/features/logs/components/date-range-filter";
@@ -63,15 +63,15 @@ function scriptEditorUrl(item: ScriptLog, available: Record<string, string[]>): 
   return catalogPath(resource, query);
 }
 
-const OWNER_TYPES = {
-  provider: { Icon: Server, zh: "提供商", en: "Provider" },
-  model: { Icon: Bot, zh: "提供商模型", en: "Provider model" },
-  project: { Icon: FolderKanban, zh: "项目", en: "Project" },
-  callModel: { Icon: Boxes, zh: "项目模型", en: "Project model" },
-  route: { Icon: GitBranch, zh: "路由规则", en: "Route" },
-  mcpEndpoint: { Icon: Server, zh: "MCP 入口", en: "MCP Endpoint" },
-  mcpServer: { Icon: Server, zh: "MCP 服务", en: "MCP Server" },
-  mcpTool: { Icon: Boxes, zh: "MCP 工具", en: "MCP Tool" },
+const OWNER_ICONS = {
+  provider: Server,
+  model: Bot,
+  project: FolderKanban,
+  callModel: Boxes,
+  route: GitBranch,
+  mcpEndpoint: Server,
+  mcpServer: Server,
+  mcpTool: Boxes,
 } as const;
 
 function ownerCell(item: ScriptLog, available: Record<string, string[]>) {
@@ -127,14 +127,14 @@ export function ScriptLogsPage() {
         setError("");
         setLoading(false);
       }).catch((err: unknown) => {
-        if (!controller.signal.aborted) { setError(err instanceof Error ? err.message : "加载失败"); setLoading(false); }
+        if (!controller.signal.aborted) { setError(err instanceof Error ? err.message : t("scriptLogsExtras.loadFailed")); setLoading(false); }
       });
     };
     setLoading(true);
     load();
     const timer = window.setInterval(load, Math.max(2000, preferences.pollingIntervalMs || 5000));
     return () => { controller.abort(); window.clearInterval(timer); };
-  }, [query, queryKey, preferences.pollingIntervalMs]);
+  }, [query, queryKey, preferences.pollingIntervalMs, t]);
 
   useEffect(() => {
     if (!isLiveWs) { setLive(EMPTY); return; }
@@ -161,16 +161,21 @@ export function ScriptLogsPage() {
     return [...byId.values()].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   }, [data, live, page, isLiveWs, search, status, hook, ownerKind, bounds]);
 
-  const phaseLabels = useMemo<Record<string, string>>(() => i18n.language.startsWith("zh")
-    ? { received: "已触发", sending: "派发中", waiting: "等待执行", transferring: "执行中", completed: "已完成", failed: "失败" }
-    : { received: "Triggered", sending: "Dispatching", waiting: "Queued", transferring: "Running", completed: "Completed", failed: "Failed" }, [i18n.language]);
+  const phaseLabels = useMemo<Record<string, string>>(() => ({
+    received: t("scriptLogsExtras.phases.received"),
+    sending: t("scriptLogsExtras.phases.sending"),
+    waiting: t("scriptLogsExtras.phases.waiting"),
+    transferring: t("scriptLogsExtras.phases.transferring"),
+    completed: t("scriptLogsExtras.phases.completed"),
+    failed: t("scriptLogsExtras.phases.failed"),
+  }), [t]);
   const columns = useMemo<ColumnDef<ScriptLog>[]>(() => [
     { id: "status", header: () => t("scriptLogs.status"), cell: ({ row: { original: item } }) => {
       const { Icon, className } = PHASE_ICONS[item.status];
       const label = `${phaseLabels[item.status]}${item.errorCategory ? ` · ${item.errorCategory}` : ""}`;
       return <Tooltip><TooltipTrigger asChild><span tabIndex={0} aria-label={label} className="inline-flex items-center gap-1 rounded-md p-1 focus-visible:ring-2 focus-visible:ring-ring"><Icon className={`size-4 motion-reduce:animate-none ${className}`} /></span></TooltipTrigger><TooltipContent className="max-w-80 whitespace-pre-wrap">{label}{item.errorMessage ? <><br />{item.errorMessage}</> : null}</TooltipContent></Tooltip>;
     } },
-    { id: "owner", header: () => t("scriptLogs.owner"), cell: ({ row }) => { const info = OWNER_TYPES[row.original.owner.kind]; const Icon = info.Icon; return <span className="inline-flex items-center gap-1.5 text-xs text-foreground"><Icon className="size-4" />{i18n.language.startsWith("zh") ? info.zh : info.en}</span>; } },
+    { id: "owner", header: () => t("scriptLogs.owner"), cell: ({ row }) => { const kind = row.original.owner.kind; const Icon = OWNER_ICONS[kind]; return <span className="inline-flex items-center gap-1.5 text-xs text-foreground"><Icon className="size-4" />{t(`scriptLogsExtras.owners.${kind}` as never)}</span>; } },
     { id: "path", header: () => t("scriptLogs.path"), cell: ({ row }) => ownerCell(row.original, data?.available ?? {}) },
     { id: "script", header: () => t("scriptLogs.script"), cell: ({ row: { original: item } }) => {
       const parts = splitScriptSlug(item.scriptSlug);
@@ -189,9 +194,9 @@ export function ScriptLogsPage() {
     } },
   ], [t, i18n.language, now, phaseLabels, data?.available]);
   const filters: DataTableFilterConfig[] = [
-    { columnId: "owner", title: t("scriptLogs.owner"), singleSelect: true, value: ownerKind ? [ownerKind] : [], onChange: (v) => { update({ owner: v[0] ?? "" }); }, options: Object.entries(OWNER_TYPES).map(([kind, info]) => ({ label: i18n.language.startsWith("zh") ? info.zh : info.en, value: kind, icon: info.Icon })) },
+    { columnId: "owner", title: t("scriptLogs.owner"), singleSelect: true, value: ownerKind ? [ownerKind] : [], onChange: (v) => { update({ owner: v[0] ?? "" }); }, options: Object.entries(OWNER_ICONS).map(([kind, Icon]) => ({ label: t(`scriptLogsExtras.owners.${kind}` as never), value: kind, icon: Icon })) },
     { columnId: "status", title: t("scriptLogs.status"), singleSelect: true, value: status ? [status] : [], onChange: (v) => { update({ status: v[0] ?? "" }); }, options: REQUEST_PHASES.map((p) => ({ label: phaseLabels[p] ?? p, value: p, icon: PHASE_ICONS[p].Icon })) },
-    { columnId: "hook", title: t("scriptLogs.entry"), singleSelect: true, value: hook ? [hook] : [], onChange: (v) => { update({ hook: v[0] ?? "" }); }, options: HOOKS.map((h) => ({ label: h, value: h, icon: scriptHookIcon(h), sublabel: SCRIPT_HOOK_DESCRIPTIONS[h]?.[i18n.language.startsWith("zh") ? "zh" : "en"] })) },
+    { columnId: "hook", title: t("scriptLogs.entry"), singleSelect: true, value: hook ? [hook] : [], onChange: (v) => { update({ hook: v[0] ?? "" }); }, options: HOOKS.map((h) => ({ label: h, value: h, icon: scriptHookIcon(h), sublabel: t(`catalogExtras.scriptHooks.${h}` as never) })) },
   ];
 
   useErrorToast(t("logs.loadFailed"), error);

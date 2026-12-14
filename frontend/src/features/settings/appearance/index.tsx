@@ -49,7 +49,9 @@ export function AppearanceSettings() {
                   </div>
                 </div>
               </div>
-              <span className="block text-center text-xs font-medium">浅色 (Light)</span>
+              <span className="block text-center text-xs font-medium">
+                {t("appearance.lightLabel")}
+              </span>
             </label>
 
             <label className="cursor-pointer space-y-2 [&:has([data-state=checked])>div]:border-primary">
@@ -66,7 +68,9 @@ export function AppearanceSettings() {
                   </div>
                 </div>
               </div>
-              <span className="block text-center text-xs font-medium">深色 (Dark)</span>
+              <span className="block text-center text-xs font-medium">
+                {t("appearance.darkLabel")}
+              </span>
             </label>
 
             <label className="cursor-pointer space-y-2 [&:has([data-state=checked])>div]:border-primary">
@@ -85,31 +89,31 @@ export function AppearanceSettings() {
                   </div>
                 </div>
               </div>
-              <span className="block text-center text-xs font-medium">跟随系统 (System)</span>
+              <span className="block text-center text-xs font-medium">
+                {t("appearance.systemLabel")}
+              </span>
             </label>
           </RadioGroup>
         </div>
 
         <div className="space-y-3 max-md:hidden">
           <div>
-            <Label className="text-sm font-medium">侧边栏容器风格</Label>
-            <p className="text-xs text-muted-foreground">
-              默认使用带圆角主卡片的 Inset 风格，也可切换为悬浮或全高侧边栏。
-            </p>
+            <Label className="text-sm font-medium">{t("appearance.sidebarStyleTitle")}</Label>
+            <p className="text-xs text-muted-foreground">{t("appearance.sidebarStyleDesc")}</p>
           </div>
           <RadioGroup
             value={variant}
             onValueChange={(val) => {
               setVariant(val as Variant);
-              toast.success("已更新侧边栏风格");
+              toast.success(t("appearance.sidebarStyleToast"));
             }}
             className="grid max-w-md grid-cols-3 gap-3"
           >
             {(
               [
-                ["inset", "内嵌 Inset"],
-                ["floating", "悬浮 Floating"],
-                ["sidebar", "标准 Sidebar"],
+                ["inset", t("configDrawer.sidebarInset")],
+                ["floating", t("configDrawer.sidebarFloating")],
+                ["sidebar", t("configDrawer.sidebarStandard")],
               ] as const
             ).map(([value, label]) => (
               <label
@@ -125,24 +129,22 @@ export function AppearanceSettings() {
 
         <div className="space-y-3 max-md:hidden">
           <div>
-            <Label className="text-sm font-medium">侧边栏折叠模式</Label>
-            <p className="text-xs text-muted-foreground">
-              设置侧边栏收起后的展示形态。
-            </p>
+            <Label className="text-sm font-medium">{t("appearance.collapseTitle")}</Label>
+            <p className="text-xs text-muted-foreground">{t("appearance.collapseDesc")}</p>
           </div>
           <RadioGroup
             value={collapsible}
             onValueChange={(val) => {
               setCollapsible(val as Collapsible);
-              toast.success("已更新侧边栏折叠模式");
+              toast.success(t("appearance.collapseToast"));
             }}
             className="grid max-w-md grid-cols-3 gap-3"
           >
             {(
               [
-                ["icon", "图标栏"],
-                ["offcanvas", "完全收起"],
-                ["none", "固定展开"],
+                ["icon", t("configDrawer.collapseIcon")],
+                ["offcanvas", t("configDrawer.collapseOffcanvas")],
+                ["none", t("configDrawer.collapseNone")],
               ] as const
             ).map(([value, label]) => (
               <label
@@ -158,26 +160,24 @@ export function AppearanceSettings() {
 
         <div className="space-y-3">
           <div>
-            <Label className="text-sm font-medium">列表与数据表密度</Label>
-            <p className="text-xs text-muted-foreground">
-              紧凑模式可在请求日志和目录配置页同屏展示更多记录。
-            </p>
+            <Label className="text-sm font-medium">{t("appearance.densityTitle")}</Label>
+            <p className="text-xs text-muted-foreground">{t("appearance.densityDesc")}</p>
           </div>
           <RadioGroup
             value={preferences.tableDensity}
             onValueChange={(val) => {
               updatePreferences({ tableDensity: val as TableDensity });
-              toast.success("已更新表格显示密度");
+              toast.success(t("appearance.densityToast"));
             }}
             className="grid max-w-sm grid-cols-2 gap-3"
           >
             <label className="flex cursor-pointer items-center gap-2 rounded-lg border p-3 text-sm font-medium has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-primary/5">
               <RadioGroupItem value="comfortable" />
-              <span>标准间距</span>
+              <span>{t("appearance.densityStandard")}</span>
             </label>
             <label className="flex cursor-pointer items-center gap-2 rounded-lg border p-3 text-sm font-medium has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-primary/5">
               <RadioGroupItem value="compact" />
-              <span>紧凑高密度</span>
+              <span>{t("appearance.densityCompact")}</span>
             </label>
           </RadioGroup>
         </div>
@@ -190,10 +190,10 @@ export function AppearanceSettings() {
               resetTheme();
               resetLayout();
               updatePreferences({ tableDensity: "comfortable" });
-              toast.success("已恢复默认外观设置");
+              toast.success(t("appearance.resetToast"));
             }}
           >
-            恢复默认外观
+            {t("appearance.resetBtn")}
           </Button>
         </div>
       </div>

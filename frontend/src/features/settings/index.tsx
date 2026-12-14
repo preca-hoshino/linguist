@@ -32,10 +32,8 @@ export function SettingsPage() {
 
       <Main fixed>
         <div className="space-y-0.5">
-          <h1 className="text-2xl font-bold tracking-tight md:text-3xl">系统设置</h1>
-          <p className="text-sm text-muted-foreground">
-            管理控制台偏好、健康监测、MCP 接入和账户会话。
-          </p>
+          <h1 className="text-2xl font-bold tracking-tight md:text-3xl">{t("settings.pageTitle")}</h1>
+          <p className="text-sm text-muted-foreground">{t("settings.pageDesc")}</p>
         </div>
         <Separator className="my-4 lg:my-6" />
         <div className="flex flex-1 flex-col space-y-4 overflow-hidden lg:flex-row lg:space-y-0 lg:space-x-10">

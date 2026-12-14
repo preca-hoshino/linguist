@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   Boxes,
   Cpu,
@@ -47,7 +48,7 @@ import {
   type ScriptHookTemplateId,
 } from "../script-io";
 import {
-  catalogTitles,
+  getCatalogTitle,
   useCatalogRequest,
   type CatalogDialogTab,
   type CatalogResource,
@@ -72,14 +73,6 @@ const scriptScopeByResource: Record<CatalogResource, ScriptScope> = {
   projects: "project",
   "project-models": "callModel",
   routes: "route",
-};
-
-const resourceSubtitleMap: Record<CatalogResource, string> = {
-  providers: "上游供应商凭据与脚本",
-  "provider-models": "上游模型配置与脚本",
-  projects: "项目网关路径、密钥与脚本",
-  "project-models": "项目调用模型与脚本",
-  routes: "路由匹配与调度脚本",
 };
 
 function ResourceHeaderIcon({ resource }: { resource: CatalogResource }) {
@@ -243,6 +236,7 @@ export function CatalogDialog<K extends CatalogResource>({
   onSaved,
   onClose,
 }: CatalogDialogProps<K>) {
+  const { t } = useTranslation();
   const { csrfToken, handleUnauthorized } = useAuth();
   const { onEvent } = useRealtime();
 
@@ -317,13 +311,13 @@ export function CatalogDialog<K extends CatalogResource>({
       setForm(next);
       const requestedIndex = initialScriptId ? next.scripts.findIndex((script) => script.id === initialScriptId) : 0;
       setActiveScriptIdx(Math.max(0, requestedIndex));
-      if (initialScriptId && requestedIndex < 0) toast.error("该脚本已不存在或不属于此对象");
+      if (initialScriptId && requestedIndex < 0) toast.error(t("catalogExtras.dialog.toastMissingScript"));
       setValidation(null);
       setPropertyErrors({});
       setScriptErrors({});
       setErrorMsg("");
     }
-  }, [mode, resource, result?.data, initialScriptId]);
+  }, [mode, resource, result?.data, initialScriptId, t]);
 
   const isDirty = useMemo(
     () => toEditableSnapshot(form) !== toEditableSnapshot(initialForm),
@@ -382,7 +376,7 @@ export function CatalogDialog<K extends CatalogResource>({
       id: "",
       clientKey: createClientKey(),
       slug,
-      name: `Script ${idx}`,
+      name: t("catalogExtras.scriptsPane.unnamedScript", { index: idx }),
       enabled: true,
       code: createScriptTemplate(resource, template),
     };
@@ -422,10 +416,10 @@ export function CatalogDialog<K extends CatalogResource>({
       return Math.min(prevIdx, nextLen - 1);
     });
     setScriptErrors({});
-    toast(`已删除脚本「${removed.name || removed.slug}」`, {
+    toast(t("catalogExtras.dialog.toastDeletedScript", { name: removed.name || removed.slug }), {
       duration: 5000,
       action: {
-        label: "撤销",
+        label: t("catalogExtras.dialog.undo"),
         onClick: () => {
           setForm((prev) => {
             const next = [...prev.scripts];
@@ -490,7 +484,7 @@ export function CatalogDialog<K extends CatalogResource>({
       const firstNewIdx = form.scripts.length;
       setForm((prev) => ({ ...prev, scripts: [...prev.scripts, ...directAdds] }));
       setActiveScriptIdx(firstNewIdx);
-      toast.success(`已导入 ${directAdds.length} 个脚本`);
+      toast.success(t("catalogExtras.dialog.toastImported", { count: directAdds.length }));
     }
 
     if (conflicts.length > 0) {
@@ -536,8 +530,8 @@ export function CatalogDialog<K extends CatalogResource>({
     });
     toast.success(
       strategy === "overwrite"
-        ? `已覆盖 ${pendingConflicts.length} 个同名脚本代码`
-        : `已另存 ${pendingConflicts.length} 个新脚本`,
+        ? t("catalogExtras.dialog.toastOverwritten", { count: pendingConflicts.length })
+        : t("catalogExtras.dialog.toastSavedNew", { count: pendingConflicts.length }),
     );
     setPendingConflicts([]);
   }
@@ -551,9 +545,9 @@ export function CatalogDialog<K extends CatalogResource>({
       const res = await validateScripts(toPayloadScripts(form.scripts), scriptScope, csrfToken);
       setValidation(res);
       if (res.ok) {
-        toast.success("脚本链编译校验通过");
+        toast.success(t("catalogExtras.dialog.toastValidated"));
       } else {
-        toast.error(res.message || "脚本校验未通过");
+        toast.error(res.message || t("catalogExtras.dialog.toastValidateFailed"));
       }
     } catch (err) {
       if (err instanceof CatalogError && err.status === 401) {
@@ -574,14 +568,14 @@ export function CatalogDialog<K extends CatalogResource>({
     const trimmedName = form.name.trim();
 
     if (!trimmedName) {
-      nextPropErrors.name = "显示名称不能为空";
+      nextPropErrors.name = t("catalogExtras.dialog.errNameRequired");
     }
     if (!trimmedSlug) {
-      nextPropErrors.slug = "代号 (Slug) 不能为空";
+      nextPropErrors.slug = t("catalogExtras.dialog.errSlugRequired");
     } else if (resource === "projects" && !/^[A-Za-z0-9_-]+$/.test(trimmedSlug)) {
-      nextPropErrors.slug = "仅支持字母、数字、下划线或连字符";
+      nextPropErrors.slug = t("catalogExtras.dialog.errSlugPattern");
     } else if (resource === "project-models" && trimmedSlug === "*") {
-      nextPropErrors.slug = "项目调用模型代号不能为 *";
+      nextPropErrors.slug = t("catalogExtras.dialog.errCallModelStar");
     }
 
     if (
@@ -589,19 +583,21 @@ export function CatalogDialog<K extends CatalogResource>({
       !form.parentId.trim()
     ) {
       nextPropErrors.parentId =
-        resource === "provider-models" ? "请选择所属提供商" : "请选择所属项目";
+        resource === "provider-models"
+          ? t("catalogExtras.dialog.errParentProvider")
+          : t("catalogExtras.dialog.errParentProject");
     }
     if (resource === "projects" && !form.apiKey.trim()) {
-      nextPropErrors.apiKey = "Project Key 不能为空";
+      nextPropErrors.apiKey = t("catalogExtras.dialog.errProjectKeyRequired");
     }
 
     if (form.healthCheckEnabled && !form.childItems.some(m => m.id === form.healthCheckModelId && m.enabled !== false)) {
-      nextPropErrors.healthCheckModelId = "请选择当前提供商已启用的检测模型";
+      nextPropErrors.healthCheckModelId = t("catalogExtras.dialog.errHealthModel");
     }
     if (Object.keys(nextPropErrors).length > 0) {
       setPropertyErrors(nextPropErrors);
       setActiveTab("properties");
-      setErrorMsg("请先完善属性表单中的必填或格式错误项");
+      setErrorMsg(t("catalogExtras.dialog.errFixProps"));
       window.setTimeout(() => {
         if (nextPropErrors.name) nameInputRef.current?.focus();
         else if (nextPropErrors.slug) slugInputRef.current?.focus();
@@ -617,13 +613,13 @@ export function CatalogDialog<K extends CatalogResource>({
     form.scripts.forEach((unit, idx) => {
       const s = unit.slug.trim();
       if (!s) {
-        nextScriptErrors[idx] = { slug: "脚本名不能为空" };
+        nextScriptErrors[idx] = { slug: t("catalogExtras.dialog.errScriptSlugRequired") };
         if (firstBadScriptIdx < 0) firstBadScriptIdx = idx;
       } else {
         const lower = s.toLowerCase();
         const prevIdx = seenSlugs.get(lower);
         if (prevIdx !== undefined) {
-          nextScriptErrors[idx] = { slug: "脚本名重复" };
+          nextScriptErrors[idx] = { slug: t("catalogExtras.dialog.errScriptSlugDup") };
           if (firstBadScriptIdx < 0) firstBadScriptIdx = idx;
         } else {
           seenSlugs.set(lower, idx);
@@ -635,7 +631,7 @@ export function CatalogDialog<K extends CatalogResource>({
       setScriptErrors(nextScriptErrors);
       setActiveTab("scripts");
       setActiveScriptIdx(firstBadScriptIdx);
-      setErrorMsg("脚本链存在空脚本名或重复脚本名，请修正后再保存");
+      setErrorMsg(t("catalogExtras.dialog.errFixScripts"));
       return;
     }
 
@@ -665,13 +661,14 @@ export function CatalogDialog<K extends CatalogResource>({
       payload.apiKey = form.apiKey;
     }
 
+    const titleLabel = getCatalogTitle(resource);
     try {
       if (mode === "create") {
         await createCatalogItem(resource, payload, csrfToken);
-        toast.success(`已新建${catalogTitles[resource]}：${String(payload.name)}`);
+        toast.success(t("catalogExtras.dialog.toastCreated", { title: titleLabel, name: String(payload.name) }));
       } else {
         await updateCatalogItem(resource, payload, csrfToken);
-        toast.success(`已保存${catalogTitles[resource]}：${String(payload.name)}`);
+        toast.success(t("catalogExtras.dialog.toastSaved", { title: titleLabel, name: String(payload.name) }));
       }
       onSaved();
       onClose();
@@ -689,7 +686,7 @@ export function CatalogDialog<K extends CatalogResource>({
     } finally {
       setSaving(false);
     }
-  }, [csrfToken, form, handleUnauthorized, mode, onClose, onSaved, resource]);
+  }, [csrfToken, form, handleUnauthorized, mode, onClose, onSaved, resource, t]);
 
   async function handleDelete() {
     setSaving(true);
@@ -700,7 +697,7 @@ export function CatalogDialog<K extends CatalogResource>({
     }
     try {
       await deleteCatalogItem(resource, params.toString(), csrfToken);
-      toast.success(`已删除 ${form.name || form.slug}`);
+      toast.success(t("catalogExtras.dialog.toastDeleted", { name: form.name || form.slug }));
       setDeleteConfirmOpen(false);
       onSaved();
       onClose();
@@ -721,7 +718,7 @@ export function CatalogDialog<K extends CatalogResource>({
   const editLoadError =
     mode === "edit" && result && !result.data ? catalogErrorMessage(result.error) : null;
 
-  useErrorToast("加载配置详情失败", editLoadError);
+  useErrorToast(t("catalogExtras.dialog.loadFailed"), editLoadError);
 
   return (
     <>
@@ -787,15 +784,15 @@ export function CatalogDialog<K extends CatalogResource>({
               </div>
               <div className="min-w-0 flex-1 space-y-0.5">
                 <DialogTitle className="truncate text-base font-semibold tracking-tight">
-                  {mode === "create" ? "新建" : "编辑"}
-                  {catalogTitles[resource]}
+                  {mode === "create" ? t("catalogExtras.dialog.createPrefix") : t("catalogExtras.dialog.editPrefix")}
+                  {getCatalogTitle(resource)}
                 </DialogTitle>
                 <p className="truncate text-xs text-muted-foreground">
-                  {resourceSubtitleMap[resource]}
+                  {t(`catalogExtras.subtitles.${resource}` as never)}
                 </p>
               </div>
               <DialogDescription className="sr-only">
-                编辑{catalogTitles[resource]}属性配置与生命周期脚本
+                {t("catalogExtras.dialog.srDesc", { title: getCatalogTitle(resource) })}
               </DialogDescription>
             </div>
 
@@ -804,7 +801,7 @@ export function CatalogDialog<K extends CatalogResource>({
               {mode === "edit" && isDirty ? (
                 <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-600 dark:text-amber-400">
                   <span className="size-1.5 rounded-full bg-amber-500" />
-                  未保存修改
+                  {t("catalogExtras.dialog.unsaved")}
                 </span>
               ) : null}
 
@@ -813,7 +810,7 @@ export function CatalogDialog<K extends CatalogResource>({
                   {/* Segmented Tab: Properties | Scripts */}
                   <div
                     role="tablist"
-                    aria-label="编辑模式切换"
+                    aria-label={t("catalogExtras.dialog.modeSwitchAria")}
                     className="inline-flex h-9 items-center rounded-lg border border-border/80 bg-muted/40 p-0.5"
                   >
                     <button
@@ -830,7 +827,7 @@ export function CatalogDialog<K extends CatalogResource>({
                           : "text-muted-foreground hover:text-foreground",
                       )}
                     >
-                      属性
+                      {t("catalogExtras.dialog.properties")}
                     </button>
                     <button
                       type="button"
@@ -846,7 +843,7 @@ export function CatalogDialog<K extends CatalogResource>({
                           : "text-muted-foreground hover:text-foreground",
                       )}
                     >
-                      <span>脚本</span>
+                      <span>{t("catalogExtras.dialog.scripts")}</span>
                       <Badge
                         variant={activeTab === "scripts" ? "secondary" : "outline"}
                         className="mono h-4 px-1.5 text-[10px] font-normal"
@@ -862,7 +859,7 @@ export function CatalogDialog<K extends CatalogResource>({
                   {/* Entity Global Enable Switch */}
                   <label
                     className="flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-border/80 bg-muted/25 px-3 text-xs select-none"
-                    title="控制当前配置项是否启用"
+                    title={t("catalogExtras.dialog.enableTooltip")}
                   >
                     <span
                       className={cn(
@@ -871,12 +868,12 @@ export function CatalogDialog<K extends CatalogResource>({
                       )}
                     />
                     <span className="hidden font-medium text-foreground/90 sm:inline">
-                      {form.enabled ? "已启用" : "已停用"}
+                      {form.enabled ? t("common.enabled") : t("common.disabled")}
                     </span>
                     <Switch
                       size="sm"
                       checked={form.enabled}
-                      aria-label="启用或停用当前配置"
+                      aria-label={t("catalogExtras.dialog.enableAria")}
                       onCheckedChange={(checked) => {
                         patchForm({ enabled: checked });
                       }}
@@ -888,7 +885,7 @@ export function CatalogDialog<K extends CatalogResource>({
               {/* Bordered Square Close Button */}
               <button
                 type="button"
-                aria-label="关闭弹窗"
+                aria-label={t("catalogExtras.dialog.closeAria")}
                 onClick={requestClose}
                 className="flex size-9 items-center justify-center rounded-lg border border-border/80 bg-muted/20 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               >
@@ -914,7 +911,7 @@ export function CatalogDialog<K extends CatalogResource>({
                   setAttempt((v) => v + 1);
                 }}
               >
-                重试
+                {t("catalogExtras.dialog.retry")}
               </Button>
             </div>
           ) : mode === "create" || activeTab === "properties" ? (
@@ -939,8 +936,8 @@ export function CatalogDialog<K extends CatalogResource>({
                   patchForm({ apiKey: generateProjectKey() });
                   toast.success(
                     mode === "create"
-                      ? "已生成随机 API Key"
-                      : "已生成轮换密钥，保存后原密钥 10 分钟内仍有效",
+                      ? t("catalogExtras.dialog.toastKeyGenerated")
+                      : t("catalogExtras.dialog.toastKeyRotated"),
                   );
                 }}
                 onOpenScripts={() => {
@@ -981,7 +978,7 @@ export function CatalogDialog<K extends CatalogResource>({
           {/* Remote Conflict Banner (no internal revision numbers shown) */}
           {remoteConflict ? (
             <div className="flex items-center justify-between gap-2 border-t border-border/75 bg-amber-500/10 px-5 py-2 text-xs text-amber-700 dark:text-amber-300">
-              <span>配置已被其他会话更新，当前表单包含未保存修改。</span>
+              <span>{t("catalogExtras.dialog.conflictBanner")}</span>
               <Button
                 type="button"
                 variant="outline"
@@ -992,7 +989,7 @@ export function CatalogDialog<K extends CatalogResource>({
                   setAttempt((a) => a + 1);
                 }}
               >
-                放弃修改并重载
+                {t("catalogExtras.dialog.discardAndReload")}
               </Button>
             </div>
           ) : null}
@@ -1017,13 +1014,13 @@ export function CatalogDialog<K extends CatalogResource>({
                     setDeleteConfirmOpen(true);
                   }}
                 >
-                  删除
+                  {t("common.delete")}
                 </Button>
               ) : null}
             </div>
             <div className="flex items-center gap-2">
               <Button type="button" variant="outline" size="sm" onClick={requestClose}>
-                取消
+                {t("common.cancel")}
               </Button>
               <Button
                 type="button"
@@ -1035,11 +1032,11 @@ export function CatalogDialog<K extends CatalogResource>({
               >
                 {saving
                   ? mode === "create"
-                    ? "创建中…"
-                    : "保存中…"
+                    ? t("catalogExtras.dialog.creating")
+                    : t("catalogExtras.dialog.saving")
                   : mode === "create"
-                    ? "创建"
-                    : "保存配置"}
+                    ? t("catalogExtras.dialog.createBtn")
+                    : t("catalogExtras.dialog.saveBtn")}
               </Button>
             </div>
           </DialogFooter>
@@ -1055,13 +1052,13 @@ export function CatalogDialog<K extends CatalogResource>({
       >
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>发现同名脚本</DialogTitle>
+            <DialogTitle>{t("catalogExtras.dialog.uploadConflictTitle")}</DialogTitle>
             <DialogDescription>
-              导入的脚本中以下脚本名已存在于当前脚本链：{" "}
+              {t("catalogExtras.dialog.uploadConflictDescPrefix")}
               <span className="mono font-medium text-foreground">
                 {pendingConflicts.map((c) => c.slug).join(", ")}
               </span>
-              。请选择处理方式：
+              {t("catalogExtras.dialog.uploadConflictDescSuffix")}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="gap-2 sm:justify-end">
@@ -1073,7 +1070,7 @@ export function CatalogDialog<K extends CatalogResource>({
                 resolveConflicts("rename");
               }}
             >
-              保留两者（自动重命名）
+              {t("catalogExtras.dialog.keepBoth")}
             </Button>
             <Button
               type="button"
@@ -1082,7 +1079,7 @@ export function CatalogDialog<K extends CatalogResource>({
                 resolveConflicts("overwrite");
               }}
             >
-              覆盖现有代码
+              {t("catalogExtras.dialog.overwriteExisting")}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1091,9 +1088,9 @@ export function CatalogDialog<K extends CatalogResource>({
       <ConfirmDialog
         open={deleteConfirmOpen}
         onOpenChange={setDeleteConfirmOpen}
-        title={`删除${catalogTitles[resource]}`}
-        desc={`确认永久删除「${form.name || form.slug}」吗？此操作无法撤销。`}
-        confirmText="确认删除"
+        title={t("catalogExtras.dialog.deleteTitle", { title: getCatalogTitle(resource) })}
+        desc={t("catalogExtras.dialog.deleteDesc", { name: form.name || form.slug })}
+        confirmText={t("catalogExtras.dialog.deleteConfirm")}
         destructive
         isLoading={saving}
         handleConfirm={() => {
@@ -1104,9 +1101,9 @@ export function CatalogDialog<K extends CatalogResource>({
       <ConfirmDialog
         open={discardConfirmOpen}
         onOpenChange={setDiscardConfirmOpen}
-        title="放弃未保存的修改？"
-        desc="当前配置或脚本有尚未保存的更改，关闭弹窗将丢失这些编辑内容。"
-        confirmText="放弃修改"
+        title={t("catalogExtras.dialog.discardTitle")}
+        desc={t("catalogExtras.dialog.discardDesc")}
+        confirmText={t("catalogExtras.dialog.discardConfirm")}
         destructive
         handleConfirm={() => {
           setDiscardConfirmOpen(false);

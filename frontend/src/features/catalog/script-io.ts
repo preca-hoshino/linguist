@@ -1,3 +1,4 @@
+import { i18n } from "@/i18n";
 import type { CatalogResource, ScriptDraftItem, ScriptItem } from "./types";
 
 export const MAX_SCRIPT_FILE_BYTES = 512 * 1024;
@@ -40,10 +41,10 @@ export function createScriptTemplate(
     case "onHealthCheck":
       return `export async function onHealthCheck(ctx: HealthCheckContext): Promise<HealthCheckDecision> {
   if (!ctx.availability.suspended && ctx.streak.error >= 3) {
-    return { kind: "suspend", reason: "连续三次探测错误" };
+    return { kind: "suspend", reason: ${JSON.stringify(i18n.t("catalogExtras.scriptsPane.healthSuspendReason"))} };
   }
   if (ctx.availability.suspended && ctx.streak.healthy >= 2) {
-    return { kind: "resume", reason: "连续两次探测正常" };
+    return { kind: "resume", reason: ${JSON.stringify(i18n.t("catalogExtras.scriptsPane.healthResumeReason"))} };
   }
   return { kind: "continue" };
 }`;
@@ -157,7 +158,7 @@ export async function parseUploadedScriptFiles(
 
   for (const file of files) {
     if (file.size > MAX_SCRIPT_FILE_BYTES) {
-      errors.push(`${file.name}: 文件超过 512KB 限制`);
+      errors.push(i18n.t("catalogExtras.scriptsPane.errTooLarge", { name: file.name }));
       continue;
     }
 
@@ -165,7 +166,7 @@ export async function parseUploadedScriptFiles(
     const isJson = lower.endsWith(".json");
     const isCode = /\.(?:ts|js|mts|mjs)$/i.test(lower);
     if (!isJson && !isCode) {
-      errors.push(`${file.name}: 仅支持 .ts / .js / .mts / .mjs / .json 文件`);
+      errors.push(i18n.t("catalogExtras.scriptsPane.errUnsupportedExt", { name: file.name }));
       continue;
     }
 
@@ -183,7 +184,7 @@ export async function parseUploadedScriptFiles(
             ? (parsedScripts as unknown[])
             : null;
         if (!list) {
-          errors.push(`${file.name}: JSON 必须为脚本数组或包含 scripts 数组`);
+          errors.push(i18n.t("catalogExtras.scriptsPane.errJsonArray", { name: file.name }));
           continue;
         }
         for (let i = 0; i < list.length; i += 1) {
@@ -202,7 +203,7 @@ export async function parseUploadedScriptFiles(
           imported.push({ slug, name, enabled, code });
         }
       } catch {
-        errors.push(`${file.name}: JSON 解析失败`);
+        errors.push(i18n.t("catalogExtras.scriptsPane.errJsonParse", { name: file.name }));
       }
       continue;
     }

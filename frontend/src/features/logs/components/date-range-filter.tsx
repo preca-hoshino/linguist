@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { CalendarDays, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { enUS, zhCN } from "react-day-picker/locale";
+import { enUS, ja, zhCN, zhTW } from "react-day-picker/locale";
+import { getActiveLocale } from "@/i18n";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
@@ -16,12 +17,21 @@ interface DateRangeFilterProps {
 }
 
 export function DateRangeFilter({ from, to, onChange }: DateRangeFilterProps) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const [side, setSide] = useState<"from" | "to">("from");
   const selected = parseLocalDate(side === "from" ? from : to);
   const other = parseLocalDate(side === "from" ? to : from);
   const label = from && to ? `${from} – ${to}` : from ? `${from} →` : to ? `← ${to}` : "";
 
+  const activeLocale = getActiveLocale();
+  const calendarLocale =
+    activeLocale === "zh-TW"
+      ? zhTW
+      : activeLocale === "zh-CN"
+        ? zhCN
+        : activeLocale === "ja"
+          ? ja
+          : enUS;
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -66,7 +76,7 @@ export function DateRangeFilter({ from, to, onChange }: DateRangeFilterProps) {
           mode="single"
           selected={selected}
           defaultMonth={selected ?? other}
-          locale={i18n.language.startsWith("zh") ? zhCN : enUS}
+          locale={calendarLocale}
           disabled={other ? side === "from" ? { after: other } : { before: other } : undefined}
           onSelect={(day) => {
             if (side === "from") {

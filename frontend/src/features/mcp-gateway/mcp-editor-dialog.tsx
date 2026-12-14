@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import {
   ArrowRight,
@@ -138,10 +139,11 @@ function IdentityCapsule({
   onChangeName: (name: string) => void;
   onChangeSlug: (slug: string) => void;
 }) {
+  const { t } = useTranslation();
   const effectiveIcon = icon.trim() || "mcp";
   return (
     <section
-      aria-label="基础标识信息"
+      aria-label={t("mcpGateway.common.identityAria")}
       className="rounded-xl border border-border/80 bg-card/60 p-3.5 shadow-xs"
     >
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-[auto_1fr_1fr] sm:items-stretch">
@@ -153,7 +155,7 @@ function IdentityCapsule({
           >
             <button
               type="button"
-              title={icon.trim() ? `图标: ${icon.trim()}（点击更换）` : "点击选择图标"}
+              title={icon.trim() ? t("mcpGateway.common.iconSelected", { slug: icon.trim() }) : t("mcpGateway.common.iconPick")}
               className="group relative flex size-[54px] shrink-0 items-center justify-center rounded-xl border border-border/80 bg-background/90 transition-colors hover:border-primary/60 hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             >
               <LobeIcon slug={effectiveIcon} label={name || slug || "M"} size={28} />
@@ -163,14 +165,14 @@ function IdentityCapsule({
             </button>
           </IconPickerPopover>
           <div className="text-xs text-muted-foreground sm:hidden">
-            <div className="font-medium text-foreground">图标</div>
+            <div className="font-medium text-foreground">{t("mcpGateway.common.icon")}</div>
             <div className="mono text-[11px]">{effectiveIcon}</div>
           </div>
         </div>
 
         <div className="flex flex-col justify-center rounded-xl border border-border/80 bg-background/85 px-3 py-1.5 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20">
           <Label htmlFor="mcp-prop-name" className="text-[11px] font-medium text-muted-foreground">
-            名称
+            {t("mcpGateway.common.name")}
           </Label>
           <input
             id="mcp-prop-name"
@@ -184,7 +186,7 @@ function IdentityCapsule({
 
         <div className="flex flex-col justify-center rounded-xl border border-border/80 bg-background/85 px-3 py-1.5 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20">
           <Label htmlFor="mcp-prop-slug" className="text-[11px] font-medium text-muted-foreground">
-            代号
+            {t("mcpGateway.common.slug")}
           </Label>
           <input
             id="mcp-prop-slug"
@@ -214,6 +216,7 @@ export function McpServerEditorDialog({
   onSaved: () => void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const { csrfToken } = useAuth();
   const [loading, setLoading] = useState(mode === "edit");
   const [saving, setSaving] = useState(false);
@@ -378,7 +381,7 @@ export function McpServerEditorDialog({
 
   const handleSave = async () => {
     if (!name.trim() || !slug.trim()) {
-      setErrorMsg("请填写名称与代号");
+      setErrorMsg(t("mcpGateway.common.errNameSlugRequired"));
       return;
     }
     setSaving(true);
@@ -420,10 +423,10 @@ export function McpServerEditorDialog({
       });
       if (!res.ok) {
         const text = await res.text();
-        setErrorMsg(text || "保存 MCP 服务失败");
+        setErrorMsg(text || t("mcpGateway.servers.toastSaveErr"));
         return;
       }
-      toast.success(mode === "edit" ? "已保存 MCP 服务配置" : "已创建 MCP 服务");
+      toast.success(mode === "edit" ? t("mcpGateway.servers.toastUpdated") : t("mcpGateway.servers.toastCreated"));
       onSaved();
       onClose();
     } finally {
@@ -448,15 +451,15 @@ export function McpServerEditorDialog({
         error?: string;
       };
       if (res.ok && d.ok) {
-        toast.success(`连接成功，已同步 ${d.toolCount ?? 0} 个工具`);
+        toast.success(t("mcpGateway.servers.toastTestOk", { count: d.toolCount ?? 0 }));
         if (d.protocolVersion) setProtocolVersion(d.protocolVersion);
         if (Array.isArray(d.tools)) setTools(d.tools);
         setLastError(null);
         setSyncedAt(new Date().toISOString());
         onSaved();
       } else {
-        setLastError(d.error ?? "连接测试失败");
-        toast.error(d.error ?? "连接测试失败");
+        setLastError(d.error ?? t("mcpGateway.servers.toastTestFail"));
+        toast.error(d.error ?? t("mcpGateway.servers.toastTestFail"));
       }
     } finally {
       setTesting(false);
@@ -473,10 +476,10 @@ export function McpServerEditorDialog({
         headers: { "x-csrf-token": csrfToken },
       });
       if (!res.ok) {
-        toast.error("删除 MCP 服务失败");
+        toast.error(t("mcpGateway.servers.toastDeleteErr"));
         return;
       }
-      toast.success(`已删除 MCP 服务 ${name}`);
+      toast.success(t("mcpGateway.servers.toastDeleted", { name }));
       onSaved();
       onClose();
     } finally {
@@ -497,7 +500,7 @@ export function McpServerEditorDialog({
     } catch (err) {
       setValidation({
         ok: false,
-        message: err instanceof Error ? err.message : "校验失败",
+        message: err instanceof Error ? err.message : t("mcpGateway.common.validateFailed"),
       });
     } finally {
       setValidating(false);
@@ -512,7 +515,7 @@ export function McpServerEditorDialog({
       {
         id: "",
         slug: slugVal,
-        name: template === "default" ? "MCP 服务钩子" : template,
+        name: template === "default" ? t("mcpGateway.servers.defaultHookName") : template,
         enabled: true,
         code: createMcpScriptTemplate("mcpServer", template),
         clientKey: createClientKey(),
@@ -564,14 +567,14 @@ export function McpServerEditorDialog({
               </div>
               <div className="min-w-0 flex-1 space-y-0.5">
                 <DialogTitle className="truncate text-base font-semibold tracking-tight">
-                  {mode === "create" ? "新建 MCP 服务" : `编辑 MCP 服务`}
+                  {mode === "create" ? t("mcpGateway.servers.editorCreateTitle") : t("mcpGateway.servers.editorEditTitle")}
                 </DialogTitle>
                 <p className="truncate text-xs text-muted-foreground">
-                  上游 MCP 传输协议、凭据、工具发现与生命周期脚本
+                  {t("mcpGateway.servers.editorSubtitle")}
                 </p>
               </div>
               <DialogDescription className="sr-only">
-                编辑 MCP 服务属性配置与生命周期脚本
+                {t("mcpGateway.servers.editorSrDesc")}
               </DialogDescription>
             </div>
 
@@ -579,7 +582,7 @@ export function McpServerEditorDialog({
               {mode === "edit" && isDirty ? (
                 <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-600 dark:text-amber-400">
                   <span className="size-1.5 rounded-full bg-amber-500" />
-                  未保存修改
+                  {t("mcpGateway.common.unsaved")}
                 </span>
               ) : null}
 
@@ -587,7 +590,7 @@ export function McpServerEditorDialog({
                 <>
                   <div
                     role="tablist"
-                    aria-label="编辑模式切换"
+                    aria-label={t("mcpGateway.common.modeSwitchAria")}
                     className="inline-flex h-9 items-center rounded-lg border border-border/80 bg-muted/40 p-0.5"
                   >
                     <button
@@ -602,7 +605,7 @@ export function McpServerEditorDialog({
                           : "text-muted-foreground hover:text-foreground",
                       )}
                     >
-                      属性
+                      {t("mcpGateway.common.properties")}
                     </button>
                     <button
                       type="button"
@@ -616,7 +619,7 @@ export function McpServerEditorDialog({
                           : "text-muted-foreground hover:text-foreground",
                       )}
                     >
-                      <span>脚本</span>
+                      <span>{t("mcpGateway.common.scripts")}</span>
                       <Badge
                         variant={activeTab === "scripts" ? "secondary" : "outline"}
                         className="mono h-4 px-1.5 text-[10px] font-normal"
@@ -634,7 +637,7 @@ export function McpServerEditorDialog({
                       )}
                     />
                     <span className="hidden font-medium text-foreground/90 sm:inline">
-                      {enabled ? "已启用" : "已停用"}
+                      {enabled ? t("common.enabled") : t("common.disabled")}
                     </span>
                     <Switch
                       size="sm"
@@ -647,7 +650,7 @@ export function McpServerEditorDialog({
 
               <button
                 type="button"
-                aria-label="关闭弹窗"
+                aria-label={t("mcpGateway.common.closeAria")}
                 onClick={requestClose}
                 className="flex size-9 items-center justify-center rounded-lg border border-border/80 bg-muted/20 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
               >
@@ -668,8 +671,8 @@ export function McpServerEditorDialog({
                   icon={icon}
                   name={name}
                   slug={slug}
-                  namePlaceholder="例如 GitHub MCP"
-                  slugPlaceholder="例如 github-mcp"
+                  namePlaceholder={t("mcpGateway.servers.namePlaceholder")}
+                  slugPlaceholder={t("mcpGateway.servers.slugPlaceholder")}
                   slugDisabled={isSystem}
                   onChangeIcon={setIcon}
                   onChangeName={setName}
@@ -681,16 +684,16 @@ export function McpServerEditorDialog({
                     <div className="space-y-1">
                       <div className="flex items-center gap-2 text-xs font-medium text-emerald-600 dark:text-emerald-400">
                         <Lock className="size-3.5" />
-                        <span>内置 Linguist 管理端 MCP（受系统保护）</span>
+                        <span>{t("mcpGateway.servers.builtinTitle")}</span>
                       </div>
                       <p className="text-xs text-muted-foreground">
-                        内部工具与沙箱只读策略请在「设置 → 内置管理端 MCP」中配置，此处可统一挂载转发入口或编排脚本。
+                        {t("mcpGateway.servers.builtinDesc")}
                       </p>
                     </div>
                     <Button variant="outline" size="sm" asChild>
                       <Link to="/settings/mcp">
                         <Settings2 className="size-3.5" />
-                        引擎与沙箱设置
+                        {t("mcpGateway.servers.actionAdminSettings")}
                       </Link>
                     </Button>
                   </section>
@@ -698,7 +701,7 @@ export function McpServerEditorDialog({
                   <section className="space-y-3.5 rounded-xl border border-border/80 bg-card/40 p-4">
                     <div className="space-y-1.5">
                       <Label className="text-xs font-medium text-muted-foreground">
-                        上游传输协议（MCP 规范）
+                        {t("mcpGateway.servers.transportLabel")}
                       </Label>
                       <Select
                         value={transportType}
@@ -710,12 +713,12 @@ export function McpServerEditorDialog({
                         </SelectTrigger>
                         <SelectContent>
                           <SelectItem value="streamable_http">
-                            Streamable HTTP（2025/2026 标准）
+                            {t("mcpGateway.servers.optStreamable")}
                           </SelectItem>
                           <SelectItem value="sse">
-                            Legacy HTTP + SSE（2024-11-05 兼容）
+                            {t("mcpGateway.servers.optSse")}
                           </SelectItem>
-                          <SelectItem value="stdio">Stdio（本地受控子进程）</SelectItem>
+                          <SelectItem value="stdio">{t("mcpGateway.servers.optStdio")}</SelectItem>
                         </SelectContent>
                       </Select>
                     </div>
@@ -724,7 +727,7 @@ export function McpServerEditorDialog({
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <div className="space-y-1.5">
                           <Label className="text-xs font-medium text-muted-foreground">
-                            可执行命令
+                            {t("mcpGateway.servers.stdioCmdLabel")}
                           </Label>
                           <Input
                             className="mono h-9 bg-background/85 text-xs"
@@ -735,7 +738,7 @@ export function McpServerEditorDialog({
                         </div>
                         <div className="space-y-1.5">
                           <Label className="text-xs font-medium text-muted-foreground">
-                            启动参数（空格分隔）
+                            {t("mcpGateway.servers.stdioArgsLabel")}
                           </Label>
                           <Input
                             className="mono h-9 bg-background/85 text-xs"
@@ -762,11 +765,11 @@ export function McpServerEditorDialog({
                         <div className="space-y-1.5">
                           <div className="flex items-center justify-between">
                             <Label className="text-xs font-medium text-muted-foreground">
-                              上游 Bearer Token
+                              {t("mcpGateway.servers.bearerLabel")}
                             </Label>
                             {hasCredentials ? (
                               <span className="text-[11px] text-emerald-600 dark:text-emerald-400">
-                                已加密保存（留空保持不变）
+                                {t("mcpGateway.servers.bearerSaved")}
                               </span>
                             ) : null}
                           </div>
@@ -775,7 +778,7 @@ export function McpServerEditorDialog({
                             className="mono h-9 bg-background/85 text-xs"
                             value={bearerToken}
                             onChange={(e) => { setBearerToken(e.target.value); }}
-                            placeholder={hasCredentials ? "••••••••（如需更换请重新输入）" : "可选：输入上游鉴权 Token"}
+                            placeholder={hasCredentials ? t("mcpGateway.servers.bearerPlaceholderSaved") : t("mcpGateway.servers.bearerPlaceholderNew")}
                           />
                         </div>
                       </>
@@ -789,7 +792,7 @@ export function McpServerEditorDialog({
                       <div className="flex items-center gap-2">
                         <Wrench className="size-4 text-muted-foreground" />
                         <span className="text-xs font-medium text-muted-foreground">
-                          已发现工具与能力快照
+                          {t("mcpGateway.servers.capTitle")}
                         </span>
                         <Badge variant="secondary" className="mono text-[11px]">
                           {tools.length}
@@ -809,13 +812,13 @@ export function McpServerEditorDialog({
                         onClick={() => void handleTest()}
                       >
                         <Play className="size-3" />
-                        <span>{testing ? "探测中…" : "测试连接 & 同步工具"}</span>
+                        <span>{testing ? t("mcpGateway.servers.testingBtn") : t("mcpGateway.servers.testBtn")}</span>
                       </Button>
                     </div>
 
                     {lastError ? (
                       <div className="mono rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
-                        最近探测异常: {lastError}
+                        {t("mcpGateway.servers.lastErrorPrefix")}{lastError}
                       </div>
                     ) : null}
 
@@ -834,17 +837,17 @@ export function McpServerEditorDialog({
                       </div>
                     ) : (
                       <p className="text-xs text-muted-foreground">
-                        尚未缓存工具列表，可点击右上角探测同步。
+                        {t("mcpGateway.servers.noToolsHint")}
                       </p>
                     )}
 
                     <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-3">
                       <div className="flex items-center gap-2 text-xs text-muted-foreground">
                         <HeartPulse className="size-4" />
-                        <span>主动健康探测（{healthMode}）</span>
+                        <span>{t("mcpGateway.servers.healthProbeLabel", { mode: healthMode })}</span>
                         {syncedAt ? (
                           <span className="mono text-[11px]">
-                            · 同步于 {formatShortDateTime(syncedAt)}
+                            {t("mcpGateway.servers.syncedAt", { time: formatShortDateTime(syncedAt) })}
                           </span>
                         ) : null}
                       </div>
@@ -858,7 +861,7 @@ export function McpServerEditorDialog({
                     <div className="min-w-0 flex-1 space-y-1.5">
                       <div className="flex items-center gap-2">
                         <Code2 className="size-4 text-muted-foreground" />
-                        <span className="text-xs font-medium text-muted-foreground">脚本链</span>
+                        <span className="text-xs font-medium text-muted-foreground">{t("mcpGateway.common.scriptChain")}</span>
                         <Badge variant="secondary" className="mono text-[11px]">
                           {scripts.length}
                         </Badge>
@@ -877,7 +880,7 @@ export function McpServerEditorDialog({
                           ))}
                         </div>
                       ) : (
-                        <p className="text-xs text-muted-foreground">暂无脚本</p>
+                        <p className="text-xs text-muted-foreground">{t("mcpGateway.common.noScripts")}</p>
                       )}
                     </div>
                     <Button
@@ -887,7 +890,7 @@ export function McpServerEditorDialog({
                       className="gap-1.5"
                       onClick={() => { setActiveTab("scripts"); }}
                     >
-                      <span>编辑脚本</span>
+                      <span>{t("mcpGateway.common.editScripts")}</span>
                       <ArrowRight className="size-3.5" />
                     </Button>
                   </section>
@@ -956,13 +959,13 @@ export function McpServerEditorDialog({
                   disabled={saving || loading}
                   onClick={() => { setDeleteConfirmOpen(true); }}
                 >
-                  删除
+                  {t("mcpGateway.common.delete")}
                 </Button>
               ) : null}
             </div>
             <div className="flex items-center gap-2">
               <Button type="button" variant="outline" size="sm" onClick={requestClose}>
-                取消
+                {t("mcpGateway.common.cancel")}
               </Button>
               <Button
                 type="button"
@@ -972,11 +975,11 @@ export function McpServerEditorDialog({
               >
                 {saving
                   ? mode === "create"
-                    ? "创建中…"
-                    : "保存中…"
+                    ? t("mcpGateway.common.creating")
+                    : t("mcpGateway.common.saving")
                   : mode === "create"
-                    ? "创建"
-                    : "保存配置"}
+                    ? t("mcpGateway.common.create")
+                    : t("mcpGateway.common.saveConfig")}
               </Button>
             </div>
           </DialogFooter>
@@ -986,9 +989,9 @@ export function McpServerEditorDialog({
       <ConfirmDialog
         open={deleteConfirmOpen}
         onOpenChange={setDeleteConfirmOpen}
-        title="确认删除 MCP 服务？"
-        desc={`删除后「${name || slug}」及其关联的入口转发映射将被清理，操作不可恢复。`}
-        confirmText="确认删除"
+        title={t("mcpGateway.servers.deleteTitle")}
+        desc={t("mcpGateway.servers.deleteDesc", { name: name || slug })}
+        confirmText={t("mcpGateway.servers.deleteConfirm")}
         destructive
         isLoading={saving}
         handleConfirm={() => void handleDelete()}
@@ -997,9 +1000,9 @@ export function McpServerEditorDialog({
       <ConfirmDialog
         open={discardConfirmOpen}
         onOpenChange={setDiscardConfirmOpen}
-        title="放弃未保存修改？"
-        desc="当前表单有未保存的更改，关闭后将丢失。"
-        confirmText="放弃修改"
+        title={t("mcpGateway.common.discardTitle")}
+        desc={t("mcpGateway.common.discardDesc")}
+        confirmText={t("mcpGateway.common.discardConfirm")}
         destructive
         handleConfirm={() => {
           setDiscardConfirmOpen(false);
@@ -1025,6 +1028,7 @@ export function McpEndpointEditorDialog({
   onSaved: () => void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const { csrfToken } = useAuth();
   const [loading, setLoading] = useState(mode === "edit");
   const [saving, setSaving] = useState(false);
@@ -1163,7 +1167,7 @@ export function McpEndpointEditorDialog({
 
   const handleSave = async () => {
     if (!name.trim() || !slug.trim()) {
-      setErrorMsg("请填写名称与代号");
+      setErrorMsg(t("mcpGateway.common.errNameSlugRequired"));
       return;
     }
     setSaving(true);
@@ -1190,10 +1194,10 @@ export function McpEndpointEditorDialog({
       });
       if (!res.ok) {
         const text = await res.text();
-        setErrorMsg(text || "保存 MCP 入口失败");
+        setErrorMsg(text || t("mcpGateway.endpoints.toastSaveErr"));
         return;
       }
-      toast.success(mode === "edit" ? "已保存 MCP 入口配置" : "已创建 MCP 入口");
+      toast.success(mode === "edit" ? t("mcpGateway.endpoints.toastUpdated") : t("mcpGateway.endpoints.toastCreated"));
       onSaved();
       onClose();
     } finally {
@@ -1204,7 +1208,7 @@ export function McpEndpointEditorDialog({
   const handleRotateKey = async () => {
     if (!endpointId) {
       setApiKey(generateProjectKey().replace(/^sk-/, "lmcp_"));
-      toast.success("已生成随机 API Key");
+      toast.success(t("mcpGateway.endpoints.keyGeneratedToast"));
       return;
     }
     const res = await fetch(`/api/v1/mcp/endpoints/${encodeURIComponent(endpointId)}/rotate-key`, {
@@ -1213,12 +1217,12 @@ export function McpEndpointEditorDialog({
       headers: { "x-csrf-token": csrfToken },
     });
     if (!res.ok) {
-      toast.error("轮换 API Key 失败");
+      toast.error(t("mcpGateway.endpoints.toastRotateErr"));
       return;
     }
     const data = (await res.json()) as { apiKey: string };
     setApiKey(data.apiKey);
-    toast.success("已生成新 API Key，原密钥 10 分钟内仍有效");
+    toast.success(t("mcpGateway.endpoints.toastRotated"));
   };
 
   const handleDelete = async () => {
@@ -1231,10 +1235,10 @@ export function McpEndpointEditorDialog({
         headers: { "x-csrf-token": csrfToken },
       });
       if (!res.ok) {
-        toast.error("删除 MCP 入口失败");
+        toast.error(t("mcpGateway.endpoints.toastDeleteErr"));
         return;
       }
-      toast.success(`已删除 MCP 入口 ${name}`);
+      toast.success(t("mcpGateway.endpoints.toastDeleted", { name }));
       onSaved();
       onClose();
     } finally {
@@ -1255,7 +1259,7 @@ export function McpEndpointEditorDialog({
     } catch (err) {
       setValidation({
         ok: false,
-        message: err instanceof Error ? err.message : "校验失败",
+        message: err instanceof Error ? err.message : t("mcpGateway.common.validateFailed"),
       });
     } finally {
       setValidating(false);
@@ -1270,7 +1274,7 @@ export function McpEndpointEditorDialog({
       {
         id: "",
         slug: slugVal,
-        name: template === "default" ? "MCP 入口钩子" : template,
+        name: template === "default" ? t("mcpGateway.endpoints.defaultHookName") : template,
         enabled: true,
         code: createMcpScriptTemplate("mcpEndpoint", template),
         clientKey: createClientKey(),
@@ -1322,14 +1326,14 @@ export function McpEndpointEditorDialog({
               </div>
               <div className="min-w-0 flex-1 space-y-0.5">
                 <DialogTitle className="truncate text-base font-semibold tracking-tight">
-                  {mode === "create" ? "新建 MCP 入口" : "编辑 MCP 入口"}
+                  {mode === "create" ? t("mcpGateway.endpoints.editorCreateTitle") : t("mcpGateway.endpoints.editorEditTitle")}
                 </DialogTitle>
                 <p className="truncate text-xs text-muted-foreground">
-                  下游 HTTP 接入路径、API Key、1:1 / 1:N 转发映射与生命周期脚本
+                  {t("mcpGateway.endpoints.editorSubtitle")}
                 </p>
               </div>
               <DialogDescription className="sr-only">
-                编辑 MCP 入口属性配置与生命周期脚本
+                {t("mcpGateway.endpoints.editorSrDesc")}
               </DialogDescription>
             </div>
 
@@ -1337,7 +1341,7 @@ export function McpEndpointEditorDialog({
               {mode === "edit" && isDirty ? (
                 <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-600 dark:text-amber-400">
                   <span className="size-1.5 rounded-full bg-amber-500" />
-                  未保存修改
+                  {t("mcpGateway.common.unsaved")}
                 </span>
               ) : null}
 
@@ -1345,7 +1349,7 @@ export function McpEndpointEditorDialog({
                 <>
                   <div
                     role="tablist"
-                    aria-label="编辑模式切换"
+                    aria-label={t("mcpGateway.common.modeSwitchAria")}
                     className="inline-flex h-9 items-center rounded-lg border border-border/80 bg-muted/40 p-0.5"
                   >
                     <button
@@ -1360,7 +1364,7 @@ export function McpEndpointEditorDialog({
                           : "text-muted-foreground hover:text-foreground",
                       )}
                     >
-                      属性
+                      {t("mcpGateway.common.properties")}
                     </button>
                     <button
                       type="button"
@@ -1374,7 +1378,7 @@ export function McpEndpointEditorDialog({
                           : "text-muted-foreground hover:text-foreground",
                       )}
                     >
-                      <span>脚本</span>
+                      <span>{t("mcpGateway.common.scripts")}</span>
                       <Badge
                         variant={activeTab === "scripts" ? "secondary" : "outline"}
                         className="mono h-4 px-1.5 text-[10px] font-normal"
@@ -1392,7 +1396,7 @@ export function McpEndpointEditorDialog({
                       )}
                     />
                     <span className="hidden font-medium text-foreground/90 sm:inline">
-                      {enabled ? "已启用" : "已停用"}
+                      {enabled ? t("common.enabled") : t("common.disabled")}
                     </span>
                     <Switch size="sm" checked={enabled} onCheckedChange={setEnabled} />
                   </label>
@@ -1401,7 +1405,7 @@ export function McpEndpointEditorDialog({
 
               <button
                 type="button"
-                aria-label="关闭弹窗"
+                aria-label={t("mcpGateway.common.closeAria")}
                 onClick={requestClose}
                 className="flex size-9 items-center justify-center rounded-lg border border-border/80 bg-muted/20 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
               >
@@ -1422,8 +1426,8 @@ export function McpEndpointEditorDialog({
                   icon={icon}
                   name={name}
                   slug={slug}
-                  namePlaceholder="例如 Coding Agent 工具集"
-                  slugPlaceholder="例如 coding-agent"
+                  namePlaceholder={t("mcpGateway.endpoints.namePlaceholder")}
+                  slugPlaceholder={t("mcpGateway.endpoints.slugPlaceholder")}
                   onChangeIcon={setIcon}
                   onChangeName={setName}
                   onChangeSlug={setSlug}
@@ -1432,7 +1436,7 @@ export function McpEndpointEditorDialog({
                 <section className="space-y-3.5 rounded-xl border border-border/80 bg-card/40 p-4">
                   <div className="space-y-1.5">
                     <Label className="text-xs font-medium text-muted-foreground">
-                      MCP 网关接入路径
+                      {t("mcpGateway.endpoints.gatewayPathLabel")}
                     </Label>
                     <div className="flex flex-wrap items-center gap-2">
                       <div className="flex h-9 min-w-0 flex-1 items-center rounded-lg border border-input bg-background/70 px-3">
@@ -1448,12 +1452,12 @@ export function McpEndpointEditorDialog({
                         onClick={() => {
                           void navigator.clipboard.writeText(`${origin}${endpointPath}`);
                           setCopiedPath(true);
-                          toast.success("已复制完整 MCP 接入地址");
+                          toast.success(t("mcpGateway.endpoints.copiedFullUrl"));
                           setTimeout(() => { setCopiedPath(false); }, 1500);
                         }}
                       >
                         {copiedPath ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-                        <span>{copiedPath ? "已复制" : "复制地址"}</span>
+                        <span>{copiedPath ? t("common.copied") : t("mcpGateway.endpoints.copyUrlBtn")}</span>
                       </Button>
                       <Button
                         type="button"
@@ -1476,11 +1480,11 @@ export function McpEndpointEditorDialog({
                               2,
                             ),
                           );
-                          toast.success("已复制 MCP 客户端 JSON 配置");
+                          toast.success(t("mcpGateway.endpoints.copiedClientJson"));
                         }}
                       >
                         <Copy className="size-3.5" />
-                        <span>客户端 JSON</span>
+                        <span>{t("mcpGateway.endpoints.copyClientJsonBtn")}</span>
                       </Button>
                     </div>
                   </div>
@@ -1505,7 +1509,7 @@ export function McpEndpointEditorDialog({
                           onClick={() => void handleRotateKey()}
                         >
                           <RefreshCw className="size-3.5" />
-                          <span>{mode === "create" ? "随机" : "轮换"}</span>
+                          <span>{mode === "create" ? t("mcpGateway.endpoints.randomBtn") : t("mcpGateway.endpoints.rotateBtn")}</span>
                         </Button>
                         <Button
                           type="button"
@@ -1516,23 +1520,23 @@ export function McpEndpointEditorDialog({
                           onClick={() => {
                             void navigator.clipboard.writeText(apiKey);
                             setCopiedKey(true);
-                            toast.success("已复制 API Key");
+                            toast.success(t("mcpGateway.endpoints.copiedApiKey"));
                             setTimeout(() => { setCopiedKey(false); }, 1500);
                           }}
                         >
                           {copiedKey ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-                          <span>{copiedKey ? "已复制" : "复制"}</span>
+                          <span>{copiedKey ? t("common.copied") : t("common.copy")}</span>
                         </Button>
                       </div>
                     </div>
                     <p className="text-[11px] text-muted-foreground">
-                      轮换后，原 API Key 在 10 分钟宽限期内仍有效。
+                      {t("mcpGateway.endpoints.keyGraceHint")}
                     </p>
                   </div>
 
                   <div className="flex items-center justify-between border-t border-border/60 pt-3">
                     <span className="text-xs text-muted-foreground">
-                      兼容 URL <code className="mono">?token=</code> 参数鉴权（用于不支持自定义 Header 的客户端）
+                      {t("mcpGateway.endpoints.queryTokenHint")}
                     </span>
                     <Switch checked={allowQueryToken} onCheckedChange={setAllowQueryToken} />
                   </div>
@@ -1543,7 +1547,7 @@ export function McpEndpointEditorDialog({
                     <div className="flex items-center gap-2">
                       <GitCompareArrows className="size-4 text-muted-foreground" />
                       <span className="text-xs font-medium text-muted-foreground">
-                        单层转发映射绑定（1:1 直转或 1:N 聚合）
+                        {t("mcpGateway.endpoints.bindingsTitle")}
                       </span>
                       <Badge variant="secondary" className="mono text-[11px]">
                         {bindings.length}
@@ -1557,7 +1561,7 @@ export function McpEndpointEditorDialog({
                       onClick={() => {
                         const first = servers[0];
                         if (!first) {
-                          toast.error("请先创建至少一个 MCP 服务");
+                          toast.error(t("mcpGateway.endpoints.needServerToast"));
                           return;
                         }
                         setBindings((prev) => [
@@ -1573,13 +1577,13 @@ export function McpEndpointEditorDialog({
                       }}
                     >
                       <Plus className="size-3.5" />
-                      <span>添加上游映射</span>
+                      <span>{t("mcpGateway.endpoints.addBindingBtn")}</span>
                     </Button>
                   </div>
 
                   {bindings.length === 0 ? (
                     <p className="rounded-lg border border-dashed py-4 text-center text-xs text-muted-foreground">
-                      暂无绑定上游 MCP 服务，点击右上角添加。
+                      {t("mcpGateway.endpoints.noBindingsHint")}
                     </p>
                   ) : (
                     <div className="space-y-2">
@@ -1613,7 +1617,7 @@ export function McpEndpointEditorDialog({
                           <div className="col-span-3">
                             <Input
                               className="mono h-8 text-xs"
-                              placeholder="前缀如 gh__"
+                              placeholder={t("mcpGateway.endpoints.prefixPlaceholder")}
                               value={b.namespacePrefix}
                               onChange={(e) => { setBindings((prev) =>
                                   prev.map((row, i) =>
@@ -1634,7 +1638,7 @@ export function McpEndpointEditorDialog({
                                 ); }
                               }
                             />
-                            <span className="text-muted-foreground">仅只读</span>
+                            <span className="text-muted-foreground">{t("mcpGateway.endpoints.readOnlyLabel")}</span>
                           </div>
                           <div className="col-span-1 flex justify-end">
                             <Button
@@ -1659,7 +1663,7 @@ export function McpEndpointEditorDialog({
                     <div className="min-w-0 flex-1 space-y-1.5">
                       <div className="flex items-center gap-2">
                         <Code2 className="size-4 text-muted-foreground" />
-                        <span className="text-xs font-medium text-muted-foreground">脚本链</span>
+                        <span className="text-xs font-medium text-muted-foreground">{t("mcpGateway.common.scriptChain")}</span>
                         <Badge variant="secondary" className="mono text-[11px]">
                           {scripts.length}
                         </Badge>
@@ -1678,7 +1682,7 @@ export function McpEndpointEditorDialog({
                           ))}
                         </div>
                       ) : (
-                        <p className="text-xs text-muted-foreground">暂无脚本</p>
+                        <p className="text-xs text-muted-foreground">{t("mcpGateway.common.noScripts")}</p>
                       )}
                     </div>
                     <Button
@@ -1688,7 +1692,7 @@ export function McpEndpointEditorDialog({
                       className="gap-1.5"
                       onClick={() => { setActiveTab("scripts"); }}
                     >
-                      <span>编辑脚本</span>
+                      <span>{t("mcpGateway.common.editScripts")}</span>
                       <ArrowRight className="size-3.5" />
                     </Button>
                   </section>
@@ -1757,13 +1761,13 @@ export function McpEndpointEditorDialog({
                   disabled={saving || loading}
                   onClick={() => { setDeleteConfirmOpen(true); }}
                 >
-                  删除
+                  {t("mcpGateway.common.delete")}
                 </Button>
               ) : null}
             </div>
             <div className="flex items-center gap-2">
               <Button type="button" variant="outline" size="sm" onClick={requestClose}>
-                取消
+                {t("mcpGateway.common.cancel")}
               </Button>
               <Button
                 type="button"
@@ -1773,11 +1777,11 @@ export function McpEndpointEditorDialog({
               >
                 {saving
                   ? mode === "create"
-                    ? "创建中…"
-                    : "保存中…"
+                    ? t("mcpGateway.common.creating")
+                    : t("mcpGateway.common.saving")
                   : mode === "create"
-                    ? "创建"
-                    : "保存配置"}
+                    ? t("mcpGateway.common.create")
+                    : t("mcpGateway.common.saveConfig")}
               </Button>
             </div>
           </DialogFooter>
@@ -1787,9 +1791,9 @@ export function McpEndpointEditorDialog({
       <ConfirmDialog
         open={deleteConfirmOpen}
         onOpenChange={setDeleteConfirmOpen}
-        title="确认删除 MCP 入口？"
-        desc={`删除后「${name || slug}」(/mcp/${slug}) 将立即停止响应下游调用，操作不可恢复。`}
-        confirmText="确认删除"
+        title={t("mcpGateway.endpoints.deleteTitle")}
+        desc={t("mcpGateway.endpoints.deleteDesc", { name: name || slug, slug })}
+        confirmText={t("mcpGateway.endpoints.deleteConfirm")}
         destructive
         isLoading={saving}
         handleConfirm={() => void handleDelete()}
@@ -1798,9 +1802,9 @@ export function McpEndpointEditorDialog({
       <ConfirmDialog
         open={discardConfirmOpen}
         onOpenChange={setDiscardConfirmOpen}
-        title="放弃未保存修改？"
-        desc="当前表单有未保存的更改，关闭后将丢失。"
-        confirmText="放弃修改"
+        title={t("mcpGateway.common.discardTitle")}
+        desc={t("mcpGateway.common.discardDesc")}
+        confirmText={t("mcpGateway.common.discardConfirm")}
         destructive
         handleConfirm={() => {
           setDiscardConfirmOpen(false);

@@ -1,21 +1,20 @@
 export interface CurrencyOption {
   code: string;
   flag: string;
-  label: string;
 }
 
 export const DISPLAY_CURRENCIES: readonly CurrencyOption[] = [
-  { code: "CNY", flag: "🇨🇳", label: "人民币" },
-  { code: "USD", flag: "🇺🇸", label: "美元" },
-  { code: "EUR", flag: "🇪🇺", label: "欧元" },
-  { code: "GBP", flag: "🇬🇧", label: "英镑" },
-  { code: "JPY", flag: "🇯🇵", label: "日元" },
-  { code: "HKD", flag: "🇭🇰", label: "港元" },
-  { code: "SGD", flag: "🇸🇬", label: "新加坡元" },
-  { code: "KRW", flag: "🇰🇷", label: "韩元" },
-  { code: "AUD", flag: "🇦🇺", label: "澳元" },
-  { code: "CAD", flag: "🇨🇦", label: "加元" },
-  { code: "CHF", flag: "🇨🇭", label: "瑞士法郎" },
+  { code: "CNY", flag: "🇨🇳" },
+  { code: "USD", flag: "🇺🇸" },
+  { code: "EUR", flag: "🇪🇺" },
+  { code: "GBP", flag: "🇬🇧" },
+  { code: "JPY", flag: "🇯🇵" },
+  { code: "HKD", flag: "🇭🇰" },
+  { code: "SGD", flag: "🇸🇬" },
+  { code: "KRW", flag: "🇰🇷" },
+  { code: "AUD", flag: "🇦🇺" },
+  { code: "CAD", flag: "🇨🇦" },
+  { code: "CHF", flag: "🇨🇭" },
 ];
 
 const CURRENCY_FLAGS: Record<string, string> = {

@@ -1,4 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { Pie, PieChart, Sector } from "recharts";
 import { cn } from "@/lib/utils";
 import { LobeIcon } from "@/components/lobe-icon";
@@ -25,9 +26,11 @@ interface DonutChartProps {
 
 export function DonutChart({
   slices,
-  centerLabel = "Total",
+  centerLabel,
   formatValue = (v) => v.toFixed(0),
 }: DonutChartProps) {
+  const { t } = useTranslation();
+  const resolvedCenterLabel = centerLabel ?? t("monitoring.tooltipTotal");
   const isExpanded = useChartExpanded();
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
   const [lockedKey, setLockedKey] = useState<string | null>(null);
@@ -150,7 +153,7 @@ export function DonutChart({
               isExpanded ? "max-w-[132px]" : "max-w-[92px]",
             )}
           >
-            {activeSlice ? activeSlice.label : centerLabel}
+            {activeSlice ? activeSlice.label : resolvedCenterLabel}
           </span>
           <span className={cn("mono font-semibold tabular-nums", isExpanded ? "text-lg" : "text-sm")}>
             {activeSlice ? formatValue(activeSlice.value) : formatValue(total)}

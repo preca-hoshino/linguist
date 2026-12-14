@@ -83,7 +83,9 @@ export function ConfigDrawer() {
           </div>
 
           <div className="space-y-2.5 max-md:hidden">
-            <Label className="text-xs font-semibold text-muted-foreground">侧边栏样式</Label>
+            <Label className="text-xs font-semibold text-muted-foreground">
+              {t("configDrawer.sidebarStyle")}
+            </Label>
             <RadioGroup
               value={variant}
               onValueChange={(v) => {
@@ -93,9 +95,9 @@ export function ConfigDrawer() {
             >
               {(
                 [
-                  ["inset", "内嵌 Inset"],
-                  ["floating", "悬浮 Float"],
-                  ["sidebar", "标准平铺"],
+                  ["inset", t("configDrawer.sidebarInset")],
+                  ["floating", t("configDrawer.sidebarFloating")],
+                  ["sidebar", t("configDrawer.sidebarStandard")],
                 ] as const
               ).map(([value, label]) => (
                 <label
@@ -115,7 +117,9 @@ export function ConfigDrawer() {
           </div>
 
           <div className="space-y-2.5 max-md:hidden">
-            <Label className="text-xs font-semibold text-muted-foreground">折叠模式</Label>
+            <Label className="text-xs font-semibold text-muted-foreground">
+              {t("configDrawer.collapseMode")}
+            </Label>
             <RadioGroup
               value={collapsible}
               onValueChange={(v) => {
@@ -125,9 +129,9 @@ export function ConfigDrawer() {
             >
               {(
                 [
-                  ["icon", "图标栏"],
-                  ["offcanvas", "完全收起"],
-                  ["none", "固定展开"],
+                  ["icon", t("configDrawer.collapseIcon")],
+                  ["offcanvas", t("configDrawer.collapseOffcanvas")],
+                  ["none", t("configDrawer.collapseNone")],
                 ] as const
               ).map(([value, label]) => (
                 <label
@@ -149,7 +153,7 @@ export function ConfigDrawer() {
         <SheetFooter className="border-t pt-3">
           <Button variant="outline" className="w-full gap-2" onClick={handleReset}>
             <RotateCcw className="size-3.5" />
-            恢复默认布局
+            {t("configDrawer.resetAll")}
           </Button>
         </SheetFooter>
       </SheetContent>

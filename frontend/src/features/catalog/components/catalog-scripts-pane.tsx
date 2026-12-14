@@ -1,4 +1,5 @@
 import { lazy, Suspense, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   ChevronDown,
   Code2,
@@ -113,6 +114,7 @@ export function CatalogScriptsPane({
   onSaveShortcut,
   onDismissValidation,
 }: CatalogScriptsPaneProps) {
+  const { t } = useTranslation();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [dropIdx, setDropIdx] = useState<number | null>(null);
@@ -167,15 +169,15 @@ export function CatalogScriptsPane({
         {fileDragOver ? (
           <div className="pointer-events-none absolute inset-2 z-20 flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-primary bg-background/90 text-center">
             <Upload className="mb-1.5 size-5 text-primary" />
-            <span className="text-xs font-medium text-foreground">松开导入脚本文件</span>
-            <span className="text-[11px] text-muted-foreground">.ts / .js / .json</span>
+            <span className="text-xs font-medium text-foreground">{t("catalogExtras.scriptsPane.dropTitle")}</span>
+            <span className="text-[11px] text-muted-foreground">{t("catalogExtras.scriptsPane.dropSubtitle")}</span>
           </div>
         ) : null}
 
         {/* Left Toolbar */}
         <div className="flex items-center justify-between gap-2 border-b border-border/70 px-3.5 py-2.5">
           <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold tracking-wide text-foreground">脚本链</span>
+            <span className="text-xs font-semibold tracking-wide text-foreground">{t("catalogExtras.scriptsPane.chainTitle")}</span>
             <Badge variant="secondary" className="mono h-5 px-1.5 text-[11px]">
               {scripts.length}
             </Badge>
@@ -189,8 +191,8 @@ export function CatalogScriptsPane({
                 variant="ghost"
                 size="icon"
                 className="size-7 rounded-e-none"
-                title="新建脚本"
-                aria-label="新建脚本"
+                title={t("catalogExtras.scriptsPane.newScript")}
+                aria-label={t("catalogExtras.scriptsPane.newScript")}
                 onClick={() => {
                   onAddScript("default");
                 }}
@@ -204,8 +206,8 @@ export function CatalogScriptsPane({
                     variant="ghost"
                     size="icon"
                     className="h-7 w-5 rounded-s-none border-s border-border/70"
-                    title="选择脚本模板"
-                    aria-label="选择脚本模板"
+                    title={t("catalogExtras.scriptsPane.chooseTemplate")}
+                    aria-label={t("catalogExtras.scriptsPane.chooseTemplate")}
                   >
                     <ChevronDown className="size-3" />
                   </Button>
@@ -216,7 +218,7 @@ export function CatalogScriptsPane({
                       onAddScript("default");
                     }}
                   >
-                    默认生命周期模板
+                    {t("catalogExtras.scriptsPane.tplDefault")}
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
@@ -224,46 +226,46 @@ export function CatalogScriptsPane({
                       onAddScript("onIngress");
                     }}
                   >
-                    onIngress (请求入口)
+                    {t("catalogExtras.scriptsPane.tplOnIngress")}
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onClick={() => {
                       onAddScript("onRoute");
                     }}
                   >
-                    onRoute (路由选择)
+                    {t("catalogExtras.scriptsPane.tplOnRoute")}
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onClick={() => {
                       onAddScript("onPrepareAttempt");
                     }}
                   >
-                    onPrepareAttempt (上游准备)
+                    {t("catalogExtras.scriptsPane.tplOnPrepareAttempt")}
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onClick={() => {
                       onAddScript("onResponse");
                     }}
                   >
-                    onResponse (响应改写)
+                    {t("catalogExtras.scriptsPane.tplOnResponse")}
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onClick={() => {
                       onAddScript("onStreamEvent");
                     }}
                   >
-                    onStreamEvent (流式事件)
+                    {t("catalogExtras.scriptsPane.tplOnStreamEvent")}
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onClick={() => {
                       onAddScript("onBilling");
                     }}
                   >
-                    onBilling (自定义计价)
+                    {t("catalogExtras.scriptsPane.tplOnBilling")}
                   </DropdownMenuItem>
                   {resource === "providers" && (
                     <DropdownMenuItem onClick={() => { onAddScript("onHealthCheck"); }}>
-                      onHealthCheck (健康监测与熔断)
+                      {t("catalogExtras.scriptsPane.tplOnHealthCheck")}
                     </DropdownMenuItem>
                   )}
                   <DropdownMenuSeparator />
@@ -272,7 +274,7 @@ export function CatalogScriptsPane({
                       onAddScript("blank");
                     }}
                   >
-                    空白脚本
+                    {t("catalogExtras.scriptsPane.tplBlank")}
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -283,8 +285,8 @@ export function CatalogScriptsPane({
               variant="outline"
               size="icon"
               className="size-7 border-border/70 bg-background/70"
-              title="上传脚本 (.ts / .js / .json)"
-              aria-label="上传脚本"
+              title={t("catalogExtras.scriptsPane.uploadTooltip")}
+              aria-label={t("catalogExtras.scriptsPane.uploadAria")}
               onClick={() => {
                 fileInputRef.current?.click();
               }}
@@ -298,9 +300,9 @@ export function CatalogScriptsPane({
         <div className="max-h-44 flex-1 space-y-1 overflow-y-auto p-2 lg:max-h-none">
           {scripts.length === 0 ? (
             <div className="flex h-full min-h-[120px] flex-col items-center justify-center gap-1.5 px-3 py-6 text-center">
-              <p className="text-xs font-medium text-muted-foreground">暂无脚本</p>
+              <p className="text-xs font-medium text-muted-foreground">{t("catalogExtras.scriptsPane.noScripts")}</p>
               <p className="text-[11px] text-muted-foreground/80">
-                点击「+」新建或直接拖入 .ts / .js 文件
+                {t("catalogExtras.scriptsPane.noScriptsHint")}
               </p>
             </div>
           ) : (
@@ -374,7 +376,7 @@ export function CatalogScriptsPane({
                     </div>
                     <div
                       className="absolute inset-0 flex cursor-grab items-center justify-center rounded-lg border border-border/60 bg-background/90 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 active:cursor-grabbing"
-                      title="拖拽调整脚本执行顺序（或 Alt+↑/↓）"
+                      title={t("catalogExtras.scriptsPane.dragHint")}
                     >
                       <GripVertical className="size-3.5" />
                     </div>
@@ -383,7 +385,7 @@ export function CatalogScriptsPane({
                   {/* Minimal Text: Name + Slug */}
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-xs font-medium leading-snug">
-                      {unit.name.trim() || unit.slug.trim() || `脚本 ${idx + 1}`}
+                      {unit.name.trim() || unit.slug.trim() || t("catalogExtras.scriptsPane.unnamedScript", { index: idx + 1 })}
                     </div>
                     <div className="mono truncate text-[11px] text-muted-foreground">
                       {(() => {
@@ -405,8 +407,8 @@ export function CatalogScriptsPane({
                       variant="ghost"
                       size="icon"
                       className="size-6 text-muted-foreground hover:text-foreground"
-                      title="下载此脚本 (.ts)"
-                      aria-label={`下载脚本 ${unit.name || unit.slug}`}
+                      title={t("catalogExtras.scriptsPane.downloadTooltip")}
+                      aria-label={t("catalogExtras.scriptsPane.downloadAria", { name: unit.name || unit.slug })}
                       onClick={() => {
                         downloadScriptFile(unit);
                       }}
@@ -418,8 +420,8 @@ export function CatalogScriptsPane({
                       variant="ghost"
                       size="icon"
                       className="size-6 text-muted-foreground hover:text-destructive"
-                      title="删除此脚本"
-                      aria-label={`删除脚本 ${unit.name || unit.slug}`}
+                      title={t("catalogExtras.scriptsPane.deleteTooltip")}
+                      aria-label={t("catalogExtras.scriptsPane.deleteAria", { name: unit.name || unit.slug })}
                       onClick={() => {
                         onRemoveScript(idx);
                       }}
@@ -442,10 +444,9 @@ export function CatalogScriptsPane({
               <Code2 className="size-6 text-muted-foreground" />
             </div>
             <div className="space-y-1">
-              <h3 className="text-sm font-semibold">当前暂无生命周期脚本</h3>
+              <h3 className="text-sm font-semibold">{t("catalogExtras.scriptsPane.emptyHeading")}</h3>
               <p className="max-w-sm text-xs text-muted-foreground">
-                你可以创建新的 TypeScript 脚本，或直接将本地 <code className="mono">.ts</code> /{" "}
-                <code className="mono">.js</code> 文件拖入此处。
+                {t("catalogExtras.scriptsPane.emptyDesc")}
               </p>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-2">
@@ -459,7 +460,7 @@ export function CatalogScriptsPane({
                 }}
               >
                 <Plus className="size-3.5" />
-                <span>新建脚本</span>
+                <span>{t("catalogExtras.scriptsPane.newScript")}</span>
               </Button>
               <Button
                 type="button"
@@ -471,7 +472,7 @@ export function CatalogScriptsPane({
                 }}
               >
                 <Upload className="size-3.5" />
-                <span>上传本地脚本</span>
+                <span>{t("catalogExtras.scriptsPane.uploadLocal")}</span>
               </Button>
             </div>
           </div>
@@ -482,8 +483,8 @@ export function CatalogScriptsPane({
               <div className="flex min-w-0 flex-1 items-center gap-2.5">
                 <Input
                   className="h-8 min-w-[120px] flex-1 max-w-[210px] bg-background/85 text-xs font-medium"
-                  aria-label="脚本名称"
-                  placeholder="脚本名称"
+                  aria-label={t("catalogExtras.scriptsPane.scriptNameLabel")}
+                  placeholder={t("catalogExtras.scriptsPane.scriptNameLabel")}
                   value={activeScript.name}
                   onChange={(e) => {
                     onUpdateScript(activeIdx, { name: e.target.value });
@@ -499,7 +500,7 @@ export function CatalogScriptsPane({
                   <input
                     type="text"
                     className="mono min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
-                    aria-label="脚本名 (Slug)"
+                    aria-label={t("catalogExtras.scriptsPane.scriptSlugLabel")}
                     placeholder="script-slug"
                     title={activeError?.slug}
                     value={activeSlugParts.base}
@@ -513,7 +514,7 @@ export function CatalogScriptsPane({
                   />
                   <button
                     type="button"
-                    title="点击切换 .ts / .js 文件类型"
+                    title={t("catalogExtras.scriptsPane.toggleExtTitle")}
                     onClick={() => {
                       const nextExt = activeSlugParts.ext === ".ts" ? ".js" : ".ts";
                       const base = activeSlugParts.base || "script";
@@ -539,7 +540,7 @@ export function CatalogScriptsPane({
                     }}
                   />
                   <span className="text-muted-foreground">
-                    {activeScript.enabled ? "已启用" : "已停用"}
+                    {activeScript.enabled ? t("common.enabled") : t("common.disabled")}
                   </span>
                 </label>
 
@@ -552,7 +553,7 @@ export function CatalogScriptsPane({
                   onClick={onValidate}
                 >
                   <Play className="size-3" />
-                  <span>{validating ? "校验中…" : "编译校验"}</span>
+                  <span>{validating ? t("catalogExtras.scriptsPane.validatingBtn") : t("catalogExtras.scriptsPane.validateBtn")}</span>
                 </Button>
               </div>
             </div>
@@ -590,12 +591,17 @@ export function CatalogScriptsPane({
                 >
                   <AlertDescription className="mono text-xs">
                     {validation.ok
-                      ? `编译通过 · hooks: ${validation.hooks?.join(", ") || "—"} · tags: ${validation.tags?.join(", ") || "—"}`
-                      : `编译失败: ${validation.message ?? "未知错误"}`}
+                      ? t("catalogExtras.scriptsPane.validationPassed", {
+                          hooks: validation.hooks?.join(", ") || "—",
+                          tags: validation.tags?.join(", ") || "—",
+                        })
+                      : t("catalogExtras.scriptsPane.validationFailed", {
+                          message: validation.message ?? t("catalogExtras.scriptsPane.unknownError"),
+                        })}
                   </AlertDescription>
                   <button
                     type="button"
-                    aria-label="关闭校验结果"
+                    aria-label={t("catalogExtras.scriptsPane.dismissValidation")}
                     className="absolute top-2 end-2 rounded p-0.5 text-muted-foreground hover:text-foreground"
                     onClick={onDismissValidation}
                   >

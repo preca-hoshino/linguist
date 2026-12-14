@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState, type RefObject } from "react";
+import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import {
   HeartPulse,
@@ -74,33 +75,22 @@ interface CatalogPropertiesPaneProps {
   onOpenScripts: () => void;
 }
 
-function slugPlaceholder(resource: CatalogResource): string {
+function slugPlaceholderKey(resource: CatalogResource) {
   switch (resource) {
     case "projects":
-      return "例如 coding";
+      return "catalogExtras.properties.slugPlaceholders.projects" as const;
     case "provider-models":
     case "project-models":
-      return "例如 deepseek-chat";
+      return "catalogExtras.properties.slugPlaceholders.models" as const;
     case "providers":
-      return "例如 deepseek";
+      return "catalogExtras.properties.slugPlaceholders.providers" as const;
     case "routes":
-      return "例如 default-route";
+      return "catalogExtras.properties.slugPlaceholders.routes" as const;
   }
 }
 
-function namePlaceholder(resource: CatalogResource): string {
-  switch (resource) {
-    case "providers":
-      return "例如 深度求索";
-    case "provider-models":
-      return "例如 DeepSeek Chat";
-    case "projects":
-      return "例如 Coding Workspace";
-    case "project-models":
-      return "例如 默认对话模型";
-    case "routes":
-      return "例如 高速主路由";
-  }
+function namePlaceholderKey(resource: CatalogResource) {
+  return `catalogExtras.properties.namePlaceholders.${resource}` as const;
 }
 
 function ParentSearchCombobox({
@@ -118,6 +108,7 @@ function ParentSearchCombobox({
   error?: string;
   onSelect: (id: string) => void;
 }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [highlightIndex, setHighlightIndex] = useState(0);
@@ -225,7 +216,7 @@ function ParentSearchCombobox({
             {value || query ? (
               <button
                 type="button"
-                aria-label="清除选择"
+                aria-label={t("catalogExtras.properties.clearSelection")}
                 onMouseDown={(e) => {
                   e.preventDefault();
                 }}
@@ -258,7 +249,7 @@ function ParentSearchCombobox({
         >
           <div role="listbox">
             {filtered.length === 0 ? (
-              <div className="px-3 py-4 text-center text-xs text-muted-foreground">无匹配项</div>
+              <div className="px-3 py-4 text-center text-xs text-muted-foreground">{t("catalogExtras.properties.noMatches")}</div>
             ) : (
               filtered.map((item, idx) => {
                 const isSelected = item.id === value;
@@ -286,7 +277,7 @@ function ParentSearchCombobox({
                     )}
                   >
                     <LobeIcon slug={item.icon ?? ""} label={item.name || item.slug} size={18} />
-                    <span className="truncate font-medium">{item.name || item.slug}{item.enabled === false ? "（已禁用）" : ""}</span>
+                    <span className="truncate font-medium">{item.name || item.slug}{item.enabled === false ? t("catalogExtras.properties.disabledSuffix") : ""}</span>
                     <span className="mono truncate text-xs text-muted-foreground">{item.slug}</span>
                     {isSelected ? (
                       <Check className="ms-auto size-3.5 shrink-0 text-primary" />
@@ -332,6 +323,7 @@ export function CatalogPropertiesPane({
   onGenerateProjectKey,
   onOpenScripts,
 }: CatalogPropertiesPaneProps) {
+  const { t } = useTranslation();
   const [copiedKey, setCopiedKey] = useState(false);
   const [copiedGateway, setCopiedGateway] = useState(false);
 
@@ -348,7 +340,7 @@ export function CatalogPropertiesPane({
     <div className="mx-auto w-full max-w-3xl space-y-4">
       {/* Top Identity Capsule: Icon + Name + Slug */}
       <section
-        aria-label="基础标识信息"
+        aria-label={t("catalogExtras.properties.identityAria")}
         className="rounded-xl border border-border/80 bg-card/60 p-3.5 shadow-xs"
       >
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-[auto_1fr_1fr] sm:items-stretch">
@@ -365,10 +357,10 @@ export function CatalogPropertiesPane({
                 type="button"
                 title={
                   form.icon.trim()
-                    ? `图标: ${form.icon.trim()}（点击更换）`
+                    ? t("catalogExtras.properties.iconTitleSelected", { slug: form.icon.trim() })
                     : previewIcon
-                      ? `图标: ${previewIcon}（点击更换）`
-                      : "点击选择图标"
+                      ? t("catalogExtras.properties.iconTitleInferred", { slug: previewIcon })
+                      : t("catalogExtras.properties.iconSelect")
                 }
                 className="group relative flex size-[54px] shrink-0 items-center justify-center rounded-xl border border-border/80 bg-background/90 transition-colors hover:border-primary/60 hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               >
@@ -383,8 +375,8 @@ export function CatalogPropertiesPane({
               </button>
             </IconPickerPopover>
             <div className="text-xs text-muted-foreground sm:hidden">
-              <div className="font-medium text-foreground">图标</div>
-              <div className="mono text-[11px]">{effectiveIcon || "点击选择"}</div>
+              <div className="font-medium text-foreground">{t("catalogExtras.properties.icon")}</div>
+              <div className="mono text-[11px]">{effectiveIcon || t("catalogExtras.properties.iconSelect")}</div>
             </div>
           </div>
 
@@ -399,14 +391,14 @@ export function CatalogPropertiesPane({
               htmlFor="catalog-prop-name"
               className="text-[11px] font-medium text-muted-foreground"
             >
-              名称
+              {t("catalogExtras.properties.name")}
             </Label>
             <input
               ref={nameInputRef}
               id="catalog-prop-name"
               type="text"
               value={form.name}
-              placeholder={namePlaceholder(resource)}
+              placeholder={t(namePlaceholderKey(resource))}
               onChange={(e) => {
                 onChange({ name: e.target.value });
               }}
@@ -428,14 +420,14 @@ export function CatalogPropertiesPane({
               htmlFor="catalog-prop-slug"
               className="text-[11px] font-medium text-muted-foreground"
             >
-              代号
+              {t("catalogExtras.properties.slug")}
             </Label>
             <input
               ref={slugInputRef}
               id="catalog-prop-slug"
               type="text"
               value={form.slug}
-              placeholder={slugPlaceholder(resource)}
+              placeholder={t(slugPlaceholderKey(resource))}
               onChange={(e) => {
                 onChange({ slug: e.target.value });
               }}
@@ -452,16 +444,16 @@ export function CatalogPropertiesPane({
       {(resource === "provider-models" || resource === "project-models") && (
         <section className="space-y-2 rounded-xl border border-border/80 bg-card/40 p-4">
           <Label htmlFor="catalog-prop-parent" className="text-xs font-medium text-muted-foreground">
-            {resource === "provider-models" ? "所属提供商" : "所属项目"}
+            {resource === "provider-models" ? t("catalogExtras.properties.parentProvider") : t("catalogExtras.properties.parentProject")}
           </Label>
 
           {mode === "create" ? (
             <ParentSearchCombobox
-              label={resource === "provider-models" ? "所属提供商" : "所属项目"}
+              label={resource === "provider-models" ? t("catalogExtras.properties.parentProvider") : t("catalogExtras.properties.parentProject")}
               placeholder={
                 resource === "provider-models"
-                  ? "输入名称或代号搜索提供商…"
-                  : "输入名称或代号搜索项目…"
+                  ? t("catalogExtras.properties.searchProvider")
+                  : t("catalogExtras.properties.searchProject")
               }
               value={form.parentId}
               options={parentChoices}
@@ -479,7 +471,7 @@ export function CatalogPropertiesPane({
               />
               <div className="flex min-w-0 flex-1 items-baseline gap-2">
                 <span className="truncate text-sm font-medium">
-                  {parentSummary?.name || selectedParent?.name || "未知"}
+                  {parentSummary?.name || selectedParent?.name || t("catalogExtras.properties.unknown")}
                 </span>
                 <span className="mono truncate text-xs text-muted-foreground">
                   {parentSummary?.slug || selectedParent?.slug || "—"}
@@ -501,7 +493,7 @@ export function CatalogPropertiesPane({
               id="catalog-provider-key"
               type="text"
               className="mono h-9 flex-1 rounded-lg bg-background/85 text-xs"
-              placeholder="输入 API Key（可选）"
+              placeholder={t("catalogExtras.properties.apiKeyOptionalPlaceholder")}
               value={form.apiKey}
               onChange={(e) => {
                 onChange({ apiKey: e.target.value, clearApiKey: false });
@@ -516,14 +508,14 @@ export function CatalogPropertiesPane({
               onClick={() => {
                 void navigator.clipboard.writeText(form.apiKey);
                 setCopiedKey(true);
-                toast.success("已复制 API Key");
+                toast.success(t("catalogExtras.properties.copiedApiKey"));
                 setTimeout(() => {
                   setCopiedKey(false);
                 }, 1500);
               }}
             >
               {copiedKey ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-              <span>{copiedKey ? "已复制" : "复制"}</span>
+              <span>{copiedKey ? t("common.copied") : t("common.copy")}</span>
             </Button>
           </div>
         </section>
@@ -533,7 +525,7 @@ export function CatalogPropertiesPane({
       {resource === "projects" && (
         <section className="space-y-3.5 rounded-xl border border-border/80 bg-card/40 p-4">
           <div className="space-y-1.5">
-            <Label className="text-xs font-medium text-muted-foreground">网关路径</Label>
+            <Label className="text-xs font-medium text-muted-foreground">{t("catalogExtras.properties.gatewayPath")}</Label>
             <div className="flex items-center gap-2">
               <div className="flex h-9 min-w-0 flex-1 items-center rounded-lg border border-input bg-background/70 px-3">
                 <code className="mono truncate text-xs text-foreground">{gatewayEndpoint}</code>
@@ -546,14 +538,14 @@ export function CatalogPropertiesPane({
                 onClick={() => {
                   void navigator.clipboard.writeText(gatewayEndpoint);
                   setCopiedGateway(true);
-                  toast.success("已复制网关路径");
+                  toast.success(t("catalogExtras.properties.copiedGatewayPath"));
                   setTimeout(() => {
                     setCopiedGateway(false);
                   }, 1500);
                 }}
               >
                 {copiedGateway ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-                <span>{copiedGateway ? "已复制" : "复制"}</span>
+                <span>{copiedGateway ? t("common.copied") : t("common.copy")}</span>
               </Button>
             </div>
           </div>
@@ -589,7 +581,7 @@ export function CatalogPropertiesPane({
                   onClick={onGenerateProjectKey}
                 >
                   <RefreshCw className="size-3.5" />
-                  <span>{mode === "create" ? "随机" : "轮换"}</span>
+                  <span>{mode === "create" ? t("catalogExtras.properties.random") : t("catalogExtras.properties.rotate")}</span>
                 </Button>
                 <Button
                   type="button"
@@ -600,21 +592,21 @@ export function CatalogPropertiesPane({
                   onClick={() => {
                     void navigator.clipboard.writeText(form.apiKey);
                     setCopiedKey(true);
-                    toast.success("已复制 API Key");
+                    toast.success(t("catalogExtras.properties.copiedApiKey"));
                     setTimeout(() => {
                       setCopiedKey(false);
                     }, 1500);
                   }}
                 >
                   {copiedKey ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-                  <span>{copiedKey ? "已复制" : "复制"}</span>
+                  <span>{copiedKey ? t("common.copied") : t("common.copy")}</span>
                 </Button>
               </div>
             </div>
             {mode === "edit" ? (
               <p className="text-[11px] text-muted-foreground">
-                轮换保存后，原 API Key 在 10 分钟内仍有效
-                {graceExpiryLabel ? `（原密钥有效至 ${graceExpiryLabel}）` : ""}
+                {t("catalogExtras.properties.graceNote")}
+                {graceExpiryLabel ? t("catalogExtras.properties.graceExpiry", { time: graceExpiryLabel }) : ""}
               </p>
             ) : null}
           </div>
@@ -626,7 +618,7 @@ export function CatalogPropertiesPane({
         <section className="flex items-center justify-between gap-3 rounded-xl border border-border/80 bg-card/40 px-4 py-3">
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <RouteIcon className="size-4" />
-            <span>路由优先级顺序可在列表页拖拽调整</span>
+            <span>{t("catalogExtras.properties.routeOrderHint")}</span>
           </div>
           <Badge variant="outline" className="mono">
             #{position + 1}
@@ -641,7 +633,7 @@ export function CatalogPropertiesPane({
             <div className="flex items-center gap-2">
               <Boxes className="size-4 text-muted-foreground" />
               <span className="text-xs font-medium text-muted-foreground">
-                {resource === "providers" ? "关联模型" : "调用模型"}
+                {resource === "providers" ? t("catalogExtras.properties.associatedModels") : t("catalogExtras.properties.callModels")}
               </span>
             </div>
             <Badge variant="secondary" className="mono text-[11px]">
@@ -649,7 +641,7 @@ export function CatalogPropertiesPane({
             </Badge>
           </div>
           {childItems.length === 0 ? (
-            <p className="text-xs text-muted-foreground">暂无关联模型</p>
+            <p className="text-xs text-muted-foreground">{t("catalogExtras.properties.noChildModels")}</p>
           ) : (
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
               {childItems.slice(0, 18).map((child) => {
@@ -701,7 +693,7 @@ export function CatalogPropertiesPane({
                   )}
                   className="flex items-center justify-center rounded-lg border border-dashed border-border/70 px-3 py-2 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
                 >
-                  查看全部 {childItems.length} 个模型 →
+                  {t("catalogExtras.properties.viewAllModels", { count: childItems.length })}
                 </Link>
               ) : null}
             </div>
@@ -715,7 +707,7 @@ export function CatalogPropertiesPane({
           <div className="min-w-0 flex-1 space-y-1.5">
             <div className="flex items-center gap-2">
               <Code2 className="size-4 text-muted-foreground" />
-              <span className="text-xs font-medium text-muted-foreground">脚本链</span>
+              <span className="text-xs font-medium text-muted-foreground">{t("catalogExtras.properties.scriptChain")}</span>
               <Badge variant="secondary" className="mono text-[11px]">
                 {scriptCount}
               </Badge>
@@ -734,7 +726,7 @@ export function CatalogPropertiesPane({
                 ))}
               </div>
             ) : (
-              <p className="text-xs text-muted-foreground">暂无脚本</p>
+              <p className="text-xs text-muted-foreground">{t("catalogExtras.properties.noScripts")}</p>
             )}
           </div>
           <Button
@@ -744,7 +736,7 @@ export function CatalogPropertiesPane({
             className="gap-1.5"
             onClick={onOpenScripts}
           >
-            <span>编辑脚本</span>
+            <span>{t("catalogExtras.properties.editScripts")}</span>
             <ArrowRight className="size-3.5" />
           </Button>
         </section>
@@ -752,18 +744,18 @@ export function CatalogPropertiesPane({
       {mode === "edit" && resource === "providers" && (
         <section className="space-y-3 rounded-xl border border-border/80 bg-card/40 p-4">
           <div className="flex items-center justify-between">
-            <Label htmlFor="provider-probe" className="text-xs text-muted-foreground"><HeartPulse className="size-4" />健康监测</Label>
+            <Label htmlFor="provider-probe" className="text-xs text-muted-foreground"><HeartPulse className="size-4" />{t("catalogExtras.properties.healthCheck")}</Label>
             <Switch id="provider-probe" checked={form.healthCheckEnabled} onCheckedChange={healthCheckEnabled => { onChange({ healthCheckEnabled }); }} />
           </div>
           <ParentSearchCombobox
-            label="检测模型"
-            placeholder="搜索检测模型名称或代号…"
+            label={t("catalogExtras.properties.healthModel")}
+            placeholder={t("catalogExtras.properties.healthModelPlaceholder")}
             options={childItems}
             value={form.healthCheckModelId}
             error={errors.healthCheckModelId}
             onSelect={healthCheckModelId => { onChange({ healthCheckModelId }); }}
           />
-          <p className="text-xs text-muted-foreground">系统按全局策略定时调用该模型。关闭检测会保留选择并解除自动熔断。</p>
+          <p className="text-xs text-muted-foreground">{t("catalogExtras.properties.healthDesc")}</p>
         </section>
       )}
     </div>
