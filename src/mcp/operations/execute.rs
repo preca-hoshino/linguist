@@ -5,6 +5,7 @@ mod catalog;
 mod common;
 mod health;
 mod logs;
+mod mcp;
 mod projection;
 
 use anyhow::{Result, bail};
@@ -20,6 +21,9 @@ use self::billing::execute_billing_attempts;
 use self::catalog::execute_catalog_resolve;
 use self::health::execute_health;
 use self::logs::{execute_recent_logs, execute_script_logs};
+use self::mcp::{
+    execute_core_runtime, execute_mcp_overview, execute_mcp_recent_logs, execute_mcp_server_test,
+};
 use self::projection::{project_fields, validate_fields};
 
 /// Runs one allowlisted operation with strict outer argument validation.
@@ -35,7 +39,7 @@ pub async fn execute_operation(
     fields: Option<&Value>,
 ) -> Result<McpApiResponse> {
     if let Some(route) = catalog_operations().find(|route| route.id == operation) {
-        if !route.descriptor.side_effect.allowed(policy.read_only) {
+        if !policy.allows_operation(&route.descriptor) {
             bail!("operation not permitted by the current MCP policy");
         }
         if view.is_some() || fields.is_some() {
@@ -52,7 +56,7 @@ pub async fn execute_operation(
     let Some(descriptor) = lookup_id(operation) else {
         bail!("unknown MCP operation '{operation}'; use search to discover supported operations")
     };
-    if !descriptor.side_effect.allowed(policy.read_only) {
+    if !policy.allows_typed(descriptor) {
         bail!("operation '{operation}' is not permitted by the current MCP policy")
     }
     if view.is_some_and(|value| value != "summary") {
@@ -70,9 +74,13 @@ pub async fn execute_operation(
 
     let mut response = match operation {
         "system.health" => execute_health(state, args).await?,
+        "core.runtime" => execute_core_runtime(state, args).await?,
         "logs.recent" => execute_recent_logs(state, args).await?,
+        "mcp.logs.recent" => execute_mcp_recent_logs(state, args).await?,
+        "mcp.overview" => execute_mcp_overview(state, args).await?,
+        "mcp.server.test" => execute_mcp_server_test(state, args).await?,
         "scripts.logs" => execute_script_logs(state, args).await?,
-        "catalog.resolve" => execute_catalog_resolve(state, args)?,
+        "catalog.resolve" => execute_catalog_resolve(state, policy, args)?,
         "billing.attempts" => execute_billing_attempts(state, args).await?,
         _ => bail!("operation '{operation}' has no typed handler"),
     };

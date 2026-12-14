@@ -24,7 +24,13 @@ pub(in crate::mcp) fn catalog_operations() -> impl Iterator<Item = CatalogOperat
         .as_object()
         .into_iter()
         .flatten()
-        .filter(|(path, _)| path.starts_with("/api/v1/catalog/"))
+        .filter(|(path, _)| {
+            !path.contains('{')
+                && (path.starts_with("/api/v1/catalog/")
+                    || path.starts_with("/api/v1/mcp/")
+                    || *path == "/api/v1/health/settings"
+                    || *path == "/api/v1/health/mcp/settings")
+        })
         .flat_map(|(path, methods)| {
             methods
                 .as_object()

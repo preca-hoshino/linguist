@@ -121,6 +121,11 @@ async fn run_code_tool(
     args: &serde_json::Map<String, Value>,
     started: Instant,
 ) -> Result<Value, ToolParamError> {
+    if !policy.allow_code_mode {
+        return Err(ToolParamError {
+            message: "Code Mode sandbox is disabled by Admin MCP permissions; use search {q} and execute {op} instead".to_string(),
+        });
+    }
     reject_tool_arguments(args, &["code"], name)?;
     let code = args
         .get("code")

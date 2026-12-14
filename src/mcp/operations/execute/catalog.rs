@@ -4,6 +4,7 @@ use anyhow::{Result, bail};
 use serde_json::{Map, Value, json};
 
 use crate::catalog::RuntimeCatalog;
+use crate::mcp::auth::{McpAccessPolicy, McpScope};
 use crate::mcp::dispatcher::McpApiResponse;
 use crate::state::AppState;
 
@@ -15,6 +16,7 @@ use super::common::{
 /// Resolves a bounded set of active directory entities using exact predicates.
 pub(super) fn execute_catalog_resolve(
     state: &AppState,
+    policy: McpAccessPolicy,
     args: &Map<String, Value>,
 ) -> Result<McpApiResponse> {
     reject_unknown_keys(args, &["id", "kind", "slug", "owner", "limit"])?;
@@ -33,13 +35,14 @@ pub(super) fn execute_catalog_resolve(
         bail!("args.kind is required with args.slug")
     }
     let catalog = state.catalog.load();
-    let body = resolve_catalog_entity(&catalog, id, kind, slug, owner, limit);
+    let body = resolve_catalog_entity(&catalog, policy, id, kind, slug, owner, limit);
     Ok(McpApiResponse { status: 200, body })
 }
 
 /// Resolves entries from the active runtime snapshot without reading secrets or script source.
 fn resolve_catalog_entity(
     catalog: &RuntimeCatalog,
+    policy: McpAccessPolicy,
     id: Option<&str>,
     kind: Option<&str>,
     slug: Option<&str>,
@@ -53,55 +56,89 @@ fn resolve_catalog_entity(
         owner,
     };
     let mut result = CatalogCandidateSet::new(filter, limit);
-    for provider in &catalog.providers {
-        result.consider(
-            "provider",
-            &provider.id,
-            &provider.slug,
-            &provider.name,
-            provider.enabled,
-            None,
-        );
-        for model in &provider.models {
+    if policy.allows_scope(McpScope::ModelCatalog) {
+        for provider in &catalog.providers {
             result.consider(
-                "provider_model",
-                &model.id,
-                &model.slug,
-                &model.name,
-                model.enabled,
-                Some((&provider.id, &provider.slug)),
+                "provider",
+                &provider.id,
+                &provider.slug,
+                &provider.name,
+                provider.enabled,
+                None,
+            );
+            for model in &provider.models {
+                result.consider(
+                    "provider_model",
+                    &model.id,
+                    &model.slug,
+                    &model.name,
+                    model.enabled,
+                    Some((&provider.id, &provider.slug)),
+                );
+            }
+        }
+        for project in &catalog.projects {
+            result.consider(
+                "project",
+                &project.id,
+                &project.slug,
+                &project.name,
+                project.enabled,
+                None,
+            );
+            for model in &project.call_models {
+                result.consider(
+                    "project_model",
+                    &model.id,
+                    &model.slug,
+                    &model.name,
+                    model.enabled,
+                    Some((&project.id, &project.slug)),
+                );
+            }
+        }
+        for route in &catalog.routes {
+            result.consider(
+                "route",
+                &route.id,
+                &route.slug,
+                &route.name,
+                route.enabled,
+                None,
             );
         }
     }
-    for project in &catalog.projects {
-        result.consider(
-            "project",
-            &project.id,
-            &project.slug,
-            &project.name,
-            project.enabled,
-            None,
-        );
-        for model in &project.call_models {
+    if policy.allows_scope(McpScope::McpCatalog) {
+        for srv in &catalog.mcp_servers {
             result.consider(
-                "project_model",
-                &model.id,
-                &model.slug,
-                &model.name,
-                model.enabled,
-                Some((&project.id, &project.slug)),
+                "mcp_server",
+                &srv.id,
+                &srv.slug,
+                &srv.name,
+                srv.enabled,
+                None,
             );
         }
-    }
-    for route in &catalog.routes {
-        result.consider(
-            "route",
-            &route.id,
-            &route.slug,
-            &route.name,
-            route.enabled,
-            None,
-        );
+        for ep in &catalog.mcp_endpoints {
+            result.consider(
+                "mcp_endpoint",
+                &ep.id,
+                &ep.slug,
+                &ep.name,
+                ep.enabled,
+                None,
+            );
+        }
+        for rt in &catalog.mcp_routes {
+            result.consider(
+                "mcp_route",
+                &rt.id,
+                &rt.slug,
+                &rt.name,
+                rt.enabled,
+                None,
+            );
+        }
     }
     result.into_value()
 }
@@ -220,6 +257,9 @@ fn normalize_entity_kind(kind: &str) -> Result<&'static str> {
         "project" | "projects" => Ok("project"),
         "project_model" | "project-model" | "project-models" | "model" => Ok("project_model"),
         "route" | "routes" => Ok("route"),
+        "mcp_server" | "mcp-server" | "mcp-servers" | "server" => Ok("mcp_server"),
+        "mcp_endpoint" | "mcp-endpoint" | "mcp-endpoints" | "endpoint" => Ok("mcp_endpoint"),
+        "mcp_route" | "mcp-route" | "mcp-routes" => Ok("mcp_route"),
         _ => bail!("unsupported catalog kind '{kind}'"),
     }
 }

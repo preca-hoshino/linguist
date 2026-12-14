@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 mod billing;
 mod catalog;
+mod mcp_gateway;
 mod monitoring;
 mod schemas;
 mod stats;
@@ -49,8 +50,7 @@ pub fn openapi_spec_for_policy(policy: McpAccessPolicy) -> Value {
             return false;
         };
         methods.retain(|method, _| {
-            lookup(method, path)
-                .is_some_and(|operation| operation.side_effect.allowed(policy.read_only))
+            lookup(method, path).is_some_and(|operation| policy.allows_operation(&operation))
         });
         !methods.is_empty()
     });
@@ -155,6 +155,7 @@ fn build_raw_spec() -> Value {
 
     system::add_paths(&mut paths);
     catalog::add_paths(&mut paths);
+    mcp_gateway::add_paths(&mut paths);
     stats::add_paths(&mut paths);
     monitoring::add_paths(&mut paths);
     billing::add_paths(&mut paths);
@@ -163,13 +164,15 @@ fn build_raw_spec() -> Value {
         "info": {
             "title": "Linguist Control-Plane API",
             "version": env!("CARGO_PKG_VERSION"),
-            "description": "Programmable AI gateway catalog, telemetry, monitoring, and billing APIs exposed via Linguist API MCP."
+            "description": "Programmable Model & MCP gateway catalog, telemetry, health, and billing APIs exposed via Linguist Admin MCP."
         },
         "tags": [
             { "name": "system", "description": "Gateway health and readiness" },
-            { "name": "catalog", "description": "Providers, provider-models, projects, project-models, routes, and v2 scripts" },
-            { "name": "stats", "description": "Overview, leaderboard, daily models, and request logs" },
-            { "name": "monitoring", "description": "Traffic, performance, routing, errors, cost, and runtime monitoring" },
+            { "name": "catalog", "description": "Model providers, provider-models, projects, project-models, routes, and v2 scripts" },
+            { "name": "mcp_gateway", "description": "MCP upstream servers, MCP downstream endpoints, tool sync, and key rotation" },
+            { "name": "stats", "description": "Model & MCP overviews, leaderboards, daily stats, and request logs" },
+            { "name": "monitoring", "description": "Core, Model, and MCP monitoring metrics" },
+            { "name": "health", "description": "Model & MCP health settings, circuit breaker resume, and reliability buckets" },
             { "name": "billing", "description": "FX rates, bounded expense reports, and retry attempt billing" }
         ],
         "paths": paths,

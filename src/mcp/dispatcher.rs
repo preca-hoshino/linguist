@@ -11,8 +11,23 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
+use crate::health::{McpSettings, Settings as HealthSettings};
 use crate::mcp::auth::McpAccessPolicy;
 use crate::mcp::operations::{SideEffect, lookup as lookup_operation};
+use crate::mcp_gateway::admin_api::{
+    EndpointWriteInput, ListParams as McpListParams, McpLogsQuery, McpRouteReorderInput,
+    McpRouteWriteInput, ServerWriteInput, create_endpoint_value, create_mcp_route_value,
+    create_server_value, delete_endpoint_value, delete_mcp_route_value, delete_server_value,
+    query_endpoint_detail, query_endpoints_list, query_mcp_route_detail, query_mcp_routes_list,
+    query_recent_mcp_logs_value, query_server_detail, query_servers_list, reorder_mcp_routes_value,
+    rotate_endpoint_key_value, test_server_value, update_endpoint_value, update_mcp_route_value,
+    update_server_value,
+};
+use crate::mcp_gateway::stats_api::{
+    RangeQuery as McpRangeQuery, query_core_cost, query_core_errors, query_core_usage,
+    query_daily_mcp, query_mcp_cost, query_mcp_errors, query_mcp_forwarding, query_mcp_leaderboard,
+    query_mcp_overview, query_mcp_performance, query_mcp_sessions, query_mcp_usage,
+};
 use crate::service::api_error::ApiError;
 use crate::service::billing::{
     AttemptsQuery, DashboardQuery, FxQuery, ReportQuery, query_billing_attempts_value,
@@ -33,6 +48,11 @@ use crate::service::stats::{
     query_monitoring_traffic_value, query_overview_value, query_recent_requests_value,
 };
 use crate::state::AppState;
+use crate::web::health_api::{
+    Window as ReliabilityWindow, query_health_settings, query_mcp_health_settings,
+    query_reliability_value, resume_mcp_server_value, resume_provider_value,
+    update_health_settings, update_mcp_health_settings,
+};
 
 /// Normalized request payload passed from the Boa sandbox's `linguist.request()`.
 #[derive(Debug, Clone, Deserialize)]
@@ -81,6 +101,32 @@ pub async fn dispatch_api_request(
 
     let merged_query = merge_query_maps(url_query, req.query);
     let body = req.body.unwrap_or(Value::Null);
+
+    if let Some(op) = lookup_operation(&method, &normalized_path)
+        && !policy.allows_operation(&op)
+    {
+        if !policy.scopes.allows_any_mask(op.scope_mask) {
+            return api_error_response(ApiError::with_message(
+                StatusCode::FORBIDDEN,
+                "mcp_scope_denied",
+                format!(
+                    "Access to route '{method} {normalized_path}' is disabled by Admin MCP permissions"
+                ),
+            ));
+        }
+        if op.side_effect == SideEffect::Destructive && !policy.allow_destructive {
+            return api_error_response(ApiError::with_message(
+                StatusCode::FORBIDDEN,
+                "mcp_destructive_denied",
+                "Destructive delete operations are disabled in Admin MCP permissions",
+            ));
+        }
+        return api_error_response(ApiError::with_message(
+            StatusCode::FORBIDDEN,
+            "mcp_read_only",
+            "MCP server is running in read-only mode",
+        ));
+    }
 
     if policy.read_only && is_write_operation(&method, &normalized_path) {
         return api_error_response(ApiError::with_message(
@@ -240,6 +286,267 @@ async fn route_dispatch(
             };
             result_to_response(query_billing_dashboard_value(state, &q).await)
         }
+        ("GET", "/api/v1/stats/overview/mcp") => {
+            let q: McpRangeQuery = match parse_query_map(query) {
+                Ok(v) => v,
+                Err(err) => return api_error_response(err),
+            };
+            result_to_response(query_mcp_overview(state, &q).await)
+        }
+        ("GET", "/api/v1/stats/mcp-leaderboard") => {
+            let q: McpRangeQuery = match parse_query_map(query) {
+                Ok(v) => v,
+                Err(err) => return api_error_response(err),
+            };
+            result_to_response(query_mcp_leaderboard(state, &q).await)
+        }
+        ("GET", "/api/v1/stats/daily-mcp") => {
+            let q: McpRangeQuery = match parse_query_map(query) {
+                Ok(v) => v,
+                Err(err) => return api_error_response(err),
+            };
+            result_to_response(query_daily_mcp(state, &q).await)
+        }
+        ("GET", "/api/v1/stats/mcp-recent-requests") => {
+            let q: McpLogsQuery = match parse_query_map(query) {
+                Ok(v) => v,
+                Err(err) => return api_error_response(err),
+            };
+            result_to_response(query_recent_mcp_logs_value(state, &q).await)
+        }
+        ("GET", "/api/v1/stats/monitoring/core/usage") => {
+            let q: McpRangeQuery = match parse_query_map(query) {
+                Ok(v) => v,
+                Err(err) => return api_error_response(err),
+            };
+            result_to_response(query_core_usage(state, &q).await)
+        }
+        ("GET", "/api/v1/stats/monitoring/core/cost") => {
+            let q: McpRangeQuery = match parse_query_map(query) {
+                Ok(v) => v,
+                Err(err) => return api_error_response(err),
+            };
+            result_to_response(query_core_cost(state, &q).await)
+        }
+        ("GET", "/api/v1/stats/monitoring/core/errors") => {
+            let q: McpRangeQuery = match parse_query_map(query) {
+                Ok(v) => v,
+                Err(err) => return api_error_response(err),
+            };
+            result_to_response(query_core_errors(state, &q).await)
+        }
+        ("GET", "/api/v1/stats/monitoring/mcp/usage") => {
+            let q: McpRangeQuery = match parse_query_map(query) {
+                Ok(v) => v,
+                Err(err) => return api_error_response(err),
+            };
+            result_to_response(query_mcp_usage(state, &q).await)
+        }
+        ("GET", "/api/v1/stats/monitoring/mcp/performance") => {
+            let q: McpRangeQuery = match parse_query_map(query) {
+                Ok(v) => v,
+                Err(err) => return api_error_response(err),
+            };
+            result_to_response(query_mcp_performance(state, &q).await)
+        }
+        ("GET", "/api/v1/stats/monitoring/mcp/forwarding") => {
+            let q: McpRangeQuery = match parse_query_map(query) {
+                Ok(v) => v,
+                Err(err) => return api_error_response(err),
+            };
+            result_to_response(query_mcp_forwarding(state, &q).await)
+        }
+        ("GET", "/api/v1/stats/monitoring/mcp/errors") => {
+            let q: McpRangeQuery = match parse_query_map(query) {
+                Ok(v) => v,
+                Err(err) => return api_error_response(err),
+            };
+            result_to_response(query_mcp_errors(state, &q).await)
+        }
+        ("GET", "/api/v1/stats/monitoring/mcp/cost") => {
+            let q: McpRangeQuery = match parse_query_map(query) {
+                Ok(v) => v,
+                Err(err) => return api_error_response(err),
+            };
+            result_to_response(query_mcp_cost(state, &q).await)
+        }
+        ("GET", "/api/v1/stats/monitoring/mcp/sessions") => {
+            result_to_response(query_mcp_sessions(state).await)
+        }
+        ("GET", "/api/v1/stats/reliability") => {
+            let q: ReliabilityWindow = match parse_query_map(query) {
+                Ok(v) => v,
+                Err(err) => return api_error_response(err),
+            };
+            result_to_response(query_reliability_value(state, &q).await)
+        }
+        ("GET", "/api/v1/health/settings") => {
+            result_to_response(query_health_settings(state).await)
+        }
+        ("PUT", "/api/v1/health/settings") => {
+            let input: HealthSettings = match parse_value(body, "invalid_health_settings") {
+                Ok(v) => v,
+                Err(err) => return api_error_response(err),
+            };
+            result_to_response(update_health_settings(state, input).await)
+        }
+        ("GET", "/api/v1/health/mcp/settings") => {
+            result_to_response(query_mcp_health_settings(state).await)
+        }
+        ("PUT", "/api/v1/health/mcp/settings") => {
+            let input: McpSettings = match parse_value(body, "invalid_health_settings") {
+                Ok(v) => v,
+                Err(err) => return api_error_response(err),
+            };
+            result_to_response(update_mcp_health_settings(state, input).await)
+        }
+        ("GET", "/api/v1/mcp/servers") => {
+            let p: McpListParams = match parse_query_map(query) {
+                Ok(v) => v,
+                Err(err) => return api_error_response(err),
+            };
+            result_to_response(query_servers_list(state, &p).await)
+        }
+        ("GET", "/api/v1/mcp/servers/detail") => {
+            let p: McpListParams = match parse_query_map(query) {
+                Ok(v) => v,
+                Err(err) => return api_error_response(err),
+            };
+            result_to_response(query_server_detail(state, p.id.as_deref().unwrap_or("")).await)
+        }
+        ("POST", "/api/v1/mcp/servers") => {
+            let input: ServerWriteInput = match parse_value(body, "invalid_payload") {
+                Ok(v) => v,
+                Err(err) => return api_error_response(err),
+            };
+            result_to_response(create_server_value(state, input).await)
+        }
+        ("PUT", "/api/v1/mcp/servers") => {
+            let input: ServerWriteInput = match parse_value(body, "invalid_payload") {
+                Ok(v) => v,
+                Err(err) => return api_error_response(err),
+            };
+            result_to_response(update_server_value(state, input).await)
+        }
+        ("DELETE", "/api/v1/mcp/servers") => {
+            let p: McpListParams = match parse_query_map(query) {
+                Ok(v) => v,
+                Err(err) => return api_error_response(err),
+            };
+            result_to_response(delete_server_value(state, p.id.as_deref().unwrap_or("")).await)
+        }
+        ("GET", "/api/v1/mcp/endpoints") => {
+            let p: McpListParams = match parse_query_map(query) {
+                Ok(v) => v,
+                Err(err) => return api_error_response(err),
+            };
+            result_to_response(query_endpoints_list(state, &p).await)
+        }
+        ("GET", "/api/v1/mcp/endpoints/detail") => {
+            let p: McpListParams = match parse_query_map(query) {
+                Ok(v) => v,
+                Err(err) => return api_error_response(err),
+            };
+            result_to_response(query_endpoint_detail(state, p.id.as_deref().unwrap_or("")).await)
+        }
+        ("POST", "/api/v1/mcp/endpoints") => {
+            let input: EndpointWriteInput = match parse_value(body, "invalid_payload") {
+                Ok(v) => v,
+                Err(err) => return api_error_response(err),
+            };
+            result_to_response(create_endpoint_value(state, input).await)
+        }
+        ("PUT", "/api/v1/mcp/endpoints") => {
+            let input: EndpointWriteInput = match parse_value(body, "invalid_payload") {
+                Ok(v) => v,
+                Err(err) => return api_error_response(err),
+            };
+            result_to_response(update_endpoint_value(state, input).await)
+        }
+        ("DELETE", "/api/v1/mcp/endpoints") => {
+            let p: McpListParams = match parse_query_map(query) {
+                Ok(v) => v,
+                Err(err) => return api_error_response(err),
+            };
+            result_to_response(delete_endpoint_value(state, p.id.as_deref().unwrap_or("")).await)
+        }
+        ("GET", "/api/v1/mcp/routes") => {
+            let p: McpListParams = match parse_query_map(query) {
+                Ok(v) => v,
+                Err(err) => return api_error_response(err),
+            };
+            result_to_response(query_mcp_routes_list(state, &p).await)
+        }
+        ("GET", "/api/v1/mcp/routes/detail") => {
+            let p: McpListParams = match parse_query_map(query) {
+                Ok(v) => v,
+                Err(err) => return api_error_response(err),
+            };
+            result_to_response(query_mcp_route_detail(state, p.id.as_deref().unwrap_or("")).await)
+        }
+        ("POST", "/api/v1/mcp/routes") => {
+            let input: McpRouteWriteInput = match parse_value(body, "invalid_payload") {
+                Ok(v) => v,
+                Err(err) => return api_error_response(err),
+            };
+            result_to_response(create_mcp_route_value(state, input).await)
+        }
+        ("PUT", "/api/v1/mcp/routes") => {
+            let input: McpRouteWriteInput = match parse_value(body, "invalid_payload") {
+                Ok(v) => v,
+                Err(err) => return api_error_response(err),
+            };
+            result_to_response(update_mcp_route_value(state, input).await)
+        }
+        ("DELETE", "/api/v1/mcp/routes") => {
+            let p: McpListParams = match parse_query_map(query) {
+                Ok(v) => v,
+                Err(err) => return api_error_response(err),
+            };
+            result_to_response(delete_mcp_route_value(state, p.id.as_deref().unwrap_or("")).await)
+        }
+        ("POST", "/api/v1/mcp/routes/reorder") => {
+            let input: McpRouteReorderInput = match parse_value(body, "invalid_payload") {
+                Ok(v) => v,
+                Err(err) => return api_error_response(err),
+            };
+            result_to_response(reorder_mcp_routes_value(state, &input).await)
+        }
+        ("POST", _) => {
+            if let Some(id) = path
+                .strip_prefix("/api/v1/mcp/servers/")
+                .and_then(|s| s.strip_suffix("/test"))
+                && !id.is_empty()
+                && !id.contains('/')
+            {
+                return result_to_response(test_server_value(state, id).await);
+            }
+            if let Some(id) = path
+                .strip_prefix("/api/v1/mcp/endpoints/")
+                .and_then(|s| s.strip_suffix("/rotate-key"))
+                && !id.is_empty()
+                && !id.contains('/')
+            {
+                return result_to_response(rotate_endpoint_key_value(state, id).await);
+            }
+            if let Some(id) = path
+                .strip_prefix("/api/v1/health/providers/")
+                .and_then(|s| s.strip_suffix("/resume"))
+                && !id.is_empty()
+                && !id.contains('/')
+            {
+                return result_to_response(resume_provider_value(state, id).await);
+            }
+            if let Some(id) = path
+                .strip_prefix("/api/v1/health/mcp-servers/")
+                .and_then(|s| s.strip_suffix("/resume"))
+                && !id.is_empty()
+                && !id.contains('/')
+            {
+                return result_to_response(resume_mcp_server_value(state, id).await);
+            }
+            dispatch_catalog_route(state, method, path, query, body).await
+        }
         _ => dispatch_catalog_route(state, method, path, query, body).await,
     }
 }
@@ -368,10 +675,13 @@ fn is_write_operation(method: &str, path: &str) -> bool {
     )
 }
 
-/// Redacts plaintext `apiKey` / `previousApiKey` fields in catalog responses when enabled.
+/// Redacts plaintext secrets in Model & MCP catalog responses when enabled.
 fn redact_sensitive_fields(path: &str, body: &mut Value) {
-    if !path.starts_with("/api/v1/catalog/") {
+    if !path.starts_with("/api/v1/catalog/") && !path.starts_with("/api/v1/mcp/") {
         return;
+    }
+    if let Some(root) = body.as_object_mut() {
+        redact_item_object(root);
     }
     if let Some(item) = body.get_mut("item").and_then(Value::as_object_mut) {
         redact_item_object(item);
@@ -385,7 +695,7 @@ fn redact_sensitive_fields(path: &str, body: &mut Value) {
     }
 }
 
-/// Masks `apiKey` / `previousApiKey` inside a single catalog item object.
+/// Masks `apiKey`, `previousApiKey`, `credentials`, and transport secret maps inside a catalog item.
 fn redact_item_object(obj: &mut Map<String, Value>) {
     if let Some(api_key) = obj.get("apiKey").and_then(Value::as_str) {
         let has_key = !api_key.is_empty();
@@ -404,6 +714,23 @@ fn redact_item_object(obj: &mut Map<String, Value>) {
             "previousApiKey".to_string(),
             Value::String("[REDACTED]".to_string()),
         );
+    }
+    if obj.get("credentials").is_some_and(|v| !v.is_null()) {
+        obj.insert(
+            "credentials".to_string(),
+            Value::String("[REDACTED]".to_string()),
+        );
+    }
+    if let Some(cfg) = obj.get_mut("transportConfig").and_then(Value::as_object_mut) {
+        for secret_map_key in ["headers", "env"] {
+            if let Some(map) = cfg.get_mut(secret_map_key).and_then(Value::as_object_mut) {
+                for val in map.values_mut() {
+                    if !val.is_null() {
+                        *val = Value::String("[REDACTED]".to_string());
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -458,11 +785,11 @@ fn normalize_path_and_query(raw_path: &str) -> Result<(String, BTreeMap<String, 
 /// string fields (like `q`, `id`, `projectId`) as strings.
 fn coerce_url_query_value(key: &str, val: String) -> Value {
     match key {
-        "page" | "pageSize" | "page_size" | "limit" | "days" | "expectedRevision"
+        "page" | "pageSize" | "page_size" | "limit" | "days" | "hours" | "expectedRevision"
         | "expected_revision" => val
             .parse::<i64>()
             .map_or(Value::String(val), |n| Value::Number(n.into())),
-        "enabled" => match val.as_str() {
+        "enabled" | "includeProtocol" | "include_protocol" => match val.as_str() {
             "true" => Value::Bool(true),
             "false" => Value::Bool(false),
             _ => Value::String(val),
@@ -622,11 +949,47 @@ mod tests {
             "revision": 3,
             "item": {
                 "id": "prv_12345678",
-                "apiKey": "sk-secret-value"
+                "apiKey": "lin-model-secret-value"
             }
         });
         redact_sensitive_fields("/api/v1/catalog/providers/detail", &mut detail);
         assert_eq!(detail["item"]["apiKey"], "[REDACTED]");
         assert_eq!(detail["item"]["hasApiKey"], true);
+
+        let mut mcp_ep = json!({
+            "item": {
+                "id": "mep_12345678",
+                "apiKey": "lin-mcp-secret-value"
+            }
+        });
+        redact_sensitive_fields("/api/v1/mcp/endpoints/detail", &mut mcp_ep);
+        assert_eq!(mcp_ep["item"]["apiKey"], "[REDACTED]");
+        assert_eq!(mcp_ep["item"]["hasApiKey"], true);
+
+        let mut mcp_srv = json!({
+            "item": {
+                "id": "msv_12345678",
+                "credentials": { "bearerToken": "tok_secret" },
+                "transportConfig": {
+                    "url": "https://example.com/mcp",
+                    "headers": { "Authorization": "Bearer abc" },
+                    "env": { "TOKEN": "xyz" }
+                }
+            }
+        });
+        redact_sensitive_fields("/api/v1/mcp/servers/detail", &mut mcp_srv);
+        assert_eq!(mcp_srv["item"]["credentials"], "[REDACTED]");
+        assert_eq!(
+            mcp_srv["item"]["transportConfig"]["headers"]["Authorization"],
+            "[REDACTED]"
+        );
+        assert_eq!(
+            mcp_srv["item"]["transportConfig"]["env"]["TOKEN"],
+            "[REDACTED]"
+        );
+        assert_eq!(
+            mcp_srv["item"]["transportConfig"]["url"],
+            "https://example.com/mcp"
+        );
     }
 }

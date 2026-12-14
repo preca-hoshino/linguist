@@ -77,4 +77,83 @@ pub(super) fn add_paths(paths: &mut Map<String, Value>) {
             }
         }),
     );
+    paths.insert(
+        "/api/v1/stats/overview/mcp".to_string(),
+        json!({
+            "get": {
+                "tags": ["stats"],
+                "operationId": "getMcpOverview",
+                "summary": "Get MCP gateway overview KPIs, 53-week daily calls, and cost totals",
+                "parameters": [
+                    param_query("days", "Calendar days to include (1..371, default 365)", "integer"),
+                ],
+                "responses": { "200": { "description": "MCP overview statistics" } }
+            }
+        }),
+    );
+    paths.insert(
+        "/api/v1/stats/mcp-leaderboard".to_string(),
+        json!({
+            "get": {
+                "tags": ["stats"],
+                "operationId": "getMcpLeaderboard",
+                "summary": "Get top upstream MCP servers and tools by call volume and duration",
+                "parameters": [
+                    param_query("days", "Window days (1..365, default 30)", "integer"),
+                ],
+                "responses": { "200": { "description": "MCP leaderboard rows" } }
+            }
+        }),
+    );
+    paths.insert(
+        "/api/v1/stats/daily-mcp".to_string(),
+        json!({
+            "get": {
+                "tags": ["stats"],
+                "operationId": "getDailyMcpStats",
+                "summary": "Get daily MCP call counts stacked by upstream server",
+                "parameters": [
+                    param_query("days", "Number of days (1..365, default 30)", "integer"),
+                ],
+                "responses": { "200": { "description": "Daily MCP server breakdown" } }
+            }
+        }),
+    );
+    paths.insert(
+        "/api/v1/stats/mcp-recent-requests".to_string(),
+        json!({
+            "get": {
+                "tags": ["stats"],
+                "operationId": "getMcpRecentRequests",
+                "summary": "Get paginated MCP call logs with transport, error layer, duration, and billing",
+                "parameters": [
+                    param_query("endpointId", "Optional MCP endpoint ID filter", "string"),
+                    param_query("serverId", "Optional MCP server ID filter", "string"),
+                    param_query("errorLayer", "Filter: ok | error | transport | jsonrpc | tool", "string"),
+                    param_query("includeProtocol", "Include protocol & health probe frames", "boolean"),
+                    param_query("startTime", "Inclusive RFC 3339 timestamp", "string"),
+                    param_query("endTime", "Inclusive RFC 3339 timestamp", "string"),
+                    param_query("page", "1-based page index (default 1)", "integer"),
+                    param_query("pageSize", "Page size (1..100, default 20)", "integer"),
+                ],
+                "responses": { "200": { "description": "Paginated MCP call logs" } }
+            }
+        }),
+    );
+    paths.insert(
+        "/api/v1/stats/reliability".to_string(),
+        json!({
+            "get": {
+                "tags": ["health"],
+                "operationId": "getReliabilityHistory",
+                "summary": "Get 60-bucket reliability history and circuit breaker status for providers, projects, mcp-servers, or mcp-endpoints",
+                "parameters": [
+                    super::param_query_required("resource", "Resource kind: providers | projects | mcp-servers | mcp-endpoints", "string"),
+                    super::param_query_required("ids", "Comma-separated entity IDs (max 100)", "string"),
+                    super::param_query_required("hours", "Window hours: 1 | 24 | 168 | 720", "integer"),
+                ],
+                "responses": { "200": { "description": "Bucketed reliability samples and circuit state" } }
+            }
+        }),
+    );
 }

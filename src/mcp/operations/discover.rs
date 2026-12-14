@@ -33,7 +33,7 @@ pub fn discover_operations(
     let terms = needle.split_whitespace().collect::<Vec<_>>();
     let mut matches = TYPED_OPERATIONS
         .iter()
-        .filter(|operation| operation.side_effect.allowed(policy.read_only))
+        .filter(|operation| policy.allows_typed(operation))
         .filter_map(|operation| {
             let haystack = format!(
                 "{} {} {}",
@@ -83,7 +83,7 @@ pub fn discover_operations(
         })
         .collect::<Vec<_>>();
     for route in
-        catalog_operations().filter(|route| route.descriptor.side_effect.allowed(policy.read_only))
+        catalog_operations().filter(|route| policy.allows_operation(&route.descriptor))
     {
         let haystack = format!(
             "{} {} {} {} {}",
@@ -116,7 +116,7 @@ pub fn discover_operations(
         .map(|(_, value)| value)
         .collect::<Vec<_>>();
     let suggestions = if operations.is_empty() {
-        json!(["health", "logs", "billing", "catalog"])
+        json!(["health", "logs", "mcp", "billing", "catalog"])
     } else {
         json!([])
     };
@@ -150,10 +150,7 @@ mod tests {
 
     #[test]
     fn query_search_ranks_exact_ids_and_returns_compact_usage() {
-        let policy = McpAccessPolicy {
-            read_only: true,
-            redact_secrets: true,
-        };
+        let policy = McpAccessPolicy::read_only_all(true);
         let found = discover_operations(policy, "system.health", true, None);
         assert!(found.is_ok());
         if let Ok(found) = found {
@@ -165,10 +162,7 @@ mod tests {
 
     #[test]
     fn unspaced_chinese_query_matches_bilingual_operation_keywords() {
-        let policy = McpAccessPolicy {
-            read_only: true,
-            redact_secrets: true,
-        };
+        let policy = McpAccessPolicy::read_only_all(true);
         let found = discover_operations(policy, "最近请求日志", false, None);
         assert!(found.is_ok());
         if let Ok(found) = found {
@@ -178,10 +172,7 @@ mod tests {
 
     #[test]
     fn query_search_limits_results_and_rejects_empty_query() {
-        let policy = McpAccessPolicy {
-            read_only: true,
-            redact_secrets: true,
-        };
+        let policy = McpAccessPolicy::read_only_all(true);
         assert!(discover_operations(policy, "", false, None).is_err());
         let found = discover_operations(policy, "request", false, Some(1));
         assert!(found.is_ok());

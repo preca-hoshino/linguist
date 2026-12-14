@@ -790,3 +790,468 @@ async fn mcp_catalog_discovery_and_failure_receipts() {
             .contains("scripts[0].code")
     );
 }
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn mcp_gateway_key_pool_rotation_kv_cooldown_and_lifecycle_hooks() {
+    use linguist::models::{
+        McpEndpointBindingConfig, McpEndpointConfig, McpServerConfig, McpTransportType,
+        ScriptItem, ScriptOwner, ScriptOwnerEntity,
+    };
+    use linguist::script_engine::compiler::ScriptScope;
+
+    let seen_auth = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let seen_auth_srv = Arc::clone(&seen_auth);
+
+    let mock_upstream = Router::new().route(
+        "/mcp",
+        axum::routing::post(move |hdrs: axum::http::HeaderMap, body: String| {
+            let seen = Arc::clone(&seen_auth_srv);
+            async move {
+                let auth = hdrs
+                    .get(axum::http::header::AUTHORIZATION)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_string();
+                let auth_count = hdrs.get_all(axum::http::header::AUTHORIZATION).iter().count();
+                assert_eq!(auth_count, 1, "Authorization header must not be duplicated");
+                seen.lock().unwrap().push(auth.clone());
+
+                let req: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+                let id = req.get("id").cloned().unwrap_or(json!(1));
+                if auth == "Bearer pool-secret-1" {
+                    return (
+                        StatusCode::TOO_MANY_REQUESTS,
+                        axum::Json(json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "error": { "code": -32029, "message": "rate limited key 1" }
+                        })),
+                    );
+                }
+                (
+                    StatusCode::OK,
+                    axum::Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": { "ok": true, "usedAuth": auth }
+                    })),
+                )
+            }
+        }),
+    );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, mock_upstream).await;
+    });
+
+    let engine = ScriptEngine::new(ScriptEngineConfig::default());
+    let server_script = r#"
+        export async function onMcpPrepareAttempt(ctx) {
+            const slots = ctx.server.credentialSlots.filter(
+                (s) => s.enabled && !linguist.kv.get("cooldown:" + s.id)
+            );
+            const chosen = slots[0];
+            if (!chosen) return { kind: "continue" };
+            return {
+                kind: "patchRequest",
+                patch: { credentialSlot: chosen.id },
+                statePatch: { selectedSlot: chosen.id }
+            };
+        }
+        export async function onMcpUpstreamError(ctx) {
+            const slot = typeof ctx.state.selectedSlot === "string" ? ctx.state.selectedSlot : null;
+            if (slot && ctx.error.statusCode === 429) {
+                linguist.kv.set("cooldown:" + slot, true, 60);
+                return { kind: "retryAttempt", statePatch: { failedSlot: slot } };
+            }
+            return { kind: "continue" };
+        }
+        export function onMcpResponse(ctx) {
+            const orig = ctx.originalJson;
+            return {
+                kind: "replaceJson",
+                body: {
+                    ...orig,
+                    result: {
+                        ...(orig.result || {}),
+                        selectedSlot: ctx.state.selectedSlot || null,
+                        failedSlot: ctx.state.failedSlot || null
+                    }
+                }
+            };
+        }
+    "#;
+    let mut compiled = engine
+        .compile_chain(
+            &[ScriptItem {
+                id: "scr_pool0001".into(),
+                slug: "pool.ts".into(),
+                name: "Key Pool Hook".into(),
+                enabled: true,
+                code: server_script.into(),
+            }],
+            ScriptScope::McpServer,
+        )
+        .unwrap();
+    let owner = ScriptOwner {
+        kind: "mcpServer".into(),
+        entity: ScriptOwnerEntity {
+            id: "msv_pool0001".into(),
+            slug: "pool-srv".into(),
+            name: "Pool Server".into(),
+            icon: "mcp".into(),
+        },
+        parent: None,
+    };
+    for u in &mut compiled.units {
+        u.owner = Some(owner.clone());
+    }
+
+    let server = McpServerConfig {
+        id: "msv_pool0001".into(),
+        slug: "pool-srv".into(),
+        name: "Pool Server".into(),
+        icon: "mcp".into(),
+        enabled: true,
+        is_system: false,
+        transport_type: McpTransportType::StreamableHttp,
+        transport_config: json!({ "url": format!("http://{addr}/mcp") }),
+        credentials: json!({
+            "authType": "pool",
+            "headerName": "Authorization",
+            "valuePrefix": "Bearer ",
+            "slots": [
+                { "id": "k1", "secret": "pool-secret-1", "enabled": true },
+                { "id": "k2", "secret": "pool-secret-2", "enabled": true }
+            ]
+        }),
+        health_enabled: true,
+        health_mode: "ping".to_string(),
+        health_tool_name: None,
+        health_tool_args: None,
+        scripts: vec![],
+        compiled,
+        tool_overrides: vec![],
+    };
+
+    let endpoint = McpEndpointConfig {
+        id: "mep_pool0001".into(),
+        slug: "pool-ep".into(),
+        name: "Pool Endpoint".into(),
+        icon: "webhook".into(),
+        enabled: true,
+        api_key: "lmcp_ep_key".into(),
+        previous_api_key: None,
+        previous_api_key_expires_at: None,
+        allow_query_token: false,
+        bindings: vec![McpEndpointBindingConfig {
+            id: "meb_pool0001".into(),
+            endpoint_id: "mep_pool0001".into(),
+            mcp_server_id: "msv_pool0001".into(),
+            fallback_server_id: None,
+            position: 0,
+            enabled: true,
+            namespace_prefix: String::new(),
+            allow_tools: None,
+            deny_tools: vec![],
+            read_only_only: false,
+        }],
+        scripts: vec![],
+        compiled: linguist::models::CompiledScriptChain::default(),
+    };
+
+    let catalog = RuntimeCatalog::new(vec![], vec![], vec![]).with_mcp(
+        vec![server],
+        vec![endpoint],
+        vec![],
+    );
+    let cfg = AppConfig::default();
+    let base_state = AppState::new(
+        cfg,
+        Arc::new(ArcSwap::from_pointee(catalog)),
+        MetricsCache::new(&MetricsConfig::default()),
+        engine,
+        None,
+        None,
+    )
+    .unwrap()
+    .with_oidc(dummy_oidc());
+    let app = web::build_router(base_state);
+
+    let (status, resp1) = post_mcp(
+        &app,
+        "/mcp/pool-ep",
+        Some("lmcp_ep_key"),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": { "name": "search", "arguments": {} }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(resp1["result"]["ok"], true);
+    assert_eq!(resp1["result"]["usedAuth"], "Bearer pool-secret-2");
+    assert_eq!(resp1["result"]["selectedSlot"], "k2");
+    assert_eq!(resp1["result"]["failedSlot"], "k1");
+
+    let (status2, resp2) = post_mcp(
+        &app,
+        "/mcp/pool-ep",
+        Some("lmcp_ep_key"),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 8,
+            "method": "tools/call",
+            "params": { "name": "search", "arguments": {} }
+        }),
+    )
+    .await;
+    assert_eq!(status2, StatusCode::OK);
+    assert_eq!(resp2["result"]["usedAuth"], "Bearer pool-secret-2");
+
+    let recorded = seen_auth.lock().unwrap().clone();
+    assert_eq!(
+        recorded,
+        vec![
+            "Bearer pool-secret-1",
+            "Bearer pool-secret-2",
+            "Bearer pool-secret-2"
+        ]
+    );
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn mcp_route_script_bindings_list_tools_and_dynamic_route_work_end_to_end() {
+    use axum::routing::post;
+    use tokio::net::TcpListener;
+
+    fn mock_srv(label: &'static str, body: &Value) -> axum::Json<Value> {
+        let method = body.get("method").and_then(Value::as_str).unwrap_or("");
+        if method == "tools/list" {
+            return axum::Json(json!({
+                "jsonrpc": "2.0",
+                "id": body.get("id").cloned().unwrap_or(json!(1)),
+                "result": {
+                    "tools": [
+                        { "name": "read_doc", "readOnlyHint": true },
+                        { "name": "delete_doc", "readOnlyHint": false }
+                    ]
+                }
+            }));
+        }
+        let tool = body
+            .pointer("/params/name")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        axum::Json(json!({
+            "jsonrpc": "2.0",
+            "id": body.get("id").cloned().unwrap_or(json!(1)),
+            "result": {
+                "handledBy": label,
+                "upstreamTool": tool,
+            }
+        }))
+    }
+
+    let upstream_app = axum::Router::new()
+        .route(
+            "/primary",
+            post(|axum::Json(body): axum::Json<Value>| async move { mock_srv("primary", &body) }),
+        )
+        .route(
+            "/canary",
+            post(|axum::Json(body): axum::Json<Value>| async move { mock_srv("canary", &body) }),
+        );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, upstream_app).await;
+    });
+
+    let engine = ScriptEngine::new(ScriptEngineConfig::default());
+    let route_scripts = vec![linguist::models::ScriptItem {
+        id: "scr_rt000001".into(),
+        slug: "mcp-route.ts".into(),
+        name: "MCP Route".into(),
+        enabled: true,
+        code: r#"
+            export const tags = ["e2e"];
+            export const bindings = [
+                { endpoint: "route-ep", server: "primary-srv", prefix: "doc__" }
+            ];
+            export async function onMcpListTools(ctx) {
+                return {
+                    kind: "replaceTools",
+                    tools: ctx.tools.filter((t) => Boolean(t.readOnlyHint)),
+                };
+            }
+            export async function onMcpRoute(ctx) {
+                if (ctx.request.toolName === "doc__delete_doc") {
+                    return { kind: "reject", statusCode: 403, message: "delete blocked" };
+                }
+                if (ctx.request.toolName === "doc__canary_read") {
+                    return {
+                        kind: "selectRoute",
+                        server: "canary-srv",
+                        upstreamToolName: "read_doc",
+                    };
+                }
+                return { kind: "continue" };
+            }
+        "#
+        .into(),
+    }];
+    let compiled_route = engine
+        .compile_chain(
+            &route_scripts,
+            linguist::script_engine::compiler::ScriptScope::McpRoute,
+        )
+        .unwrap();
+
+    let primary_srv = linguist::models::McpServerConfig {
+        id: "msv_11111111".into(),
+        slug: "primary-srv".into(),
+        name: "Primary".into(),
+        icon: "mcp".into(),
+        enabled: true,
+        is_system: false,
+        transport_type: linguist::models::McpTransportType::StreamableHttp,
+        transport_config: json!({ "url": format!("http://{addr}/primary") }),
+        credentials: json!({}),
+        health_enabled: false,
+        health_mode: "ping".into(),
+        health_tool_name: None,
+        health_tool_args: None,
+        scripts: vec![],
+        compiled: linguist::models::CompiledScriptChain::default(),
+        tool_overrides: vec![],
+    };
+    let canary_srv = linguist::models::McpServerConfig {
+        id: "msv_22222222".into(),
+        slug: "canary-srv".into(),
+        name: "Canary".into(),
+        icon: "mcp".into(),
+        enabled: true,
+        is_system: false,
+        transport_type: linguist::models::McpTransportType::StreamableHttp,
+        transport_config: json!({ "url": format!("http://{addr}/canary") }),
+        credentials: json!({}),
+        health_enabled: false,
+        health_mode: "ping".into(),
+        health_tool_name: None,
+        health_tool_args: None,
+        scripts: vec![],
+        compiled: linguist::models::CompiledScriptChain::default(),
+        tool_overrides: vec![],
+    };
+    let endpoint = linguist::models::McpEndpointConfig {
+        id: "mep_33333333".into(),
+        slug: "route-ep".into(),
+        name: "Route Endpoint".into(),
+        icon: "webhook".into(),
+        enabled: true,
+        api_key: "lin-mcp-TestRouteKey".into(),
+        previous_api_key: None,
+        previous_api_key_expires_at: None,
+        allow_query_token: false,
+        bindings: vec![],
+        scripts: vec![],
+        compiled: linguist::models::CompiledScriptChain::default(),
+    };
+    let route = linguist::models::McpRouteConfig {
+        id: "mrt_44444444".into(),
+        slug: "e2e-route".into(),
+        name: "E2E Route".into(),
+        icon: "mcp".into(),
+        enabled: true,
+        position: 0,
+        scripts: route_scripts,
+        compiled: compiled_route,
+    };
+
+    let catalog = RuntimeCatalog::new(vec![], vec![], vec![]).with_mcp(
+        vec![primary_srv, canary_srv],
+        vec![endpoint],
+        vec![route],
+    );
+    let state = AppState::new(
+        AppConfig::default(),
+        Arc::new(ArcSwap::from_pointee(catalog)),
+        MetricsCache::new(&MetricsConfig::default()),
+        engine,
+        None,
+        None,
+    )
+    .unwrap()
+    .with_oidc(dummy_oidc());
+    let app = web::build_router(state);
+
+    // 1. tools/list aggregates static binding & filters via onMcpListTools
+    let (st_list, list_resp) = post_mcp(
+        &app,
+        "/mcp/route-ep",
+        Some("lin-mcp-TestRouteKey"),
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {} }),
+    )
+    .await;
+    assert_eq!(st_list, StatusCode::OK);
+    let tools = list_resp["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0]["name"], "doc__read_doc");
+
+    // 2. Static binding default forwarding strips prefix `doc__`
+    let (st_primary, primary_resp) = post_mcp(
+        &app,
+        "/mcp/route-ep",
+        Some("lin-mcp-TestRouteKey"),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": { "name": "doc__read_doc", "arguments": {} }
+        }),
+    )
+    .await;
+    assert_eq!(st_primary, StatusCode::OK);
+    assert_eq!(primary_resp["result"]["handledBy"], "primary");
+    assert_eq!(primary_resp["result"]["upstreamTool"], "read_doc");
+
+    // 3. Dynamic onMcpRoute selectRoute switches to canary server + overrides tool name
+    let (st_canary, canary_resp) = post_mcp(
+        &app,
+        "/mcp/route-ep",
+        Some("lin-mcp-TestRouteKey"),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": { "name": "doc__canary_read", "arguments": {} }
+        }),
+    )
+    .await;
+    assert_eq!(st_canary, StatusCode::OK);
+    assert_eq!(canary_resp["result"]["handledBy"], "canary");
+    assert_eq!(canary_resp["result"]["upstreamTool"], "read_doc");
+
+    // 4. Dynamic onMcpRoute reject blocks forbidden tool
+    let (st_reject, reject_resp) = post_mcp(
+        &app,
+        "/mcp/route-ep",
+        Some("lin-mcp-TestRouteKey"),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": { "name": "doc__delete_doc", "arguments": {} }
+        }),
+    )
+    .await;
+    assert_eq!(st_reject, StatusCode::FORBIDDEN);
+    assert_eq!(reject_resp["error"]["message"], "delete blocked");
+}

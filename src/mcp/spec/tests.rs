@@ -66,17 +66,11 @@ fn frozen_http_contract_fixture_matches_openapi_and_mcp_dispatcher() {
 
 #[test]
 fn openapi_search_view_respects_the_shared_side_effect_policy() {
-    use crate::mcp::auth::McpAccessPolicy;
+    use crate::mcp::auth::{McpAccessPolicy, McpScopeSet};
     use crate::mcp::operations::lookup;
 
-    let read_only_policy = McpAccessPolicy {
-        read_only: true,
-        redact_secrets: true,
-    };
-    let writable_policy = McpAccessPolicy {
-        read_only: false,
-        redact_secrets: true,
-    };
+    let read_only_policy = McpAccessPolicy::read_only_all(true);
+    let writable_policy = McpAccessPolicy::full_access(true);
     let full_spec = resolved_openapi_spec();
     let read_only_spec = openapi_spec_for_policy(read_only_policy);
     let writable_spec = openapi_spec_for_policy(writable_policy);
@@ -118,6 +112,24 @@ fn openapi_search_view_respects_the_shared_side_effect_policy() {
     assert!(read_only_spec["components"].is_null());
     assert!(read_only_spec["paths"]["/api/v1/stats/billing"]["post"].is_object());
     assert!(writable_spec["paths"]["/api/v1/catalog/providers"]["post"].is_object());
+    assert!(writable_spec["paths"]["/api/v1/mcp/servers"]["post"].is_object());
+    assert!(writable_spec["paths"]["/api/v1/mcp/servers"]["delete"].is_object());
+
+    // Granular scope & destructive enforcement:
+    let mcp_only_no_delete = McpAccessPolicy {
+        read_only: false,
+        allow_destructive: false,
+        allow_code_mode: false,
+        redact_secrets: true,
+        scopes: McpScopeSet::from_flags(false, true, false, true, false, false),
+    };
+    let mcp_spec = openapi_spec_for_policy(mcp_only_no_delete);
+    assert!(mcp_spec["paths"]["/api/v1/mcp/servers"]["get"].is_object());
+    assert!(mcp_spec["paths"]["/api/v1/mcp/servers"]["post"].is_object());
+    assert!(mcp_spec["paths"]["/api/v1/mcp/servers"]["delete"].is_null());
+    assert!(mcp_spec["paths"]["/api/v1/stats/overview/mcp"]["get"].is_object());
+    assert!(mcp_spec["paths"]["/api/v1/catalog/providers"].is_null());
+    assert!(mcp_spec["paths"]["/api/v1/billing/report"].is_null());
 }
 
 #[test]
@@ -133,6 +145,10 @@ fn resolved_spec_has_no_remaining_refs_and_covers_expected_paths() {
         assert!(paths.contains_key("/api/v1/stats/overview"));
         assert!(paths.contains_key("/api/v1/stats/monitoring/runtime"));
         assert!(paths.contains_key("/api/v1/billing/report"));
+        assert!(paths.contains_key("/api/v1/mcp/servers"));
+        assert!(paths.contains_key("/api/v1/mcp/endpoints"));
+        assert!(paths.contains_key("/api/v1/stats/overview/mcp"));
+        assert!(paths.contains_key("/api/v1/stats/monitoring/mcp/usage"));
         assert!(!paths.contains_key("/api/v1/mcp/info"));
     }
 }

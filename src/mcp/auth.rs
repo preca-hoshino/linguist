@@ -76,13 +76,135 @@ pub enum McpAuthContext {
     TemporaryToken,
 }
 
+/// Individual content categories that can be granted to Admin MCP.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum McpScope {
+    /// Model catalog CRUD (`providers`, `provider-models`, `projects`, `project-models`, `routes`).
+    ModelCatalog = 1 << 0,
+    /// MCP gateway catalog CRUD (`mcp/servers`, `mcp/endpoints`, test/sync, rotate-key).
+    McpCatalog = 1 << 1,
+    /// Model telemetry (`stats/overview`, `stats/recent-requests`, `stats/monitoring/{traffic,performance,routing,errors}`).
+    ModelTelemetry = 1 << 2,
+    /// MCP telemetry (`stats/overview/mcp`, `stats/mcp-recent-requests`, `stats/monitoring/mcp/*`).
+    McpTelemetry = 1 << 3,
+    /// Core system, runtime, scripts & health (`healthz`, `scripts.logs`, `core/*`, `reliability`, `health/*`).
+    CoreMonitoring = 1 << 4,
+    /// Billing & cost analytics (`billing/*`, `stats/monitoring/{cost,core/cost,mcp/cost}`).
+    Billing = 1 << 5,
+}
+
+/// Bitset of enabled [`McpScope`] values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct McpScopeSet(u8);
+
+impl McpScopeSet {
+    /// Mask with all content scopes enabled.
+    pub const ALL_MASK: u8 = (McpScope::ModelCatalog as u8)
+        | (McpScope::McpCatalog as u8)
+        | (McpScope::ModelTelemetry as u8)
+        | (McpScope::McpTelemetry as u8)
+        | (McpScope::CoreMonitoring as u8)
+        | (McpScope::Billing as u8);
+
+    /// Policy scope set allowing all six content domains.
+    pub const ALL: Self = Self(Self::ALL_MASK);
+
+    /// Empty scope set denying all content domains.
+    pub const NONE: Self = Self(0);
+
+    /// Builds a scope set from individual boolean flags.
+    #[allow(clippy::fn_params_excessive_bools)]
+    #[must_use]
+    pub const fn from_flags(
+        model_catalog: bool,
+        mcp_catalog: bool,
+        model_telemetry: bool,
+        mcp_telemetry: bool,
+        core_monitoring: bool,
+        billing: bool,
+    ) -> Self {
+        let mut mask = 0u8;
+        if model_catalog {
+            mask |= McpScope::ModelCatalog as u8;
+        }
+        if mcp_catalog {
+            mask |= McpScope::McpCatalog as u8;
+        }
+        if model_telemetry {
+            mask |= McpScope::ModelTelemetry as u8;
+        }
+        if mcp_telemetry {
+            mask |= McpScope::McpTelemetry as u8;
+        }
+        if core_monitoring {
+            mask |= McpScope::CoreMonitoring as u8;
+        }
+        if billing {
+            mask |= McpScope::Billing as u8;
+        }
+        Self(mask)
+    }
+
+    /// Returns `true` when `scope` is granted.
+    #[must_use]
+    pub const fn allows(self, scope: McpScope) -> bool {
+        (self.0 & (scope as u8)) != 0
+    }
+
+    /// Returns `true` when any scope bit in `required_mask` is granted.
+    #[must_use]
+    pub const fn allows_any_mask(self, required_mask: u8) -> bool {
+        (self.0 & required_mask) != 0
+    }
+}
+
 /// Effective per-request authorization policy enforced by the MCP dispatcher.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct McpAccessPolicy {
-    /// Whether state-changing catalog API calls are blocked.
+    /// Whether state-changing API calls (writes & deletes) are blocked.
     pub read_only: bool,
-    /// Whether `apiKey` fields are redacted in MCP responses.
+    /// Whether destructive delete operations are permitted (still requires `!read_only`).
+    pub allow_destructive: bool,
+    /// Whether Boa JS sandbox Code Mode (`search({code})` / `execute({code})`) is enabled.
+    pub allow_code_mode: bool,
+    /// Whether sensitive secrets (`apiKey`, credentials, headers, env) are redacted in responses.
     pub redact_secrets: bool,
+    /// Permitted content scopes.
+    pub scopes: McpScopeSet,
+}
+
+impl McpAccessPolicy {
+    /// Full-access policy across all domains and operations.
+    #[must_use]
+    pub const fn full_access(redact_secrets: bool) -> Self {
+        Self {
+            read_only: false,
+            allow_destructive: true,
+            allow_code_mode: true,
+            redact_secrets,
+            scopes: McpScopeSet::ALL,
+        }
+    }
+
+    /// Read-only policy across all content domains.
+    #[must_use]
+    pub const fn read_only_all(redact_secrets: bool) -> Self {
+        Self {
+            read_only: true,
+            allow_destructive: false,
+            allow_code_mode: true,
+            redact_secrets,
+            scopes: McpScopeSet::ALL,
+        }
+    }
+
+    /// Returns `true` when a single content scope is allowed.
+    #[must_use]
+    pub const fn allows_scope(self, scope: McpScope) -> bool {
+        self.scopes.allows(scope)
+    }
 }
 
 /// Request-scoped MCP execution context injected by the auth middleware.
@@ -350,12 +472,30 @@ pub(super) async fn require_mcp_token(
         return resp;
     }
 
+    let policy = if let Some(pool) = state.db_pool.as_ref()
+        && let Ok(settings) = crate::mcp_gateway::admin_api::load_admin_settings_dto(pool).await
+    {
+        McpAccessPolicy {
+            read_only: !settings.allow_write_operations,
+            allow_destructive: settings.allow_destructive_operations,
+            allow_code_mode: settings.allow_code_mode,
+            redact_secrets: settings.redact_secrets,
+            scopes: McpScopeSet::from_flags(
+                settings.allow_model_catalog,
+                settings.allow_mcp_catalog,
+                settings.allow_model_telemetry,
+                settings.allow_mcp_telemetry,
+                settings.allow_core_monitoring,
+                settings.allow_billing,
+            ),
+        }
+    } else {
+        McpAccessPolicy::full_access(state.config.mcp.redact_secrets)
+    };
+
     request.extensions_mut().insert(McpRequestContext {
         auth: McpAuthContext::TemporaryToken,
-        policy: McpAccessPolicy {
-            read_only: false,
-            redact_secrets: state.config.mcp.redact_secrets,
-        },
+        policy,
     });
     next.run(request).await
 }

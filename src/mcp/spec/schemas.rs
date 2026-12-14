@@ -21,7 +21,7 @@ pub(super) fn build_schemas() -> Value {
             "type": "object",
             "required": ["scripts", "scope"],
             "properties": {
-                "scope": { "type": "string", "enum": ["project", "callModel", "route", "model", "provider"] },
+                "scope": { "type": "string", "enum": ["project", "callModel", "route", "model", "provider", "mcpServer", "mcpEndpoint", "mcpTool"] },
                 "scripts": { "type": "array", "items": { "$ref": "#/components/schemas/ScriptItem" } }
             }
         },
@@ -122,6 +122,88 @@ pub(super) fn build_schemas() -> Value {
                 "providerId": { "type": "string" },
                 "displayCurrency": { "type": "string", "description": "3-letter uppercase ISO currency code" },
                 "requestUids": { "type": "array", "maxItems": 50, "items": { "type": "string", "format": "uuid" } }
+            }
+        },
+        "McpBindingWriteInput": {
+            "type": "object",
+            "required": ["mcpServerId"],
+            "properties": {
+                "mcpServerId": { "type": "string", "description": "Primary upstream MCP server ID (msv_...)" },
+                "fallbackServerId": { "type": ["string", "null"] },
+                "enabled": { "type": "boolean", "default": true },
+                "namespacePrefix": { "type": "string", "default": "" },
+                "allowTools": { "type": ["array", "null"], "items": { "type": "string" } },
+                "denyTools": { "type": "array", "items": { "type": "string" } },
+                "readOnlyOnly": { "type": "boolean", "default": false }
+            }
+        },
+        "McpServerWriteInput": {
+            "type": "object",
+            "required": ["slug", "name", "transportType"],
+            "properties": {
+                "id": { "type": "string", "description": "Required on update (msv_...), omitted on create" },
+                "slug": { "type": "string" },
+                "name": { "type": "string" },
+                "icon": { "type": "string" },
+                "enabled": { "type": "boolean", "default": true },
+                "transportType": { "type": "string", "enum": ["streamable_http", "sse", "stdio"] },
+                "transportConfig": { "type": "object" },
+                "credentials": { "type": ["object", "null"], "description": "Omit on edit to preserve existing sealed credentials" },
+                "clearCredentials": { "type": "boolean", "default": false },
+                "healthEnabled": { "type": "boolean", "default": false },
+                "healthMode": { "type": "string", "enum": ["ping", "list_tools", "call_tool"] },
+                "healthToolName": { "type": ["string", "null"] },
+                "healthToolArgs": { "type": ["object", "null"] },
+                "scripts": { "type": "array", "items": { "$ref": "#/components/schemas/ScriptItem" } }
+            }
+        },
+        "McpEndpointWriteInput": {
+            "type": "object",
+            "required": ["slug", "name"],
+            "properties": {
+                "id": { "type": "string", "description": "Required on update (mep_...), omitted on create" },
+                "slug": { "type": "string" },
+                "name": { "type": "string" },
+                "icon": { "type": "string" },
+                "enabled": { "type": "boolean", "default": true },
+                "apiKey": { "type": "string", "description": "Optional on create/update; omit on update to keep existing key" },
+                "allowQueryToken": { "type": "boolean", "default": false },
+                "scripts": { "type": "array", "items": { "$ref": "#/components/schemas/ScriptItem" } }
+            }
+        },
+        "McpRouteWriteInput": {
+            "type": "object",
+            "required": ["slug", "name"],
+            "properties": {
+                "id": { "type": "string", "description": "Required on update (mrt_...), omitted on create" },
+                "slug": { "type": "string" },
+                "name": { "type": "string" },
+                "icon": { "type": "string" },
+                "enabled": { "type": "boolean", "default": true },
+                "scripts": { "type": "array", "items": { "$ref": "#/components/schemas/ScriptItem" } }
+            }
+        },
+        "ModelHealthSettingsInput": {
+            "type": "object",
+            "required": ["enabled", "intervalSecs", "degradedMs", "timeoutMs", "prompt", "expected"],
+            "properties": {
+                "enabled": { "type": "boolean" },
+                "intervalSecs": { "type": "integer", "minimum": 60, "maximum": 3600 },
+                "degradedMs": { "type": "integer" },
+                "timeoutMs": { "type": "integer" },
+                "prompt": { "type": "string" },
+                "expected": { "type": "string" }
+            }
+        },
+        "McpHealthSettingsInput": {
+            "type": "object",
+            "required": ["enabled", "intervalSecs", "degradedMs", "timeoutMs", "probeMode"],
+            "properties": {
+                "enabled": { "type": "boolean" },
+                "intervalSecs": { "type": "integer", "minimum": 60, "maximum": 3600 },
+                "degradedMs": { "type": "integer" },
+                "timeoutMs": { "type": "integer" },
+                "probeMode": { "type": "string", "enum": ["server", "ping", "list_tools"] }
             }
         }
     })

@@ -165,7 +165,7 @@ pub(crate) async fn handle_single_message(
     let result = match req.method.as_str() {
         "initialize" => Ok(handle_initialize(&params)),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(list_tools_value(policy.read_only)),
+        "tools/list" => Ok(list_tools_value(policy)),
         "tools/call" => handle_tools_call(mcp, policy, &params).await,
         "resources/list" => Ok(handle_resources_list()),
         "resources/read" => handle_resources_read(&params, policy),
@@ -204,7 +204,7 @@ fn handle_initialize(params: &Value) -> Value {
             "name": "linguist-api-mcp",
             "version": env!("CARGO_PKG_VERSION")
         },
-        "instructions": "For common reads, call `execute` directly with `{op:'system.health'}`, `{op:'logs.recent',args:{...}}`, `{op:'billing.attempts',args:{requestUid:'...'}}`, or `{op:'catalog.resolve',args:{id:'...'}}`; do not search first. Use `execute({op:'scripts.logs',args:{status:'failed'}})` to inspect safe script failure diagnostics. Use `search({q,detail?,limit?})` to discover operations, including catalog CRUD and batch. For example, search `updateProviderModels` with `detail:true`, then use `execute({op:'updateProviderModels',args:{body:{...}}})`. Code Mode remains available; inspect failure receipts before retrying a multi-step write. Typed results use `{ok,data}` or `{ok:false,error}`. Catalog script writes must still be validated via POST /api/v1/catalog/scripts/validate; read resource `linguist://contract/linguist.d.ts` for v2 script authoring types."
+        "instructions": "For common reads, call `execute` directly with `{op:'system.health'}`, `{op:'core.runtime'}`, `{op:'logs.recent',args:{...}}`, `{op:'mcp.logs.recent',args:{...}}`, `{op:'mcp.overview',args:{days:30}}`, `{op:'billing.attempts',args:{requestUid:'...'}}`, or `{op:'catalog.resolve',args:{id:'...'}}`; do not search first. Use `execute({op:'scripts.logs',args:{status:'failed'}})` to inspect safe script failure diagnostics. Use `search({q,detail?,limit?})` to discover operations, including Model and MCP catalog CRUD, probing (`mcp.server.test`), and health settings. Code Mode `{code}` may be enabled/disabled per Admin MCP permissions. Typed results use `{ok,data}` or `{ok:false,error}`. Catalog script writes must still be validated via POST /api/v1/catalog/scripts/validate; read resource `linguist://contract/linguist.d.ts` for v2 script authoring types."
     })
 }
 

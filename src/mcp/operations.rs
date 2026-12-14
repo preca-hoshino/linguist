@@ -8,6 +8,40 @@ pub(super) mod catalog_api;
 pub mod discover;
 pub mod execute;
 
+use crate::mcp::auth::{McpAccessPolicy, McpScope};
+
+/// Bitmask for Model catalog CRUD.
+pub const SCOPE_MODEL_CATALOG: u8 = McpScope::ModelCatalog as u8;
+/// Bitmask for MCP Gateway catalog CRUD & probes.
+pub const SCOPE_MCP_CATALOG: u8 = McpScope::McpCatalog as u8;
+/// Bitmask for Model logs, overview, and monitoring.
+pub const SCOPE_MODEL_TELEMETRY: u8 = McpScope::ModelTelemetry as u8;
+/// Bitmask for MCP logs, overview, and monitoring.
+pub const SCOPE_MCP_TELEMETRY: u8 = McpScope::McpTelemetry as u8;
+/// Bitmask for Core monitoring, runtime, scripts, and health checks.
+pub const SCOPE_CORE_MONITORING: u8 = McpScope::CoreMonitoring as u8;
+/// Bitmask for billing & dual-domain cost analytics.
+pub const SCOPE_BILLING: u8 = McpScope::Billing as u8;
+/// Bitmask for shared catalog utilities (`status`, `icons`, `scripts/validate`).
+pub const SCOPE_SHARED_CATALOG: u8 =
+    SCOPE_MODEL_CATALOG | SCOPE_MCP_CATALOG | SCOPE_CORE_MONITORING;
+/// Bitmask for cross-domain entity resolution (`catalog.resolve`).
+pub const SCOPE_CATALOG_RESOLVE: u8 = SCOPE_MODEL_CATALOG | SCOPE_MCP_CATALOG;
+
+impl McpAccessPolicy {
+    /// Returns `true` when `op` is allowed by both scope permissions and side-effect rules.
+    #[must_use]
+    pub const fn allows_operation(self, op: &OperationDescriptor) -> bool {
+        self.scopes.allows_any_mask(op.scope_mask) && op.side_effect.allowed_for(self)
+    }
+
+    /// Returns `true` when a typed operation is allowed under this policy.
+    #[must_use]
+    pub const fn allows_typed(self, op: &TypedOperation) -> bool {
+        self.scopes.allows_any_mask(op.scope_mask) && op.side_effect.allowed_for(self)
+    }
+}
+
 /// Persistent side-effect classification for an MCP-exposed operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SideEffect {
@@ -22,10 +56,20 @@ pub enum SideEffect {
 }
 
 impl SideEffect {
-    /// Whether the operation is available under the current read-only policy.
+    /// Whether the operation is available under a simple read-only toggle.
     #[must_use]
     pub const fn allowed(self, read_only: bool) -> bool {
         !read_only || matches!(self, Self::Read | Self::Validate)
+    }
+
+    /// Whether the operation is available under the granular [`McpAccessPolicy`].
+    #[must_use]
+    pub const fn allowed_for(self, policy: McpAccessPolicy) -> bool {
+        match self {
+            Self::Read | Self::Validate => true,
+            Self::Write => !policy.read_only,
+            Self::Destructive => !policy.read_only && policy.allow_destructive,
+        }
     }
 }
 
@@ -38,6 +82,8 @@ pub struct OperationDescriptor {
     pub method: &'static str,
     /// Exact path or catalog-resource path template.
     pub path: &'static str,
+    /// Required [`McpScope`] bitmask (any matching bit permits access).
+    pub scope_mask: u8,
     /// Persistent side-effect classification independent of HTTP method.
     pub side_effect: SideEffect,
 }
@@ -68,6 +114,8 @@ pub struct TypedOperation {
     pub arguments: &'static str,
     /// A valid typed invocation example.
     pub example: &'static str,
+    /// Required [`McpScope`] bitmask.
+    pub scope_mask: u8,
     /// Side-effect policy classification.
     pub side_effect: SideEffect,
 }
@@ -82,17 +130,63 @@ pub const TYPED_OPERATIONS: &[TypedOperation] = &[
         keywords: "health status readiness database redis 健康 状态 服务 可用性 检查",
         arguments: "none",
         example: "{\"op\":\"system.health\"}",
+        scope_mask: SCOPE_CORE_MONITORING,
+        side_effect: READ,
+    },
+    TypedOperation {
+        id: "core.runtime",
+        method: "GET",
+        path: "/api/v1/stats/monitoring/runtime",
+        summary: "Read gateway runtime metrics (CPU, RSS, PG pool, Redis, WS, Boa sandboxes).",
+        keywords: "runtime cpu memory postgres redis boa sandbox 运行时 核心 内存 数据库",
+        arguments: "range? (1h|6h|24h|7d|30d|90d), startTime?, endTime?",
+        example: "{\"op\":\"core.runtime\",\"args\":{\"range\":\"1h\"}}",
+        scope_mask: SCOPE_CORE_MONITORING,
         side_effect: READ,
     },
     TypedOperation {
         id: "logs.recent",
         method: "GET",
         path: "/api/v1/stats/recent-requests",
-        summary: "Read one bounded page of recent requests with optional time/status/entity filters.",
-        keywords: "logs requests recent failures retry time range 日志 请求 失败 重试 最近 流量 用量 最近请求日志 近期请求日志 请求错误 最近失败日志",
+        summary: "Read one bounded page of recent model requests with optional time/status/entity filters.",
+        keywords: "logs requests recent failures retry time range 日志 请求 失败 重试 最近 流量 用量 最近请求日志 近期请求日志 请求错误 最近失败日志 模型请求日志",
         arguments: "startTime?, endTime?, status? (all|success|error), projectId?, providerId?, modelId?, page? (default 1), limit? (1..20; default 5)",
         example: "{\"op\":\"logs.recent\",\"args\":{\"status\":\"error\",\"limit\":5}}",
+        scope_mask: SCOPE_MODEL_TELEMETRY,
         side_effect: READ,
+    },
+    TypedOperation {
+        id: "mcp.logs.recent",
+        method: "GET",
+        path: "/api/v1/stats/mcp-recent-requests",
+        summary: "Read one bounded page of recent MCP gateway calls with errorLayer/endpoint/server filters.",
+        keywords: "mcp logs calls tool errors transport jsonrpc probe MCP日志 工具调用 错误",
+        arguments: "endpointId?, serverId?, errorLayer? (ok|error|transport|jsonrpc|tool), includeProtocol?, startTime?, endTime?, page? (default 1), limit? (1..20; default 5)",
+        example: "{\"op\":\"mcp.logs.recent\",\"args\":{\"errorLayer\":\"error\",\"limit\":5}}",
+        scope_mask: SCOPE_MCP_TELEMETRY,
+        side_effect: READ,
+    },
+    TypedOperation {
+        id: "mcp.overview",
+        method: "GET",
+        path: "/api/v1/stats/overview/mcp",
+        summary: "Read MCP gateway overview KPIs, error breakdown, latency, and daily call series.",
+        keywords: "mcp overview summary calls traffic bytes 概览 MCP指标 调用量",
+        arguments: "days? (1..371; default 30)",
+        example: "{\"op\":\"mcp.overview\",\"args\":{\"days\":30}}",
+        scope_mask: SCOPE_MCP_TELEMETRY,
+        side_effect: READ,
+    },
+    TypedOperation {
+        id: "mcp.server.test",
+        method: "OP",
+        path: "mcp.server.test",
+        summary: "Probe an upstream MCP server via tools/list and sync its discovered tool capabilities.",
+        keywords: "mcp server test probe tools sync capability 测试 连接 同步工具",
+        arguments: "id: string (msv_...)",
+        example: "{\"op\":\"mcp.server.test\",\"args\":{\"id\":\"msv_00000000\"}}",
+        scope_mask: SCOPE_MCP_CATALOG,
+        side_effect: WRITE,
     },
     TypedOperation {
         id: "scripts.logs",
@@ -102,6 +196,7 @@ pub const TYPED_OPERATIONS: &[TypedOperation] = &[
         keywords: "script logs errors failures hook execution 脚本 日志 失败 错误 钩子",
         arguments: "status?, hook?, owner?, q?, startTime?, endTime?, page? (default 1), limit? (1..20; default 5)",
         example: "{\"op\":\"scripts.logs\",\"args\":{\"status\":\"failed\"}}",
+        scope_mask: SCOPE_CORE_MONITORING,
         side_effect: READ,
     },
     TypedOperation {
@@ -112,16 +207,18 @@ pub const TYPED_OPERATIONS: &[TypedOperation] = &[
         keywords: "billing retry attempts cost currency request uid 账单 费用 成本 币种 货币 计价 尝试 账单费用 账单尝试 请求成本 重试成本 费用重试",
         arguments: "requestUid: UUID, page?: integer, limit?: integer (1..20; default 5)",
         example: "{\"op\":\"billing.attempts\",\"args\":{\"requestUid\":\"00000000-0000-0000-0000-000000000001\"}}",
+        scope_mask: SCOPE_BILLING,
         side_effect: READ,
     },
     TypedOperation {
         id: "catalog.resolve",
         method: "OP",
         path: "catalog.resolve",
-        summary: "Resolve exact catalog ID or kind/slug/owner; return bounded candidates without credentials or scripts.",
-        keywords: "catalog resolve find provider project model route slug owner name 目录 查找 提供商 项目 模型 路由 所有者 标识 目录解析 提供商查找 模型查找 项目查找",
-        arguments: "exactly one of id or slug; slug requires kind; owner scopes child entities; limit? (1..5; default 5)",
+        summary: "Resolve exact Model or MCP catalog ID/kind/slug/owner without credentials or scripts.",
+        keywords: "catalog resolve find provider project model route mcp server endpoint slug owner 目录 查找 提供商 项目 模型 路由 服务 接入点",
+        arguments: "exactly one of id or slug; slug requires kind (provider|provider_model|project|project_model|route|mcp_server|mcp_endpoint); owner?; limit? (1..5; default 5)",
         example: "{\"op\":\"catalog.resolve\",\"args\":{\"kind\":\"provider\",\"slug\":\"deep-blue\"}}",
+        scope_mask: SCOPE_CATALOG_RESOLVE,
         side_effect: READ,
     },
 ];
@@ -132,102 +229,343 @@ pub const OPERATIONS: &[OperationDescriptor] = &[
         id: "catalog.status",
         method: "GET",
         path: "/api/v1/catalog/status",
+        scope_mask: SCOPE_SHARED_CATALOG,
         side_effect: READ,
     },
     OperationDescriptor {
         id: "catalog.icons",
         method: "GET",
         path: "/api/v1/catalog/icons",
+        scope_mask: SCOPE_SHARED_CATALOG,
         side_effect: READ,
     },
     OperationDescriptor {
         id: "catalog.scripts.validate",
         method: "POST",
         path: "/api/v1/catalog/scripts/validate",
+        scope_mask: SCOPE_SHARED_CATALOG,
         side_effect: VALIDATE,
     },
     OperationDescriptor {
         id: "stats.overview",
         method: "GET",
         path: "/api/v1/stats/overview",
+        scope_mask: SCOPE_MODEL_TELEMETRY,
         side_effect: READ,
     },
     OperationDescriptor {
         id: "stats.leaderboard",
         method: "GET",
         path: "/api/v1/stats/leaderboard",
+        scope_mask: SCOPE_MODEL_TELEMETRY,
         side_effect: READ,
     },
     OperationDescriptor {
         id: "stats.daily_models",
         method: "GET",
         path: "/api/v1/stats/daily-models",
+        scope_mask: SCOPE_MODEL_TELEMETRY,
+        side_effect: READ,
+    },
+    OperationDescriptor {
+        id: "stats.mcp_leaderboard",
+        method: "GET",
+        path: "/api/v1/stats/mcp-leaderboard",
+        scope_mask: SCOPE_MCP_TELEMETRY,
+        side_effect: READ,
+    },
+    OperationDescriptor {
+        id: "stats.daily_mcp",
+        method: "GET",
+        path: "/api/v1/stats/daily-mcp",
+        scope_mask: SCOPE_MCP_TELEMETRY,
         side_effect: READ,
     },
     OperationDescriptor {
         id: "monitoring.traffic",
         method: "GET",
         path: "/api/v1/stats/monitoring/traffic",
+        scope_mask: SCOPE_MODEL_TELEMETRY,
         side_effect: READ,
     },
     OperationDescriptor {
         id: "monitoring.performance",
         method: "GET",
         path: "/api/v1/stats/monitoring/performance",
+        scope_mask: SCOPE_MODEL_TELEMETRY,
         side_effect: READ,
     },
     OperationDescriptor {
         id: "monitoring.routing",
         method: "GET",
         path: "/api/v1/stats/monitoring/routing",
+        scope_mask: SCOPE_MODEL_TELEMETRY,
         side_effect: READ,
     },
     OperationDescriptor {
         id: "monitoring.errors",
         method: "GET",
         path: "/api/v1/stats/monitoring/errors",
+        scope_mask: SCOPE_MODEL_TELEMETRY,
         side_effect: READ,
     },
     OperationDescriptor {
         id: "monitoring.cost",
         method: "GET",
         path: "/api/v1/stats/monitoring/cost",
+        scope_mask: SCOPE_BILLING,
         side_effect: READ,
     },
     OperationDescriptor {
         id: "monitoring.scripts",
         method: "GET",
         path: "/api/v1/stats/monitoring/scripts",
+        scope_mask: SCOPE_CORE_MONITORING,
         side_effect: READ,
     },
     OperationDescriptor {
         id: "monitoring.runtime",
         method: "GET",
         path: "/api/v1/stats/monitoring/runtime",
+        scope_mask: SCOPE_CORE_MONITORING,
         side_effect: READ,
+    },
+    OperationDescriptor {
+        id: "monitoring.core.usage",
+        method: "GET",
+        path: "/api/v1/stats/monitoring/core/usage",
+        scope_mask: SCOPE_CORE_MONITORING,
+        side_effect: READ,
+    },
+    OperationDescriptor {
+        id: "monitoring.core.cost",
+        method: "GET",
+        path: "/api/v1/stats/monitoring/core/cost",
+        scope_mask: SCOPE_BILLING,
+        side_effect: READ,
+    },
+    OperationDescriptor {
+        id: "monitoring.core.errors",
+        method: "GET",
+        path: "/api/v1/stats/monitoring/core/errors",
+        scope_mask: SCOPE_CORE_MONITORING,
+        side_effect: READ,
+    },
+    OperationDescriptor {
+        id: "monitoring.mcp.usage",
+        method: "GET",
+        path: "/api/v1/stats/monitoring/mcp/usage",
+        scope_mask: SCOPE_MCP_TELEMETRY,
+        side_effect: READ,
+    },
+    OperationDescriptor {
+        id: "monitoring.mcp.performance",
+        method: "GET",
+        path: "/api/v1/stats/monitoring/mcp/performance",
+        scope_mask: SCOPE_MCP_TELEMETRY,
+        side_effect: READ,
+    },
+    OperationDescriptor {
+        id: "monitoring.mcp.forwarding",
+        method: "GET",
+        path: "/api/v1/stats/monitoring/mcp/forwarding",
+        scope_mask: SCOPE_MCP_TELEMETRY,
+        side_effect: READ,
+    },
+    OperationDescriptor {
+        id: "monitoring.mcp.errors",
+        method: "GET",
+        path: "/api/v1/stats/monitoring/mcp/errors",
+        scope_mask: SCOPE_MCP_TELEMETRY,
+        side_effect: READ,
+    },
+    OperationDescriptor {
+        id: "monitoring.mcp.cost",
+        method: "GET",
+        path: "/api/v1/stats/monitoring/mcp/cost",
+        scope_mask: SCOPE_BILLING,
+        side_effect: READ,
+    },
+    OperationDescriptor {
+        id: "monitoring.mcp.sessions",
+        method: "GET",
+        path: "/api/v1/stats/monitoring/mcp/sessions",
+        scope_mask: SCOPE_MCP_TELEMETRY,
+        side_effect: READ,
+    },
+    OperationDescriptor {
+        id: "stats.reliability",
+        method: "GET",
+        path: "/api/v1/stats/reliability",
+        scope_mask: SCOPE_CORE_MONITORING,
+        side_effect: READ,
+    },
+    OperationDescriptor {
+        id: "health.model.settings.get",
+        method: "GET",
+        path: "/api/v1/health/settings",
+        scope_mask: SCOPE_CORE_MONITORING,
+        side_effect: READ,
+    },
+    OperationDescriptor {
+        id: "health.model.settings.update",
+        method: "PUT",
+        path: "/api/v1/health/settings",
+        scope_mask: SCOPE_CORE_MONITORING,
+        side_effect: WRITE,
+    },
+    OperationDescriptor {
+        id: "health.mcp.settings.get",
+        method: "GET",
+        path: "/api/v1/health/mcp/settings",
+        scope_mask: SCOPE_CORE_MONITORING,
+        side_effect: READ,
+    },
+    OperationDescriptor {
+        id: "health.mcp.settings.update",
+        method: "PUT",
+        path: "/api/v1/health/mcp/settings",
+        scope_mask: SCOPE_CORE_MONITORING,
+        side_effect: WRITE,
+    },
+    OperationDescriptor {
+        id: "mcp.servers.list",
+        method: "GET",
+        path: "/api/v1/mcp/servers",
+        scope_mask: SCOPE_MCP_CATALOG,
+        side_effect: READ,
+    },
+    OperationDescriptor {
+        id: "mcp.servers.detail",
+        method: "GET",
+        path: "/api/v1/mcp/servers/detail",
+        scope_mask: SCOPE_MCP_CATALOG,
+        side_effect: READ,
+    },
+    OperationDescriptor {
+        id: "mcp.servers.create",
+        method: "POST",
+        path: "/api/v1/mcp/servers",
+        scope_mask: SCOPE_MCP_CATALOG,
+        side_effect: WRITE,
+    },
+    OperationDescriptor {
+        id: "mcp.servers.update",
+        method: "PUT",
+        path: "/api/v1/mcp/servers",
+        scope_mask: SCOPE_MCP_CATALOG,
+        side_effect: WRITE,
+    },
+    OperationDescriptor {
+        id: "mcp.servers.delete",
+        method: "DELETE",
+        path: "/api/v1/mcp/servers",
+        scope_mask: SCOPE_MCP_CATALOG,
+        side_effect: DELETE,
+    },
+    OperationDescriptor {
+        id: "mcp.endpoints.list",
+        method: "GET",
+        path: "/api/v1/mcp/endpoints",
+        scope_mask: SCOPE_MCP_CATALOG,
+        side_effect: READ,
+    },
+    OperationDescriptor {
+        id: "mcp.endpoints.detail",
+        method: "GET",
+        path: "/api/v1/mcp/endpoints/detail",
+        scope_mask: SCOPE_MCP_CATALOG,
+        side_effect: READ,
+    },
+    OperationDescriptor {
+        id: "mcp.endpoints.create",
+        method: "POST",
+        path: "/api/v1/mcp/endpoints",
+        scope_mask: SCOPE_MCP_CATALOG,
+        side_effect: WRITE,
+    },
+    OperationDescriptor {
+        id: "mcp.endpoints.update",
+        method: "PUT",
+        path: "/api/v1/mcp/endpoints",
+        scope_mask: SCOPE_MCP_CATALOG,
+        side_effect: WRITE,
+    },
+    OperationDescriptor {
+        id: "mcp.endpoints.delete",
+        method: "DELETE",
+        path: "/api/v1/mcp/endpoints",
+        scope_mask: SCOPE_MCP_CATALOG,
+        side_effect: DELETE,
+    },
+    OperationDescriptor {
+        id: "mcp.routes.list",
+        method: "GET",
+        path: "/api/v1/mcp/routes",
+        scope_mask: SCOPE_MCP_CATALOG,
+        side_effect: READ,
+    },
+    OperationDescriptor {
+        id: "mcp.routes.detail",
+        method: "GET",
+        path: "/api/v1/mcp/routes/detail",
+        scope_mask: SCOPE_MCP_CATALOG,
+        side_effect: READ,
+    },
+    OperationDescriptor {
+        id: "mcp.routes.create",
+        method: "POST",
+        path: "/api/v1/mcp/routes",
+        scope_mask: SCOPE_MCP_CATALOG,
+        side_effect: WRITE,
+    },
+    OperationDescriptor {
+        id: "mcp.routes.update",
+        method: "PUT",
+        path: "/api/v1/mcp/routes",
+        scope_mask: SCOPE_MCP_CATALOG,
+        side_effect: WRITE,
+    },
+    OperationDescriptor {
+        id: "mcp.routes.delete",
+        method: "DELETE",
+        path: "/api/v1/mcp/routes",
+        scope_mask: SCOPE_MCP_CATALOG,
+        side_effect: DELETE,
+    },
+    OperationDescriptor {
+        id: "mcp.routes.reorder",
+        method: "POST",
+        path: "/api/v1/mcp/routes/reorder",
+        scope_mask: SCOPE_MCP_CATALOG,
+        side_effect: WRITE,
     },
     OperationDescriptor {
         id: "billing.fx",
         method: "GET",
         path: "/api/v1/billing/fx",
+        scope_mask: SCOPE_BILLING,
         side_effect: READ,
     },
     OperationDescriptor {
         id: "billing.report",
         method: "GET",
         path: "/api/v1/billing/report",
+        scope_mask: SCOPE_BILLING,
         side_effect: READ,
     },
     OperationDescriptor {
         id: "billing.attempts",
         method: "GET",
         path: "/api/v1/stats/billing/attempts",
+        scope_mask: SCOPE_BILLING,
         side_effect: READ,
     },
     OperationDescriptor {
         id: "billing.dashboard",
         method: "POST",
         path: "/api/v1/stats/billing",
+        scope_mask: SCOPE_BILLING,
         side_effect: READ,
     },
 ];
@@ -236,6 +574,55 @@ pub const OPERATIONS: &[OperationDescriptor] = &[
 #[must_use]
 pub fn lookup_id(id: &str) -> Option<&'static TypedOperation> {
     TYPED_OPERATIONS.iter().find(|operation| operation.id == id)
+}
+
+/// Matches parameterized `POST` routes using `(prefix, suffix, descriptor)` tuples.
+fn lookup_parameterized_post(path: &str) -> Option<OperationDescriptor> {
+    const POST_PATTERNS: &[(&str, &str, &str, &str, u8)] = &[
+        (
+            "/api/v1/mcp/servers/",
+            "/test",
+            "mcp.servers.test",
+            "/api/v1/mcp/servers/{id}/test",
+            SCOPE_MCP_CATALOG,
+        ),
+        (
+            "/api/v1/mcp/endpoints/",
+            "/rotate-key",
+            "mcp.endpoints.rotate_key",
+            "/api/v1/mcp/endpoints/{id}/rotate-key",
+            SCOPE_MCP_CATALOG,
+        ),
+        (
+            "/api/v1/health/providers/",
+            "/resume",
+            "health.providers.resume",
+            "/api/v1/health/providers/{id}/resume",
+            SCOPE_CORE_MONITORING,
+        ),
+        (
+            "/api/v1/health/mcp-servers/",
+            "/resume",
+            "health.mcp_servers.resume",
+            "/api/v1/health/mcp-servers/{id}/resume",
+            SCOPE_CORE_MONITORING,
+        ),
+    ];
+    for &(prefix, suffix, id, template, scope_mask) in POST_PATTERNS {
+        if let Some(entity_id) = path.strip_prefix(prefix).and_then(|s| s.strip_suffix(suffix))
+            && !entity_id.is_empty()
+            && !entity_id.contains('/')
+        {
+            return Some(OperationDescriptor {
+                id,
+                method: "POST",
+                path: template,
+                scope_mask,
+                side_effect: WRITE,
+            });
+        }
+    }
+    None
 }
 
 /// Looks up an exposed operation by method and normalized path.
@@ -257,6 +644,7 @@ pub fn lookup(method: &str, path: &str) -> Option<OperationDescriptor> {
             id: operation.id,
             method: operation.method,
             path: operation.path,
+            scope_mask: operation.scope_mask,
             side_effect: operation.side_effect,
         });
     }
@@ -265,6 +653,12 @@ pub fn lookup(method: &str, path: &str) -> Option<OperationDescriptor> {
         .find(|operation| operation.method == method && operation.path == path)
     {
         return Some(*operation);
+    }
+
+    if method == "POST"
+        && let Some(op) = lookup_parameterized_post(path)
+    {
+        return Some(op);
     }
 
     let rest = path.strip_prefix("/api/v1/catalog/")?;
@@ -305,6 +699,7 @@ pub fn lookup(method: &str, path: &str) -> Option<OperationDescriptor> {
             Some("batch") => "/api/v1/catalog/{resource}/batch",
             _ => "/api/v1/catalog/{resource}",
         },
+        scope_mask: SCOPE_MODEL_CATALOG,
         side_effect,
     })
 }

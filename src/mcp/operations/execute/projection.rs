@@ -50,6 +50,10 @@ pub(super) fn validate_fields(operation: &str, fields: &Value) -> Result<()> {
         ],
         "billing.attempts" => &["requestUid", "items", "totals", "unpriced", "hasNext"],
         "catalog.resolve" => &["items", "hasMore", "matched"],
+        "mcp.logs.recent" => &["items", "page", "pageSize", "total", "hasNext"],
+        "mcp.overview" => &["summary", "days"],
+        "core.runtime" => &["snapshot", "series", "summary"],
+        "mcp.server.test" => &["ok", "protocolVersion", "latencyMs", "toolCount", "tools", "error"],
         _ => &[],
     };
     for field in fields {
