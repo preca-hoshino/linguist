@@ -9,7 +9,7 @@ mod script_context;
 mod stats;
 pub use catalog::*;
 pub use monitoring::*;
-pub use request_log::RequestLogRecord;
+pub use request_log::{McpRequestLogRecord, RequestLogRecord};
 pub use script_context::*;
 pub use stats::*;
 
@@ -278,6 +278,65 @@ impl CallModelConfig {
 
 impl RouteRuleConfig {
     /// Converts into `EntityInfo` for `ctx.routeInfo` during stage ③.
+    #[must_use]
+    pub fn to_entity_info(&self) -> EntityInfo {
+        EntityInfo {
+            id: self.id.clone(),
+            slug: self.slug.clone(),
+            name: self.name.clone(),
+            icon: self.icon.clone(),
+            tags: self.compiled.tags.clone(),
+            meta: self.compiled.meta.clone(),
+        }
+    }
+}
+
+impl McpServerConfig {
+    /// Converts into sanitized `EntityInfo` (never exposing credentials).
+    #[must_use]
+    pub fn to_entity_info(&self) -> EntityInfo {
+        EntityInfo {
+            id: self.id.clone(),
+            slug: self.slug.clone(),
+            name: self.name.clone(),
+            icon: self.icon.clone(),
+            tags: self.compiled.tags.clone(),
+            meta: self.compiled.meta.clone(),
+        }
+    }
+
+    /// Converts into a host-bound credential reference for prepare-attempt and billing hooks.
+    #[must_use]
+    pub fn to_provider_info(&self) -> ProviderInfo {
+        ProviderInfo {
+            id: self.id.clone(),
+            slug: self.slug.clone(),
+            name: self.name.clone(),
+            icon: self.icon.clone(),
+            tags: self.compiled.tags.clone(),
+            meta: self.compiled.meta.clone(),
+            credential_ref: self.id.clone(),
+        }
+    }
+}
+
+impl McpToolOverrideConfig {
+    /// Converts into `EntityInfo`.
+    #[must_use]
+    pub fn to_entity_info(&self) -> EntityInfo {
+        EntityInfo {
+            id: self.id.clone(),
+            slug: self.slug.clone(),
+            name: self.name.clone(),
+            icon: self.icon.clone(),
+            tags: self.compiled.tags.clone(),
+            meta: self.compiled.meta.clone(),
+        }
+    }
+}
+
+impl McpEndpointConfig {
+    /// Converts into sanitized `EntityInfo` (never exposing `api_key`).
     #[must_use]
     pub fn to_entity_info(&self) -> EntityInfo {
         EntityInfo {
