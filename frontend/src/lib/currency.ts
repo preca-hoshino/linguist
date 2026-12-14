@@ -25,7 +25,7 @@ const CURRENCY_FLAGS: Record<string, string> = {
   GBP: "🇬🇧",
   JPY: "🇯🇵",
   HKD: "🇭🇰",
-  TWD: "🇹🇼",
+  TWD: "🇨🇳",
   SGD: "🇸🇬",
   KRW: "🇰🇷",
   AUD: "🇦🇺",

@@ -16,7 +16,7 @@ const LOCALES: ReadonlyArray<{
   labelKey: "language.zhCN" | "language.zhTW" | "language.en" | "language.ja";
 }> = [
   { code: "zh-CN", flag: "🇨🇳", labelKey: "language.zhCN" },
-  { code: "zh-TW", flag: "🇹🇼", labelKey: "language.zhTW" },
+  { code: "zh-TW", flag: "🇨🇳", labelKey: "language.zhTW" },
   { code: "en", flag: "🇺🇸", labelKey: "language.en" },
   { code: "ja", flag: "🇯🇵", labelKey: "language.ja" },
 ];
@@ -24,7 +24,6 @@ const LOCALES: ReadonlyArray<{
 export function LanguageSwitch() {
   const { t } = useTranslation();
   const activeLocale = getActiveLocale();
-  const activeItem = LOCALES.find((item) => item.code === activeLocale) ?? LOCALES[0];
 
   return (
     <DropdownMenu modal={false}>
@@ -34,15 +33,9 @@ export function LanguageSwitch() {
           size="icon"
           className="rounded-full"
           aria-label={t("language.toggleAria")}
-          title={activeItem ? t(activeItem.labelKey) : t("language.toggleAria")}
+          title={t("language.toggleAria")}
         >
-          {activeItem ? (
-            <span className="text-[1.1rem] leading-none select-none" aria-hidden="true">
-              {activeItem.flag}
-            </span>
-          ) : (
-            <Languages className="size-[1.15rem]" />
-          )}
+          <Languages className="size-[1.15rem]" />
           <span className="sr-only">{t("language.toggleAria")}</span>
         </Button>
       </DropdownMenuTrigger>
