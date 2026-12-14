@@ -795,8 +795,8 @@ async fn mcp_catalog_discovery_and_failure_receipts() {
 #[allow(clippy::too_many_lines)]
 async fn mcp_gateway_key_pool_rotation_kv_cooldown_and_lifecycle_hooks() {
     use linguist::models::{
-        McpEndpointBindingConfig, McpEndpointConfig, McpServerConfig, McpTransportType,
-        ScriptItem, ScriptOwner, ScriptOwnerEntity,
+        McpEndpointBindingConfig, McpEndpointConfig, McpServerConfig, McpTransportType, ScriptItem,
+        ScriptOwner, ScriptOwnerEntity,
     };
     use linguist::script_engine::compiler::ScriptScope;
 
@@ -813,7 +813,10 @@ async fn mcp_gateway_key_pool_rotation_kv_cooldown_and_lifecycle_hooks() {
                     .and_then(|v| v.to_str().ok())
                     .unwrap_or("")
                     .to_string();
-                let auth_count = hdrs.get_all(axum::http::header::AUTHORIZATION).iter().count();
+                let auth_count = hdrs
+                    .get_all(axum::http::header::AUTHORIZATION)
+                    .iter()
+                    .count();
                 assert_eq!(auth_count, 1, "Authorization header must not be duplicated");
                 seen.lock().unwrap().push(auth.clone());
 
@@ -963,11 +966,8 @@ async fn mcp_gateway_key_pool_rotation_kv_cooldown_and_lifecycle_hooks() {
         compiled: linguist::models::CompiledScriptChain::default(),
     };
 
-    let catalog = RuntimeCatalog::new(vec![], vec![], vec![]).with_mcp(
-        vec![server],
-        vec![endpoint],
-        vec![],
-    );
+    let catalog =
+        RuntimeCatalog::new(vec![], vec![], vec![]).with_mcp(vec![server], vec![endpoint], vec![]);
     let cfg = AppConfig::default();
     let base_state = AppState::new(
         cfg,

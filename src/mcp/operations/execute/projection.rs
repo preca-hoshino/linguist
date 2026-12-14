@@ -53,7 +53,14 @@ pub(super) fn validate_fields(operation: &str, fields: &Value) -> Result<()> {
         "mcp.logs.recent" => &["items", "page", "pageSize", "total", "hasNext"],
         "mcp.overview" => &["summary", "days"],
         "core.runtime" => &["snapshot", "series", "summary"],
-        "mcp.server.test" => &["ok", "protocolVersion", "latencyMs", "toolCount", "tools", "error"],
+        "mcp.server.test" => &[
+            "ok",
+            "protocolVersion",
+            "latencyMs",
+            "toolCount",
+            "tools",
+            "error",
+        ],
         _ => &[],
     };
     for field in fields {

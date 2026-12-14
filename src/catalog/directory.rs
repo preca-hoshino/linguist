@@ -257,10 +257,8 @@ impl EntityDirectory {
     pub fn mcp_server_display(&self, id: &str) -> (String, String, String, bool) {
         if let Some(entry) = self.mcp_servers.get(id) {
             let icon = if id == "msv_00000000"
-                && matches!(
-                    entry.icon.as_str(),
-                    "" | "terminal" | "mcpso-color" | "mcp"
-                ) {
+                && matches!(entry.icon.as_str(), "" | "terminal" | "mcpso-color" | "mcp")
+            {
                 "system".to_string()
             } else {
                 entry.icon.clone()

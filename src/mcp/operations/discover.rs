@@ -82,9 +82,7 @@ pub fn discover_operations(
             (score, value)
         })
         .collect::<Vec<_>>();
-    for route in
-        catalog_operations().filter(|route| policy.allows_operation(&route.descriptor))
-    {
+    for route in catalog_operations().filter(|route| policy.allows_operation(&route.descriptor)) {
         let haystack = format!(
             "{} {} {} {} {}",
             route.id,

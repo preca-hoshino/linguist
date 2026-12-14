@@ -721,7 +721,10 @@ fn redact_item_object(obj: &mut Map<String, Value>) {
             Value::String("[REDACTED]".to_string()),
         );
     }
-    if let Some(cfg) = obj.get_mut("transportConfig").and_then(Value::as_object_mut) {
+    if let Some(cfg) = obj
+        .get_mut("transportConfig")
+        .and_then(Value::as_object_mut)
+    {
         for secret_map_key in ["headers", "env"] {
             if let Some(map) = cfg.get_mut(secret_map_key).and_then(Value::as_object_mut) {
                 for val in map.values_mut() {

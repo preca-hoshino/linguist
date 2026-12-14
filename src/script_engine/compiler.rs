@@ -1327,7 +1327,9 @@ mod v2_contract_tests {
         // `bindings` must be rejected outside `McpRoute`
         assert!(
             compile_script_chain(
-                &[item("export const bindings = [{ endpoint: 'a', server: 'b' }];")],
+                &[item(
+                    "export const bindings = [{ endpoint: 'a', server: 'b' }];"
+                )],
                 1_000,
                 32,
                 ScriptScope::McpEndpoint,

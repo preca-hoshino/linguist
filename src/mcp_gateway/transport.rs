@@ -425,7 +425,8 @@ async fn call_stdio(
         }
     }
     if server.credentials.get("authType").and_then(Value::as_str) == Some("pool")
-        && let Some((key, secret)) = resolve_pool_stdio_env(server, overrides.credential_slot.as_deref())
+        && let Some((key, secret)) =
+            resolve_pool_stdio_env(server, overrides.credential_slot.as_deref())
     {
         cmd.env(key, secret);
     }
@@ -744,12 +745,11 @@ mod tests {
 
         let bearer_srv = mock_server(json!({ "authType": "bearer", "token": "tok_123" }));
         let mut override_auth = UpstreamRequestOverrides::default();
-        override_auth
-            .headers
-            .insert("Authorization".to_string(), Some("Bearer pool_key_2".to_string()));
-        override_auth
-            .headers
-            .insert("X-Remove".to_string(), None);
+        override_auth.headers.insert(
+            "Authorization".to_string(),
+            Some("Bearer pool_key_2".to_string()),
+        );
+        override_auth.headers.insert("X-Remove".to_string(), None);
         override_auth
             .query
             .insert("tenant".to_string(), Some("acme".to_string()));

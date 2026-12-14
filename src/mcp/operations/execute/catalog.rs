@@ -120,24 +120,10 @@ fn resolve_catalog_entity(
             );
         }
         for ep in &catalog.mcp_endpoints {
-            result.consider(
-                "mcp_endpoint",
-                &ep.id,
-                &ep.slug,
-                &ep.name,
-                ep.enabled,
-                None,
-            );
+            result.consider("mcp_endpoint", &ep.id, &ep.slug, &ep.name, ep.enabled, None);
         }
         for rt in &catalog.mcp_routes {
-            result.consider(
-                "mcp_route",
-                &rt.id,
-                &rt.slug,
-                &rt.name,
-                rt.enabled,
-                None,
-            );
+            result.consider("mcp_route", &rt.id, &rt.slug, &rt.name, rt.enabled, None);
         }
     }
     result.into_value()

@@ -609,7 +609,9 @@ fn lookup_parameterized_post(path: &str) -> Option<OperationDescriptor> {
         ),
     ];
     for &(prefix, suffix, id, template, scope_mask) in POST_PATTERNS {
-        if let Some(entity_id) = path.strip_prefix(prefix).and_then(|s| s.strip_suffix(suffix))
+        if let Some(entity_id) = path
+            .strip_prefix(prefix)
+            .and_then(|s| s.strip_suffix(suffix))
             && !entity_id.is_empty()
             && !entity_id.contains('/')
         {

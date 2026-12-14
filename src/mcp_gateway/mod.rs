@@ -242,9 +242,9 @@ pub async fn insert_mcp_batch_tx(
         let Some(&log_id) = inserted_ids.get(&rec.request_uid) else {
             continue;
         };
-        let should_store_payload =
-            (db_cfg.log_full_payload || (db_cfg.log_error_payload && rec.error_layer.is_some()))
-                && (rec.error_message.is_some() || rec.stderr_excerpt.is_some());
+        let should_store_payload = (db_cfg.log_full_payload
+            || (db_cfg.log_error_payload && rec.error_layer.is_some()))
+            && (rec.error_message.is_some() || rec.stderr_excerpt.is_some());
         if should_store_payload {
             sqlx::query(
                 "INSERT INTO mcp_request_payloads \

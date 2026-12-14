@@ -32,7 +32,13 @@ pub(super) async fn execute_mcp_recent_logs(
     reject_unknown_keys(args, ALLOWED)?;
     validate_argument_string_lengths(
         args,
-        &["endpointId", "serverId", "errorLayer", "startTime", "endTime"],
+        &[
+            "endpointId",
+            "serverId",
+            "errorLayer",
+            "startTime",
+            "endTime",
+        ],
         256,
     )?;
     if let Some(layer) = args.get("errorLayer").and_then(Value::as_str)

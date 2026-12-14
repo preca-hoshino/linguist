@@ -128,7 +128,13 @@ impl ScriptKvStore {
     }
 
     /// Atomically increments an integer counter and returns its new value.
-    pub(super) fn incr(&self, scope: &str, key: &str, delta: i64, ttl_secs: Option<u64>) -> Option<i64> {
+    pub(super) fn incr(
+        &self,
+        scope: &str,
+        key: &str,
+        delta: i64,
+        ttl_secs: Option<u64>,
+    ) -> Option<i64> {
         let full_key = scoped_key(scope, key)?;
         let ttl = ttl_secs
             .filter(|t| *t > 0)

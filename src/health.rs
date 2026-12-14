@@ -747,7 +747,8 @@ async fn check_mcp(
     });
 
     let counts = streak(&job.snapshot["streak"], out.status);
-    let history_stats = load_mcp_probe_stats(pool, &server.id, out.status, total_duration_ms).await?;
+    let history_stats =
+        load_mcp_probe_stats(pool, &server.id, out.status, total_duration_ms).await?;
     let mut action = run_mcp_health_hook(
         state,
         &server,

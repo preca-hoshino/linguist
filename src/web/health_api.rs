@@ -54,7 +54,10 @@ pub(crate) async fn query_health_settings(state: &AppState) -> Result<Value, Api
 async fn settings(State(state): State<AppState>) -> Reply {
     Ok(Json(query_health_settings(&state).await?))
 }
-pub(crate) async fn update_health_settings(state: &AppState, s: Settings) -> Result<Value, ApiError> {
+pub(crate) async fn update_health_settings(
+    state: &AppState,
+    s: Settings,
+) -> Result<Value, ApiError> {
     if !s.valid() {
         return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
@@ -94,7 +97,10 @@ pub(crate) async fn query_mcp_health_settings(state: &AppState) -> Result<Value,
 async fn mcp_settings(State(state): State<AppState>) -> Reply {
     Ok(Json(query_mcp_health_settings(&state).await?))
 }
-pub(crate) async fn update_mcp_health_settings(state: &AppState, s: McpSettings) -> Result<Value, ApiError> {
+pub(crate) async fn update_mcp_health_settings(
+    state: &AppState,
+    s: McpSettings,
+) -> Result<Value, ApiError> {
     if !s.valid() {
         return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
@@ -251,7 +257,10 @@ fn reliability_samples_sql(resource: &str) -> &'static str {
     }
 }
 
-pub(crate) async fn query_reliability_value(state: &AppState, q: &Window) -> Result<Value, ApiError> {
+pub(crate) async fn query_reliability_value(
+    state: &AppState,
+    q: &Window,
+) -> Result<Value, ApiError> {
     let pool = pool(state)?;
     let ids: Vec<_> = q.ids.split(',').filter(|s| !s.is_empty()).collect();
     if ids.len() > 100

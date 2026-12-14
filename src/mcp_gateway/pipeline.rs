@@ -168,16 +168,7 @@ pub async fn handle_mcp_post(
     }
 
     execute_forwarded_rpc(
-        &state,
-        &catalog,
-        &ep,
-        &headers,
-        body,
-        rpc_id,
-        &method,
-        call_kind,
-        tool_name,
-        req_bytes,
+        &state, &catalog, &ep, &headers, body, rpc_id, &method, call_kind, tool_name, req_bytes,
         t_start,
     )
     .await
@@ -318,7 +309,9 @@ pub(crate) async fn probe_server_with_hooks(
     )
     .await?
     {
-        McpPrepareExit::Continue => call_upstream(state, server, &body, &overrides, timeout_ms).await,
+        McpPrepareExit::Continue => {
+            call_upstream(state, server, &body, &overrides, timeout_ms).await
+        }
         McpPrepareExit::Rejected(rej) => anyhow::bail!("probe rejected: {}", rej.message),
     }
 }
@@ -653,8 +646,8 @@ async fn execute_forwarded_rpc(
                 rpc_error_code,
                 message,
             } => {
-                let http_status =
-                    StatusCode::from_u16(status_code.unwrap_or(403)).unwrap_or(StatusCode::FORBIDDEN);
+                let http_status = StatusCode::from_u16(status_code.unwrap_or(403))
+                    .unwrap_or(StatusCode::FORBIDDEN);
                 return jsonrpc_http_error(
                     http_status,
                     rpc_id,
@@ -735,9 +728,7 @@ async fn execute_forwarded_rpc(
         {
             Ok(McpRouteExit::Selected(sel)) => {
                 let default_up = static_upstream_tool.or_else(|| tool_name.clone());
-                let default_ro = static_match
-                    .as_ref()
-                    .is_some_and(|(b, _)| b.read_only_only);
+                let default_ro = static_match.as_ref().is_some_and(|(b, _)| b.read_only_only);
                 (
                     Some(sel.route_id),
                     sel.primary_server,
@@ -945,7 +936,12 @@ async fn execute_forwarded_rpc(
                             billing_details: None,
                         },
                     );
-                    return jsonrpc_http_error(http_status, rpc_id, rej.rpc_error_code, &rej.message);
+                    return jsonrpc_http_error(
+                        http_status,
+                        rpc_id,
+                        rej.rpc_error_code,
+                        &rej.message,
+                    );
                 }
                 Err(err) => {
                     let msg = format_hook_error(&err);
@@ -1026,8 +1022,14 @@ async fn execute_forwarded_rpc(
                 item.transport_type = server.transport_type.as_str().to_string();
             });
 
-            match call_upstream(state, server, &attempt_body, &attempt_overrides, attempt_timeout)
-                .await
+            match call_upstream(
+                state,
+                server,
+                &attempt_body,
+                &attempt_overrides,
+                attempt_timeout,
+            )
+            .await
             {
                 Ok(mut up) => {
                     // 3a. onMcpStreamEvent
@@ -1137,7 +1139,10 @@ async fn execute_forwarded_rpc(
                                             mcp_server_id: server.id.clone(),
                                             mcp_tool_id: tool_override.map(|o| o.id.clone()),
                                             call_kind: call_kind.to_string(),
-                                            transport_type: server.transport_type.as_str().to_string(),
+                                            transport_type: server
+                                                .transport_type
+                                                .as_str()
+                                                .to_string(),
                                             is_stream: up.is_stream,
                                             mcp_session_id: up.upstream_session_id,
                                             protocol_version: up.protocol_version,
@@ -1158,7 +1163,8 @@ async fn execute_forwarded_rpc(
                                             request_bytes: req_bytes,
                                             response_bytes: 0,
                                             stream_event_count: up.stream_event_count,
-                                            total_duration_ms: t_start.elapsed().as_secs_f64() * 1000.0,
+                                            total_duration_ms: t_start.elapsed().as_secs_f64()
+                                                * 1000.0,
                                             gateway_overhead_ms: binding_ms + attempt_prep_ms,
                                             binding_ms,
                                             attempt_prep_ms,
@@ -1197,7 +1203,10 @@ async fn execute_forwarded_rpc(
                                             mcp_server_id: server.id.clone(),
                                             mcp_tool_id: tool_override.map(|o| o.id.clone()),
                                             call_kind: call_kind.to_string(),
-                                            transport_type: server.transport_type.as_str().to_string(),
+                                            transport_type: server
+                                                .transport_type
+                                                .as_str()
+                                                .to_string(),
                                             is_stream: up.is_stream,
                                             mcp_session_id: up.upstream_session_id,
                                             protocol_version: up.protocol_version,
@@ -1218,7 +1227,8 @@ async fn execute_forwarded_rpc(
                                             request_bytes: req_bytes,
                                             response_bytes: 0,
                                             stream_event_count: up.stream_event_count,
-                                            total_duration_ms: t_start.elapsed().as_secs_f64() * 1000.0,
+                                            total_duration_ms: t_start.elapsed().as_secs_f64()
+                                                * 1000.0,
                                             gateway_overhead_ms: binding_ms + attempt_prep_ms,
                                             binding_ms,
                                             attempt_prep_ms,
@@ -1245,8 +1255,8 @@ async fn execute_forwarded_rpc(
                                     message,
                                     body: norm_body,
                                 } => {
-                                    let out_status =
-                                        StatusCode::from_u16(norm_status).unwrap_or(StatusCode::BAD_GATEWAY);
+                                    let out_status = StatusCode::from_u16(norm_status)
+                                        .unwrap_or(StatusCode::BAD_GATEWAY);
                                     let out_json = norm_body.unwrap_or_else(|| {
                                         json!({
                                             "jsonrpc": "2.0",
@@ -1291,7 +1301,10 @@ async fn execute_forwarded_rpc(
                                             mcp_server_id: server.id.clone(),
                                             mcp_tool_id: tool_override.map(|o| o.id.clone()),
                                             call_kind: call_kind.to_string(),
-                                            transport_type: server.transport_type.as_str().to_string(),
+                                            transport_type: server
+                                                .transport_type
+                                                .as_str()
+                                                .to_string(),
                                             is_stream: up.is_stream,
                                             mcp_session_id: up.upstream_session_id,
                                             protocol_version: up.protocol_version,
@@ -1307,12 +1320,17 @@ async fn execute_forwarded_rpc(
                                             tool_is_error,
                                             error_layer,
                                             upstream_outcome: Some(upstream_outcome),
-                                            downstream_status_code: Some(i32::from(out_status.as_u16())),
-                                            downstream_outcome: Some("normalized_error".to_string()),
+                                            downstream_status_code: Some(i32::from(
+                                                out_status.as_u16(),
+                                            )),
+                                            downstream_outcome: Some(
+                                                "normalized_error".to_string(),
+                                            ),
                                             request_bytes: req_bytes,
                                             response_bytes: 0,
                                             stream_event_count: up.stream_event_count,
-                                            total_duration_ms: t_start.elapsed().as_secs_f64() * 1000.0,
+                                            total_duration_ms: t_start.elapsed().as_secs_f64()
+                                                * 1000.0,
                                             gateway_overhead_ms: binding_ms + attempt_prep_ms,
                                             binding_ms,
                                             attempt_prep_ms,
@@ -1556,8 +1574,8 @@ async fn execute_forwarded_rpc(
                             message,
                             body: norm_body,
                         }) => {
-                            let out_status =
-                                StatusCode::from_u16(norm_status).unwrap_or(StatusCode::BAD_GATEWAY);
+                            let out_status = StatusCode::from_u16(norm_status)
+                                .unwrap_or(StatusCode::BAD_GATEWAY);
                             let out_json = norm_body.unwrap_or_else(|| {
                                 json!({
                                     "jsonrpc": "2.0",
@@ -1645,10 +1663,8 @@ async fn execute_forwarded_rpc(
                             return (out_status, Json(out_json)).into_response();
                         }
                         other => {
-                            let pass_through = matches!(
-                                other,
-                                Some(McpUpstreamErrorDecision::PassThrough { .. })
-                            );
+                            let pass_through =
+                                matches!(other, Some(McpUpstreamErrorDecision::PassThrough { .. }));
                             if let Some(
                                 McpUpstreamErrorDecision::Continue { state_patch }
                                 | McpUpstreamErrorDecision::PassThrough { state_patch }
@@ -1689,7 +1705,11 @@ async fn execute_forwarded_rpc(
                                     tool_is_error: false,
                                     error_layer: Some("transport".to_string()),
                                     upstream_outcome: Some("transport_error".to_string()),
-                                    downstream_status_code: Some(if will_fallback { 200 } else { 502 }),
+                                    downstream_status_code: Some(if will_fallback {
+                                        200
+                                    } else {
+                                        502
+                                    }),
                                     downstream_outcome: Some(if will_fallback {
                                         "fallback_retry".to_string()
                                     } else {

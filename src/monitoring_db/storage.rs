@@ -276,10 +276,8 @@ async fn query_postgres_storage_stats(
         postgres.total_index_bytes = non_neg_u64(row.try_get("total_index_bytes")?);
         postgres.total_seq_scans = non_neg_u64(row.try_get("total_seq_scans")?);
         postgres.total_idx_scans = non_neg_u64(row.try_get("total_idx_scans")?);
-        postgres.total_tables = usize::try_from(
-            non_neg_u64(row.try_get("total_tables")?),
-        )
-        .unwrap_or(0);
+        postgres.total_tables =
+            usize::try_from(non_neg_u64(row.try_get("total_tables")?)).unwrap_or(0);
         postgres.tx_committed = non_neg_u64(row.try_get("tx_committed")?);
         postgres.tx_rolled_back = non_neg_u64(row.try_get("tx_rolled_back")?);
         postgres.deadlocks = non_neg_u64(row.try_get("deadlocks")?);

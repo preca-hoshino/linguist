@@ -322,7 +322,12 @@ impl McpServerConfig {
     /// Returns sanitized credential pool slot descriptors (`id`, `enabled`), never secrets.
     #[must_use]
     pub fn credential_slots(&self) -> Vec<serde_json::Value> {
-        if self.credentials.get("authType").and_then(serde_json::Value::as_str) != Some("pool") {
+        if self
+            .credentials
+            .get("authType")
+            .and_then(serde_json::Value::as_str)
+            != Some("pool")
+        {
             return Vec::new();
         }
         self.credentials

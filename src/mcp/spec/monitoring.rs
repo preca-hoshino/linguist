@@ -107,21 +107,69 @@ pub(super) fn add_paths(paths: &mut Map<String, Value>) {
     );
 
     let dual_range_params = json!([
-        param_query("range", "Time range: 1h | 6h | 24h | 7d | 30d | 90d", "string"),
-        param_query("startTime", "Optional inclusive RFC 3339 start boundary", "string"),
-        param_query("endTime", "Optional exclusive RFC 3339 end boundary", "string"),
+        param_query(
+            "range",
+            "Time range: 1h | 6h | 24h | 7d | 30d | 90d",
+            "string"
+        ),
+        param_query(
+            "startTime",
+            "Optional inclusive RFC 3339 start boundary",
+            "string"
+        ),
+        param_query(
+            "endTime",
+            "Optional exclusive RFC 3339 end boundary",
+            "string"
+        ),
     ]);
 
     for (path, op_id, summary) in [
-        ("/api/v1/stats/monitoring/core/usage", "getCoreMonitoringUsage", "Get cross-domain Core request/call volume and overhead"),
-        ("/api/v1/stats/monitoring/core/cost", "getCoreMonitoringCost", "Get cross-domain Core cost breakdown between Model and MCP"),
-        ("/api/v1/stats/monitoring/core/errors", "getCoreMonitoringErrors", "Get cross-domain Core error count and error rate comparison"),
-        ("/api/v1/stats/monitoring/mcp/usage", "getMcpMonitoringUsage", "Get MCP usage, protocol distribution, hot tools, and bytes"),
-        ("/api/v1/stats/monitoring/mcp/performance", "getMcpMonitoringPerformance", "Get MCP latency percentiles and upstream breakdown"),
-        ("/api/v1/stats/monitoring/mcp/forwarding", "getMcpMonitoringForwarding", "Get MCP endpoint-to-server forwarding matrix and fallbacks"),
-        ("/api/v1/stats/monitoring/mcp/errors", "getMcpMonitoringErrors", "Get MCP three-layer error model (transport / jsonrpc / tool)"),
-        ("/api/v1/stats/monitoring/mcp/cost", "getMcpMonitoringCost", "Get MCP cost breakdown by day and endpoint"),
-        ("/api/v1/stats/monitoring/mcp/sessions", "getMcpMonitoringSessions", "Get MCP capability sync status and active inflight calls"),
+        (
+            "/api/v1/stats/monitoring/core/usage",
+            "getCoreMonitoringUsage",
+            "Get cross-domain Core request/call volume and overhead",
+        ),
+        (
+            "/api/v1/stats/monitoring/core/cost",
+            "getCoreMonitoringCost",
+            "Get cross-domain Core cost breakdown between Model and MCP",
+        ),
+        (
+            "/api/v1/stats/monitoring/core/errors",
+            "getCoreMonitoringErrors",
+            "Get cross-domain Core error count and error rate comparison",
+        ),
+        (
+            "/api/v1/stats/monitoring/mcp/usage",
+            "getMcpMonitoringUsage",
+            "Get MCP usage, protocol distribution, hot tools, and bytes",
+        ),
+        (
+            "/api/v1/stats/monitoring/mcp/performance",
+            "getMcpMonitoringPerformance",
+            "Get MCP latency percentiles and upstream breakdown",
+        ),
+        (
+            "/api/v1/stats/monitoring/mcp/forwarding",
+            "getMcpMonitoringForwarding",
+            "Get MCP endpoint-to-server forwarding matrix and fallbacks",
+        ),
+        (
+            "/api/v1/stats/monitoring/mcp/errors",
+            "getMcpMonitoringErrors",
+            "Get MCP three-layer error model (transport / jsonrpc / tool)",
+        ),
+        (
+            "/api/v1/stats/monitoring/mcp/cost",
+            "getMcpMonitoringCost",
+            "Get MCP cost breakdown by day and endpoint",
+        ),
+        (
+            "/api/v1/stats/monitoring/mcp/sessions",
+            "getMcpMonitoringSessions",
+            "Get MCP capability sync status and active inflight calls",
+        ),
     ] {
         paths.insert(
             path.to_string(),

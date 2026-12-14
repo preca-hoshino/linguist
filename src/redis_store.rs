@@ -295,7 +295,9 @@ impl RedisStore {
         let t0 = Instant::now();
         let res = tokio::time::timeout(
             self.cmd_timeout(),
-            redis::cmd("INFO").arg("all").query_async::<String>(&mut conn),
+            redis::cmd("INFO")
+                .arg("all")
+                .query_async::<String>(&mut conn),
         )
         .await;
         let elapsed = t0.elapsed();
@@ -625,8 +627,11 @@ fn parse_redis_info(raw: &str) -> RedisInfoSummary {
             _ => {}
         }
     }
-    out.top_commands
-        .sort_by(|a, b| b.calls.cmp(&a.calls).then_with(|| a.command.cmp(&b.command)));
+    out.top_commands.sort_by(|a, b| {
+        b.calls
+            .cmp(&a.calls)
+            .then_with(|| a.command.cmp(&b.command))
+    });
     out.top_commands.truncate(10);
     let reads = out.keyspace_hits + out.keyspace_misses;
     #[allow(clippy::cast_precision_loss)]

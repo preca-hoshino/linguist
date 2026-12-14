@@ -264,7 +264,10 @@ const fn default_true() -> bool {
 }
 
 /// Lists MCP servers with capability counts and script counts.
-pub(crate) async fn query_servers_list(state: &AppState, p: &ListParams) -> Result<Value, ApiError> {
+pub(crate) async fn query_servers_list(
+    state: &AppState,
+    p: &ListParams,
+) -> Result<Value, ApiError> {
     let Some(pool) = state.db_pool.as_ref() else {
         return Err(err_unavailable("PostgreSQL is not configured"));
     };
@@ -384,15 +387,15 @@ pub(crate) async fn query_server_detail(state: &AppState, id: &str) -> Result<Va
     .map_err(|e| err_internal(e.to_string()))?
     .ok_or_else(|| err_not_found("MCP server not found"))?;
 
-    let decrypted_credentials: Value =
-        match row.get::<Option<Vec<u8>>, _>("encrypted_credentials") {
-            Some(blob) => CatalogSecrets::from_env()
-                .ok()
-                .and_then(|secrets| secrets.open_provider(id, Some(blob)).ok())
-                .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-                .unwrap_or(Value::Null),
-            None => Value::Null,
-        };
+    let decrypted_credentials: Value = match row.get::<Option<Vec<u8>>, _>("encrypted_credentials")
+    {
+        Some(blob) => CatalogSecrets::from_env()
+            .ok()
+            .and_then(|secrets| secrets.open_provider(id, Some(blob)).ok())
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .unwrap_or(Value::Null),
+        None => Value::Null,
+    };
 
     let scripts: Vec<ScriptItem> = sqlx::query_as::<_, (String, String, String, bool, String)>(
         "SELECT id, slug, name, enabled, code FROM catalog_scripts \
@@ -473,10 +476,8 @@ pub(crate) async fn create_server_value(
         .engine
         .compile_chain(&scripts, ScriptScope::McpServer)
         .map_err(|e| err_bad_request(e.to_string()))?;
-    let id = generate_random(EntityKind::McpServer)
-        .map_err(|e| err_internal(e.to_string()))?;
-    let secrets =
-        CatalogSecrets::from_env().map_err(|e| err_internal(e.to_string()))?;
+    let id = generate_random(EntityKind::McpServer).map_err(|e| err_internal(e.to_string()))?;
+    let secrets = CatalogSecrets::from_env().map_err(|e| err_internal(e.to_string()))?;
     let enc_creds = if let Some(creds) = input.credentials {
         let s = serde_json::to_string(&creds).map_err(|e| err_bad_request(e.to_string()))?;
         secrets
@@ -486,7 +487,10 @@ pub(crate) async fn create_server_value(
         None
     };
 
-    let mut tx = pool.begin().await.map_err(|e| err_internal(e.to_string()))?;
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
     let pos: i64 = sqlx::query_scalar(
         "SELECT COALESCE(MAX(position), -1) + 1 FROM catalog_mcp_servers WHERE NOT is_deleted",
     )
@@ -579,8 +583,7 @@ pub(crate) async fn update_server_value(
     .map_err(|e| err_internal(e.to_string()))?
     .ok_or_else(|| err_not_found("MCP server not found"))?;
 
-    let secrets =
-        CatalogSecrets::from_env().map_err(|e| err_internal(e.to_string()))?;
+    let secrets = CatalogSecrets::from_env().map_err(|e| err_internal(e.to_string()))?;
     let enc_creds = if let Some(creds) = input.credentials {
         let s = serde_json::to_string(&creds).map_err(|e| err_bad_request(e.to_string()))?;
         Some(
@@ -592,7 +595,10 @@ pub(crate) async fn update_server_value(
         None
     };
 
-    let mut tx = pool.begin().await.map_err(|e| err_internal(e.to_string()))?;
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
     if is_system {
         if let Some(ref c) = compiled {
             sqlx::query(
@@ -752,7 +758,10 @@ pub(crate) async fn delete_server_value(state: &AppState, id: &str) -> Result<Va
             "System built-in Linguist Admin MCP cannot be deleted",
         ));
     }
-    let mut tx = pool.begin().await.map_err(|e| err_internal(e.to_string()))?;
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
     sqlx::query("DELETE FROM catalog_mcp_endpoint_bindings WHERE mcp_server_id = $1 OR fallback_server_id = $1")
         .bind(id)
         .execute(&mut *tx)
@@ -792,7 +801,15 @@ pub(crate) async fn test_server_value(state: &AppState, id: &str) -> Result<Valu
     };
 
     let req = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {} });
-    match Box::pin(probe_server_with_hooks(state, &server, req, "tools/list", 15_000)).await {
+    match Box::pin(probe_server_with_hooks(
+        state,
+        &server,
+        req,
+        "tools/list",
+        15_000,
+    ))
+    .await
+    {
         Ok(up) => {
             let tools = up
                 .body
@@ -855,7 +872,10 @@ async fn test_server(State(state): State<AppState>, Path(id): Path<String>) -> R
 }
 
 /// Lists MCP endpoints with binding summaries.
-pub(crate) async fn query_endpoints_list(state: &AppState, p: &ListParams) -> Result<Value, ApiError> {
+pub(crate) async fn query_endpoints_list(
+    state: &AppState,
+    p: &ListParams,
+) -> Result<Value, ApiError> {
     let Some(pool) = state.db_pool.as_ref() else {
         return Err(err_unavailable("PostgreSQL is not configured"));
     };
@@ -1072,14 +1092,21 @@ pub(crate) async fn create_endpoint_value(
         .engine
         .compile_chain(&scripts, ScriptScope::McpEndpoint)
         .map_err(|e| err_bad_request(e.to_string()))?;
-    let id = generate_random(EntityKind::McpEndpoint)
-        .map_err(|e| err_internal(e.to_string()))?;
-    let api_key = match input.api_key.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let id = generate_random(EntityKind::McpEndpoint).map_err(|e| err_internal(e.to_string()))?;
+    let api_key = match input
+        .api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         Some(k) => k.to_string(),
         None => generate_mcp_api_key().map_err(|e| err_internal(e.to_string()))?,
     };
 
-    let mut tx = pool.begin().await.map_err(|e| err_internal(e.to_string()))?;
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
     let pos: i64 = sqlx::query_scalar(
         "SELECT COALESCE(MAX(position), -1) + 1 FROM catalog_mcp_endpoints WHERE NOT is_deleted",
     )
@@ -1162,7 +1189,10 @@ pub(crate) async fn update_endpoint_value(
         ),
         None => None,
     };
-    let mut tx = pool.begin().await.map_err(|e| err_internal(e.to_string()))?;
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
     let updated = if let Some(ref c) = compiled {
         sqlx::query(
             "UPDATE catalog_mcp_endpoints SET slug = $2, name = $3, icon = $4, enabled = $5, \
@@ -1259,7 +1289,10 @@ pub(crate) async fn delete_endpoint_value(state: &AppState, id: &str) -> Result<
     if id.is_empty() {
         return Err(err_bad_request("Missing 'id'"));
     }
-    let mut tx = pool.begin().await.map_err(|e| err_internal(e.to_string()))?;
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
     sqlx::query("DELETE FROM catalog_mcp_endpoint_bindings WHERE endpoint_id = $1")
         .bind(id)
         .execute(&mut *tx)
@@ -1297,7 +1330,10 @@ pub(crate) async fn rotate_endpoint_key_value(
         return Err(err_unavailable("PostgreSQL is not configured"));
     };
     let new_key = generate_mcp_api_key().map_err(|e| err_internal(e.to_string()))?;
-    let mut tx = pool.begin().await.map_err(|e| err_internal(e.to_string()))?;
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
     let row = sqlx::query(
         "UPDATE catalog_mcp_endpoints \
          SET previous_api_key = api_key, previous_api_key_expires_at = NOW() + interval '10 minutes', \
@@ -1380,7 +1416,9 @@ pub(crate) struct McpAdminSettingsDto {
 }
 
 /// Loads the singleton built-in Admin MCP settings row.
-pub(crate) async fn load_admin_settings_dto(pool: &PgPool) -> Result<McpAdminSettingsDto, sqlx::Error> {
+pub(crate) async fn load_admin_settings_dto(
+    pool: &PgPool,
+) -> Result<McpAdminSettingsDto, sqlx::Error> {
     sqlx::query_as(
         "SELECT enabled, redact_secrets, allow_write_operations, allow_destructive_operations, \
                 allow_code_mode, allow_model_catalog, allow_mcp_catalog, allow_model_telemetry, \
@@ -1654,7 +1692,11 @@ pub(crate) async fn query_recent_mcp_logs_value(
             let ep_id = ep_id_opt.as_deref().unwrap_or_default().to_string();
             let srv_id = r.get::<String, _>("mcp_server_id");
             let (ep_slug, ep_name, ep_icon) = if ep_id.is_empty() {
-                ("system".to_string(), "System".to_string(), "system".to_string())
+                (
+                    "system".to_string(),
+                    "System".to_string(),
+                    "system".to_string(),
+                )
             } else {
                 let (s, n, i, _) = catalog.directory.mcp_endpoint_display(&ep_id);
                 (s, n, i)
@@ -1894,10 +1936,12 @@ pub(crate) async fn create_mcp_route_value(
         .map_err(|e| err_bad_request(e.to_string()))?;
     let derived_bindings =
         serde_json::to_value(&compiled.mcp_bindings).map_err(|e| err_internal(e.to_string()))?;
-    let id =
-        generate_random(EntityKind::McpRoute).map_err(|e| err_internal(e.to_string()))?;
+    let id = generate_random(EntityKind::McpRoute).map_err(|e| err_internal(e.to_string()))?;
 
-    let mut tx = pool.begin().await.map_err(|e| err_internal(e.to_string()))?;
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
     let pos: i64 = sqlx::query_scalar(
         "SELECT COALESCE(MAX(position), -1) + 1 FROM catalog_mcp_routes WHERE NOT is_deleted",
     )
@@ -1980,7 +2024,10 @@ pub(crate) async fn update_mcp_route_value(
         None => None,
     };
 
-    let mut tx = pool.begin().await.map_err(|e| err_internal(e.to_string()))?;
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
     let updated = if let Some(ref c) = compiled {
         let derived_bindings =
             serde_json::to_value(&c.mcp_bindings).map_err(|e| err_internal(e.to_string()))?;
@@ -2059,7 +2106,10 @@ pub(crate) async fn delete_mcp_route_value(state: &AppState, id: &str) -> Result
     if id.is_empty() {
         return Err(err_bad_request("Missing 'id'"));
     }
-    let mut tx = pool.begin().await.map_err(|e| err_internal(e.to_string()))?;
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
     sqlx::query(
         "UPDATE catalog_scripts SET is_deleted = TRUE, deleted_at = NOW(), position = NULL, updated_at = NOW() \
          WHERE mcp_route_id = $1 AND NOT is_deleted",
@@ -2107,7 +2157,10 @@ pub(crate) async fn reorder_mcp_routes_value(
     if input.ids.is_empty() {
         return Err(err_bad_request("ids must not be empty"));
     }
-    let mut tx = pool.begin().await.map_err(|e| err_internal(e.to_string()))?;
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
     let active_ids: Vec<String> = sqlx::query_scalar(
         "SELECT id FROM catalog_mcp_routes WHERE NOT is_deleted ORDER BY position ASC, id ASC",
     )

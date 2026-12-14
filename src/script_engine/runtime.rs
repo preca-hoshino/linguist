@@ -281,12 +281,12 @@ impl ScriptRuntimePool {
                 "onIngress" | "onMcpIngress" => &["continue", "reject", "respondLocal"],
                 "onRoute" | "onMcpRoute" => &["continue", "skip", "selectRoute", "reject"],
                 "onMcpListTools" => &["continue", "skip", "replaceTools", "reject"],
-                "onPrepareAttempt" | "onMcpPrepareAttempt" => &["continue", "patchRequest", "reject"],
+                "onPrepareAttempt" | "onMcpPrepareAttempt" => {
+                    &["continue", "patchRequest", "reject"]
+                }
                 "onResponseHeaders" => &["continue", "configureResponse"],
                 "onResponse" | "onMcpResponse" => &["continue", "replaceJson"],
-                "onStreamEvent" | "onMcpStreamEvent" => {
-                    &["continue", "replaceDelta", "dropDelta"]
-                }
+                "onStreamEvent" | "onMcpStreamEvent" => &["continue", "replaceDelta", "dropDelta"],
                 "onUpstreamError" => &[
                     "continue",
                     "passThrough",
