@@ -122,7 +122,27 @@ export interface CatalogStatus {
   syncError: string | null;
 }
 
-export type ScriptScope = "project" | "callModel" | "route" | "model" | "provider";
+export type ScriptScope =
+  | "project"
+  | "callModel"
+  | "route"
+  | "model"
+  | "provider"
+  | "mcpServer"
+  | "mcpEndpoint"
+  | "mcpRoute"
+  | "mcpTool";
+
+export interface McpCompiledBinding {
+  endpoints: string[];
+  server: string;
+  fallbacks: string[];
+  enabled: boolean;
+  namespacePrefix: string;
+  allowTools?: string[] | null;
+  denyTools: string[];
+  readOnlyOnly: boolean;
+}
 
 export interface ValidateScriptsResult {
   ok: boolean;
@@ -130,6 +150,7 @@ export interface ValidateScriptsResult {
   tags?: string[];
   meta?: JsonObject;
   hooks?: string[];
+  bindings?: McpCompiledBinding[];
   error?: string;
   message?: string;
 }

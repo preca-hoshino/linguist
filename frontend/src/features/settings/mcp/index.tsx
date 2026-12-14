@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { useAuth } from "@/context/auth-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -16,6 +16,14 @@ interface AdminSettings {
   enabled: boolean;
   redactSecrets: boolean;
   allowWriteOperations: boolean;
+  allowDestructiveOperations: boolean;
+  allowCodeMode: boolean;
+  allowModelCatalog: boolean;
+  allowMcpCatalog: boolean;
+  allowModelTelemetry: boolean;
+  allowMcpTelemetry: boolean;
+  allowCoreMonitoring: boolean;
+  allowBilling: boolean;
   maxConcurrency: number;
   cpuTimeoutMs: number;
   wallTimeoutMs: number;
@@ -32,6 +40,57 @@ interface BoundEndpoint {
   enabled: boolean;
   readOnlyOnly: boolean;
 }
+
+const SCOPE_GROUPS = [
+  {
+    id: "core",
+    titleKey: "settings.mcp.scopeGroupCore",
+    items: [
+      {
+        key: "allowCoreMonitoring",
+        labelKey: "settings.mcp.scopeCoreMonitoring",
+        descKey: "settings.mcp.scopeCoreMonitoringDesc",
+      },
+      {
+        key: "allowBilling",
+        labelKey: "settings.mcp.scopeBilling",
+        descKey: "settings.mcp.scopeBillingDesc",
+      },
+    ],
+  },
+  {
+    id: "model-gateway",
+    titleKey: "nav.groups.modelGateway",
+    items: [
+      {
+        key: "allowModelCatalog",
+        labelKey: "settings.mcp.scopeModelCatalog",
+        descKey: "settings.mcp.scopeModelCatalogDesc",
+      },
+      {
+        key: "allowModelTelemetry",
+        labelKey: "settings.mcp.scopeModelTelemetry",
+        descKey: "settings.mcp.scopeModelTelemetryDesc",
+      },
+    ],
+  },
+  {
+    id: "mcp-gateway",
+    titleKey: "nav.groups.mcpGateway",
+    items: [
+      {
+        key: "allowMcpCatalog",
+        labelKey: "settings.mcp.scopeMcpCatalog",
+        descKey: "settings.mcp.scopeMcpCatalogDesc",
+      },
+      {
+        key: "allowMcpTelemetry",
+        labelKey: "settings.mcp.scopeMcpTelemetry",
+        descKey: "settings.mcp.scopeMcpTelemetryDesc",
+      },
+    ],
+  },
+] as const;
 
 export function McpSettings() {
   const { t } = useTranslation();
@@ -80,110 +139,218 @@ export function McpSettings() {
   };
 
   return (
-    <ContentSection title={t("settings.mcp.title")} desc={t("settings.mcp.desc")}>
+    <ContentSection title={t("settings.mcp.title")} desc={t("settings.mcp.desc")} wide>
       <div className="space-y-5">
         {settings ? (
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">{t("settings.mcp.securityTitle")}</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="flex items-center justify-between rounded-lg border px-3 py-2">
-                <div>
-                  <Label>{t("settings.mcp.enableEngine")}</Label>
-                  <p className="text-xs text-muted-foreground">
-                    {t("settings.mcp.enableEngineDesc")}
-                  </p>
-                </div>
-                <Switch
-                  checked={settings.enabled}
-                  onCheckedChange={(v) => { setSettings({ ...settings, enabled: v }); }}
-                />
-              </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleSave();
+            }}
+            className="space-y-5"
+          >
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">{t("settings.mcp.scopesTitle")}</CardTitle>
+                <CardDescription className="text-xs">
+                  {t("settings.mcp.scopesDesc")}
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+                {SCOPE_GROUPS.map((group) => (
+                  <div key={group.id} className="space-y-2.5">
+                    <div className="px-0.5 text-xs font-medium text-muted-foreground">
+                      {t(group.titleKey)}
+                    </div>
+                    <div className="space-y-2">
+                      {group.items.map(({ key, labelKey, descKey }) => (
+                        <div
+                          key={key}
+                          className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5"
+                        >
+                          <div className="min-w-0 space-y-0.5">
+                            <Label className="text-sm">{t(labelKey)}</Label>
+                            <p className="text-xs text-muted-foreground">{t(descKey)}</p>
+                          </div>
+                          <Switch
+                            checked={settings[key]}
+                            onCheckedChange={(v) => {
+                              setSettings({ ...settings, [key]: v });
+                            }}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
 
-              <div className="flex items-center justify-between rounded-lg border px-3 py-2">
-                <div>
-                  <Label>{t("settings.mcp.redactSecrets")}</Label>
-                  <p className="text-xs text-muted-foreground">
-                    {t("settings.mcp.redactSecretsDesc")}
-                  </p>
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">{t("settings.mcp.miscTitle")}</CardTitle>
+                <CardDescription className="text-xs">
+                  {t("settings.mcp.miscDesc")}
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                <div className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5">
+                  <div className="min-w-0 space-y-0.5">
+                    <Label>{t("settings.mcp.enableEngine")}</Label>
+                    <p className="text-xs text-muted-foreground">
+                      {t("settings.mcp.enableEngineDesc")}
+                    </p>
+                  </div>
+                  <Switch
+                    checked={settings.enabled}
+                    onCheckedChange={(v) => {
+                      setSettings({ ...settings, enabled: v });
+                    }}
+                  />
                 </div>
-                <Switch
-                  checked={settings.redactSecrets}
-                  onCheckedChange={(v) => { setSettings({ ...settings, redactSecrets: v }); }}
-                />
-              </div>
 
-              <div className="flex items-center justify-between rounded-lg border px-3 py-2">
-                <div>
-                  <Label>{t("settings.mcp.allowWrites")}</Label>
-                  <p className="text-xs text-muted-foreground">
-                    {t("settings.mcp.allowWritesDesc")}
-                  </p>
+                <div className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5">
+                  <div className="min-w-0 space-y-0.5">
+                    <Label>{t("settings.mcp.redactSecrets")}</Label>
+                    <p className="text-xs text-muted-foreground">
+                      {t("settings.mcp.redactSecretsDesc")}
+                    </p>
+                  </div>
+                  <Switch
+                    checked={settings.redactSecrets}
+                    onCheckedChange={(v) => {
+                      setSettings({ ...settings, redactSecrets: v });
+                    }}
+                  />
                 </div>
-                <Switch
-                  checked={settings.allowWriteOperations}
-                  onCheckedChange={(v) => { setSettings({ ...settings, allowWriteOperations: v }); }}
-                />
-              </div>
 
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                <div className="space-y-1">
-                  <Label className="text-xs">{t("settings.mcp.maxConcurrency")}</Label>
-                  <Input
-                    type="number"
-                    value={settings.maxConcurrency}
-                    onChange={(e) => { setSettings({ ...settings, maxConcurrency: Number(e.target.value) }); }}
+                <div className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5">
+                  <div className="min-w-0 space-y-0.5">
+                    <Label>{t("settings.mcp.allowWrites")}</Label>
+                    <p className="text-xs text-muted-foreground">
+                      {t("settings.mcp.allowWritesDesc")}
+                    </p>
+                  </div>
+                  <Switch
+                    checked={settings.allowWriteOperations}
+                    onCheckedChange={(v) => {
+                      setSettings({
+                        ...settings,
+                        allowWriteOperations: v,
+                        allowDestructiveOperations: v ? settings.allowDestructiveOperations : false,
+                      });
+                    }}
                   />
                 </div>
-                <div className="space-y-1">
-                  <Label className="text-xs">{t("settings.mcp.cpuTimeoutMs")}</Label>
-                  <Input
-                    type="number"
-                    value={settings.cpuTimeoutMs}
-                    onChange={(e) => { setSettings({ ...settings, cpuTimeoutMs: Number(e.target.value) }); }}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-xs">{t("settings.mcp.totalTimeoutMs")}</Label>
-                  <Input
-                    type="number"
-                    value={settings.wallTimeoutMs}
-                    onChange={(e) => { setSettings({ ...settings, wallTimeoutMs: Number(e.target.value) }); }}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-xs">{t("settings.mcp.memoryLimitMib")}</Label>
-                  <Input
-                    type="number"
-                    value={settings.memoryLimitMb}
-                    onChange={(e) => { setSettings({ ...settings, memoryLimitMb: Number(e.target.value) }); }}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-xs">{t("settings.mcp.maxApiCalls")}</Label>
-                  <Input
-                    type="number"
-                    value={settings.maxApiCalls}
-                    onChange={(e) => { setSettings({ ...settings, maxApiCalls: Number(e.target.value) }); }}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-xs">{t("settings.mcp.maxOutputChars")}</Label>
-                  <Input
-                    type="number"
-                    value={settings.maxOutputChars}
-                    onChange={(e) => { setSettings({ ...settings, maxOutputChars: Number(e.target.value) }); }}
-                  />
-                </div>
-              </div>
 
-              <Button onClick={() => void handleSave()} disabled={saving}>
-                <Save className="size-4" />
-                {saving ? t("settings.mcp.saving") : t("settings.mcp.saveBtn")}
-              </Button>
-            </CardContent>
-          </Card>
+                <div className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5">
+                  <div className="min-w-0 space-y-0.5">
+                    <Label>{t("settings.mcp.allowDestructive")}</Label>
+                    <p className="text-xs text-muted-foreground">
+                      {t("settings.mcp.allowDestructiveDesc")}
+                    </p>
+                  </div>
+                  <Switch
+                    disabled={!settings.allowWriteOperations}
+                    checked={settings.allowWriteOperations && settings.allowDestructiveOperations}
+                    onCheckedChange={(v) => {
+                      setSettings({ ...settings, allowDestructiveOperations: v });
+                    }}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5">
+                  <div className="min-w-0 space-y-0.5">
+                    <Label>{t("settings.mcp.allowCodeMode")}</Label>
+                    <p className="text-xs text-muted-foreground">
+                      {t("settings.mcp.allowCodeModeDesc")}
+                    </p>
+                  </div>
+                  <Switch
+                    checked={settings.allowCodeMode}
+                    onCheckedChange={(v) => {
+                      setSettings({ ...settings, allowCodeMode: v });
+                    }}
+                  />
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">{t("settings.mcp.sandboxTitle")}</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+                  <div className="space-y-1">
+                    <Label className="text-xs">{t("settings.mcp.maxConcurrency")}</Label>
+                    <Input
+                      type="number"
+                      value={settings.maxConcurrency}
+                      onChange={(e) => {
+                        setSettings({ ...settings, maxConcurrency: Number(e.target.value) });
+                      }}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">{t("settings.mcp.cpuTimeoutMs")}</Label>
+                    <Input
+                      type="number"
+                      value={settings.cpuTimeoutMs}
+                      onChange={(e) => {
+                        setSettings({ ...settings, cpuTimeoutMs: Number(e.target.value) });
+                      }}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">{t("settings.mcp.totalTimeoutMs")}</Label>
+                    <Input
+                      type="number"
+                      value={settings.wallTimeoutMs}
+                      onChange={(e) => {
+                        setSettings({ ...settings, wallTimeoutMs: Number(e.target.value) });
+                      }}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">{t("settings.mcp.memoryLimitMib")}</Label>
+                    <Input
+                      type="number"
+                      value={settings.memoryLimitMb}
+                      onChange={(e) => {
+                        setSettings({ ...settings, memoryLimitMb: Number(e.target.value) });
+                      }}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">{t("settings.mcp.maxApiCalls")}</Label>
+                    <Input
+                      type="number"
+                      value={settings.maxApiCalls}
+                      onChange={(e) => {
+                        setSettings({ ...settings, maxApiCalls: Number(e.target.value) });
+                      }}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">{t("settings.mcp.maxOutputChars")}</Label>
+                    <Input
+                      type="number"
+                      value={settings.maxOutputChars}
+                      onChange={(e) => {
+                        setSettings({ ...settings, maxOutputChars: Number(e.target.value) });
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <Button type="submit" disabled={saving}>
+                  <Save className="size-4" />
+                  {saving ? t("settings.mcp.saving") : t("settings.mcp.saveBtn")}
+                </Button>
+              </CardContent>
+            </Card>
+          </form>
         ) : null}
 
         <Card>
@@ -200,7 +367,10 @@ export function McpSettings() {
               <p className="text-xs text-muted-foreground">{t("settings.mcp.noBindings")}</p>
             ) : (
               boundEndpoints.map((ep) => (
-                <div key={ep.id} className="flex items-center justify-between rounded border px-3 py-2 text-sm">
+                <div
+                  key={ep.id}
+                  className="flex items-center justify-between rounded border px-3 py-2 text-sm"
+                >
                   <div>
                     <span className="font-medium">{ep.name}</span>{" "}
                     <span className="mono text-xs text-muted-foreground">/mcp/{ep.slug}</span>

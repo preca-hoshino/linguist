@@ -14,6 +14,7 @@ import { CATALOG_RESOURCES, catalogPath, type CatalogResource } from "@/features
 import { DashboardPage } from "@/features/dashboard";
 import { RequestLogsPage } from "@/features/logs";
 import { McpEndpointsPage } from "@/features/mcp-gateway/endpoints-page";
+import { McpRoutesPage } from "@/features/mcp-gateway/routes-page";
 import { McpServersPage } from "@/features/mcp-gateway/servers-page";
 import { McpLogsPage } from "@/features/mcp-logs";
 import { ScriptLogsPage } from "@/features/script-logs";
@@ -24,7 +25,6 @@ import { AppearanceSettings } from "@/features/settings/appearance";
 import { HealthSettings } from "@/features/settings/health";
 import { McpSettings } from "@/features/settings/mcp";
 import { PreferencesSettings } from "@/features/settings/preferences";
-import { SystemSettings } from "@/features/settings/system";
 
 const resources: readonly CatalogResource[] = CATALOG_RESOURCES;
 
@@ -116,6 +116,7 @@ export function App() {
                     <Route path="/mcp-logs" element={<McpLogsPage />} />
                     <Route path="/mcp-servers" element={<McpServersPage />} />
                     <Route path="/mcp-endpoints" element={<McpEndpointsPage />} />
+                    <Route path="/mcp-routes" element={<McpRoutesPage />} />
                     <Route path="/script-logs" element={<ScriptLogsPage />} />
                     {resources.map((resource) => (
                       <Route
@@ -128,7 +129,10 @@ export function App() {
                       <Route index element={<AppearanceSettings />} />
                       <Route path="preferences" element={<PreferencesSettings />} />
                       <Route path="account" element={<AccountSettings />} />
-                      <Route path="system" element={<SystemSettings />} />
+                      <Route
+                        path="system"
+                        element={<Navigate replace to="/data?scope=core&tab=storage" />}
+                      />
                       <Route path="mcp" element={<McpSettings />} />
                       <Route path="health" element={<HealthSettings />} />
                       <Route path="*" element={<Navigate replace to="/settings" />} />

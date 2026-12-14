@@ -37,8 +37,8 @@ import type { ScriptEntity, ScriptLog, ScriptLogsResponse } from "./types";
 const HOOKS = [
   "onIngress", "onRoute", "onPrepareAttempt", "onResponseHeaders", "onResponse",
   "onStreamEvent", "onUpstreamError", "onBilling", "onFinalize", "onHealthCheck",
-  "onMcpIngress", "onMcpPrepareAttempt", "onMcpResponse", "onMcpStreamEvent",
-  "onMcpUpstreamError", "onMcpBilling", "onMcpFinalize", "onMcpHealthCheck",
+  "onMcpIngress", "onMcpListTools", "onMcpRoute", "onMcpPrepareAttempt", "onMcpResponse",
+  "onMcpStreamEvent", "onMcpUpstreamError", "onMcpBilling", "onMcpFinalize", "onMcpHealthCheck",
 ];
 const EMPTY: ScriptLog[] = [];
 

@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
-import { LogOut, Palette, Settings, ShieldCheck, SlidersHorizontal } from "lucide-react";
+import { LogOut, Palette, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import useDialogState from "@/hooks/use-dialog-state";
 import { useAuth } from "@/context/auth-provider";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -67,12 +67,6 @@ export function ProfileDropdown() {
               <Link to="/settings/account">
                 <ShieldCheck />
                 {t("nav.items.account")}
-              </Link>
-            </DropdownMenuItem>
-            <DropdownMenuItem asChild>
-              <Link to="/settings/system">
-                <Settings />
-                {t("nav.items.systemStatus")}
               </Link>
             </DropdownMenuItem>
           </DropdownMenuGroup>

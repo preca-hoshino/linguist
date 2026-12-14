@@ -1,3 +1,4 @@
+import { ExternalLink } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { DISPLAY_CURRENCIES } from "@/lib/currency";
@@ -203,7 +204,7 @@ export function PreferencesSettings() {
           </div>
         </div>
 
-        <div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <Button
             type="button"
             variant="outline"
@@ -213,6 +214,12 @@ export function PreferencesSettings() {
             }}
           >
             {t("settings.preferences.resetBtn")}
+          </Button>
+          <Button variant="ghost" size="sm" asChild>
+            <a href="/third-party-notices.txt" target="_blank" rel="noreferrer" className="gap-1.5 text-muted-foreground">
+              {t("settings.preferences.viewNotices")}
+              <ExternalLink className="size-3.5" />
+            </a>
           </Button>
         </div>
       </div>

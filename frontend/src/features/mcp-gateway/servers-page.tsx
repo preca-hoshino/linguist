@@ -1,33 +1,45 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router";
+import { useSearchParams } from "react-router";
 import type { ColumnDef, SortingState } from "@tanstack/react-table";
 import {
   Ban,
   CheckCircle2,
   Code2,
+  Copy,
+  Globe,
   KeyRound,
   Lock,
   MoreVertical,
   Pencil,
-  Play,
   Plus,
+  Radio,
   RefreshCw,
-  Settings2,
+  Terminal,
   Trash2,
   Wrench,
 } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { useAuth } from "@/context/auth-provider";
+import { useRealtime } from "@/context/realtime-provider";
 import {
-  CatalogStatusBadge,
   ShortHashBadge,
+  TagsCell,
 } from "@/features/catalog/components/catalog-cells";
+import {
+  CircuitBadge,
+  HealthBar,
+  HistoryContext,
+  RangeSelect,
+  useHealthHistory,
+} from "@/features/catalog/components/health-history";
 import {
   DataTable,
   DataTableColumnHeader,
   type DataTableFilterConfig,
 } from "@/components/data-table";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { EntityDisplay } from "@/components/entity-display";
 import { GithubLink } from "@/components/github-link";
 import { LanguageSwitch } from "@/components/language-switch";
@@ -37,7 +49,6 @@ import { ProfileDropdown } from "@/components/profile-dropdown";
 import { RealtimeStatusBadge } from "@/components/realtime-status-badge";
 import { Search } from "@/components/search";
 import { ThemeSwitch } from "@/components/theme-switch";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -66,6 +77,32 @@ function transportLabel(t: McpServerListItem["transportType"]): string {
   }
 }
 
+function TransportIcon({
+  type,
+  isSystem,
+}: {
+  type: McpServerListItem["transportType"];
+  isSystem: boolean;
+}) {
+  switch (type) {
+    case "streamable_http":
+      return <Globe className="size-4 shrink-0 text-muted-foreground" />;
+    case "sse":
+      return <Radio className="size-4 shrink-0 text-muted-foreground" />;
+    case "stdio":
+      return <Terminal className="size-4 shrink-0 text-muted-foreground" />;
+    case "builtin":
+      return (
+        <Lock
+          className={cn(
+            "size-4 shrink-0",
+            isSystem ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground",
+          )}
+        />
+      );
+  }
+}
+
 function transportTarget(item: McpServerListItem): string {
   if (item.transportType === "builtin") return "linguist://admin-mcp";
   if (item.transportType === "stdio") {
@@ -82,7 +119,10 @@ function transportTarget(item: McpServerListItem): string {
 export function McpServersPage() {
   const { t } = useTranslation();
   const { csrfToken } = useAuth();
+  const { onEvent } = useRealtime();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [items, setItems] = useState<McpServerListItem[]>([]);
+  const [revision, setRevision] = useState<number>(0);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [searchValue, setSearchValue] = useState("");
@@ -92,9 +132,17 @@ export function McpServersPage() {
 
   const [editorState, setEditorState] = useState<
     | { mode: "create" }
-    | { mode: "edit"; serverId: string; initialTab: McpEditorTab }
+    | { mode: "edit"; serverId: string; initialTab: McpEditorTab; initialFocus?: "tools" }
     | null
   >(null);
+
+  const urlEditId = searchParams.get("edit");
+  const urlTab: McpEditorTab = searchParams.get("tab") === "scripts" ? "scripts" : "properties";
+  const activeEditor =
+    editorState ??
+    (urlEditId
+      ? { mode: "edit" as const, serverId: urlEditId, initialTab: urlTab, initialFocus: undefined }
+      : null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -103,8 +151,9 @@ export function McpServersPage() {
         credentials: "same-origin",
       });
       if (res.ok) {
-        const data = (await res.json()) as { items: McpServerListItem[] };
+        const data = (await res.json()) as { items: McpServerListItem[]; revision?: number };
         setItems(data.items);
+        if (typeof data.revision === "number") setRevision(data.revision);
       }
     } finally {
       setLoading(false);
@@ -114,6 +163,10 @@ export function McpServersPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => onEvent("catalog.changed", () => {
+    void load();
+  }), [load, onEvent]);
 
   const handleToggleEnabled = useCallback(
     async (item: McpServerListItem) => {
@@ -136,6 +189,8 @@ export function McpServersPage() {
             transportConfig: item.transportConfig,
             healthEnabled: item.healthEnabled,
             healthMode: item.healthMode,
+            healthToolName: item.healthToolName ?? null,
+            healthToolArgs: item.healthToolArgs ?? null,
           }),
         });
         if (!res.ok) {
@@ -197,11 +252,18 @@ export function McpServersPage() {
     [csrfToken, load, t],
   );
 
+  const history = useHealthHistory(
+    "mcp-servers",
+    items.map((item) => item.id).join(","),
+    revision,
+  );
+
   const filteredItems = useMemo(() => {
     const q = searchValue.trim().toLowerCase();
     return items.filter((item) => {
       if (q) {
-        const hay = `${item.id} ${item.name} ${item.slug} ${transportTarget(item)}`.toLowerCase();
+        const tagsStr = (item.derivedTags ?? []).join(" ");
+        const hay = `${item.id} ${item.name} ${item.slug} ${transportTarget(item)} ${tagsStr}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       if (transportFilter.length > 0 && !transportFilter.includes(item.transportType)) {
@@ -292,35 +354,37 @@ export function McpServersPage() {
         cell: ({ row }) => {
           const item = row.original;
           return (
-            <div className="flex items-center gap-2">
-              <Button
-                variant="ghost"
-                size="sm"
-                className="-ms-2 h-auto max-w-64 justify-start gap-2.5 px-2 py-1 text-start font-normal hover:bg-muted/80"
-                onClick={() => { setEditorState({ mode: "edit", serverId: item.id, initialTab: "properties" }); }
-                }
-              >
-                <EntityDisplay
-                  id={item.id}
-                  slug={item.slug}
-                  name={item.name}
-                  icon={item.icon}
-                  subtitle={item.slug}
-                  size={24}
-                />
-              </Button>
-              {item.isSystem ? (
-                <Badge
-                  variant="outline"
-                  className="shrink-0 border-emerald-500/40 bg-emerald-500/10 text-[11px] text-emerald-600 dark:text-emerald-400"
-                >
-                  <Lock className="mr-1 size-3" />
-                  {t("mcpGateway.common.builtinBadge")}
-                </Badge>
-              ) : null}
-            </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="-ms-2 h-auto max-w-64 justify-start gap-2.5 px-2 py-1 text-start font-normal hover:bg-muted/80"
+              onClick={() => { setEditorState({ mode: "edit", serverId: item.id, initialTab: "properties" }); }}
+            >
+              <EntityDisplay
+                id={item.id}
+                slug={item.slug}
+                name={item.name}
+                icon={item.icon}
+                subtitle={item.slug}
+                size={24}
+              />
+            </Button>
           );
         },
+      },
+      {
+        id: "enabled",
+        accessorKey: "enabled",
+        meta: { label: t("mcpGateway.common.status") },
+        header: ({ column }) => <DataTableColumnHeader column={column} title={t("mcpGateway.common.status")} />,
+        cell: ({ row }) => <CircuitBadge id={row.original.id} enabled={row.original.enabled} />,
+      },
+      {
+        id: "reliability",
+        enableSorting: false,
+        meta: { label: t("catalog.columns.monitoring") },
+        header: () => t("catalog.columns.monitoring"),
+        cell: ({ row }) => <HealthBar id={row.original.id} />,
       },
       {
         id: "transportType",
@@ -329,24 +393,46 @@ export function McpServersPage() {
         header: ({ column }) => <DataTableColumnHeader column={column} title={t("mcpGateway.servers.colTransport")} />,
         cell: ({ row }) => {
           const item = row.original;
-          const target = transportTarget(item);
+          const isBuiltinGreen = item.isSystem || item.transportType === "builtin";
           return (
-            <div className="min-w-0 space-y-0.5">
-              <div className="flex items-center gap-1.5">
-                <Badge variant="outline" className="mono text-[11px]">
-                  {transportLabel(item.transportType)}
-                </Badge>
-                {item.hasCredentials ? (
-                  <KeyRound className="size-3.5 text-muted-foreground" aria-label={t("mcpGateway.common.credentialsEncrypted")} />
-                ) : null}
-              </div>
-              <div
-                className="mono max-w-56 truncate text-[11px] text-muted-foreground"
-                title={target}
+            <div className="flex items-center gap-2">
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1.5 text-[13px] font-medium",
+                  isBuiltinGreen ? "text-emerald-600 dark:text-emerald-400" : "text-foreground",
+                )}
               >
-                {target}
-              </div>
+                <TransportIcon type={item.transportType} isSystem={isBuiltinGreen} />
+                <span>{transportLabel(item.transportType)}</span>
+              </span>
+              {item.hasCredentials ? (
+                <KeyRound className="size-3.5 text-muted-foreground" aria-label={t("mcpGateway.common.credentialsEncrypted")} />
+              ) : null}
             </div>
+          );
+        },
+      },
+      {
+        id: "target",
+        accessorFn: (row) => transportTarget(row),
+        meta: { label: t("mcpGateway.servers.colTarget") },
+        header: ({ column }) => <DataTableColumnHeader column={column} title={t("mcpGateway.servers.colTarget")} />,
+        cell: ({ row }) => {
+          const target = transportTarget(row.original);
+          return (
+            <button
+              type="button"
+              className="group mono -ms-1.5 inline-flex max-w-60 items-center gap-1.5 rounded-md px-1.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground"
+              title={t("mcpGateway.servers.clickCopyTarget")}
+              onClick={(e) => {
+                e.stopPropagation();
+                void navigator.clipboard.writeText(target);
+                toast.success(t("mcpGateway.servers.copiedTarget"));
+              }}
+            >
+              <span className="truncate">{target}</span>
+              <Copy className="size-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-70" />
+            </button>
           );
         },
       },
@@ -356,10 +442,22 @@ export function McpServersPage() {
         meta: { label: t("mcpGateway.servers.colTools") },
         header: ({ column }) => <DataTableColumnHeader column={column} title={t("mcpGateway.servers.colTools")} />,
         cell: ({ row }) => (
-          <span className="mono inline-flex items-center gap-1.5 text-xs font-medium tabular-nums">
-            <Wrench className="size-3.5 text-muted-foreground" />
-            {t("mcpGateway.common.toolsCount", { count: row.original.toolCount })}
-          </span>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="-ms-2 h-7 gap-1.5 px-2 text-xs font-medium text-primary hover:bg-muted/80"
+            onClick={() => {
+              setEditorState({
+                mode: "edit",
+                serverId: row.original.id,
+                initialTab: "properties",
+                initialFocus: "tools",
+              });
+            }}
+          >
+            <Wrench className="size-3.5" />
+            <span>{t("mcpGateway.common.toolsCount", { count: row.original.toolCount })}</span>
+          </Button>
         ),
       },
       {
@@ -367,29 +465,58 @@ export function McpServersPage() {
         accessorKey: "scriptCount",
         meta: { label: t("mcpGateway.servers.colScripts") },
         header: ({ column }) => <DataTableColumnHeader column={column} title={t("mcpGateway.servers.colScripts")} />,
-        cell: ({ row }) => (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="-ms-2 h-7 gap-1.5 px-2 text-xs font-medium text-primary hover:bg-muted/80"
-            onClick={() => { setEditorState({
-                mode: "edit",
-                serverId: row.original.id,
-                initialTab: "scripts",
-              }); }
-            }
-          >
-            <Code2 className="size-3.5" />
-            <span>{t("mcpGateway.common.scriptsCount", { count: row.original.scriptCount })}</span>
-          </Button>
-        ),
+        cell: ({ row }) => {
+          const item = row.original;
+          const summary = item.scriptsSummary ?? [];
+          const hooks = item.derivedHooks ?? [];
+          const trigger = (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="-ms-2 h-7 gap-1.5 px-2 text-xs font-medium text-primary hover:bg-muted/80"
+              onClick={() => {
+                setEditorState({
+                  mode: "edit",
+                  serverId: item.id,
+                  initialTab: "scripts",
+                });
+              }}
+            >
+              <Code2 className="size-3.5" />
+              <span>{t("mcpGateway.common.scriptsCount", { count: item.scriptCount })}</span>
+            </Button>
+          );
+          if (item.scriptCount === 0 || (summary.length === 0 && hooks.length === 0)) {
+            return trigger;
+          }
+          return (
+            <Tooltip>
+              <TooltipTrigger asChild>{trigger}</TooltipTrigger>
+              <TooltipContent side="top" className="max-w-xs space-y-1 text-xs">
+                {summary.map((s) => (
+                  <div key={s.id} className="flex items-center justify-between gap-3">
+                    <span className="truncate font-medium">{s.name || s.slug}</span>
+                    <span className="mono text-[11px] opacity-80">
+                      {s.id} · {s.enabled ? t("common.enabled") : t("common.disabled")}
+                    </span>
+                  </div>
+                ))}
+                {hooks.length > 0 ? (
+                  <div className="mono border-t border-border/40 pt-1 text-[11px] opacity-80">
+                    {hooks.join(", ")}
+                  </div>
+                ) : null}
+              </TooltipContent>
+            </Tooltip>
+          );
+        },
       },
       {
-        id: "enabled",
-        accessorKey: "enabled",
-        meta: { label: t("mcpGateway.common.status") },
-        header: ({ column }) => <DataTableColumnHeader column={column} title={t("mcpGateway.common.status")} />,
-        cell: ({ row }) => <CatalogStatusBadge enabled={row.original.enabled} />,
+        id: "tags",
+        accessorFn: (row) => (row.derivedTags ?? []).join(","),
+        meta: { label: t("catalog.columns.tags") },
+        header: () => t("catalog.columns.tags"),
+        cell: ({ row }) => <TagsCell tags={row.original.derivedTags ?? []} />,
       },
       {
         id: "actions",
@@ -414,36 +541,28 @@ export function McpServersPage() {
                     <MoreVertical className="size-4" />
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-44">
+                <DropdownMenuContent align="end" className="w-40">
                   <DropdownMenuItem
                     onSelect={() => { setEditorState({ mode: "edit", serverId: item.id, initialTab: "properties" }); }
                     }
                   >
                     <Pencil className="size-4" />
-                    {t("mcpGateway.common.editConfigScripts")}
+                    <span>{t("catalog.actions.edit")}</span>
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => void handleTest(item.id)}>
-                    <Play className="size-4" />
-                    {t("mcpGateway.servers.actionTestSync")}
+                    <RefreshCw className="size-4" />
+                    <span>{t("mcpGateway.servers.actionTestSync")}</span>
                   </DropdownMenuItem>
-                  {item.isSystem ? (
-                    <DropdownMenuItem asChild>
-                      <Link to="/settings/mcp">
-                        <Settings2 className="size-4" />
-                        {t("mcpGateway.servers.actionAdminSettings")}
-                      </Link>
-                    </DropdownMenuItem>
-                  ) : null}
                   <DropdownMenuItem onSelect={() => void handleToggleEnabled(item)}>
                     {item.enabled ? (
                       <>
-                        <Ban className="size-4 text-amber-500" />
-                        {t("mcpGateway.servers.actionDisable")}
+                        <Ban className="size-4 text-amber-600 dark:text-amber-400" />
+                        <span>{t("catalog.actions.disable")}</span>
                       </>
                     ) : (
                       <>
-                        <CheckCircle2 className="size-4 text-emerald-500" />
-                        {t("mcpGateway.servers.actionEnable")}
+                        <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400" />
+                        <span>{t("catalog.actions.enable")}</span>
                       </>
                     )}
                   </DropdownMenuItem>
@@ -451,11 +570,11 @@ export function McpServersPage() {
                     <>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem
-                        className="text-destructive focus:text-destructive"
+                        variant="destructive"
                         onSelect={() => void handleDelete(item)}
                       >
                         <Trash2 className="size-4" />
-                        {t("mcpGateway.servers.actionDelete")}
+                        <span>{t("catalog.actions.delete")}</span>
                       </DropdownMenuItem>
                     </>
                   ) : null}
@@ -491,10 +610,7 @@ export function McpServersPage() {
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
-              <RefreshCw className={`size-4 ${loading ? "animate-spin" : ""}`} />
-              {t("common.refresh")}
-            </Button>
+            <RangeSelect history={history} />
             <Button size="sm" onClick={() => { setEditorState({ mode: "create" }); }}>
               <Plus className="size-4" />
               {t("mcpGateway.servers.newBtn")}
@@ -502,38 +618,50 @@ export function McpServersPage() {
           </div>
         </div>
 
-        <DataTable
-          columns={columns}
-          data={filteredItems}
-          isLoading={loading && items.length === 0}
-          isFetching={loading && items.length > 0}
-          searchValue={searchValue}
-          onSearchChange={setSearchValue}
-          searchPlaceholder={t("mcpGateway.servers.searchPlaceholder")}
-          filters={filters}
-          isFiltered={isFiltered}
-          onResetFilters={() => {
-            setSearchValue("");
-            setTransportFilter([]);
-            setStatusFilter([]);
-          }}
-          emptyMessage={t("mcpGateway.servers.empty")}
-          sorting={sorting}
-          onSortingChange={setSorting}
-          enableRowSelection
-          getRowId={(row) => row.id}
-          pageSizeOptions={[12, 25, 50, 100]}
-          initialPageSize={25}
-        />
+        <HistoryContext.Provider value={history}>
+          <DataTable
+            columns={columns}
+            data={filteredItems}
+            isLoading={loading && items.length === 0}
+            isFetching={loading && items.length > 0}
+            searchValue={searchValue}
+            onSearchChange={setSearchValue}
+            searchPlaceholder={t("mcpGateway.servers.searchPlaceholder")}
+            filters={filters}
+            isFiltered={isFiltered}
+            onResetFilters={() => {
+              setSearchValue("");
+              setTransportFilter([]);
+              setStatusFilter([]);
+            }}
+            emptyMessage={t("mcpGateway.servers.empty")}
+            sorting={sorting}
+            onSortingChange={setSorting}
+            initialColumnVisibility={{ target: false }}
+            enableRowSelection
+            getRowId={(row) => row.id}
+            pageSizeOptions={[12, 25, 50, 100]}
+            initialPageSize={25}
+          />
+        </HistoryContext.Provider>
       </Main>
 
-      {editorState ? (
+      {activeEditor ? (
         <McpServerEditorDialog
-          mode={editorState.mode}
-          serverId={editorState.mode === "edit" ? editorState.serverId : undefined}
-          initialTab={editorState.mode === "edit" ? editorState.initialTab : "properties"}
+          mode={activeEditor.mode}
+          serverId={activeEditor.mode === "edit" ? activeEditor.serverId : undefined}
+          initialTab={activeEditor.mode === "edit" ? activeEditor.initialTab : "properties"}
+          initialFocus={activeEditor.mode === "edit" ? activeEditor.initialFocus : undefined}
           onSaved={() => void load()}
-          onClose={() => { setEditorState(null); }}
+          onClose={() => {
+            setEditorState(null);
+            if (urlEditId) {
+              const next = new URLSearchParams(searchParams);
+              next.delete("edit");
+              next.delete("tab");
+              setSearchParams(next, { replace: true });
+            }
+          }}
         />
       ) : null}
     </>

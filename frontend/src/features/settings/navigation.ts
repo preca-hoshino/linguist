@@ -1,5 +1,5 @@
 import type { TFunction } from "i18next";
-import { HeartPulse, Palette, Plug, ServerCog, ShieldCheck, SlidersHorizontal } from "lucide-react";
+import { HeartPulse, Palette, Plug, ShieldCheck, SlidersHorizontal } from "lucide-react";
 
 export function settingsLinks(t: TFunction) {
   return [
@@ -8,6 +8,5 @@ export function settingsLinks(t: TFunction) {
     { title: t("nav.items.health"), url: "/settings/health", icon: HeartPulse },
     { title: t("nav.items.mcpSettings"), url: "/settings/mcp", icon: Plug },
     { title: t("nav.items.account"), url: "/settings/account", icon: ShieldCheck },
-    { title: t("nav.items.systemStatus"), url: "/settings/system", icon: ServerCog },
   ];
 }

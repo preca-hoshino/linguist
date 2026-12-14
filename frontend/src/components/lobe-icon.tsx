@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Cpu } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface LobeIconProps {
@@ -35,6 +36,18 @@ export function LobeIcon({
     slug: string;
     step: "primary" | "mono" | "badge";
   } | null>(null);
+
+  if (normalized === "system" || normalized === "__system__") {
+    return (
+      <span
+        aria-label={label}
+        className={cn("inline-flex shrink-0 items-center justify-center text-foreground", className)}
+        style={{ width: size, height: size }}
+      >
+        <Cpu style={{ width: size, height: size }} className="shrink-0" aria-hidden="true" />
+      </span>
+    );
+  }
 
   const step: "primary" | "mono" | "badge" = !normalized
     ? "badge"

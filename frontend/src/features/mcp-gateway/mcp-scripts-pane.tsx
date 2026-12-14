@@ -63,11 +63,13 @@ const CodeEditor = lazy(() =>
   })),
 );
 
-export type McpScriptKind = "mcpServer" | "mcpEndpoint";
+export type McpScriptKind = "mcpServer" | "mcpEndpoint" | "mcpRoute";
 
 export type McpHookTemplateId =
   | "default"
   | "onMcpIngress"
+  | "onMcpListTools"
+  | "onMcpRoute"
   | "onMcpPrepareAttempt"
   | "onMcpResponse"
   | "onMcpStreamEvent"
@@ -83,36 +85,89 @@ export function createMcpScriptTemplate(
 ): string {
   const hook =
     template === "default"
-      ? kind === "mcpEndpoint"
-        ? "onMcpIngress"
-        : "onMcpPrepareAttempt"
+      ? kind === "mcpRoute"
+        ? "onMcpRoute"
+        : kind === "mcpEndpoint"
+          ? "onMcpIngress"
+          : "onMcpPrepareAttempt"
       : template;
   switch (hook) {
+    case "onMcpRoute":
+      return `export const tags = [];
+
+export const bindings: McpRouteBindingSpec[] = [
+  {
+    endpoint: "coding-agent",
+    server: "github-mcp",
+    prefix: "gh__",
+  },
+];
+
+export async function onMcpRoute(ctx: McpRouteContext): Promise<McpRouteDecision> {
+  return { kind: "continue" };
+}
+`;
+    case "onMcpListTools":
+      return `export async function onMcpListTools(ctx: McpListToolsContext): Promise<McpListToolsDecision> {
+  if (ctx.request.headers["x-readonly"] === "true") {
+    return {
+      kind: "replaceTools",
+      tools: ctx.tools.filter((t) => Boolean(t.readOnlyHint ?? t.annotations?.readOnlyHint)),
+    };
+  }
+  return { kind: "continue" };
+}
+`;
     case "onMcpIngress":
-      return `export const tags = [];\n\nexport async function onMcpIngress(ctx) {\n  return { action: "continue" };\n}\n`;
+      return `export const tags = [];\n\nexport async function onMcpIngress(ctx: McpIngressContext): Promise<McpIngressDecision> {\n  return { kind: "continue" };\n}\n`;
     case "onMcpPrepareAttempt":
-      return `export const tags = [];\n\nexport async function onMcpPrepareAttempt(ctx) {\n  return { action: "continue" };\n}\n`;
+      return `export const tags = [];
+
+export async function onMcpPrepareAttempt(ctx: McpPrepareAttemptContext): Promise<McpPrepareAttemptDecision> {
+  const slots = ctx.server.credentialSlots.filter((s) => s.enabled && !linguist.kv.get(\`cooldown:\${s.id}\`));
+  if (slots.length > 0) {
+    const idx = (linguist.kv.incr("pool_rr", 1, 86400) ?? 1) % slots.length;
+    const chosen = slots[idx];
+    return {
+      kind: "patchRequest",
+      patch: { credentialSlot: chosen.id },
+      statePatch: { selectedSlot: chosen.id },
+    };
+  }
+  return { kind: "continue" };
+}
+`;
     case "onMcpResponse":
-      return `export function onMcpResponse(ctx) {\n  return { action: "continue" };\n}\n`;
+      return `export function onMcpResponse(ctx: McpResponseContext): McpResponseDecision {\n  return { kind: "continue" };\n}\n`;
     case "onMcpStreamEvent":
-      return `export function onMcpStreamEvent(ctx) {\n  return { action: "continue" };\n}\n`;
+      return `export function onMcpStreamEvent(ctx: McpStreamEventContext): McpStreamEventDecision {\n  return { kind: "continue" };\n}\n`;
     case "onMcpUpstreamError":
-      return `export async function onMcpUpstreamError(ctx) {\n  return { action: "continue" };\n}\n`;
+      return `export async function onMcpUpstreamError(ctx: McpUpstreamErrorContext): Promise<McpUpstreamErrorDecision> {
+  const slot = typeof ctx.state.selectedSlot === "string" ? ctx.state.selectedSlot : null;
+  if (slot && (ctx.error.statusCode === 401 || ctx.error.statusCode === 429)) {
+    linguist.kv.set(\`cooldown:\${slot}\`, true, 60);
+    return { kind: "retryAttempt", statePatch: { lastFailedSlot: slot } };
+  }
+  return { kind: "continue" };
+}
+`;
     case "onMcpBilling":
-      return `export async function onMcpBilling(ctx) {\n  return {\n    status: "unpriced",\n  };\n}\n`;
+      return `export async function onMcpBilling(ctx: McpBillingContext): Promise<McpBillingResult> {\n  return {\n    status: "unpriced",\n  };\n}\n`;
     case "onMcpFinalize":
-      return `export async function onMcpFinalize(ctx) {\n  return { action: "continue" };\n}\n`;
+      return `export async function onMcpFinalize(ctx: McpFinalizeContext): Promise<McpFinalizeDecision> {\n  return { kind: "continue" };\n}\n`;
     case "onMcpHealthCheck":
-      return `export async function onMcpHealthCheck(ctx) {\n  return { action: "continue" };\n}\n`;
+      return `export async function onMcpHealthCheck(ctx) {\n  return { kind: "continue" };\n}\n`;
     case "blank":
       return `export const tags = [];\nexport const meta = {};\n`;
     default:
-      return `export async function ${String(hook)}(ctx) {\n  return { action: "continue" };\n}\n`;
+      return `export async function ${String(hook)}(ctx) {\n  return { kind: "continue" };\n}\n`;
   }
 }
 
 function detectMcpPrimaryHook(code: string): string | null {
   const hooks = [
+    "onMcpRoute",
+    "onMcpListTools",
     "onMcpHealthCheck",
     "onMcpBilling",
     "onMcpIngress",
@@ -300,7 +355,19 @@ export function McpScriptsPane({
                     {t("mcpGateway.scriptsPane.tplDefault")}
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
-                  {kind === "mcpEndpoint" ? (
+                  {kind === "mcpRoute" ? (
+                    <>
+                      <DropdownMenuItem onClick={() => { onAddScript("onMcpRoute"); }}>
+                        {t("mcpGateway.scriptsPane.tplOnMcpRoute")}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => { onAddScript("onMcpListTools"); }}>
+                        {t("mcpGateway.scriptsPane.tplOnMcpListTools")}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => { onAddScript("onMcpFinalize"); }}>
+                        {t("mcpGateway.scriptsPane.tplOnMcpFinalize")}
+                      </DropdownMenuItem>
+                    </>
+                  ) : kind === "mcpEndpoint" ? (
                     <>
                       <DropdownMenuItem onClick={() => { onAddScript("onMcpIngress"); }}>
                         {t("mcpGateway.scriptsPane.tplOnMcpIngress")}
@@ -590,10 +657,16 @@ export function McpScriptsPane({
                 >
                   <AlertDescription className="mono text-xs">
                     {validation.ok
-                      ? t("mcpGateway.scriptsPane.validationPassed", {
-                          hooks: validation.hooks?.join(", ") || "—",
-                          tags: validation.tags?.join(", ") || "—",
-                        })
+                      ? kind === "mcpRoute"
+                        ? t("mcpGateway.scriptsPane.validationPassedRoute", {
+                            hooks: validation.hooks?.join(", ") || "—",
+                            tags: validation.tags?.join(", ") || "—",
+                            bindings: validation.bindings?.length ?? 0,
+                          })
+                        : t("mcpGateway.scriptsPane.validationPassed", {
+                            hooks: validation.hooks?.join(", ") || "—",
+                            tags: validation.tags?.join(", ") || "—",
+                          })
                       : t("mcpGateway.scriptsPane.validationFailed", {
                           message: validation.message ?? t("mcpGateway.scriptsPane.unknownError"),
                         })}

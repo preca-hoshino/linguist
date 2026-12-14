@@ -4,13 +4,13 @@ import {
   Activity,
   Bot,
   Boxes,
+  FileCode2,
   FolderKanban,
   GitBranch,
   LayoutDashboard,
   Plug,
   ScrollText,
   Server,
-  FileCode2,
   Settings,
   Webhook,
 } from "lucide-react";
@@ -35,40 +35,56 @@ export function getSidebarData(t: TFunction): { navGroups: NavGroupData[] } {
         ],
       },
       {
-        id: "supply",
-        title: t("nav.groups.supply"),
+        id: "model-gateway",
+        title: t("nav.groups.modelGateway"),
         items: [
           {
-            title: t("nav.items.providers"),
-            url: "/providers",
+            title: t("nav.items.supplySide"),
             icon: Server,
+            items: [
+              {
+                title: t("nav.items.providers"),
+                url: "/providers",
+                icon: Server,
+              },
+              {
+                title: t("nav.items.providerModels"),
+                url: "/provider-models",
+                icon: Bot,
+              },
+            ],
           },
           {
-            title: t("nav.items.providerModels"),
-            url: "/provider-models",
-            icon: Bot,
-          },
-        ],
-      },
-      {
-        id: "consumers",
-        title: t("nav.groups.consumers"),
-        items: [
-          {
-            title: t("nav.items.projects"),
-            url: "/projects",
+            title: t("nav.items.callerSide"),
             icon: FolderKanban,
+            items: [
+              {
+                title: t("nav.items.projects"),
+                url: "/projects",
+                icon: FolderKanban,
+              },
+              {
+                title: t("nav.items.projectModels"),
+                url: "/project-models",
+                icon: Boxes,
+              },
+            ],
           },
           {
-            title: t("nav.items.projectModels"),
-            url: "/project-models",
-            icon: Boxes,
+            title: t("nav.items.routes"),
+            url: "/routes",
+            icon: GitBranch,
+          },
+          {
+            title: t("nav.items.logs"),
+            url: "/model-logs",
+            icon: ScrollText,
           },
         ],
       },
       {
         id: "mcp-gateway",
-        title: t("nav.items.mcpGateway"),
+        title: t("nav.groups.mcpGateway"),
         items: [
           {
             title: t("nav.items.mcpServers"),
@@ -80,27 +96,22 @@ export function getSidebarData(t: TFunction): { navGroups: NavGroupData[] } {
             url: "/mcp-endpoints",
             icon: Webhook,
           },
-        ],
-      },
-      {
-        id: "orchestration",
-        title: t("nav.groups.orchestration"),
-        items: [
           {
-            title: t("nav.items.routes"),
-            url: "/routes",
+            title: t("nav.items.mcpRoutes"),
+            url: "/mcp-routes",
             icon: GitBranch,
-          },
-          {
-            title: t("nav.items.logs"),
-            url: "/model-logs",
-            icon: ScrollText,
           },
           {
             title: t("nav.items.mcpLogs"),
             url: "/mcp-logs",
             icon: ScrollText,
           },
+        ],
+      },
+      {
+        id: "system",
+        title: t("nav.groups.system"),
+        items: [
           {
             title: t("nav.items.scriptLogs"),
             url: "/script-logs",

@@ -241,7 +241,15 @@ export function McpLogsPage() {
   const rawTo = searchParams.get("to") ?? "";
   const dateFrom = parseLocalDate(rawFrom) ? rawFrom : "";
   const dateTo = parseLocalDate(rawTo) && (!dateFrom || rawTo >= dateFrom) ? rawTo : "";
-  const dateBounds = useMemo(() => dateRangeBounds(dateFrom, dateTo), [dateFrom, dateTo]);
+  const start = searchParams.get("start") ?? "";
+  const end = searchParams.get("end") ?? "";
+  const dateBounds = useMemo(
+    () =>
+      Date.parse(start) < Date.parse(end)
+        ? { startTime: new Date(start).toISOString(), endTime: new Date(end).toISOString() }
+        : dateRangeBounds(dateFrom, dateTo),
+    [start, end, dateFrom, dateTo],
+  );
   const page = Math.max(1, Number(searchParams.get("page") ?? "1") || 1);
   const rawPageSize = Number(searchParams.get("page_size") ?? "");
   const pageSize =
@@ -342,7 +350,7 @@ export function McpLogsPage() {
               id={item.mcpEndpointSlug || item.mcpEndpointId}
               name={item.mcpEndpointName || item.mcpEndpointId}
               icon={item.mcpEndpointIcon}
-              subtitle={item.mcpEndpointSlug ? `/mcp/${item.mcpEndpointSlug}` : undefined}
+              subtitle={item.mcpEndpointSlug || item.mcpEndpointId}
               size={18}
               className="gap-1.5"
             />
@@ -379,9 +387,9 @@ export function McpLogsPage() {
             </div>
             <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
               <span className="mono truncate">{item.rpcMethod}</span>
-              {item.callKind === "protocol" ? (
+              {item.callKind === "protocol" || item.callKind === "probe" ? (
                 <Badge variant="outline" className="h-4 px-1 py-0 text-[10px]">
-                  {t("mcpLogs.protocolFrameBadge")}
+                  {item.callKind === "probe" ? t("mcpLogs.probeFrameBadge") : t("mcpLogs.protocolFrameBadge")}
                 </Badge>
               ) : null}
             </div>

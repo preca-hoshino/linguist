@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import {
@@ -6,16 +6,19 @@ import {
   Check,
   Code2,
   Copy,
+  Eye,
+  EyeOff,
   GitCompareArrows,
+  Globe,
   HeartPulse,
   Lock,
   Pencil,
-  Play,
   Plug,
   Plus,
+  Radio,
   RefreshCw,
   Settings2,
-  Trash2,
+  Terminal,
   Wrench,
   X,
 } from "lucide-react";
@@ -24,7 +27,7 @@ import { useAuth } from "@/context/auth-provider";
 import { cn, formatShortDateTime } from "@/lib/utils";
 import { prefetchCatalogIcons, validateScripts } from "@/features/catalog/api";
 import { IconPickerPopover } from "@/features/catalog/components/icon-picker-popover";
-import { generateProjectKey } from "@/features/catalog/project-key";
+import { generateMcpEndpointKey } from "@/features/catalog/project-key";
 import {
   createClientKey,
   toScriptDrafts,
@@ -33,6 +36,7 @@ import {
 import type {
   ScriptDraftItem,
   ScriptItem,
+  ScriptSummaryItem,
   ValidateScriptsResult,
 } from "@/features/catalog/types";
 import { ConfirmDialog } from "@/components/confirm-dialog";
@@ -78,9 +82,14 @@ export interface McpServerListItem {
   transportConfig: Record<string, unknown>;
   healthEnabled: boolean;
   healthMode: string;
+  healthToolName?: string | null;
+  healthToolArgs?: Record<string, unknown> | null;
   hasCredentials: boolean;
+  derivedTags?: string[];
+  derivedHooks?: string[];
   toolCount: number;
   scriptCount: number;
+  scriptsSummary?: ScriptSummaryItem[];
   lastError: string | null;
 }
 
@@ -91,8 +100,12 @@ export interface McpEndpointListItem {
   icon: string;
   enabled: boolean;
   allowQueryToken: boolean;
+  derivedTags?: string[];
+  derivedHooks?: string[];
   bindingCount: number;
+  routeCount?: number;
   scriptCount: number;
+  scriptsSummary?: ScriptSummaryItem[];
 }
 
 export interface McpBindingRow {
@@ -108,6 +121,319 @@ interface DiscoveredToolItem {
   description?: string;
 }
 
+type HttpAuthTab = "bearer" | "headers" | "pool";
+type StdioAuthTab = "env" | "pool";
+
+interface CredentialKvRow {
+  rowKey: string;
+  key: string;
+  value: string;
+}
+
+interface CredentialPoolSlot {
+  rowKey: string;
+  id: string;
+  secret: string;
+  enabled: boolean;
+}
+
+function normalizePoolSlots(raw: unknown): CredentialPoolSlot[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+    .map((item, i) => ({
+      rowKey: createClientKey(),
+      id: typeof item.id === "string" ? item.id : `key-${i + 1}`,
+      secret: typeof item.secret === "string" ? item.secret : "",
+      enabled: typeof item.enabled === "boolean" ? item.enabled : true,
+    }));
+}
+
+function normalizePoolSnapshot(rows: readonly CredentialPoolSlot[]): [string, string, boolean][] {
+  return rows.map((r) => [r.id, r.secret, r.enabled]);
+}
+
+function serializePoolSlots(rows: readonly CredentialPoolSlot[]): { id: string; secret: string; enabled: boolean }[] {
+  return rows
+    .map((r) => ({ id: r.id.trim(), secret: r.secret.trim(), enabled: r.enabled }))
+    .filter((r) => r.id.length > 0 && r.secret.length > 0);
+}
+
+function recordToKvRows(obj: unknown): CredentialKvRow[] {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return [];
+  return Object.entries(obj as Record<string, unknown>)
+    .filter(([, v]) => typeof v === "string")
+    .map(([key, value]) => ({
+      rowKey: createClientKey(),
+      key,
+      value: String(value),
+    }));
+}
+
+function kvRowsToRecord(rows: readonly CredentialKvRow[], trimValues: boolean): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const row of rows) {
+    const k = row.key.trim();
+    const v = trimValues ? row.value.trim() : row.value;
+    if (k && (trimValues ? v.length > 0 : true)) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function normalizeKvSnapshot(rows: readonly CredentialKvRow[]): [string, string][] {
+  return rows.map((r) => [r.key, r.value]);
+}
+
+function CredentialKvEditor({
+  rows,
+  showSecrets,
+  onToggleSecrets,
+  showSecretsLabel,
+  hideSecretsLabel,
+  keyPlaceholder,
+  valuePlaceholder,
+  addLabel,
+  deleteAriaLabel,
+  onChangeRows,
+}: {
+  rows: CredentialKvRow[];
+  showSecrets: boolean;
+  onToggleSecrets: () => void;
+  showSecretsLabel: string;
+  hideSecretsLabel: string;
+  keyPlaceholder: string;
+  valuePlaceholder: string;
+  addLabel: string;
+  deleteAriaLabel: string;
+  onChangeRows: (updater: (prev: CredentialKvRow[]) => CredentialKvRow[]) => void;
+}) {
+  return (
+    <div className="space-y-2">
+      {rows.map((row, idx) => (
+        <div
+          key={row.rowKey}
+          className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)_auto] items-center gap-2"
+        >
+          <Input
+            className="mono h-9 bg-background/85 text-xs"
+            value={row.key}
+            onChange={(e) => {
+              const next = e.target.value;
+              onChangeRows((prev) =>
+                prev.map((item, i) => (i === idx ? { ...item, key: next } : item)),
+              );
+            }}
+            placeholder={keyPlaceholder}
+          />
+          <div className="relative">
+            <Input
+              type={showSecrets ? "text" : "password"}
+              className="mono h-9 bg-background/85 pr-9 text-xs"
+              value={row.value}
+              onChange={(e) => {
+                const next = e.target.value;
+                onChangeRows((prev) =>
+                  prev.map((item, i) => (i === idx ? { ...item, value: next } : item)),
+                );
+              }}
+              placeholder={valuePlaceholder}
+            />
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={showSecrets ? hideSecretsLabel : showSecretsLabel}
+              onClick={onToggleSecrets}
+              className="absolute inset-y-0 end-0 flex w-8 items-center justify-center text-muted-foreground transition-colors hover:text-foreground"
+            >
+              {showSecrets ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+            </button>
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-8 shrink-0 text-muted-foreground hover:text-destructive"
+            aria-label={deleteAriaLabel}
+            onClick={() => {
+              onChangeRows((prev) => prev.filter((_, i) => i !== idx));
+            }}
+          >
+            <X className="size-3.5" />
+          </Button>
+        </div>
+      ))}
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className={cn(
+          "gap-1.5 text-xs",
+          rows.length === 0
+            ? "h-9 w-full border-dashed bg-background/40 text-muted-foreground hover:text-foreground"
+            : "h-7.5 px-2.5",
+        )}
+        onClick={() => {
+          onChangeRows((prev) => [...prev, { rowKey: createClientKey(), key: "", value: "" }]);
+        }}
+      >
+        <Plus className="size-3.5" />
+        <span>{addLabel}</span>
+      </Button>
+    </div>
+  );
+}
+
+function CredentialPoolEditor({
+  mode,
+  targetName,
+  valuePrefix,
+  slots,
+  showSecrets,
+  onToggleSecrets,
+  onChangeTargetName,
+  onChangeValuePrefix,
+  onChangeSlots,
+  labels,
+}: {
+  mode: "http" | "stdio";
+  targetName: string;
+  valuePrefix: string;
+  slots: CredentialPoolSlot[];
+  showSecrets: boolean;
+  onToggleSecrets: () => void;
+  onChangeTargetName: (v: string) => void;
+  onChangeValuePrefix: (v: string) => void;
+  onChangeSlots: (updater: (prev: CredentialPoolSlot[]) => CredentialPoolSlot[]) => void;
+  labels: {
+    targetPlaceholder: string;
+    prefixPlaceholder: string;
+    slotIdPlaceholder: string;
+    secretPlaceholder: string;
+    addSlot: string;
+    showSecrets: string;
+    hideSecrets: string;
+    deleteAria: string;
+  };
+}) {
+  return (
+    <div className="space-y-2.5">
+      {mode === "http" ? (
+        <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-2">
+          <Input
+            className="mono h-8.5 bg-background/85 text-xs"
+            value={targetName}
+            onChange={(e) => { onChangeTargetName(e.target.value); }}
+            placeholder={labels.targetPlaceholder}
+          />
+          <Input
+            className="mono h-8.5 bg-background/85 text-xs"
+            value={valuePrefix}
+            onChange={(e) => { onChangeValuePrefix(e.target.value); }}
+            placeholder={labels.prefixPlaceholder}
+          />
+        </div>
+      ) : (
+        <Input
+          className="mono h-8.5 bg-background/85 text-xs"
+          value={targetName}
+          onChange={(e) => { onChangeTargetName(e.target.value); }}
+          placeholder={labels.targetPlaceholder}
+        />
+      )}
+
+      {slots.map((slot, idx) => (
+        <div
+          key={slot.rowKey}
+          className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,3fr)_auto_auto] items-center gap-2"
+        >
+          <Input
+            className="mono h-9 bg-background/85 text-xs"
+            value={slot.id}
+            onChange={(e) => {
+              const next = e.target.value;
+              onChangeSlots((prev) =>
+                prev.map((item, i) => (i === idx ? { ...item, id: next } : item)),
+              );
+            }}
+            placeholder={labels.slotIdPlaceholder}
+          />
+          <div className="relative">
+            <Input
+              type={showSecrets ? "text" : "password"}
+              className="mono h-9 bg-background/85 pr-9 text-xs"
+              value={slot.secret}
+              onChange={(e) => {
+                const next = e.target.value;
+                onChangeSlots((prev) =>
+                  prev.map((item, i) => (i === idx ? { ...item, secret: next } : item)),
+                );
+              }}
+              placeholder={labels.secretPlaceholder}
+            />
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={showSecrets ? labels.hideSecrets : labels.showSecrets}
+              onClick={onToggleSecrets}
+              className="absolute inset-y-0 end-0 flex w-8 items-center justify-center text-muted-foreground transition-colors hover:text-foreground"
+            >
+              {showSecrets ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+            </button>
+          </div>
+          <Switch
+            size="sm"
+            checked={slot.enabled}
+            onCheckedChange={(checked) => {
+              onChangeSlots((prev) =>
+                prev.map((item, i) => (i === idx ? { ...item, enabled: checked } : item)),
+              );
+            }}
+          />
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-8 shrink-0 text-muted-foreground hover:text-destructive"
+            aria-label={labels.deleteAria}
+            onClick={() => {
+              onChangeSlots((prev) => prev.filter((_, i) => i !== idx));
+            }}
+          >
+            <X className="size-3.5" />
+          </Button>
+        </div>
+      ))}
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className={cn(
+          "gap-1.5 text-xs",
+          slots.length === 0
+            ? "h-9 w-full border-dashed bg-background/40 text-muted-foreground hover:text-foreground"
+            : "h-7.5 px-2.5",
+        )}
+        onClick={() => {
+          onChangeSlots((prev) => [
+            ...prev,
+            {
+              rowKey: createClientKey(),
+              id: `key-${prev.length + 1}`,
+              secret: "",
+              enabled: true,
+            },
+          ]);
+        }}
+      >
+        <Plus className="size-3.5" />
+        <span>{labels.addSlot}</span>
+      </Button>
+    </div>
+  );
+}
+
 function toPayloadScripts(scripts: readonly ScriptDraftItem[]): ScriptItem[] {
   return scripts.map((s) => ({
     id: s.id,
@@ -118,7 +444,7 @@ function toPayloadScripts(scripts: readonly ScriptDraftItem[]): ScriptItem[] {
   }));
 }
 
-function IdentityCapsule({
+export function IdentityCapsule({
   icon,
   name,
   slug,
@@ -207,17 +533,20 @@ export function McpServerEditorDialog({
   mode,
   serverId,
   initialTab = "properties",
+  initialFocus,
   onSaved,
   onClose,
 }: {
   mode: "create" | "edit";
   serverId?: string;
   initialTab?: McpEditorTab;
+  initialFocus?: "tools";
   onSaved: () => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
   const { csrfToken } = useAuth();
+  const toolsSectionRef = useRef<HTMLElement | null>(null);
   const [loading, setLoading] = useState(mode === "edit");
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -241,10 +570,21 @@ export function McpServerEditorDialog({
   const [url, setUrl] = useState("https://");
   const [command, setCommand] = useState("");
   const [argsText, setArgsText] = useState("");
+  const [authTab, setAuthTab] = useState<HttpAuthTab>("bearer");
+  const [stdioAuthTab, setStdioAuthTab] = useState<StdioAuthTab>("env");
   const [bearerToken, setBearerToken] = useState("");
+  const [headerRows, setHeaderRows] = useState<CredentialKvRow[]>([]);
+  const [envRows, setEnvRows] = useState<CredentialKvRow[]>([]);
+  const [poolHeaderName, setPoolHeaderName] = useState("Authorization");
+  const [poolValuePrefix, setPoolValuePrefix] = useState("Bearer ");
+  const [poolEnvName, setPoolEnvName] = useState("MCP_API_KEY");
+  const [poolSlots, setPoolSlots] = useState<CredentialPoolSlot[]>([]);
+  const [showSecrets, setShowSecrets] = useState(false);
   const [hasCredentials, setHasCredentials] = useState(false);
   const [healthEnabled, setHealthEnabled] = useState(true);
   const [healthMode, setHealthMode] = useState("ping");
+  const [healthToolName, setHealthToolName] = useState("");
+  const [healthToolArgsText, setHealthToolArgsText] = useState("{}");
   const [protocolVersion, setProtocolVersion] = useState<string | null>(null);
   const [syncedAt, setSyncedAt] = useState<string | null>(null);
   const [lastError, setLastError] = useState<string | null>(null);
@@ -258,6 +598,12 @@ export function McpServerEditorDialog({
     prefetchCatalogIcons();
   }, []);
 
+  useEffect(() => {
+    if (!loading && activeTab === "properties" && initialFocus === "tools") {
+      toolsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [loading, activeTab, initialFocus]);
+
   const currentSnapshot = useMemo(
     () =>
       JSON.stringify({
@@ -269,9 +615,19 @@ export function McpServerEditorDialog({
         url,
         command,
         argsText,
+        authTab,
+        stdioAuthTab,
         bearerToken,
+        headerRows: normalizeKvSnapshot(headerRows),
+        envRows: normalizeKvSnapshot(envRows),
+        poolHeaderName,
+        poolValuePrefix,
+        poolEnvName,
+        poolSlots: normalizePoolSnapshot(poolSlots),
         healthEnabled,
         healthMode,
+        healthToolName,
+        healthToolArgsText,
         scripts: toPayloadScripts(scripts),
       }),
     [
@@ -283,9 +639,19 @@ export function McpServerEditorDialog({
       url,
       command,
       argsText,
+      authTab,
+      stdioAuthTab,
       bearerToken,
+      headerRows,
+      envRows,
+      poolHeaderName,
+      poolValuePrefix,
+      poolEnvName,
+      poolSlots,
       healthEnabled,
       healthMode,
+      healthToolName,
+      healthToolArgsText,
       scripts,
     ],
   );
@@ -307,6 +673,7 @@ export function McpServerEditorDialog({
         (
           d: {
             item: McpServerListItem & {
+              credentials?: Record<string, unknown> | null;
               derivedHooks: string[];
               derivedTags: string[];
               tools: DiscoveredToolItem[];
@@ -326,6 +693,36 @@ export function McpServerEditorDialog({
             ? cfg.args.filter((v): v is string | number | boolean => typeof v !== "object").map(String).join(" ")
             : "";
           const drafted = toScriptDrafts(it.scripts);
+          const creds =
+            it.credentials && typeof it.credentials === "object" && !Array.isArray(it.credentials)
+              ? it.credentials
+              : null;
+          const rawAuthType = typeof creds?.authType === "string" ? creds.authType : "";
+          const loadedToken = typeof creds?.token === "string" ? creds.token : "";
+          const loadedHeaders = recordToKvRows(creds?.headers);
+          const loadedEnv = recordToKvRows(creds?.env);
+          const loadedPoolSlots = normalizePoolSlots(creds?.slots);
+          const loadedPoolHeader =
+            typeof creds?.headerName === "string" && creds.headerName.trim()
+              ? creds.headerName
+              : "Authorization";
+          const loadedPoolPrefix =
+            typeof creds?.valuePrefix === "string"
+              ? creds.valuePrefix
+              : loadedPoolHeader.toLowerCase() === "authorization"
+                ? "Bearer "
+                : "";
+          const loadedPoolEnv =
+            typeof creds?.envName === "string" && creds.envName.trim()
+              ? creds.envName
+              : "MCP_API_KEY";
+          const loadedAuthTab: HttpAuthTab =
+            rawAuthType === "pool"
+              ? "pool"
+              : rawAuthType === "headers" || (rawAuthType === "" && loadedHeaders.length > 0)
+                ? "headers"
+                : "bearer";
+          const loadedStdioAuthTab: StdioAuthTab = rawAuthType === "pool" ? "pool" : "env";
           setIsSystem(it.isSystem);
           setName(it.name);
           setSlug(it.slug);
@@ -335,10 +732,24 @@ export function McpServerEditorDialog({
           setUrl(u);
           setCommand(cmd);
           setArgsText(args);
-          setBearerToken("");
+          setAuthTab(loadedAuthTab);
+          setStdioAuthTab(loadedStdioAuthTab);
+          setBearerToken(loadedToken);
+          setHeaderRows(loadedHeaders);
+          setEnvRows(loadedEnv);
+          setPoolHeaderName(loadedPoolHeader);
+          setPoolValuePrefix(loadedPoolPrefix);
+          setPoolEnvName(loadedPoolEnv);
+          setPoolSlots(loadedPoolSlots);
           setHasCredentials(it.hasCredentials);
           setHealthEnabled(it.healthEnabled);
           setHealthMode(it.healthMode || "ping");
+          const loadedHealthToolName = it.healthToolName ?? "";
+          const loadedHealthToolArgs = it.healthToolArgs
+            ? JSON.stringify(it.healthToolArgs)
+            : "{}";
+          setHealthToolName(loadedHealthToolName);
+          setHealthToolArgsText(loadedHealthToolArgs);
           setProtocolVersion(it.protocolVersion);
           setSyncedAt(it.syncedAt);
           setLastError(it.lastError);
@@ -356,9 +767,19 @@ export function McpServerEditorDialog({
               url: u,
               command: cmd,
               argsText: args,
-              bearerToken: "",
+              authTab: loadedAuthTab,
+              stdioAuthTab: loadedStdioAuthTab,
+              bearerToken: loadedToken,
+              headerRows: normalizeKvSnapshot(loadedHeaders),
+              envRows: normalizeKvSnapshot(loadedEnv),
+              poolHeaderName: loadedPoolHeader,
+              poolValuePrefix: loadedPoolPrefix,
+              poolEnvName: loadedPoolEnv,
+              poolSlots: normalizePoolSnapshot(loadedPoolSlots),
               healthEnabled: it.healthEnabled,
               healthMode: it.healthMode || "ping",
+              healthToolName: loadedHealthToolName,
+              healthToolArgsText: loadedHealthToolArgs,
               scripts: toPayloadScripts(drafted),
             }),
           );
@@ -396,6 +817,20 @@ export function McpServerEditorDialog({
               ? { command, args: argsText.split(/\s+/).filter(Boolean), poolMode: "shared" }
               : { builtinKind: "linguist_admin" };
 
+      let parsedHealthArgs: Record<string, unknown> | null = null;
+      if (healthMode === "call_tool") {
+        try {
+          const parsed = JSON.parse(healthToolArgsText.trim() || "{}") as unknown;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            parsedHealthArgs = parsed as Record<string, unknown>;
+          }
+        } catch {
+          setErrorMsg(t("mcpGateway.servers.errHealthToolArgs"));
+          setSaving(false);
+          return;
+        }
+      }
+
       const body: Record<string, unknown> = {
         ...(mode === "edit" && serverId ? { id: serverId } : {}),
         slug: slug.trim(),
@@ -406,10 +841,57 @@ export function McpServerEditorDialog({
         transportConfig,
         healthEnabled,
         healthMode,
+        healthToolName: healthMode === "call_tool" ? healthToolName.trim() || null : null,
+        healthToolArgs: parsedHealthArgs,
         scripts: toPayloadScripts(scripts),
       };
-      if (bearerToken.trim()) {
-        body.credentials = { authType: "bearer", token: bearerToken.trim() };
+      if (transportType === "stdio") {
+        if (stdioAuthTab === "pool") {
+          const slots = serializePoolSlots(poolSlots);
+          if (slots.length > 0) {
+            body.credentials = {
+              authType: "pool",
+              envName: poolEnvName.trim() || "MCP_API_KEY",
+              slots,
+            };
+          } else if (hasCredentials) {
+            body.clearCredentials = true;
+          }
+        } else {
+          const envObj = kvRowsToRecord(envRows, false);
+          if (Object.keys(envObj).length > 0) {
+            body.credentials = { authType: "env", env: envObj };
+          } else if (hasCredentials) {
+            body.clearCredentials = true;
+          }
+        }
+      } else if (transportType === "streamable_http" || transportType === "sse") {
+        if (authTab === "bearer") {
+          if (bearerToken.trim()) {
+            body.credentials = { authType: "bearer", token: bearerToken.trim() };
+          } else if (hasCredentials) {
+            body.clearCredentials = true;
+          }
+        } else if (authTab === "headers") {
+          const headersObj = kvRowsToRecord(headerRows, true);
+          if (Object.keys(headersObj).length > 0) {
+            body.credentials = { authType: "headers", headers: headersObj };
+          } else if (hasCredentials) {
+            body.clearCredentials = true;
+          }
+        } else {
+          const slots = serializePoolSlots(poolSlots);
+          if (slots.length > 0) {
+            body.credentials = {
+              authType: "pool",
+              headerName: poolHeaderName.trim() || "Authorization",
+              valuePrefix: poolValuePrefix,
+              slots,
+            };
+          } else if (hasCredentials) {
+            body.clearCredentials = true;
+          }
+        }
       }
 
       const res = await fetch("/api/v1/mcp/servers", {
@@ -493,10 +975,14 @@ export function McpServerEditorDialog({
     try {
       const res = await validateScripts(
         toPayloadScripts(scripts),
-        "mcpServer" as never,
+        "mcpServer",
         csrfToken,
       );
       setValidation(res);
+      if (res.ok) {
+        if (Array.isArray(res.tags)) setDerivedTags(res.tags);
+        if (Array.isArray(res.hooks)) setDerivedHooks(res.hooks);
+      }
     } catch (err) {
       setValidation({
         ok: false,
@@ -698,88 +1184,247 @@ export function McpServerEditorDialog({
                     </Button>
                   </section>
                 ) : (
-                  <section className="space-y-3.5 rounded-xl border border-border/80 bg-card/40 p-4">
-                    <div className="space-y-1.5">
+                  <section className="space-y-4 rounded-xl border border-border/80 bg-card/40 p-4">
+                    <div className="space-y-2">
                       <Label className="text-xs font-medium text-muted-foreground">
                         {t("mcpGateway.servers.transportLabel")}
                       </Label>
-                      <Select
-                        value={transportType}
-                        onValueChange={(v) => { setTransportType(v as "streamable_http" | "sse" | "stdio"); }
-                        }
+                      <div
+                        role="tablist"
+                        aria-label={t("mcpGateway.servers.transportLabel")}
+                        className="grid grid-cols-3 gap-1 rounded-xl border border-border/80 bg-muted/40 p-1"
                       >
-                        <SelectTrigger className="h-9 bg-background/85 text-xs">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="streamable_http">
-                            {t("mcpGateway.servers.optStreamable")}
-                          </SelectItem>
-                          <SelectItem value="sse">
-                            {t("mcpGateway.servers.optSse")}
-                          </SelectItem>
-                          <SelectItem value="stdio">{t("mcpGateway.servers.optStdio")}</SelectItem>
-                        </SelectContent>
-                      </Select>
+                        {(
+                          [
+                            ["streamable_http", t("mcpGateway.servers.optStreamable"), Globe],
+                            ["sse", t("mcpGateway.servers.optSse"), Radio],
+                            ["stdio", t("mcpGateway.servers.optStdio"), Terminal],
+                          ] as const
+                        ).map(([key, label, Icon]) => (
+                          <button
+                            key={key}
+                            type="button"
+                            role="tab"
+                            aria-selected={transportType === key}
+                            onClick={() => { setTransportType(key); }}
+                            className={cn(
+                              "inline-flex h-9 items-center justify-center gap-2 rounded-lg px-3 text-xs font-medium transition-all",
+                              transportType === key
+                                ? "bg-background text-foreground shadow-xs ring-1 ring-border/70"
+                                : "text-muted-foreground hover:bg-background/50 hover:text-foreground",
+                            )}
+                          >
+                            <Icon className="size-3.5 shrink-0" />
+                            <span className="truncate">{label}</span>
+                          </button>
+                        ))}
+                      </div>
                     </div>
 
                     {transportType === "stdio" ? (
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        <div className="space-y-1.5">
-                          <Label className="text-xs font-medium text-muted-foreground">
-                            {t("mcpGateway.servers.stdioCmdLabel")}
-                          </Label>
-                          <Input
-                            className="mono h-9 bg-background/85 text-xs"
-                            value={command}
-                            onChange={(e) => { setCommand(e.target.value); }}
-                            placeholder="npx"
-                          />
+                      <>
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-[2fr_3fr]">
+                          <div className="space-y-1.5">
+                            <Label className="text-xs font-medium text-muted-foreground">
+                              {t("mcpGateway.servers.stdioCmdLabel")}
+                            </Label>
+                            <Input
+                              className="mono h-9 bg-background/85 text-xs"
+                              value={command}
+                              onChange={(e) => { setCommand(e.target.value); }}
+                              placeholder="npx"
+                            />
+                          </div>
+                          <div className="space-y-1.5">
+                            <Label className="text-xs font-medium text-muted-foreground">
+                              {t("mcpGateway.servers.stdioArgsLabel")}
+                            </Label>
+                            <Input
+                              className="mono h-9 bg-background/85 text-xs"
+                              value={argsText}
+                              onChange={(e) => { setArgsText(e.target.value); }}
+                              placeholder="-y @modelcontextprotocol/server-postgres"
+                            />
+                          </div>
                         </div>
-                        <div className="space-y-1.5">
-                          <Label className="text-xs font-medium text-muted-foreground">
-                            {t("mcpGateway.servers.stdioArgsLabel")}
-                          </Label>
-                          <Input
-                            className="mono h-9 bg-background/85 text-xs"
-                            value={argsText}
-                            onChange={(e) => { setArgsText(e.target.value); }}
-                            placeholder="-y @modelcontextprotocol/server-postgres"
-                          />
+
+                        <div className="space-y-2.5 border-t border-border/60 pt-3.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <Label className="text-xs font-medium text-muted-foreground">
+                              {t("mcpGateway.servers.stdioEnvLabel")}
+                            </Label>
+                            <div
+                              role="tablist"
+                              aria-label={t("mcpGateway.servers.stdioEnvLabel")}
+                              className="inline-flex h-8 items-center rounded-lg border border-border/80 bg-muted/40 p-0.5"
+                            >
+                              {(
+                                [
+                                  ["env", "Env"],
+                                  ["pool", t("mcpGateway.servers.authTabPool")],
+                                ] as const
+                              ).map(([key, label]) => (
+                                <button
+                                  key={key}
+                                  type="button"
+                                  role="tab"
+                                  aria-selected={stdioAuthTab === key}
+                                  onClick={() => { setStdioAuthTab(key); }}
+                                  className={cn(
+                                    "inline-flex h-6.5 items-center rounded-md px-2.5 text-xs font-medium transition-all",
+                                    stdioAuthTab === key
+                                      ? "bg-background text-foreground shadow-xs"
+                                      : "text-muted-foreground hover:text-foreground",
+                                  )}
+                                >
+                                  {label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                          {stdioAuthTab === "env" ? (
+                            <CredentialKvEditor
+                              rows={envRows}
+                              showSecrets={showSecrets}
+                              onToggleSecrets={() => { setShowSecrets((v) => !v); }}
+                              showSecretsLabel={t("mcpGateway.servers.showSecrets")}
+                              hideSecretsLabel={t("mcpGateway.servers.hideSecrets")}
+                              keyPlaceholder={t("mcpGateway.servers.envKeyPlaceholder")}
+                              valuePlaceholder={t("mcpGateway.servers.secretValuePlaceholder")}
+                              addLabel={t("mcpGateway.servers.addEnvBtn")}
+                              deleteAriaLabel={t("mcpGateway.common.delete")}
+                              onChangeRows={setEnvRows}
+                            />
+                          ) : (
+                            <CredentialPoolEditor
+                              mode="stdio"
+                              targetName={poolEnvName}
+                              valuePrefix=""
+                              slots={poolSlots}
+                              showSecrets={showSecrets}
+                              onToggleSecrets={() => { setShowSecrets((v) => !v); }}
+                              onChangeTargetName={setPoolEnvName}
+                              onChangeValuePrefix={() => {}}
+                              onChangeSlots={setPoolSlots}
+                              labels={{
+                                targetPlaceholder: t("mcpGateway.servers.envKeyPlaceholder"),
+                                prefixPlaceholder: "",
+                                slotIdPlaceholder: t("mcpGateway.servers.poolSlotIdPlaceholder"),
+                                secretPlaceholder: t("mcpGateway.servers.secretValuePlaceholder"),
+                                addSlot: t("mcpGateway.servers.addPoolSlotBtn"),
+                                showSecrets: t("mcpGateway.servers.showSecrets"),
+                                hideSecrets: t("mcpGateway.servers.hideSecrets"),
+                                deleteAria: t("mcpGateway.common.delete"),
+                              }}
+                            />
+                          )}
                         </div>
-                      </div>
+                      </>
                     ) : (
                       <>
                         <div className="space-y-1.5">
                           <Label className="text-xs font-medium text-muted-foreground">
-                            {transportType === "sse" ? "SSE Endpoint URL" : "Streamable HTTP URL"}
+                            {transportType === "sse" ? "SSE URL" : "URL"}
                           </Label>
                           <Input
                             className="mono h-9 bg-background/85 text-xs"
                             value={url}
                             onChange={(e) => { setUrl(e.target.value); }}
-                            placeholder="https://api.githubcopilot.com/mcp/"
+                            placeholder={transportType === "sse" ? "https://example.com/sse" : "https://api.githubcopilot.com/mcp/"}
                           />
                         </div>
 
-                        <div className="space-y-1.5">
-                          <div className="flex items-center justify-between">
+                        <div className="space-y-2.5 border-t border-border/60 pt-3.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
                             <Label className="text-xs font-medium text-muted-foreground">
-                              {t("mcpGateway.servers.bearerLabel")}
+                              {t("mcpGateway.servers.authLabel")}
                             </Label>
-                            {hasCredentials ? (
-                              <span className="text-[11px] text-emerald-600 dark:text-emerald-400">
-                                {t("mcpGateway.servers.bearerSaved")}
-                              </span>
-                            ) : null}
+                            <div
+                              role="tablist"
+                              aria-label={t("mcpGateway.servers.authLabel")}
+                              className="inline-flex h-8 items-center rounded-lg border border-border/80 bg-muted/40 p-0.5"
+                            >
+                              {(
+                                [
+                                  ["bearer", t("mcpGateway.servers.authTabBearer")],
+                                  ["headers", t("mcpGateway.servers.authTabHeaders")],
+                                  ["pool", t("mcpGateway.servers.authTabPool")],
+                                ] as const
+                              ).map(([key, label]) => (
+                                <button
+                                  key={key}
+                                  type="button"
+                                  role="tab"
+                                  aria-selected={authTab === key}
+                                  onClick={() => { setAuthTab(key); }}
+                                  className={cn(
+                                    "inline-flex h-6.5 items-center rounded-md px-2.5 text-xs font-medium transition-all",
+                                    authTab === key
+                                      ? "bg-background text-foreground shadow-xs"
+                                      : "text-muted-foreground hover:text-foreground",
+                                  )}
+                                >
+                                  {label}
+                                </button>
+                              ))}
+                            </div>
                           </div>
-                          <Input
-                            type="password"
-                            className="mono h-9 bg-background/85 text-xs"
-                            value={bearerToken}
-                            onChange={(e) => { setBearerToken(e.target.value); }}
-                            placeholder={hasCredentials ? t("mcpGateway.servers.bearerPlaceholderSaved") : t("mcpGateway.servers.bearerPlaceholderNew")}
-                          />
+
+                          {authTab === "bearer" ? (
+                            <div className="relative">
+                              <Input
+                                type={showSecrets ? "text" : "password"}
+                                className="mono h-9 bg-background/85 pr-9 text-xs"
+                                value={bearerToken}
+                                onChange={(e) => { setBearerToken(e.target.value); }}
+                                placeholder={t("mcpGateway.servers.bearerPlaceholderNew")}
+                              />
+                              <button
+                                type="button"
+                                tabIndex={-1}
+                                aria-label={showSecrets ? t("mcpGateway.servers.hideSecrets") : t("mcpGateway.servers.showSecrets")}
+                                onClick={() => { setShowSecrets((v) => !v); }}
+                                className="absolute inset-y-0 end-0 flex w-8 items-center justify-center text-muted-foreground transition-colors hover:text-foreground"
+                              >
+                                {showSecrets ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                              </button>
+                            </div>
+                          ) : authTab === "headers" ? (
+                            <CredentialKvEditor
+                              rows={headerRows}
+                              showSecrets={showSecrets}
+                              onToggleSecrets={() => { setShowSecrets((v) => !v); }}
+                              showSecretsLabel={t("mcpGateway.servers.showSecrets")}
+                              hideSecretsLabel={t("mcpGateway.servers.hideSecrets")}
+                              keyPlaceholder={t("mcpGateway.servers.headerKeyPlaceholder")}
+                              valuePlaceholder={t("mcpGateway.servers.secretValuePlaceholder")}
+                              addLabel={t("mcpGateway.servers.addHeaderBtn")}
+                              deleteAriaLabel={t("mcpGateway.common.delete")}
+                              onChangeRows={setHeaderRows}
+                            />
+                          ) : (
+                            <CredentialPoolEditor
+                              mode="http"
+                              targetName={poolHeaderName}
+                              valuePrefix={poolValuePrefix}
+                              slots={poolSlots}
+                              showSecrets={showSecrets}
+                              onToggleSecrets={() => { setShowSecrets((v) => !v); }}
+                              onChangeTargetName={setPoolHeaderName}
+                              onChangeValuePrefix={setPoolValuePrefix}
+                              onChangeSlots={setPoolSlots}
+                              labels={{
+                                targetPlaceholder: t("mcpGateway.servers.poolHeaderPlaceholder"),
+                                prefixPlaceholder: t("mcpGateway.servers.poolPrefixPlaceholder"),
+                                slotIdPlaceholder: t("mcpGateway.servers.poolSlotIdPlaceholder"),
+                                secretPlaceholder: t("mcpGateway.servers.secretValuePlaceholder"),
+                                addSlot: t("mcpGateway.servers.addPoolSlotBtn"),
+                                showSecrets: t("mcpGateway.servers.showSecrets"),
+                                hideSecrets: t("mcpGateway.servers.hideSecrets"),
+                                deleteAria: t("mcpGateway.common.delete"),
+                              }}
+                            />
+                          )}
                         </div>
                       </>
                     )}
@@ -787,7 +1432,10 @@ export function McpServerEditorDialog({
                 )}
 
                 {mode === "edit" ? (
-                  <section className="space-y-3 rounded-xl border border-border/80 bg-card/40 p-4">
+                  <section
+                    ref={toolsSectionRef}
+                    className="space-y-3 rounded-xl border border-border/80 bg-card/40 p-4"
+                  >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <Wrench className="size-4 text-muted-foreground" />
@@ -811,7 +1459,7 @@ export function McpServerEditorDialog({
                         disabled={testing}
                         onClick={() => void handleTest()}
                       >
-                        <Play className="size-3" />
+                        <RefreshCw className={cn("size-3", testing && "animate-spin")} />
                         <span>{testing ? t("mcpGateway.servers.testingBtn") : t("mcpGateway.servers.testBtn")}</span>
                       </Button>
                     </div>
@@ -841,17 +1489,45 @@ export function McpServerEditorDialog({
                       </p>
                     )}
 
-                    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-3">
-                      <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                        <HeartPulse className="size-4" />
-                        <span>{t("mcpGateway.servers.healthProbeLabel", { mode: healthMode })}</span>
-                        {syncedAt ? (
-                          <span className="mono text-[11px]">
-                            {t("mcpGateway.servers.syncedAt", { time: formatShortDateTime(syncedAt) })}
-                          </span>
-                        ) : null}
+                    <div className="space-y-3 border-t border-border/60 pt-3">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                          <HeartPulse className="size-4" />
+                          <span>{t("mcpGateway.servers.healthLabel")}</span>
+                          <Select value={healthMode} onValueChange={setHealthMode}>
+                            <SelectTrigger className="h-7 w-36 text-xs">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="ping">ping</SelectItem>
+                              <SelectItem value="list_tools">tools/list</SelectItem>
+                              <SelectItem value="call_tool">tools/call</SelectItem>
+                            </SelectContent>
+                          </Select>
+                          {syncedAt ? (
+                            <span className="mono text-[11px]">
+                              {t("mcpGateway.servers.syncedAt", { time: formatShortDateTime(syncedAt) })}
+                            </span>
+                          ) : null}
+                        </div>
+                        <Switch checked={healthEnabled} onCheckedChange={setHealthEnabled} />
                       </div>
-                      <Switch checked={healthEnabled} onCheckedChange={setHealthEnabled} />
+                      {healthEnabled && healthMode === "call_tool" ? (
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          <Input
+                            className="mono h-8 bg-background/85 text-xs"
+                            value={healthToolName}
+                            onChange={(e) => { setHealthToolName(e.target.value); }}
+                            placeholder={t("mcpGateway.servers.healthToolNamePlaceholder")}
+                          />
+                          <Input
+                            className="mono h-8 bg-background/85 text-xs"
+                            value={healthToolArgsText}
+                            onChange={(e) => { setHealthToolArgsText(e.target.value); }}
+                            placeholder='{"arg":"value"}'
+                          />
+                        </div>
+                      ) : null}
                     </div>
                   </section>
                 ) : null}
@@ -1016,14 +1692,12 @@ export function McpServerEditorDialog({
 export function McpEndpointEditorDialog({
   mode,
   endpointId,
-  servers,
   initialTab = "properties",
   onSaved,
   onClose,
 }: {
   mode: "create" | "edit";
   endpointId?: string;
-  servers: McpServerListItem[];
   initialTab?: McpEditorTab;
   onSaved: () => void;
   onClose: () => void;
@@ -1049,22 +1723,9 @@ export function McpEndpointEditorDialog({
   const [icon, setIcon] = useState("mcp");
   const [enabled, setEnabled] = useState(true);
   const [apiKey, setApiKey] = useState(() =>
-    mode === "create" ? generateProjectKey().replace(/^sk-/, "lmcp_") : "",
+    mode === "create" ? generateMcpEndpointKey() : "",
   );
   const [allowQueryToken, setAllowQueryToken] = useState(false);
-  const [bindings, setBindings] = useState<McpBindingRow[]>(() =>
-    mode === "create" && servers[0]
-      ? [
-          {
-            mcpServerId: servers[0].id,
-            fallbackServerId: null,
-            enabled: true,
-            namespacePrefix: "",
-            readOnlyOnly: false,
-          },
-        ]
-      : [],
-  );
   const [derivedHooks, setDerivedHooks] = useState<string[]>([]);
   const [derivedTags, setDerivedTags] = useState<string[]>([]);
   const [scripts, setScripts] = useState<ScriptDraftItem[]>([]);
@@ -1083,10 +1744,9 @@ export function McpEndpointEditorDialog({
         enabled,
         apiKey,
         allowQueryToken,
-        bindings,
         scripts: toPayloadScripts(scripts),
       }),
-    [name, slug, icon, enabled, apiKey, allowQueryToken, bindings, scripts],
+    [name, slug, icon, enabled, apiKey, allowQueryToken, scripts],
   );
 
   useEffect(() => {
@@ -1115,7 +1775,6 @@ export function McpEndpointEditorDialog({
               allowQueryToken: boolean;
               derivedHooks: string[];
               derivedTags: string[];
-              bindings: McpBindingRow[];
               scripts: ScriptItem[];
             };
           } | null,
@@ -1129,7 +1788,6 @@ export function McpEndpointEditorDialog({
           setEnabled(it.enabled);
           setApiKey(it.apiKey || "");
           setAllowQueryToken(it.allowQueryToken);
-          setBindings(it.bindings);
           setDerivedHooks(it.derivedHooks);
           setDerivedTags(it.derivedTags);
           setScripts(drafted);
@@ -1141,7 +1799,6 @@ export function McpEndpointEditorDialog({
               enabled: it.enabled,
               apiKey: it.apiKey || "",
               allowQueryToken: it.allowQueryToken,
-              bindings: it.bindings,
               scripts: toPayloadScripts(drafted),
             }),
           );
@@ -1188,7 +1845,6 @@ export function McpEndpointEditorDialog({
           enabled,
           ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
           allowQueryToken,
-          bindings,
           scripts: toPayloadScripts(scripts),
         }),
       });
@@ -1207,7 +1863,7 @@ export function McpEndpointEditorDialog({
 
   const handleRotateKey = async () => {
     if (!endpointId) {
-      setApiKey(generateProjectKey().replace(/^sk-/, "lmcp_"));
+      setApiKey(generateMcpEndpointKey());
       toast.success(t("mcpGateway.endpoints.keyGeneratedToast"));
       return;
     }
@@ -1252,10 +1908,14 @@ export function McpEndpointEditorDialog({
     try {
       const res = await validateScripts(
         toPayloadScripts(scripts),
-        "mcpEndpoint" as never,
+        "mcpEndpoint",
         csrfToken,
       );
       setValidation(res);
+      if (res.ok) {
+        if (Array.isArray(res.tags)) setDerivedTags(res.tags);
+        if (Array.isArray(res.hooks)) setDerivedHooks(res.hooks);
+      }
     } catch (err) {
       setValidation({
         ok: false,
@@ -1540,122 +2200,6 @@ export function McpEndpointEditorDialog({
                     </span>
                     <Switch checked={allowQueryToken} onCheckedChange={setAllowQueryToken} />
                   </div>
-                </section>
-
-                <section className="space-y-3 rounded-xl border border-border/80 bg-card/40 p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <GitCompareArrows className="size-4 text-muted-foreground" />
-                      <span className="text-xs font-medium text-muted-foreground">
-                        {t("mcpGateway.endpoints.bindingsTitle")}
-                      </span>
-                      <Badge variant="secondary" className="mono text-[11px]">
-                        {bindings.length}
-                      </Badge>
-                    </div>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="h-8 gap-1.5 text-xs"
-                      onClick={() => {
-                        const first = servers[0];
-                        if (!first) {
-                          toast.error(t("mcpGateway.endpoints.needServerToast"));
-                          return;
-                        }
-                        setBindings((prev) => [
-                          ...prev,
-                          {
-                            mcpServerId: first.id,
-                            fallbackServerId: null,
-                            enabled: true,
-                            namespacePrefix: prev.length > 0 ? `${first.slug}__` : "",
-                            readOnlyOnly: false,
-                          },
-                        ]);
-                      }}
-                    >
-                      <Plus className="size-3.5" />
-                      <span>{t("mcpGateway.endpoints.addBindingBtn")}</span>
-                    </Button>
-                  </div>
-
-                  {bindings.length === 0 ? (
-                    <p className="rounded-lg border border-dashed py-4 text-center text-xs text-muted-foreground">
-                      {t("mcpGateway.endpoints.noBindingsHint")}
-                    </p>
-                  ) : (
-                    <div className="space-y-2">
-                      {bindings.map((b, idx) => (
-                        <div
-                          key={idx}
-                          className="grid grid-cols-12 items-center gap-2 rounded-lg border border-border/70 bg-background/70 p-2.5 text-xs"
-                        >
-                          <div className="col-span-5">
-                            <Select
-                              value={b.mcpServerId}
-                              onValueChange={(v) => { setBindings((prev) =>
-                                  prev.map((row, i) =>
-                                    i === idx ? { ...row, mcpServerId: v } : row,
-                                  ),
-                                ); }
-                              }
-                            >
-                              <SelectTrigger className="h-8 text-xs">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {servers.map((s) => (
-                                  <SelectItem key={s.id} value={s.id}>
-                                    {s.name} ({s.transportType})
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          </div>
-                          <div className="col-span-3">
-                            <Input
-                              className="mono h-8 text-xs"
-                              placeholder={t("mcpGateway.endpoints.prefixPlaceholder")}
-                              value={b.namespacePrefix}
-                              onChange={(e) => { setBindings((prev) =>
-                                  prev.map((row, i) =>
-                                    i === idx ? { ...row, namespacePrefix: e.target.value } : row,
-                                  ),
-                                ); }
-                              }
-                            />
-                          </div>
-                          <div className="col-span-3 flex items-center gap-2">
-                            <Switch
-                              size="sm"
-                              checked={b.readOnlyOnly}
-                              onCheckedChange={(v) => { setBindings((prev) =>
-                                  prev.map((row, i) =>
-                                    i === idx ? { ...row, readOnlyOnly: v } : row,
-                                  ),
-                                ); }
-                              }
-                            />
-                            <span className="text-muted-foreground">{t("mcpGateway.endpoints.readOnlyLabel")}</span>
-                          </div>
-                          <div className="col-span-1 flex justify-end">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              className="size-7 text-muted-foreground hover:text-destructive"
-                              onClick={() => { setBindings((prev) => prev.filter((_, i) => i !== idx)); }
-                              }
-                            >
-                              <Trash2 className="size-3.5" />
-                            </Button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
                 </section>
 
                 {mode === "edit" ? (
