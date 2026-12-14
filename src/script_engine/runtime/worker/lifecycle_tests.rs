@@ -18,6 +18,7 @@ use crate::script_engine::compiler::{ScriptScope, compile_script_chain};
 
 use super::super::admission::RuntimeAdmission;
 use super::super::http_cache::HttpCache;
+use super::super::kv::ScriptKvStore;
 use super::super::{HOST_SLOTS, HttpContext, ScriptRuntimeCounters, ScriptRuntimePool};
 use super::{RuntimeJob, run_worker, spawn_worker_thread};
 
@@ -55,10 +56,12 @@ fn fixture(
     )?;
     let unit = chain.units.pop().context("missing compiled test hook")?;
     let cache = Arc::new(HttpCache::default());
+    let kv = Arc::new(ScriptKvStore::default());
     let counters = Arc::new(ScriptRuntimeCounters::default());
     let http = HttpContext {
         client: reqwest::Client::builder().no_proxy().build()?,
         cache: Arc::clone(&cache),
+        kv,
         config,
         counters: Arc::clone(&counters),
         script_logs: Arc::new(std::sync::OnceLock::new()),

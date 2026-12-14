@@ -80,6 +80,8 @@ pub(super) enum RuntimeJob {
         js_code: String,
         /// Registered lifecycle hook name.
         hook: String,
+        /// Isolated KV namespace (owner entity ID or compile ID).
+        kv_scope: String,
         /// Worker-start marker for invocation timing.
         marker: Option<crate::script_logs::ExecutionMarker>,
         /// JSON context passed as the hook's sole argument.
@@ -148,6 +150,7 @@ async fn dispatch_runtime_job(job: RuntimeJob, hc: HttpContext) {
             compile_id,
             js_code,
             hook,
+            kv_scope,
             marker,
             input,
             reply,
@@ -157,7 +160,7 @@ async fn dispatch_runtime_job(job: RuntimeJob, hc: HttpContext) {
                 if let Some(marker) = marker {
                     marker.running();
                 }
-                run_lifecycle_hook_local(compile_id, &js_code, &hook, &input, hc).await
+                run_lifecycle_hook_local(compile_id, &js_code, &hook, &kv_scope, &input, hc).await
             })
             .await;
         }

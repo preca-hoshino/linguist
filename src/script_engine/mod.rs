@@ -96,6 +96,7 @@ impl ScriptEngine {
         if let Some(item) = &mut invocation {
             item.phase("sending");
         }
+        let kv_scope = unit.owner.as_ref().map(|o| o.entity.id.as_str());
         let result = self
             .pool
             .execute_lifecycle_hook_tracked(
@@ -104,6 +105,7 @@ impl ScriptEngine {
                 &unit.hooks,
                 hook,
                 context,
+                kv_scope,
                 invocation.as_mut(),
             )
             .await;
@@ -121,7 +123,10 @@ impl ScriptEngine {
                     .err()
                     .map(crate::script_logs::classify_error)
             };
-            if hook == "onHealthCheck" && result.is_ok() && !invalid_result {
+            if (hook == "onHealthCheck" || hook == "onMcpHealthCheck")
+                && result.is_ok()
+                && !invalid_result
+            {
                 item.health_decision(
                     result
                         .as_ref()
@@ -157,6 +162,10 @@ impl ScriptEngine {
 
 /// Checks gateway DTO shapes without changing the hook's execution result.
 fn hook_result_has_valid_shape(hook: &str, value: &serde_json::Value) -> bool {
+    use crate::mcp_gateway::hooks::{
+        McpFinalizeDecision, McpIngressDecision, McpListToolsDecision, McpPrepareAttemptDecision,
+        McpResponseDecision, McpRouteDecision, McpStreamEventDecision, McpUpstreamErrorDecision,
+    };
     use crate::proxy::{
         finalize::FinalizeDecision,
         response_hooks::{ResponseDecision, ResponseHeadersDecision, UpstreamErrorDecision},
@@ -175,8 +184,24 @@ fn hook_result_has_valid_shape(hook: &str, value: &serde_json::Value) -> bool {
         "onResponse" => serde_json::from_value::<ResponseDecision>(value.clone()).is_ok(),
         "onStreamEvent" => serde_json::from_value::<StreamEventDecision>(value.clone()).is_ok(),
         "onUpstreamError" => serde_json::from_value::<UpstreamErrorDecision>(value.clone()).is_ok(),
-        "onHealthCheck" => value.get("reason").is_none_or(serde_json::Value::is_string),
+        "onHealthCheck" | "onMcpHealthCheck" => {
+            value.get("reason").is_none_or(serde_json::Value::is_string)
+        }
         "onFinalize" => serde_json::from_value::<FinalizeDecision>(value.clone()).is_ok(),
+        "onMcpIngress" => serde_json::from_value::<McpIngressDecision>(value.clone()).is_ok(),
+        "onMcpListTools" => serde_json::from_value::<McpListToolsDecision>(value.clone()).is_ok(),
+        "onMcpRoute" => serde_json::from_value::<McpRouteDecision>(value.clone()).is_ok(),
+        "onMcpPrepareAttempt" => {
+            serde_json::from_value::<McpPrepareAttemptDecision>(value.clone()).is_ok()
+        }
+        "onMcpStreamEvent" => {
+            serde_json::from_value::<McpStreamEventDecision>(value.clone()).is_ok()
+        }
+        "onMcpResponse" => serde_json::from_value::<McpResponseDecision>(value.clone()).is_ok(),
+        "onMcpUpstreamError" => {
+            serde_json::from_value::<McpUpstreamErrorDecision>(value.clone()).is_ok()
+        }
+        "onMcpFinalize" => serde_json::from_value::<McpFinalizeDecision>(value.clone()).is_ok(),
         _ => true,
     }
 }

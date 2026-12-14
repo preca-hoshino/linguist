@@ -32,6 +32,29 @@ pub(super) fn register_linguist_globals(boa: &mut Context, slot_id: u64) -> Resu
         )
         .build();
 
+    let kv_obj = ObjectInitializer::new(boa)
+        .function(
+            NativeFunction::from_copy_closure(|_this, args, ctx| js_kv_get(args, ctx)),
+            js_string!("get"),
+            1,
+        )
+        .function(
+            NativeFunction::from_copy_closure(|_this, args, ctx| js_kv_set(args, ctx)),
+            js_string!("set"),
+            3,
+        )
+        .function(
+            NativeFunction::from_copy_closure(|_this, args, ctx| js_kv_del(args, ctx)),
+            js_string!("del"),
+            1,
+        )
+        .function(
+            NativeFunction::from_copy_closure(|_this, args, ctx| js_kv_incr(args, ctx)),
+            js_string!("incr"),
+            3,
+        )
+        .build();
+
     let linguist_obj = ObjectInitializer::new(boa)
         .function(
             NativeFunction::from_copy_closure(|_this, args, ctx| js_cost_per_million(args, ctx)),
@@ -59,6 +82,7 @@ pub(super) fn register_linguist_globals(boa: &mut Context, slot_id: u64) -> Resu
             2,
         )
         .property(js_string!("http"), http_obj, Attribute::READONLY)
+        .property(js_string!("kv"), kv_obj, Attribute::READONLY)
         .build();
 
     boa.register_global_property(js_string!("linguist"), linguist_obj, Attribute::READONLY)
@@ -453,4 +477,98 @@ fn js_dec_mul(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
         .checked_mul(b)
         .ok_or_else(|| JsNativeError::range().with_message("decimal multiplication overflow"))?;
     Ok(JsValue::new(js_string!(prod.normalize().to_string())))
+}
+
+/// Resolves the active `(HttpContext, kv_scope)` from thread-local `HOST_SLOTS`.
+fn active_kv_slot(ctx: &mut Context) -> JsResult<(super::HttpContext, String)> {
+    let slot_id = active_slot_id(ctx)?;
+    HOST_SLOTS.with(|map| {
+        let map_ref = map.borrow();
+        let slot = map_ref
+            .get(&slot_id)
+            .ok_or_else(|| JsNativeError::typ().with_message("expired host slot"))?;
+        Ok((slot.http.clone(), slot.kv_scope.clone()))
+    })
+}
+
+/// Parses an optional positive integer argument as `u64`.
+fn optional_ttl_secs(val: &JsValue, ctx: &mut Context) -> JsResult<Option<u64>> {
+    if val.is_null_or_undefined() {
+        return Ok(None);
+    }
+    let num = val.to_number(ctx)?;
+    if !num.is_finite() || num <= 0.0 {
+        return Ok(None);
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    Ok(Some((num.floor() as u64).max(1)))
+}
+
+/// Implements `linguist.kv.get(key)`.
+fn js_kv_get(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let key = args
+        .get_or_undefined(0)
+        .to_string(ctx)?
+        .to_std_string_escaped();
+    let (http, scope) = active_kv_slot(ctx)?;
+    match http.kv.get(&scope, &key) {
+        Some(val) => JsValue::from_json(&val, ctx).map_err(|e| {
+            JsNativeError::typ()
+                .with_message(format!("failed converting kv value: {e}"))
+                .into()
+        }),
+        None => Ok(JsValue::null()),
+    }
+}
+
+/// Implements `linguist.kv.set(key, value, ttlSecs?)`.
+fn js_kv_set(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let key = args
+        .get_or_undefined(0)
+        .to_string(ctx)?
+        .to_std_string_escaped();
+    let raw_val = args.get_or_undefined(1);
+    let json_val = if raw_val.is_undefined() {
+        Value::Null
+    } else {
+        raw_val.to_json(ctx)?
+    };
+    let ttl = optional_ttl_secs(args.get_or_undefined(2), ctx)?;
+    let (http, scope) = active_kv_slot(ctx)?;
+    Ok(JsValue::new(http.kv.set(&scope, &key, json_val, ttl)))
+}
+
+/// Implements `linguist.kv.del(key)`.
+fn js_kv_del(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let key = args
+        .get_or_undefined(0)
+        .to_string(ctx)?
+        .to_std_string_escaped();
+    let (http, scope) = active_kv_slot(ctx)?;
+    Ok(JsValue::new(http.kv.del(&scope, &key)))
+}
+
+/// Implements `linguist.kv.incr(key, delta?, ttlSecs?)`.
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+fn js_kv_incr(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let key = args
+        .get_or_undefined(0)
+        .to_string(ctx)?
+        .to_std_string_escaped();
+    let delta_arg = args.get_or_undefined(1);
+    let delta = if delta_arg.is_null_or_undefined() {
+        1_i64
+    } else {
+        let d = delta_arg.to_number(ctx)?;
+        if !d.is_finite() {
+            return Ok(JsValue::null());
+        }
+        d.trunc() as i64
+    };
+    let ttl = optional_ttl_secs(args.get_or_undefined(2), ctx)?;
+    let (http, scope) = active_kv_slot(ctx)?;
+    match http.kv.incr(&scope, &key, delta, ttl) {
+        Some(n) => Ok(JsValue::new(n as f64)),
+        None => Ok(JsValue::null()),
+    }
 }

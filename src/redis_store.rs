@@ -38,6 +38,66 @@ pub struct RedisStats {
     pub last_latency_us: u64,
 }
 
+/// One Redis command execution summary from `INFO commandstats`.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisCommandStat {
+    /// Uppercased Redis command name (e.g. `GET`, `SETEX`, `PUBLISH`).
+    pub command: String,
+    /// Cumulative calls since server start or stats reset.
+    pub calls: u64,
+    /// Mean execution time per call in milliseconds.
+    pub avg_latency_ms: f64,
+    /// Cumulative failed calls.
+    pub failed_calls: u64,
+}
+
+/// Live server-side Redis metrics parsed from `INFO`.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisInfoSummary {
+    /// Redis server version string (`redis_version`).
+    pub server_version: String,
+    /// Redis server uptime in seconds (`uptime_in_seconds`).
+    pub uptime_secs: u64,
+    /// Connected client count (`connected_clients`).
+    pub connected_clients: u64,
+    /// Allocated memory in bytes (`used_memory`).
+    pub used_memory_bytes: u64,
+    /// Peak allocated memory in bytes (`used_memory_peak`).
+    pub used_memory_peak_bytes: u64,
+    /// Dataset payload memory in bytes (`used_memory_dataset`).
+    pub used_memory_dataset_bytes: u64,
+    /// Internal server overhead memory in bytes (`used_memory_overhead`).
+    pub used_memory_overhead_bytes: u64,
+    /// Lua engine memory in bytes (`used_memory_lua`).
+    pub used_memory_lua_bytes: u64,
+    /// Configured `maxmemory` limit in bytes (`0` when unlimited).
+    pub max_memory_bytes: u64,
+    /// Memory fragmentation ratio (`mem_fragmentation_ratio`).
+    pub mem_fragmentation_ratio: f64,
+    /// Instantaneous commands per second (`instantaneous_ops_per_sec`).
+    pub instantaneous_ops_per_sec: u64,
+    /// Total commands processed by Redis server (`total_commands_processed`).
+    pub total_commands_processed: u64,
+    /// Server-wide keyspace hits (`keyspace_hits`).
+    pub keyspace_hits: u64,
+    /// Server-wide keyspace misses (`keyspace_misses`).
+    pub keyspace_misses: u64,
+    /// Server-wide keyspace hit rate percentage (`0.0..=100.0`).
+    pub server_hit_rate: f64,
+    /// Total expired keys (`expired_keys`).
+    pub expired_keys: u64,
+    /// Total evicted keys (`evicted_keys`).
+    pub evicted_keys: u64,
+    /// Sum of keys across all logical DBs in `Keyspace`.
+    pub total_keys: u64,
+    /// Sum of keys with TTL across all logical DBs in `Keyspace`.
+    pub expiring_keys: u64,
+    /// Top 10 commands by call volume from `INFO commandstats`.
+    pub top_commands: Vec<RedisCommandStat>,
+}
+
 /// Lock-free atomic counters for Redis operations.
 #[derive(Debug, Default)]
 struct RedisCounters {
@@ -222,6 +282,35 @@ impl RedisStore {
             Err(_) => {
                 self.counters.record_err(elapsed, true);
                 Err(anyhow!("Redis PING timed out"))
+            }
+        }
+    }
+
+    /// Queries Redis `INFO` and parses server memory, throughput, keyspace, and client telemetry.
+    ///
+    /// # Errors
+    /// Returns an error if disconnected or the command fails/times out.
+    pub async fn info_summary(&self) -> Result<RedisInfoSummary> {
+        let mut conn = self.get_conn().await?;
+        let t0 = Instant::now();
+        let res = tokio::time::timeout(
+            self.cmd_timeout(),
+            redis::cmd("INFO").arg("all").query_async::<String>(&mut conn),
+        )
+        .await;
+        let elapsed = t0.elapsed();
+        match res {
+            Ok(Ok(raw)) => {
+                self.counters.record_ok(elapsed);
+                Ok(parse_redis_info(&raw))
+            }
+            Ok(Err(err)) => {
+                self.counters.record_err(elapsed, is_connection_error(&err));
+                Err(anyhow!("Redis INFO failed: {err}"))
+            }
+            Err(_) => {
+                self.counters.record_err(elapsed, true);
+                Err(anyhow!("Redis INFO timed out"))
             }
         }
     }
@@ -467,6 +556,90 @@ impl RedisStore {
     }
 }
 
+/// Parses Redis `INFO` text output into a [`RedisInfoSummary`].
+fn parse_redis_info(raw: &str) -> RedisInfoSummary {
+    let mut out = RedisInfoSummary::default();
+    for line in raw.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((key, val)) = line.split_once(':') else {
+            continue;
+        };
+        match key {
+            "redis_version" => out.server_version = val.to_string(),
+            "uptime_in_seconds" => out.uptime_secs = val.parse().unwrap_or(0),
+            "connected_clients" => out.connected_clients = val.parse().unwrap_or(0),
+            "used_memory" => out.used_memory_bytes = val.parse().unwrap_or(0),
+            "used_memory_peak" => out.used_memory_peak_bytes = val.parse().unwrap_or(0),
+            "used_memory_dataset" => out.used_memory_dataset_bytes = val.parse().unwrap_or(0),
+            "used_memory_overhead" => out.used_memory_overhead_bytes = val.parse().unwrap_or(0),
+            "used_memory_lua" => out.used_memory_lua_bytes = val.parse().unwrap_or(0),
+            "maxmemory" => out.max_memory_bytes = val.parse().unwrap_or(0),
+            "mem_fragmentation_ratio" => {
+                out.mem_fragmentation_ratio = val.parse().unwrap_or(0.0);
+            }
+            "instantaneous_ops_per_sec" => {
+                out.instantaneous_ops_per_sec = val.parse().unwrap_or(0);
+            }
+            "total_commands_processed" => {
+                out.total_commands_processed = val.parse().unwrap_or(0);
+            }
+            "keyspace_hits" => out.keyspace_hits = val.parse().unwrap_or(0),
+            "keyspace_misses" => out.keyspace_misses = val.parse().unwrap_or(0),
+            "expired_keys" => out.expired_keys = val.parse().unwrap_or(0),
+            "evicted_keys" => out.evicted_keys = val.parse().unwrap_or(0),
+            db if db.starts_with("db") && db[2..].chars().all(|c| c.is_ascii_digit()) => {
+                for part in val.split(',') {
+                    if let Some(n) = part.strip_prefix("keys=") {
+                        out.total_keys += n.parse::<u64>().unwrap_or(0);
+                    } else if let Some(n) = part.strip_prefix("expires=") {
+                        out.expiring_keys += n.parse::<u64>().unwrap_or(0);
+                    }
+                }
+            }
+            cmd if cmd.starts_with("cmdstat_") => {
+                let raw_name = &cmd["cmdstat_".len()..];
+                let mut calls = 0_u64;
+                let mut usec_per_call = 0.0_f64;
+                let mut failed_calls = 0_u64;
+                for part in val.split(',') {
+                    if let Some(v) = part.strip_prefix("calls=") {
+                        calls = v.parse().unwrap_or(0);
+                    } else if let Some(v) = part.strip_prefix("usec_per_call=") {
+                        usec_per_call = v.parse().unwrap_or(0.0);
+                    } else if let Some(v) = part.strip_prefix("failed_calls=") {
+                        failed_calls = v.parse().unwrap_or(0);
+                    }
+                }
+                if calls > 0 {
+                    out.top_commands.push(RedisCommandStat {
+                        command: raw_name.replace('|', " ").to_ascii_uppercase(),
+                        calls,
+                        avg_latency_ms: usec_per_call / 1000.0,
+                        failed_calls,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    out.top_commands
+        .sort_by(|a, b| b.calls.cmp(&a.calls).then_with(|| a.command.cmp(&b.command)));
+    out.top_commands.truncate(10);
+    let reads = out.keyspace_hits + out.keyspace_misses;
+    #[allow(clippy::cast_precision_loss)]
+    {
+        out.server_hit_rate = if reads > 0 {
+            (out.keyspace_hits as f64) * 100.0 / (reads as f64)
+        } else {
+            0.0
+        };
+    }
+    out
+}
+
 /// Checks if a `redis::RedisError` represents a connection/IO failure.
 fn is_connection_error(err: &redis::RedisError) -> bool {
     err.is_io_error() || err.is_connection_dropped() || err.is_connection_refusal()
@@ -482,6 +655,36 @@ mod tests {
         let res = RedisStore::connect(&cfg).await;
         assert!(res.is_ok());
         assert!(matches!(res, Ok(None)));
+    }
+
+    #[test]
+    fn parses_redis_info_payload() {
+        let sample = "# Server\r\nredis_version:7.2.4\r\nuptime_in_seconds:86400\r\n\
+# Clients\r\nconnected_clients:12\r\n\
+# Memory\r\nused_memory:4194304\r\nused_memory_peak:8388608\r\nused_memory_dataset:1048576\r\nused_memory_overhead:3145728\r\nused_memory_lua:32768\r\nmaxmemory:67108864\r\nmem_fragmentation_ratio:1.25\r\n\
+# Stats\r\ninstantaneous_ops_per_sec:340\r\ntotal_commands_processed:9000\r\nkeyspace_hits:800\r\nkeyspace_misses:200\r\nexpired_keys:15\r\nevicted_keys:1\r\n\
+# Commandstats\r\ncmdstat_get:calls=500,usec=5000,usec_per_call=10.00,failed_calls=0\r\ncmdstat_setex:calls=120,usec=2400,usec_per_call=20.00,failed_calls=1\r\n\
+# Keyspace\r\ndb0:keys=120,expires=40,avg_ttl=1000\r\ndb1:keys=30,expires=5,avg_ttl=500\r\n";
+        let info = parse_redis_info(sample);
+        assert_eq!(info.server_version, "7.2.4");
+        assert_eq!(info.uptime_secs, 86400);
+        assert_eq!(info.connected_clients, 12);
+        assert_eq!(info.used_memory_bytes, 4_194_304);
+        assert_eq!(info.used_memory_dataset_bytes, 1_048_576);
+        assert_eq!(info.used_memory_overhead_bytes, 3_145_728);
+        assert_eq!(info.used_memory_lua_bytes, 32_768);
+        assert_eq!(info.max_memory_bytes, 67_108_864);
+        assert!((info.mem_fragmentation_ratio - 1.25).abs() < f64::EPSILON);
+        assert_eq!(info.instantaneous_ops_per_sec, 340);
+        assert!((info.server_hit_rate - 80.0).abs() < f64::EPSILON);
+        assert_eq!(info.total_keys, 150);
+        assert_eq!(info.expiring_keys, 45);
+        assert_eq!(info.evicted_keys, 1);
+        assert_eq!(info.top_commands.len(), 2);
+        assert_eq!(info.top_commands[0].command, "GET");
+        assert_eq!(info.top_commands[0].calls, 500);
+        assert_eq!(info.top_commands[1].command, "SETEX");
+        assert_eq!(info.top_commands[1].failed_calls, 1);
     }
 
     #[tokio::test]

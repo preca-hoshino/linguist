@@ -81,6 +81,8 @@ pub enum ScriptScope {
     Provider,
     /// Downstream MCP HTTP endpoint policy.
     McpEndpoint,
+    /// Ordered script-driven MCP route rule.
+    McpRoute,
     /// Upstream MCP server adapter.
     McpServer,
     /// Per-tool MCP override adapter.
@@ -98,6 +100,7 @@ impl ScriptScope {
             Self::Model => "model",
             Self::Provider => "provider",
             Self::McpEndpoint => "mcpEndpoint",
+            Self::McpRoute => "mcpRoute",
             Self::McpServer => "mcpServer",
             Self::McpTool => "mcpTool",
         }
@@ -105,7 +108,7 @@ impl ScriptScope {
 }
 
 /// Canonical registry of the lifecycle hooks accepted by the compiler.
-pub const HOOK_SPECS: [HookSpec; 18] = [
+pub const HOOK_SPECS: [HookSpec; 20] = [
     HookSpec {
         name: "onIngress",
         allowed_scope: &["project", "callModel"],
@@ -195,6 +198,22 @@ pub const HOOK_SPECS: [HookSpec; 18] = [
         phase: HookPhase::Ingress,
     },
     HookSpec {
+        name: "onMcpListTools",
+        allowed_scope: &["mcpRoute"],
+        is_async: true,
+        required_capability: None,
+        has_decision: true,
+        phase: HookPhase::Route,
+    },
+    HookSpec {
+        name: "onMcpRoute",
+        allowed_scope: &["mcpRoute"],
+        is_async: true,
+        required_capability: None,
+        has_decision: true,
+        phase: HookPhase::Route,
+    },
+    HookSpec {
         name: "onMcpPrepareAttempt",
         allowed_scope: &["mcpTool", "mcpServer"],
         is_async: true,
@@ -204,7 +223,7 @@ pub const HOOK_SPECS: [HookSpec; 18] = [
     },
     HookSpec {
         name: "onMcpResponse",
-        allowed_scope: &["mcpServer", "mcpTool", "mcpEndpoint"],
+        allowed_scope: &["mcpServer", "mcpTool", "mcpRoute", "mcpEndpoint"],
         is_async: false,
         required_capability: None,
         has_decision: true,
@@ -212,7 +231,7 @@ pub const HOOK_SPECS: [HookSpec; 18] = [
     },
     HookSpec {
         name: "onMcpStreamEvent",
-        allowed_scope: &["mcpServer", "mcpTool", "mcpEndpoint"],
+        allowed_scope: &["mcpServer", "mcpTool", "mcpRoute", "mcpEndpoint"],
         is_async: false,
         required_capability: None,
         has_decision: true,
@@ -220,7 +239,7 @@ pub const HOOK_SPECS: [HookSpec; 18] = [
     },
     HookSpec {
         name: "onMcpUpstreamError",
-        allowed_scope: &["mcpServer", "mcpTool", "mcpEndpoint"],
+        allowed_scope: &["mcpServer", "mcpTool", "mcpRoute", "mcpEndpoint"],
         is_async: true,
         required_capability: None,
         has_decision: true,
@@ -236,7 +255,7 @@ pub const HOOK_SPECS: [HookSpec; 18] = [
     },
     HookSpec {
         name: "onMcpFinalize",
-        allowed_scope: &["mcpEndpoint"],
+        allowed_scope: &["mcpRoute", "mcpEndpoint"],
         is_async: true,
         required_capability: None,
         has_decision: true,
@@ -259,7 +278,7 @@ use boa_engine::realm::Realm;
 use boa_engine::{Context, JsNativeError, JsResult, JsString, Source};
 use serde_json::{Map, Value};
 
-use crate::models::{CompiledScriptChain, CompiledScriptUnit, ScriptItem};
+use crate::models::{CompiledScriptChain, CompiledScriptUnit, McpRouteBindingDecl, ScriptItem};
 
 /// Sandboxed host hooks blocking dynamic `eval`/`Function` compilation and capping buffer sizes.
 #[derive(Debug, Clone, Copy)]
@@ -315,6 +334,10 @@ struct ExtractedUnit {
     tags: Vec<String>,
     /// Declared `meta`.
     meta: Map<String, Value>,
+    /// Declared `bindings` (`mcpRoute` scope only).
+    bindings: Vec<McpRouteBindingDecl>,
+    /// Whether the script explicitly exported `bindings`.
+    has_bindings_export: bool,
     /// Executable JS factory source.
     js_code: String,
     /// Names of registered v2 lifecycle hooks exported by this unit.
@@ -349,6 +372,13 @@ pub fn compile_script_chain(
                     item.id
                 )
             })?;
+        if unit.has_bindings_export && scope != ScriptScope::McpRoute {
+            bail!(
+                "script '{}' ('{}') export `bindings` is only allowed on mcpRoute objects",
+                item.name,
+                item.id
+            );
+        }
         for hook in &unit.hooks {
             let Some(spec) = HOOK_SPECS.iter().find(|spec| spec.name == hook) else {
                 bail!(
@@ -376,6 +406,7 @@ pub fn compile_script_chain(
         for (k, v) in unit.meta {
             chain.meta.insert(k, v);
         }
+        chain.mcp_bindings.extend(unit.bindings);
         if !unit.hooks.is_empty() {
             chain.units.push(CompiledScriptUnit {
                 compile_id: NEXT_COMPILE_ID.fetch_add(1, Ordering::Relaxed),
@@ -429,9 +460,10 @@ fn compile_single_script(
          JSON.stringify({{\n\
            tags: __m.tags === undefined ? null : __m.tags,\n\
            meta: __m.meta === undefined ? null : __m.meta,\n\
+           bindings: __m.bindings === undefined ? null : __m.bindings,\n\
            exports: __names,\n\
-           hooks: __names.filter(name => name !== 'tags' && name !== 'meta' && typeof __m[name] === 'function'),\n\
-           asyncHooks: __names.filter(name => name !== 'tags' && name !== 'meta' && typeof __m[name] === 'function' && Object.prototype.toString.call(__m[name]) === '[object AsyncFunction]')\n\
+           hooks: __names.filter(name => name !== 'tags' && name !== 'meta' && name !== 'bindings' && typeof __m[name] === 'function'),\n\
+           asyncHooks: __names.filter(name => name !== 'tags' && name !== 'meta' && name !== 'bindings' && typeof __m[name] === 'function' && Object.prototype.toString.call(__m[name]) === '[object AsyncFunction]')\n\
          }});"
     );
 
@@ -480,6 +512,12 @@ fn compile_single_script(
         Some(_) => bail!("exported `meta` must be a plain object"),
     };
 
+    let bindings = match parsed.get("bindings") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(arr)) => parse_mcp_route_bindings(arr)?,
+        Some(_) => bail!("exported `bindings` must be an array of binding objects"),
+    };
+
     let exports = parsed
         .get("exports")
         .and_then(Value::as_array)
@@ -498,7 +536,11 @@ fn compile_single_script(
         if name == "default" {
             bail!("default exports are not supported; export named v2 lifecycle hooks");
         }
-        if name != "tags" && name != "meta" && !HOOK_SPECS.iter().any(|spec| spec.name == name) {
+        if name != "tags"
+            && name != "meta"
+            && name != "bindings"
+            && !HOOK_SPECS.iter().any(|spec| spec.name == name)
+        {
             bail!("unsupported script export `{name}`");
         }
     }
@@ -541,14 +583,157 @@ fn compile_single_script(
         }
     }
     let has_on_billing = hooks.iter().any(|hook| hook == "onBilling");
+    let has_bindings_export = exports.iter().any(|name| name == "bindings");
 
     Ok(ExtractedUnit {
         tags,
         meta,
+        bindings,
+        has_bindings_export,
         js_code: js_factory,
         hooks,
         has_on_billing,
     })
+}
+
+/// Parses and validates compile-time `export const bindings = [...]` entries for MCP route scripts.
+#[allow(clippy::too_many_lines)]
+fn parse_mcp_route_bindings(arr: &[Value]) -> Result<Vec<McpRouteBindingDecl>> {
+    let mut out = Vec::with_capacity(arr.len());
+    for (idx, item) in arr.iter().enumerate() {
+        let Some(obj) = item.as_object() else {
+            bail!("bindings[{idx}] must be an object");
+        };
+
+        let mut endpoints = Vec::new();
+        if let Some(ep) = obj.get("endpoint").and_then(Value::as_str) {
+            let trimmed = ep.trim();
+            if !trimmed.is_empty() {
+                endpoints.push(trimmed.to_string());
+            }
+        }
+        if let Some(eps) = obj.get("endpoints") {
+            let Some(ep_arr) = eps.as_array() else {
+                bail!("bindings[{idx}].endpoints must be an array of strings");
+            };
+            for val in ep_arr {
+                let Some(s) = val.as_str() else {
+                    bail!("bindings[{idx}].endpoints must contain only strings");
+                };
+                let trimmed = s.trim();
+                if !trimmed.is_empty() && !endpoints.iter().any(|e| e == trimmed) {
+                    endpoints.push(trimmed.to_string());
+                }
+            }
+        }
+        if endpoints.is_empty() {
+            bail!("bindings[{idx}] requires non-empty `endpoint` or `endpoints`");
+        }
+
+        let server = obj
+            .get("server")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| anyhow!("bindings[{idx}] requires non-empty string `server`"))?
+            .to_string();
+
+        let mut fallbacks = Vec::new();
+        if let Some(fb) = obj.get("fallbackServer").and_then(Value::as_str) {
+            let trimmed = fb.trim();
+            if !trimmed.is_empty() && trimmed != server {
+                fallbacks.push(trimmed.to_string());
+            }
+        }
+        if let Some(fbs) = obj.get("fallbacks") {
+            let Some(fb_arr) = fbs.as_array() else {
+                bail!("bindings[{idx}].fallbacks must be an array of strings");
+            };
+            for val in fb_arr {
+                let Some(s) = val.as_str() else {
+                    bail!("bindings[{idx}].fallbacks must contain only strings");
+                };
+                let trimmed = s.trim();
+                if !trimmed.is_empty()
+                    && trimmed != server
+                    && !fallbacks.iter().any(|f| f == trimmed)
+                {
+                    fallbacks.push(trimmed.to_string());
+                }
+            }
+        }
+
+        let enabled = match obj.get("enabled") {
+            None | Some(Value::Null) => true,
+            Some(Value::Bool(b)) => *b,
+            Some(_) => bail!("bindings[{idx}].enabled must be a boolean"),
+        };
+
+        let namespace_prefix = obj
+            .get("namespacePrefix")
+            .or_else(|| obj.get("prefix"))
+            .map(|v| {
+                v.as_str()
+                    .map(|s| s.trim().to_string())
+                    .ok_or_else(|| anyhow!("bindings[{idx}].prefix must be a string"))
+            })
+            .transpose()?
+            .unwrap_or_default();
+
+        let allow_tools = match obj.get("allowTools") {
+            None | Some(Value::Null) => None,
+            Some(Value::Array(list)) => {
+                let mut parsed_list = Vec::with_capacity(list.len());
+                for val in list {
+                    let Some(s) = val.as_str() else {
+                        bail!("bindings[{idx}].allowTools must contain only strings");
+                    };
+                    let trimmed = s.trim();
+                    if !trimmed.is_empty() {
+                        parsed_list.push(trimmed.to_string());
+                    }
+                }
+                Some(parsed_list)
+            }
+            Some(_) => bail!("bindings[{idx}].allowTools must be an array of strings"),
+        };
+
+        let deny_tools = match obj.get("denyTools") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(list)) => {
+                let mut parsed_list = Vec::with_capacity(list.len());
+                for val in list {
+                    let Some(s) = val.as_str() else {
+                        bail!("bindings[{idx}].denyTools must contain only strings");
+                    };
+                    let trimmed = s.trim();
+                    if !trimmed.is_empty() {
+                        parsed_list.push(trimmed.to_string());
+                    }
+                }
+                parsed_list
+            }
+            Some(_) => bail!("bindings[{idx}].denyTools must be an array of strings"),
+        };
+
+        let read_only_only = match obj.get("readOnlyOnly").or_else(|| obj.get("readOnly")) {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(b)) => *b,
+            Some(_) => bail!("bindings[{idx}].readOnly must be a boolean"),
+        };
+
+        out.push(McpRouteBindingDecl {
+            endpoints,
+            server,
+            fallbacks,
+            enabled,
+            namespace_prefix,
+            allow_tools,
+            deny_tools,
+            read_only_only,
+        });
+    }
+    Ok(out)
 }
 
 /// Transforms named ES module exports into a `function __linguist_module()` factory.
@@ -582,6 +767,7 @@ pub fn prepare_module_factory_js(source: &str) -> Result<String> {
         }
         if export_name != "tags"
             && export_name != "meta"
+            && export_name != "bindings"
             && !HOOK_SPECS.iter().any(|spec| spec.name == export_name)
         {
             bail!("unsupported script export `{export_name}`");
@@ -947,6 +1133,8 @@ mod v2_contract_tests {
                 "onFinalize",
                 "onHealthCheck",
                 "onMcpIngress",
+                "onMcpListTools",
+                "onMcpRoute",
                 "onMcpPrepareAttempt",
                 "onMcpResponse",
                 "onMcpStreamEvent",
@@ -1063,6 +1251,7 @@ mod v2_contract_tests {
             "model" => Some(ScriptScope::Model),
             "provider" => Some(ScriptScope::Provider),
             "mcpEndpoint" => Some(ScriptScope::McpEndpoint),
+            "mcpRoute" => Some(ScriptScope::McpRoute),
             "mcpServer" => Some(ScriptScope::McpServer),
             "mcpTool" => Some(ScriptScope::McpTool),
             _ => None,
@@ -1103,5 +1292,47 @@ mod v2_contract_tests {
         assert_eq!(spec("onBilling").allowed_scope, ["provider", "model"]);
         assert!(spec("onBilling").is_async);
         assert_eq!(spec("onBilling").required_capability, None);
+    }
+
+    #[test]
+    fn mcp_route_compiles_declarative_bindings_and_routing_hooks() {
+        let code = r#"
+            export const tags = ["coding"];
+            export const bindings = [
+                {
+                    endpoint: "coding-agent",
+                    server: "github-mcp",
+                    fallbackServer: "github-backup",
+                    prefix: "gh__",
+                    denyTools: ["delete_*"],
+                    readOnly: true,
+                },
+            ];
+            export async function onMcpListTools() {}
+            export async function onMcpRoute() {}
+        "#;
+        let chain = compile_script_chain(&[item(code)], 1_000, 32, ScriptScope::McpRoute)
+            .expect("mcpRoute bindings and hooks compile");
+        assert_eq!(chain.tags, ["coding"]);
+        assert_eq!(chain.hooks, ["onMcpListTools", "onMcpRoute"]);
+        assert_eq!(chain.mcp_bindings.len(), 1);
+        let b = &chain.mcp_bindings[0];
+        assert_eq!(b.endpoints, ["coding-agent"]);
+        assert_eq!(b.server, "github-mcp");
+        assert_eq!(b.fallbacks, ["github-backup"]);
+        assert_eq!(b.namespace_prefix, "gh__");
+        assert_eq!(b.deny_tools, ["delete_*"]);
+        assert!(b.read_only_only);
+
+        // `bindings` must be rejected outside `McpRoute`
+        assert!(
+            compile_script_chain(
+                &[item("export const bindings = [{ endpoint: 'a', server: 'b' }];")],
+                1_000,
+                32,
+                ScriptScope::McpEndpoint,
+            )
+            .is_err()
+        );
     }
 }

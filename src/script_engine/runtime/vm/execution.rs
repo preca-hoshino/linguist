@@ -25,6 +25,7 @@ pub(crate) use lifecycle::run_lifecycle_hook_local;
 pub(super) fn register_slot(
     http: HttpContext,
     cache_scope: Vec<u64>,
+    kv_scope: String,
     draft: Rc<RefCell<DraftBuffer>>,
     max_http_calls: usize,
     default_net_timeout_ms: u64,
@@ -36,6 +37,7 @@ pub(super) fn register_slot(
         draft,
         http,
         cache_scope: Arc::from(cache_scope),
+        kv_scope,
         http_calls_used: Rc::new(AtomicUsize::new(0)),
         max_http_calls,
         default_net_timeout_ms,

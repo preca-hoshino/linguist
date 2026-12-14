@@ -3,7 +3,15 @@
  * Scripts are standalone TypeScript/JavaScript modules exporting only named lifecycle hooks,
  * `tags`, and `meta`. Legacy `onRequest`, inline script bodies, and default exports are invalid.
  */
-type ScriptScope = "project" | "callModel" | "route" | "model" | "provider";
+type ScriptScope =
+  | "project"
+  | "callModel"
+  | "route"
+  | "model"
+  | "provider"
+  | "mcpEndpoint"
+  | "mcpServer"
+  | "mcpTool";
 type JsonPrimitive = string | number | boolean | null;
 type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
 
@@ -277,6 +285,263 @@ type FinalizeDecision =
   | { readonly kind: "continue"; readonly audit?: Readonly<Record<string, JsonValue>> }
   | { readonly kind: "audit"; readonly fields: Readonly<Record<string, JsonValue>> };
 
+interface McpRequestPatch {
+  readonly headers?: Readonly<Record<string, string | null>>;
+  readonly query?: Readonly<Record<string, string | null>>;
+  readonly env?: Readonly<Record<string, string | null>>;
+  readonly body?: Readonly<Record<string, JsonValue>>;
+  readonly timeoutMs?: number;
+  readonly credentialSlot?: string;
+}
+
+interface McpCredentialSlotDescriptor {
+  readonly id: string;
+  readonly enabled: boolean;
+}
+
+interface McpIngressContext {
+  readonly request: {
+    readonly requestId: string;
+    readonly attempt: number;
+    readonly method: string;
+    readonly callKind: "business" | "protocol";
+    readonly toolName: string | null;
+    readonly upstreamToolName: string | null;
+    readonly endpoint: EntityInfo;
+    readonly server: EntityInfo;
+    readonly body: Readonly<Record<string, JsonValue>>;
+    readonly headers: Readonly<Record<string, string | null>>;
+    readonly query: Readonly<Record<string, string | null>>;
+    readonly env: Readonly<Record<string, string | null>>;
+  };
+  readonly state: Readonly<Record<string, JsonValue>>;
+}
+
+type McpIngressDecision =
+  | { readonly kind: "continue"; readonly request?: McpRequestPatch; readonly patch?: McpRequestPatch; readonly statePatch?: Readonly<Record<string, JsonValue>>; readonly timeoutMs?: number }
+  | { readonly kind: "reject"; readonly statusCode?: number; readonly rpcErrorCode?: number; readonly message: string }
+  | { readonly kind: "respondLocal"; readonly result?: JsonValue; readonly body?: JsonValue };
+
+interface McpPrepareAttemptContext {
+  readonly request: {
+    readonly requestId: string;
+    readonly attemptId: string;
+    readonly attempt: number;
+    readonly method: string;
+    readonly callKind: "business" | "protocol" | "probe";
+    readonly toolName: string | null;
+    readonly upstreamToolName: string | null;
+    readonly body: Readonly<Record<string, JsonValue>>;
+    readonly headers: Readonly<Record<string, string | null>>;
+    readonly query: Readonly<Record<string, string | null>>;
+    readonly env: Readonly<Record<string, string | null>>;
+  };
+  readonly server: EntityInfo & {
+    readonly transportType: "streamable_http" | "sse" | "stdio" | "builtin";
+    readonly credentialRef: string;
+    readonly credentialSlots: readonly McpCredentialSlotDescriptor[];
+  };
+  readonly tool: EntityInfo | null;
+  readonly state: Readonly<Record<string, JsonValue>>;
+}
+
+type McpPrepareAttemptDecision =
+  | { readonly kind: "continue"; readonly request?: McpRequestPatch; readonly statePatch?: Readonly<Record<string, JsonValue>> }
+  | { readonly kind: "patchRequest"; readonly patch: McpRequestPatch; readonly statePatch?: Readonly<Record<string, JsonValue>> }
+  | { readonly kind: "reject"; readonly statusCode?: number; readonly rpcErrorCode?: number; readonly message: string };
+
+interface McpStreamEventContext {
+  readonly request: { readonly requestId: string; readonly attempt: number; readonly method: string; readonly toolName: string | null };
+  readonly upstream: { readonly statusCode: number; readonly protocol: string };
+  readonly event: { readonly event: string | null; readonly data: string; readonly json: JsonValue };
+  readonly responseState: Readonly<Record<string, JsonValue>>;
+  readonly state: Readonly<Record<string, JsonValue>>;
+}
+
+type McpStreamEventDecision =
+  | { readonly kind: "continue"; readonly statePatch?: Readonly<Record<string, JsonValue>> }
+  | { readonly kind: "replaceDelta"; readonly delta: JsonValue; readonly statePatch?: Readonly<Record<string, JsonValue>> }
+  | { readonly kind: "dropDelta"; readonly statePatch?: Readonly<Record<string, JsonValue>> };
+
+interface McpResponseContext {
+  readonly request: { readonly requestId: string; readonly attempt: number; readonly method: string; readonly toolName: string | null };
+  readonly upstream: { readonly statusCode: number; readonly protocol: string; readonly isStream: boolean };
+  readonly originalJson: JsonValue;
+  readonly responseState: Readonly<Record<string, JsonValue>>;
+  readonly state: Readonly<Record<string, JsonValue>>;
+}
+
+type McpResponseDecision =
+  | { readonly kind: "continue"; readonly statePatch?: Readonly<Record<string, JsonValue>> }
+  | { readonly kind: "replaceJson"; readonly body: JsonValue; readonly statePatch?: Readonly<Record<string, JsonValue>> };
+
+interface McpUpstreamErrorContext {
+  readonly request: { readonly requestId: string; readonly attemptId: string; readonly attempt: number; readonly method: string; readonly toolName: string | null };
+  readonly server: {
+    readonly id: string;
+    readonly slug: string;
+    readonly name: string;
+    readonly transportType: string;
+    readonly credentialSlots: readonly McpCredentialSlotDescriptor[];
+  };
+  readonly error: {
+    readonly category: "transport" | "http" | "jsonrpc";
+    readonly statusCode: number | null;
+    readonly rpcErrorCode: number | null;
+    readonly message: string;
+  };
+  readonly state: Readonly<Record<string, JsonValue>>;
+}
+
+type McpUpstreamErrorDecision =
+  | { readonly kind: "continue"; readonly statePatch?: Readonly<Record<string, JsonValue>> }
+  | { readonly kind: "passThrough"; readonly statePatch?: Readonly<Record<string, JsonValue>> }
+  | { readonly kind: "retryAttempt"; readonly statePatch?: Readonly<Record<string, JsonValue>> }
+  | { readonly kind: "nextCandidate"; readonly statePatch?: Readonly<Record<string, JsonValue>> }
+  | { readonly kind: "normalizeError"; readonly statusCode: number; readonly rpcErrorCode?: number; readonly message?: string; readonly body?: JsonValue };
+
+interface McpBillingContext {
+  readonly request: { readonly requestId: string; readonly attempt: number; readonly method: string; readonly toolName: string | null };
+  readonly endpoint: EntityInfo;
+  readonly server: ProviderInfo;
+  readonly tool: EntityInfo | null;
+  readonly statusCode: number;
+  readonly errorLayer: string | null;
+  readonly durationMs: number;
+  readonly requestBytes: number;
+  readonly responseBytes: number;
+  readonly state: Readonly<Record<string, JsonValue>>;
+}
+
+interface McpBillingResult {
+  readonly status?: "priced" | "estimated" | "free" | "unpriced";
+  readonly currency?: string;
+  readonly amount?: string | number;
+  readonly items?: readonly JsonValue[];
+  readonly details?: JsonValue;
+}
+
+interface McpFinalizeContext {
+  readonly request: { readonly requestId: string; readonly attempts: number; readonly method: string; readonly toolName: string | null };
+  readonly endpoint: EntityInfo;
+  readonly server: EntityInfo;
+  readonly upstream: { readonly statusCode: number; readonly outcome: string };
+  readonly downstream: { readonly statusCode: number; readonly outcome: string };
+  readonly state: Readonly<Record<string, JsonValue>>;
+}
+
+type McpFinalizeDecision =
+  | { readonly kind: "continue"; readonly audit?: Readonly<Record<string, JsonValue>> }
+  | { readonly kind: "audit"; readonly fields: Readonly<Record<string, JsonValue>> };
+
+interface McpRouteBindingSpec {
+  /** Target MCP endpoint slug or ID (`mep_...`), or `"*"` for all endpoints. */
+  readonly endpoint?: string;
+  /** Multiple target MCP endpoint slugs or IDs. */
+  readonly endpoints?: readonly string[];
+  /** Primary upstream MCP server slug or ID (`msv_...`). */
+  readonly server: string;
+  /** Optional single fallback upstream MCP server slug or ID. */
+  readonly fallbackServer?: string;
+  /** Optional ordered fallback upstream MCP server slugs or IDs. */
+  readonly fallbacks?: readonly string[];
+  /** Optional tool-name namespace prefix (e.g. `"gh__"`). */
+  readonly prefix?: string;
+  /** Canonical alias for `prefix`. */
+  readonly namespacePrefix?: string;
+  /** Optional tool allowlist patterns (supports trailing `*`). */
+  readonly allowTools?: readonly string[];
+  /** Optional tool denylist patterns (supports trailing `*`). */
+  readonly denyTools?: readonly string[];
+  /** Restrict exposed and callable tools to read-only hints. */
+  readonly readOnly?: boolean;
+  /** Canonical alias for `readOnly`. */
+  readonly readOnlyOnly?: boolean;
+  /** Whether this static binding entry is active (default `true`). */
+  readonly enabled?: boolean;
+}
+
+interface McpRouteServerCandidate {
+  readonly id: string;
+  readonly slug: string;
+  readonly name: string;
+  readonly icon: string;
+  readonly transportType: "streamable_http" | "sse" | "stdio" | "builtin";
+  readonly tags: readonly string[];
+  readonly meta: Readonly<Record<string, JsonValue>>;
+  readonly health: {
+    readonly status: string;
+    readonly suspended: boolean;
+  };
+}
+
+interface McpListedTool {
+  readonly name: string;
+  readonly description?: string;
+  readonly inputSchema?: JsonValue;
+  readonly annotations?: Readonly<Record<string, JsonValue>>;
+  readonly readOnlyHint?: boolean;
+  readonly _serverId?: string;
+  readonly _serverSlug?: string;
+  readonly _upstreamName?: string;
+  readonly [key: string]: JsonValue | undefined;
+}
+
+interface McpListToolsContext {
+  readonly request: {
+    readonly requestId: string;
+    readonly endpoint: EntityInfo;
+    readonly headers: Readonly<Record<string, string>>;
+  };
+  readonly route: EntityInfo;
+  readonly tools: readonly McpListedTool[];
+  readonly servers: readonly McpRouteServerCandidate[];
+  readonly state: Readonly<Record<string, JsonValue>>;
+}
+
+type McpListToolsDecision =
+  | { readonly kind: "continue"; readonly statePatch?: Readonly<Record<string, JsonValue>> }
+  | { readonly kind: "skip"; readonly statePatch?: Readonly<Record<string, JsonValue>> }
+  | { readonly kind: "replaceTools"; readonly tools: readonly McpListedTool[]; readonly statePatch?: Readonly<Record<string, JsonValue>> }
+  | { readonly kind: "reject"; readonly statusCode?: number; readonly rpcErrorCode?: number; readonly message: string };
+
+interface McpRouteContext {
+  readonly request: {
+    readonly requestId: string;
+    readonly method: string;
+    readonly callKind: "business" | "protocol";
+    readonly toolName: string | null;
+    readonly endpoint: EntityInfo;
+    readonly body: Readonly<Record<string, JsonValue>>;
+    readonly headers: Readonly<Record<string, string>>;
+  };
+  readonly route: EntityInfo;
+  readonly matched: {
+    readonly routeId: string | null;
+    readonly serverId: string;
+    readonly serverSlug: string;
+    readonly fallbacks: readonly string[];
+    readonly namespacePrefix: string;
+    readonly upstreamToolName: string | null;
+    readonly readOnlyOnly: boolean;
+  } | null;
+  readonly servers: readonly McpRouteServerCandidate[];
+  readonly state: Readonly<Record<string, JsonValue>>;
+}
+
+type McpRouteDecision =
+  | { readonly kind: "continue"; readonly statePatch?: Readonly<Record<string, JsonValue>> }
+  | { readonly kind: "skip"; readonly statePatch?: Readonly<Record<string, JsonValue>> }
+  | {
+      readonly kind: "selectRoute";
+      readonly server: string;
+      readonly fallbacks?: readonly string[];
+      readonly upstreamToolName?: string;
+      readonly readOnlyOnly?: boolean;
+      readonly statePatch?: Readonly<Record<string, JsonValue>>;
+    }
+  | { readonly kind: "reject"; readonly statusCode?: number; readonly rpcErrorCode?: number; readonly message: string };
+
 /** The only executable exports accepted by the v2 compiler. */
 interface LifecycleHooks {
   onHealthCheck?: (context: HealthCheckContext) => Promise<HealthCheckDecision | undefined>;
@@ -289,6 +554,15 @@ interface LifecycleHooks {
   onUpstreamError?: (context: UpstreamErrorContext) => Promise<UpstreamErrorDecision | undefined>;
   onBilling?: (context: BillingContext) => Promise<void | undefined>;
   onFinalize?: (context: FinalizeContext) => Promise<FinalizeDecision | undefined>;
+  onMcpIngress?: (context: McpIngressContext) => Promise<McpIngressDecision | undefined>;
+  onMcpListTools?: (context: McpListToolsContext) => Promise<McpListToolsDecision | undefined>;
+  onMcpRoute?: (context: McpRouteContext) => Promise<McpRouteDecision | undefined>;
+  onMcpPrepareAttempt?: (context: McpPrepareAttemptContext) => Promise<McpPrepareAttemptDecision | undefined>;
+  onMcpStreamEvent?: (context: McpStreamEventContext) => McpStreamEventDecision | undefined;
+  onMcpResponse?: (context: McpResponseContext) => McpResponseDecision | undefined;
+  onMcpUpstreamError?: (context: McpUpstreamErrorContext) => Promise<McpUpstreamErrorDecision | undefined>;
+  onMcpBilling?: (context: McpBillingContext) => Promise<McpBillingResult | undefined>;
+  onMcpFinalize?: (context: McpFinalizeContext) => Promise<McpFinalizeDecision | undefined>;
 }
 
 interface HttpFetchOptions {
@@ -311,6 +585,13 @@ declare const linguist: {
     fetchJson<T = unknown>(url: string, options?: HttpFetchOptions): Promise<T>;
     fetchText(url: string, options?: HttpFetchOptions): Promise<{ status: number; body: string }>;
   };
+  /** Owner-scoped bounded runtime state (`msv_*`, `mep_*`, `prv_*`, etc.) shared across requests. */
+  kv: {
+    get<T = JsonValue>(key: string): T | null;
+    set(key: string, value: JsonValue, ttlSecs?: number): boolean;
+    del(key: string): boolean;
+    incr(key: string, delta?: number, ttlSecs?: number): number | null;
+  };
 };
 
 interface StandardPriceTier {
@@ -331,6 +612,7 @@ interface StandardPricingSpec {
 
 const tags: readonly string[];
 const meta: Readonly<Record<string, unknown>>;
+const bindings: readonly McpRouteBindingSpec[];
 const onIngress: LifecycleHooks["onIngress"];
 const onRoute: LifecycleHooks["onRoute"];
 const onPrepareAttempt: LifecycleHooks["onPrepareAttempt"];
@@ -341,3 +623,12 @@ const onUpstreamError: LifecycleHooks["onUpstreamError"];
 const onBilling: LifecycleHooks["onBilling"];
 const onHealthCheck: LifecycleHooks["onHealthCheck"];
 const onFinalize: LifecycleHooks["onFinalize"];
+const onMcpIngress: LifecycleHooks["onMcpIngress"];
+const onMcpListTools: LifecycleHooks["onMcpListTools"];
+const onMcpRoute: LifecycleHooks["onMcpRoute"];
+const onMcpPrepareAttempt: LifecycleHooks["onMcpPrepareAttempt"];
+const onMcpStreamEvent: LifecycleHooks["onMcpStreamEvent"];
+const onMcpResponse: LifecycleHooks["onMcpResponse"];
+const onMcpUpstreamError: LifecycleHooks["onMcpUpstreamError"];
+const onMcpBilling: LifecycleHooks["onMcpBilling"];
+const onMcpFinalize: LifecycleHooks["onMcpFinalize"];

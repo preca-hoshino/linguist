@@ -23,6 +23,7 @@ use super::resolve_js_promise;
 
 /// Runs an ordered chain of `onBilling` modules (`Provider` -> `Model`) sharing one `b.draft`
 /// on a warm Boa VM.
+#[allow(clippy::too_many_lines)]
 pub(crate) async fn run_billing_chain_local(
     units: &[CompiledScriptUnit],
     input: &BillingInput,
@@ -30,9 +31,14 @@ pub(crate) async fn run_billing_chain_local(
 ) -> Result<BillingExecutionOutput> {
     let cpu_limit = Duration::from_millis(http.config.timeout_ms.max(1));
     let draft_rc = Rc::new(RefCell::new(DraftBuffer::default()));
+    let kv_scope = units
+        .first()
+        .and_then(|u| u.owner.as_ref())
+        .map_or_else(|| "billing".to_string(), |o| o.entity.id.clone());
     let (slot_id, slot_guard) = register_slot(
         http.clone(),
         units.iter().map(|unit| unit.compile_id).collect(),
+        kv_scope,
         Rc::clone(&draft_rc),
         http.config.max_http_calls_billing,
         http.config.billing_net_timeout_ms.max(100),

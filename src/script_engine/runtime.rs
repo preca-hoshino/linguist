@@ -24,12 +24,14 @@ mod admission;
 mod billing_host;
 mod http;
 mod http_cache;
+mod kv;
 mod types;
 mod vm;
 mod worker;
 use admission::{RuntimeAdmission, estimate_json_bytes};
 use http::execute_http_fetch;
 use http_cache::HttpCache;
+use kv::ScriptKvStore;
 pub(super) use types::DraftBuffer;
 pub use types::{
     BillingExecutionOutput, BillingInput, BillingLineItem, BillingTimings, BillingTokens,
@@ -67,6 +69,8 @@ struct HttpContext {
     client: reqwest::Client,
     /// Shared Singleflight + TTL cache.
     cache: Arc<HttpCache>,
+    /// Bounded scoped cross-request KV store (`linguist.kv`).
+    kv: Arc<ScriptKvStore>,
     /// Engine configuration (timeouts, SSRF rules).
     config: Arc<ScriptEngineConfig>,
     /// Shared execution and HTTP telemetry counters.
@@ -83,6 +87,8 @@ struct HostInvocationSlot {
     http: HttpContext,
     /// Compiled script units allowed to share this invocation's HTTP cache namespace.
     cache_scope: Arc<[u64]>,
+    /// Isolated KV namespace (owner entity ID or compile ID).
+    kv_scope: String,
     /// Remaining HTTP call budget for this invocation.
     http_calls_used: Rc<AtomicUsize>,
     /// Max HTTP calls permitted in this invocation.
@@ -130,12 +136,14 @@ impl ScriptRuntimePool {
             .unwrap_or_else(|_| reqwest::Client::new());
 
         let http_cache = Arc::new(HttpCache::default());
+        let kv = Arc::new(ScriptKvStore::default());
         let counters = Arc::new(ScriptRuntimeCounters::default());
         let admission = Arc::new(RuntimeAdmission::new());
         let script_logs = Arc::new(std::sync::OnceLock::new());
         let http_ctx = HttpContext {
             client,
             cache: Arc::clone(&http_cache),
+            kv,
             config,
             counters: Arc::clone(&counters),
             script_logs: Arc::clone(&script_logs),
@@ -206,11 +214,12 @@ impl ScriptRuntimePool {
         hook: &str,
         context: &Value,
     ) -> Result<Option<Value>> {
-        self.execute_lifecycle_hook_tracked(compile_id, js_code, hooks, hook, context, None)
+        self.execute_lifecycle_hook_tracked(compile_id, js_code, hooks, hook, context, None, None)
             .await
     }
 
     /// Executes a lifecycle hook while reporting queued and worker-start stages.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn execute_lifecycle_hook_tracked(
         &self,
         compile_id: u64,
@@ -218,6 +227,7 @@ impl ScriptRuntimePool {
         hooks: &[String],
         hook: &str,
         context: &Value,
+        kv_scope: Option<&str>,
         mut invocation: Option<&mut crate::script_logs::Invocation>,
     ) -> Result<Option<Value>> {
         let spec = HOOK_SPECS
@@ -236,6 +246,9 @@ impl ScriptRuntimePool {
             item.phase("waiting");
         }
         let marker = invocation.as_ref().map(|item| item.marker());
+        let resolved_kv_scope = kv_scope
+            .filter(|s| !s.is_empty())
+            .map_or_else(|| compile_id.to_string(), str::to_string);
         let idx = self.rr.fetch_add(1, Ordering::Relaxed) % self.workers.len();
         let (tx, rx) = oneshot::channel();
         self.workers[idx]
@@ -243,6 +256,7 @@ impl ScriptRuntimePool {
                 compile_id,
                 js_code: js_code.to_string(),
                 hook: hook.to_string(),
+                kv_scope: resolved_kv_scope,
                 marker,
                 input: Box::new(context.clone()),
                 reply: tx,
@@ -264,12 +278,15 @@ impl ScriptRuntimePool {
         if spec.has_decision {
             let output = result.as_ref().ok().and_then(Option::as_ref);
             let allowed: &[&str] = match hook {
-                "onIngress" => &["continue", "reject", "respondLocal"],
-                "onRoute" => &["continue", "skip", "selectRoute", "reject"],
-                "onPrepareAttempt" => &["continue", "patchRequest", "reject"],
+                "onIngress" | "onMcpIngress" => &["continue", "reject", "respondLocal"],
+                "onRoute" | "onMcpRoute" => &["continue", "skip", "selectRoute", "reject"],
+                "onMcpListTools" => &["continue", "skip", "replaceTools", "reject"],
+                "onPrepareAttempt" | "onMcpPrepareAttempt" => &["continue", "patchRequest", "reject"],
                 "onResponseHeaders" => &["continue", "configureResponse"],
-                "onResponse" => &["continue", "replaceJson"],
-                "onStreamEvent" => &["continue", "replaceDelta", "dropDelta"],
+                "onResponse" | "onMcpResponse" => &["continue", "replaceJson"],
+                "onStreamEvent" | "onMcpStreamEvent" => {
+                    &["continue", "replaceDelta", "dropDelta"]
+                }
                 "onUpstreamError" => &[
                     "continue",
                     "passThrough",
@@ -277,8 +294,15 @@ impl ScriptRuntimePool {
                     "normalizeError",
                     "emptyCompletion",
                 ],
-                "onFinalize" => &["continue", "audit"],
-                "onHealthCheck" => &["continue", "suspend", "resume"],
+                "onFinalize" | "onMcpFinalize" => &["continue", "audit"],
+                "onHealthCheck" | "onMcpHealthCheck" => &["continue", "suspend", "resume"],
+                "onMcpUpstreamError" => &[
+                    "continue",
+                    "passThrough",
+                    "retryAttempt",
+                    "nextCandidate",
+                    "normalizeError",
+                ],
                 _ => &[],
             };
             if let Some(output) = output {

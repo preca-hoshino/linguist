@@ -21,6 +21,7 @@ pub(crate) async fn run_lifecycle_hook_local(
     compile_id: u64,
     js_code: &str,
     hook: &str,
+    kv_scope: &str,
     input: &Value,
     http: HttpContext,
 ) -> Result<Option<Value>> {
@@ -32,6 +33,7 @@ pub(crate) async fn run_lifecycle_hook_local(
     let (slot_id, slot_guard) = register_slot(
         http.clone(),
         vec![compile_id],
+        kv_scope.to_string(),
         Rc::new(RefCell::new(DraftBuffer::default())),
         http.config.max_http_calls_per_stage,
         http.config.net_timeout_ms.max(100),
