@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
+use rust_decimal::Decimal;
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -120,6 +121,8 @@ pub struct McpRequestLogRecord {
     pub created_at: DateTime<Utc>,
     /// Downstream MCP endpoint short-hash ID (`None` for background probes).
     pub mcp_endpoint_id: Option<String>,
+    /// Matched MCP route rule short-hash ID (`None` for background probes or legacy bindings).
+    pub mcp_route_id: Option<String>,
     /// Upstream MCP server short-hash ID.
     pub mcp_server_id: String,
     /// Optional MCP tool override short-hash ID.
@@ -194,4 +197,12 @@ pub struct McpRequestLogRecord {
     pub stderr_excerpt: Option<String>,
     /// Whether request/response payloads were truncated.
     pub truncated: bool,
+    /// Optional computed billing amount.
+    pub billing_amount: Option<Decimal>,
+    /// Optional billing currency code.
+    pub billing_currency: Option<String>,
+    /// Billing outcome status (`priced`, `estimated`, `free`, `unpriced`).
+    pub billing_status: Option<String>,
+    /// Structured billing line-item details JSON.
+    pub billing_details: Option<Value>,
 }

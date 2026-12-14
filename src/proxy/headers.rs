@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use axum::http::{HeaderMap, HeaderName, StatusCode};
 use axum::response::Response;
 use reqwest::header::CONTENT_TYPE;
-use serde_json::{Map, Value};
 
 use super::openai_error;
 
@@ -111,17 +110,4 @@ pub(super) fn apply_outbound_headers(
         req_builder = req_builder.header(CONTENT_TYPE, "application/json");
     }
     req_builder
-}
-
-/// Redacts sensitive authorization headers before storing debug payload snapshots.
-pub(super) fn redact_headers_json(headers: &BTreeMap<String, String>) -> Value {
-    let mut map = Map::new();
-    for (k, v) in headers {
-        if k.eq_ignore_ascii_case("authorization") || k.eq_ignore_ascii_case("x-api-key") {
-            map.insert(k.clone(), Value::String("***REDACTED***".to_string()));
-        } else {
-            map.insert(k.clone(), Value::String(v.clone()));
-        }
-    }
-    Value::Object(map)
 }

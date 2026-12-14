@@ -188,25 +188,13 @@ pub(super) async fn buffer_json_response(
             }
         }
     }
-    let resp_json: Option<Value> = if status.is_success() {
-        state
-            .config
-            .database
-            .log_full_payload
-            .then(|| serde_json::from_slice(&delivered_bytes).ok())
-            .flatten()
-    } else {
-        serde_json::from_slice(&body_bytes).ok()
-    };
     let err_msg = (!status.is_success()).then(|| {
-        format!(
-            "HTTP {}: {}",
-            status.as_u16(),
-            String::from_utf8_lossy(&body_bytes)
-        )
+        let preview = String::from_utf8_lossy(&body_bytes);
+        let bounded: String = preview.chars().take(1024).collect();
+        format!("HTTP {}: {}", status.as_u16(), bounded)
     });
 
-    if let Some((metrics, record)) = tracker.finalize(err_msg, resp_json) {
+    if let Some((metrics, record)) = tracker.finalize(err_msg, None) {
         state.metrics.record(
             &record.provider_id,
             &record.model_id,

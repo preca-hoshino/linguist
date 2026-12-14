@@ -11,7 +11,6 @@ use uuid::Uuid;
 use crate::catalog::RuntimeCatalog;
 use crate::metrics_cache::MetricSample;
 use crate::models::{RequestLogRecord, ScriptContext};
-use crate::proxy::headers::redact_headers_json;
 use crate::proxy::routing::stages::RoutingPlan;
 use crate::proxy::stream_inspector::{InspectionMetadata, StreamTelemetryTracker};
 use crate::state::AppState;
@@ -46,8 +45,8 @@ pub(super) fn build_inspection_metadata(
     catalog: &Arc<RuntimeCatalog>,
     ctx: &ScriptContext,
     _plan: &RoutingPlan,
-    headers: Option<&BTreeMap<String, String>>,
-    body: Option<Map<String, Value>>,
+    _headers: Option<&BTreeMap<String, String>>,
+    _body: Option<Map<String, Value>>,
     reasoning_effort: Option<String>,
     _provider_name: String,
     _model_name: String,
@@ -60,9 +59,6 @@ pub(super) fn build_inspection_metadata(
     started_at: chrono::DateTime<Utc>,
     timings: AttemptTimings,
 ) -> InspectionMetadata {
-    let keep_req_payload = state.config.database.log_full_payload
-        || (state.config.database.log_error_payload && status_code >= 400);
-
     let provider_id = ctx
         .provider
         .as_ref()
@@ -88,14 +84,8 @@ pub(super) fn build_inspection_metadata(
         estimated_input_chars: ctx.request.signals.estimated_input_chars,
         reasoning_effort,
         script_state: Value::Object(ctx.state.clone()),
-        request_headers: keep_req_payload
-            .then(|| headers.map(redact_headers_json))
-            .flatten(),
-        request_body: if keep_req_payload {
-            body.map(Value::Object)
-        } else {
-            None
-        },
+        request_headers: None,
+        request_body: None,
         t_start,
         started_at,
         catalog_snapshot: Some(Arc::clone(catalog)),
@@ -126,10 +116,10 @@ pub(super) fn record_failed_attempt(
     downstream_outcome: &str,
     elapsed_ms: f64,
     error_message: String,
-    response_body: Option<Value>,
+    response_body: Option<&Value>,
     reasoning_effort: Option<String>,
-    outbound_headers: Option<&BTreeMap<String, String>>,
-    outbound_body: Option<Map<String, Value>>,
+    _outbound_headers: Option<&BTreeMap<String, String>>,
+    _outbound_body: Option<Map<String, Value>>,
     started_at: chrono::DateTime<Utc>,
     timings: AttemptTimings,
 ) {
@@ -199,14 +189,8 @@ pub(super) fn record_failed_attempt(
         token_source: "upstream_error".to_string(),
         script_state: Value::Object(ctx.state.clone()),
         error_message: keep_payload.then_some(error_message),
-        request_headers: keep_payload
-            .then(|| outbound_headers.map(redact_headers_json))
-            .flatten(),
-        request_body: if keep_payload {
-            outbound_body.map(Value::Object)
-        } else {
-            None
-        },
-        response_body: keep_payload.then_some(response_body).flatten(),
+        request_headers: None,
+        request_body: None,
+        response_body: None,
     });
 }

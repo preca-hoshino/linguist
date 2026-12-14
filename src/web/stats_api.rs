@@ -15,7 +15,8 @@ pub(crate) use crate::service::stats::{
     RuntimeMonitoringQuery, query_daily_models_value, query_leaderboard_value,
     query_monitoring_cost_value, query_monitoring_errors_value, query_monitoring_performance_value,
     query_monitoring_routing_value, query_monitoring_runtime_value, query_monitoring_scripts_value,
-    query_monitoring_traffic_value, query_overview_value, query_recent_requests_value,
+    query_monitoring_storage_value, query_monitoring_traffic_value, query_overview_value,
+    query_recent_requests_value,
 };
 
 /// Registers read-only telemetry API routes.
@@ -55,6 +56,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/v1/stats/monitoring/runtime",
             get(monitoring_runtime_handler),
+        )
+        .route(
+            "/api/v1/stats/monitoring/storage",
+            get(monitoring_storage_handler),
         )
 }
 
@@ -152,4 +157,9 @@ async fn monitoring_runtime_handler(
     Query(query): Query<RuntimeMonitoringQuery>,
 ) -> Response {
     value_or_error_response(query_monitoring_runtime_value(&state, &query).await)
+}
+
+/// `GET /api/v1/stats/monitoring/storage` handler.
+async fn monitoring_storage_handler(State(state): State<AppState>) -> Response {
+    value_or_error_response(query_monitoring_storage_value(&state).await)
 }

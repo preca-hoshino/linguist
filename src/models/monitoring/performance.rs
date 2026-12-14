@@ -22,6 +22,8 @@ pub struct PerformanceBucket {
     pub decode_tps_p50: f64,
     /// P90 decode throughput (tokens/sec).
     pub decode_tps_p90: f64,
+    /// P99 decode throughput (tokens/sec).
+    pub decode_tps_p99: f64,
     /// Mean TTFT in milliseconds.
     pub avg_ttft_ms: f64,
     /// Mean generation duration in milliseconds.
@@ -40,6 +42,8 @@ pub struct PerformanceBucket {
     pub e2e_tps_p50: f64,
     /// P90 end-to-end throughput (tokens/sec).
     pub e2e_tps_p90: f64,
+    /// P99 end-to-end throughput (tokens/sec).
+    pub e2e_tps_p99: f64,
     /// Mean inter-token latency (TPOT, ms/token).
     pub tpot_avg: f64,
     /// Median TPOT (ms/token).

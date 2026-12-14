@@ -35,12 +35,20 @@ pub struct TrafficBucket {
     pub cache_hit_rate: f64,
     /// Average input tokens per request.
     pub avg_input_tokens: f64,
+    /// Median (P50) input tokens per request.
+    pub p50_input_tokens: f64,
     /// P90 input tokens per request.
     pub p90_input_tokens: f64,
+    /// P99 input tokens per request.
+    pub p99_input_tokens: f64,
     /// Average output tokens per request.
     pub avg_output_tokens: f64,
+    /// Median (P50) output tokens per request.
+    pub p50_output_tokens: f64,
     /// P90 output tokens per request.
     pub p90_output_tokens: f64,
+    /// P99 output tokens per request.
+    pub p99_output_tokens: f64,
     /// Input tokens per minute.
     pub tpm_in: f64,
     /// Output tokens per minute.

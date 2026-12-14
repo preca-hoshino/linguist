@@ -38,6 +38,8 @@ type BucketMap = HashMap<String, HashMap<String, BucketEntry>>;
 pub struct MetricsCache {
     /// Latest shared provider circuit and probe snapshots for route selection.
     pub(crate) health: Arc<arc_swap::ArcSwap<crate::health::Directory>>,
+    /// Latest shared MCP server circuit and probe snapshots for upstream selection.
+    pub(crate) mcp_health: Arc<arc_swap::ArcSwap<crate::health::Directory>>,
     /// Sliding window retention duration.
     window: Duration,
     /// Per `(provider_id, model_id)` observation queues and cached aggregates.
@@ -117,6 +119,7 @@ impl MetricsCache {
             window: Duration::minutes(mins),
             buckets: Arc::new(RwLock::new(HashMap::new())),
             health: Arc::new(arc_swap::ArcSwap::from_pointee(HashMap::new())),
+            mcp_health: Arc::new(arc_swap::ArcSwap::from_pointee(HashMap::new())),
         }
     }
 

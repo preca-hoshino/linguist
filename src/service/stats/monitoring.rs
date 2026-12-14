@@ -436,3 +436,11 @@ pub(crate) async fn query_monitoring_runtime_value(
     let resp = compute_monitoring_runtime(state, query).await?;
     to_api_value(resp)
 }
+
+/// Computes live PostgreSQL, Redis, catalog sync, and persistence-queue storage telemetry.
+pub(crate) async fn query_monitoring_storage_value(state: &AppState) -> Result<Value, ApiError> {
+    let resp = monitoring_db::query_storage_monitoring(state.db_pool.as_ref(), state)
+        .await
+        .map_err(|err| db_api_error(&err))?;
+    to_api_value(resp)
+}

@@ -318,6 +318,35 @@ impl McpServerConfig {
             credential_ref: self.id.clone(),
         }
     }
+
+    /// Returns sanitized credential pool slot descriptors (`id`, `enabled`), never secrets.
+    #[must_use]
+    pub fn credential_slots(&self) -> Vec<serde_json::Value> {
+        if self.credentials.get("authType").and_then(serde_json::Value::as_str) != Some("pool") {
+            return Vec::new();
+        }
+        self.credentials
+            .get("slots")
+            .and_then(serde_json::Value::as_array)
+            .map(|slots| {
+                slots
+                    .iter()
+                    .filter_map(|slot| {
+                        let id = slot
+                            .get("id")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())?;
+                        let enabled = slot
+                            .get("enabled")
+                            .and_then(serde_json::Value::as_bool)
+                            .unwrap_or(true);
+                        Some(serde_json::json!({ "id": id, "enabled": enabled }))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
 }
 
 impl McpToolOverrideConfig {
@@ -337,6 +366,21 @@ impl McpToolOverrideConfig {
 
 impl McpEndpointConfig {
     /// Converts into sanitized `EntityInfo` (never exposing `api_key`).
+    #[must_use]
+    pub fn to_entity_info(&self) -> EntityInfo {
+        EntityInfo {
+            id: self.id.clone(),
+            slug: self.slug.clone(),
+            name: self.name.clone(),
+            icon: self.icon.clone(),
+            tags: self.compiled.tags.clone(),
+            meta: self.compiled.meta.clone(),
+        }
+    }
+}
+
+impl McpRouteConfig {
+    /// Converts into `EntityInfo`.
     #[must_use]
     pub fn to_entity_info(&self) -> EntityInfo {
         EntityInfo {

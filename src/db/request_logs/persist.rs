@@ -178,11 +178,7 @@ async fn insert_request_payload_rows_batch(
             let log_id = inserted_ids.get(&rec.request_uid).copied()?;
             let should_log =
                 config.log_full_payload || (config.log_error_payload && rec.status_code >= 400);
-            let has_any = rec.error_message.is_some()
-                || rec.request_headers.is_some()
-                || rec.request_body.is_some()
-                || rec.response_body.is_some();
-            (should_log && has_any).then_some((log_id, rec))
+            (should_log && rec.error_message.is_some()).then_some((log_id, rec))
         })
         .collect();
 
@@ -192,15 +188,12 @@ async fn insert_request_payload_rows_batch(
 
     let mut qb: sqlx::QueryBuilder<'_, sqlx::Postgres> = sqlx::QueryBuilder::new(
         "INSERT INTO request_payloads ( \
-            request_log_id, error_message, request_headers, request_body, response_body, created_at \
+            request_log_id, error_message, created_at \
         ) ",
     );
     qb.push_values(payload_rows, |mut b, (log_id, rec)| {
         b.push_bind(log_id)
             .push_bind(&rec.error_message)
-            .push_bind(&rec.request_headers)
-            .push_bind(&rec.request_body)
-            .push_bind(&rec.response_body)
             .push_bind(rec.created_at);
     });
     qb.build().execute(&mut **tx).await?;

@@ -142,7 +142,7 @@ pub async fn query_recent_requests(
             id: "system".into(),
             slug: "system".into(),
             name: "系统".into(),
-            icon: String::new(),
+            icon: "system".into(),
             is_deleted: false,
         },
     );

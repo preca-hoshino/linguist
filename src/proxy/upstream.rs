@@ -153,10 +153,8 @@ pub(super) async fn send_upstream_attempt(
         .get("reasoning_effort")
         .and_then(Value::as_str)
         .map(str::to_string);
-    let keep_error_payload =
-        state.config.database.log_full_payload || state.config.database.log_error_payload;
-    let saved_headers = keep_error_payload.then_some(outbound_headers);
-    let saved_body = keep_error_payload.then_some(outbound_body);
+    let saved_headers: Option<std::collections::BTreeMap<String, String>> = None;
+    let saved_body: Option<Map<String, Value>> = None;
 
     state
         .realtime
