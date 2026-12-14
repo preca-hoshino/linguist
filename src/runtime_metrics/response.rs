@@ -6,10 +6,11 @@ use chrono::{DateTime, Duration, Utc};
 
 use crate::state::AppState;
 
-use super::process::probe_process_metrics;
+use super::process::{aggregate_coarse_samples, probe_process_metrics};
+use super::sampler::ProcessMetrics;
 use super::{
     COARSE_STRIDE, FINE_INTERVAL_SECS, HttpChannelRow, RouteGroup, RuntimeMetrics,
-    RuntimeMonitoringResponse, RuntimeSnapshot,
+    RuntimeMonitoringResponse, RuntimeSample, RuntimeSnapshot,
 };
 
 impl RuntimeMetrics {
@@ -188,7 +189,87 @@ impl RuntimeMetrics {
             }
         };
 
-        let latest = samples.last();
+        let live_latest = {
+            let guard = self
+                .buffer
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.fine.back().or_else(|| guard.coarse.back()).cloned()
+        };
+        let (snapshot, channels) = self.build_snapshot_and_channels_inner(
+            state,
+            &proc_metrics,
+            live_latest.as_ref().or_else(|| samples.last()),
+        );
+
+        RuntimeMonitoringResponse {
+            window: window_key,
+            interval_secs,
+            retained_since,
+            clamped,
+            snapshot,
+            channels,
+            samples,
+        }
+    }
+
+    /// Returns `(completed_coarse_samples, pending_partial_minute_aggregate, latest_fine_sample)`.
+    #[must_use]
+    pub fn in_memory_tail(
+        &self,
+    ) -> (
+        Vec<RuntimeSample>,
+        Option<RuntimeSample>,
+        Option<RuntimeSample>,
+    ) {
+        let guard = self
+            .buffer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let coarse = guard.coarse.iter().cloned().collect();
+        let pending =
+            (!guard.coarse_acc.is_empty()).then(|| aggregate_coarse_samples(&guard.coarse_acc));
+        let latest = guard.fine.back().or_else(|| guard.coarse.back()).cloned();
+        (coarse, pending, latest)
+    }
+
+    /// Builds the instantaneous [`RuntimeSnapshot`] and [`HttpChannelRow`] list.
+    #[must_use]
+    pub fn build_snapshot_and_channels(
+        &self,
+        state: &AppState,
+        latest_sample: Option<&RuntimeSample>,
+    ) -> (RuntimeSnapshot, Vec<HttpChannelRow>) {
+        let (proc_metrics, live_latest) = {
+            let mut guard = self
+                .buffer
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if guard.last_proc.rss_bytes == 0 {
+                let fresh = {
+                    let buf = &mut *guard;
+                    probe_process_metrics(buf.sys.as_mut(), &mut buf.peak_rss)
+                };
+                guard.last_proc = fresh;
+            }
+            let live = guard.fine.back().or_else(|| guard.coarse.back()).cloned();
+            (guard.last_proc.clone(), live)
+        };
+        self.build_snapshot_and_channels_inner(
+            state,
+            &proc_metrics,
+            live_latest.as_ref().or(latest_sample),
+        )
+    }
+
+    /// Shared constructor for [`RuntimeSnapshot`] and [`HttpChannelRow`] tables.
+    #[allow(clippy::too_many_lines)]
+    fn build_snapshot_and_channels_inner(
+        &self,
+        state: &AppState,
+        proc_metrics: &ProcessMetrics,
+        latest: Option<&RuntimeSample>,
+    ) -> (RuntimeSnapshot, Vec<HttpChannelRow>) {
         let log_stats = state
             .log_writer
             .as_ref()
@@ -368,14 +449,6 @@ impl RuntimeMetrics {
             tx_bytes: 0,
         });
 
-        RuntimeMonitoringResponse {
-            window: window_key,
-            interval_secs,
-            retained_since,
-            clamped,
-            snapshot,
-            channels,
-            samples,
-        }
+        (snapshot, channels)
     }
 }

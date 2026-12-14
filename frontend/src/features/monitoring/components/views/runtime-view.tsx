@@ -62,7 +62,21 @@ export function RuntimeView({ data, loading }: RuntimeViewProps) {
   const snap = data?.snapshot;
   const samples = data?.samples ?? [];
   const channels = data?.channels ?? [];
-  const hasSamples = samples.length > 0;
+  const hasSamples = samples.some(
+    (s) =>
+      s.rssMb > 0 ||
+      s.peakRssMb > 0 ||
+      s.cpuPercent > 0 ||
+      s.inboundRps > 0 ||
+      s.outboundRps > 0 ||
+      s.inbound2xx + s.inbound3xx + s.inbound4xx + s.inbound5xx > 0 ||
+      s.outbound2xx + s.outbound429 + s.outboundErr + s.outboundConnErr + s.outboundSseInterrupted > 0 ||
+      s.logPersistedRps > 0 ||
+      s.scriptCallsRps > 0 ||
+      s.redisHitsRps > 0 ||
+      s.redisMissesRps > 0 ||
+      s.redisWritesRps > 0,
+  );
 
   const rssSub = snap?.cgroupLimitBytes
     ? t("monitoring.runtime.kpi.cgroupSub", {

@@ -29,6 +29,7 @@ mod cost;
 mod errors;
 mod performance;
 mod routing;
+mod runtime;
 mod scripts;
 mod traffic;
 
@@ -36,6 +37,7 @@ pub use cost::query_cost_monitoring;
 pub use errors::query_errors_monitoring;
 pub use performance::query_performance_monitoring;
 pub use routing::query_routing_monitoring;
+pub use runtime::{query_runtime_monitoring, query_runtime_monitoring_fallback};
 pub use scripts::{ScriptRuntimeExtras, query_scripts_monitoring};
 pub use traffic::query_traffic_monitoring;
 

@@ -80,10 +80,11 @@ pub(super) fn add_paths(paths: &mut Map<String, Value>) {
             "get": {
                 "tags": ["monitoring"],
                 "operationId": "getMonitoringRuntime",
-                "summary": "Get in-process runtime metrics (CPU, RSS, PG pool, Redis, WS, Boa)",
+                "summary": "Get runtime telemetry metrics (CPU, RSS, PG pool, Redis, WS, Boa)",
                 "parameters": [
-                    param_query("window", "Time window: 5m | 15m | 1h | 6h | 24h", "string"),
+                    param_query("window", "Legacy live window: 5m | 15m (or 1h | 6h | 24h)", "string"),
                     param_query("range", "Unified time range: 1h | 6h | 24h | 7d | 30d | 90d", "string"),
+                    param_query("granularity", "Bucket granularity: auto | minute | hour | day", "string"),
                     param_query("startTime", "Optional inclusive RFC 3339 start boundary", "string"),
                     param_query("endTime", "Optional exclusive RFC 3339 end boundary", "string"),
                 ],

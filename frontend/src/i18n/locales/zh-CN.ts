@@ -297,7 +297,6 @@ export const zhCN = {
     runtimeInterval: "采样间隔 {{secs}}s ({{os}})",
     granularityLabel: "粒度: {{granularity}} ({{timezone}})",
     updatedAt: "更新于 {{time}}",
-    runtimeClampedHint: "运行时仅保留近 24 小时内存采样",
     loadFailed: "监控数据加载失败",
     emptyChart: "当前时间窗口无数据",
     expandChart: "放大",

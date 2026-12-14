@@ -6,6 +6,7 @@ use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use sysinfo::System;
+use tokio::sync::mpsc;
 
 use super::{COARSE_CAPACITY, COARSE_STRIDE, FINE_CAPACITY, RuntimeCounters, RuntimeSample};
 
@@ -147,6 +148,8 @@ pub struct RuntimeMetrics {
     pub counters: RuntimeCounters,
     /// Ring buffers and `sysinfo::System` handle.
     pub(super) buffer: Mutex<SamplerBuffer>,
+    /// Optional sender forwarding completed 60s coarse samples for PostgreSQL persistence.
+    pub(super) persist_tx: Mutex<Option<mpsc::Sender<RuntimeSample>>>,
 }
 
 impl Default for RuntimeMetrics {
@@ -163,6 +166,14 @@ impl RuntimeMetrics {
             started_at: Instant::now(),
             counters: RuntimeCounters::default(),
             buffer: Mutex::new(SamplerBuffer::default()),
+            persist_tx: Mutex::new(None),
+        }
+    }
+
+    /// Registers the background PostgreSQL persistence channel.
+    pub(super) fn set_persister(&self, tx: mpsc::Sender<RuntimeSample>) {
+        if let Ok(mut guard) = self.persist_tx.lock() {
+            *guard = Some(tx);
         }
     }
 

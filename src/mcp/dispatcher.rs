@@ -209,7 +209,7 @@ async fn route_dispatch(
                 Ok(v) => v,
                 Err(err) => return api_error_response(err),
             };
-            result_to_response(query_monitoring_runtime_value(state, &q))
+            result_to_response(query_monitoring_runtime_value(state, &q).await)
         }
         ("GET", "/api/v1/billing/fx") => {
             let q: FxQuery = match parse_query_map(query) {

@@ -16,6 +16,7 @@ mod collector;
 mod counters;
 mod dto;
 mod http;
+mod persistence;
 mod process;
 mod response;
 mod sampler;
@@ -23,12 +24,18 @@ mod sampler;
 pub use counters::{RouteGroup, RuntimeCounters};
 pub use dto::{HttpChannelRow, RuntimeMonitoringResponse, RuntimeSample, RuntimeSnapshot};
 pub use http::inbound_http_middleware;
+#[cfg(test)]
+pub(crate) use persistence::insert_runtime_sample;
 pub use sampler::RuntimeMetrics;
 
 use crate::state::AppState;
 
-/// Spawns the background 5-second runtime metrics sampler task.
+/// Spawns the background 5-second runtime metrics sampler and PostgreSQL persistence task.
 pub fn start_sampler(state: &AppState) {
+    if let Some(pool) = &state.db_pool {
+        let tx = persistence::spawn_persister(pool.clone());
+        state.runtime.set_persister(tx);
+    }
     let weak_state = state.clone();
     tokio::spawn(async move {
         let mut ticker = time::interval(Duration::from_secs(FINE_INTERVAL_SECS));

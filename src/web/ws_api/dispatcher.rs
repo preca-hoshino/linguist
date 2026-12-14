@@ -18,11 +18,11 @@ use crate::service::catalog::{
 };
 use crate::service::stats::{
     DailyModelsQuery, LeaderboardQuery, MonitoringQuery, OverviewQuery, RecentRequestsQuery,
-    RuntimeMonitoringQuery, parse_runtime_bounds, query_daily_models_value,
-    query_leaderboard_value, query_monitoring_cost_value, query_monitoring_errors_value,
-    query_monitoring_performance_value, query_monitoring_routing_value,
-    query_monitoring_runtime_value, query_monitoring_scripts_value, query_monitoring_traffic_value,
-    query_overview_value, query_recent_requests_value,
+    RuntimeMonitoringQuery, compute_monitoring_runtime, is_legacy_runtime_window,
+    query_daily_models_value, query_leaderboard_value, query_monitoring_cost_value,
+    query_monitoring_errors_value, query_monitoring_performance_value,
+    query_monitoring_routing_value, query_monitoring_runtime_value, query_monitoring_scripts_value,
+    query_monitoring_traffic_value, query_overview_value, query_recent_requests_value,
 };
 use crate::state::AppState;
 use crate::web::ws_api::protocol::{PushMode, WsErrorPayload};
@@ -159,8 +159,10 @@ async fn dispatch_read_rpc(
             Err(err) => Err(err),
         }),
         "monitoring.runtime" => Some(
-            parse_params::<RuntimeMonitoringQuery>(params.clone())
-                .and_then(|query| query_monitoring_runtime_value(state, &query)),
+            match parse_params::<RuntimeMonitoringQuery>(params.clone()) {
+                Ok(query) => query_monitoring_runtime_value(state, &query).await,
+                Err(err) => Err(err),
+            },
         ),
         "billing.fx" => Some(match parse_params::<FxQuery>(params.clone()) {
             Ok(query) => query_fx_value(state, &query).await,
@@ -319,7 +321,7 @@ pub(super) async fn evaluate_topic_push(
     is_initial: bool,
 ) -> Result<(PushMode, Value), ApiError> {
     if topic == "monitoring.runtime" {
-        return evaluate_runtime_topic(state, params, is_initial);
+        return evaluate_runtime_topic(state, params, is_initial).await;
     }
     if topic == "stats.scriptLogLifecycle" {
         let items = state
@@ -401,31 +403,15 @@ pub(super) async fn evaluate_topic_push(
     Ok((PushMode::Snapshot, val))
 }
 
-/// Evaluates `monitoring.runtime` as a full `snapshot` on subscribe or an incremental `delta`.
-fn evaluate_runtime_topic(
+/// Evaluates `monitoring.runtime` as a full `snapshot` (or legacy `delta` for `5m`/`15m`).
+async fn evaluate_runtime_topic(
     state: &AppState,
     params: &Value,
     is_initial: bool,
 ) -> Result<(PushMode, Value), ApiError> {
     let query: RuntimeMonitoringQuery = parse_params(params.clone())?;
-    let bounds = parse_runtime_bounds(&query)?;
-    let full = state.runtime.build_response_for_query(
-        state,
-        bounds.range_or_window,
-        bounds.start_time,
-        bounds.end_time,
-    );
-    let is_closed_past = bounds.end_time.is_some_and(|et| et <= chrono::Utc::now());
-    if is_initial || is_closed_past {
-        let val = serde_json::to_value(full).map_err(|err| {
-            ApiError::with_message(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "serialization_error",
-                err.to_string(),
-            )
-        })?;
-        Ok((PushMode::Snapshot, val))
-    } else {
+    let full = compute_monitoring_runtime(state, &query).await?;
+    if !is_initial && is_legacy_runtime_window(&query) {
         let delta = json!({
             "window": full.window,
             "intervalSecs": full.interval_secs,
@@ -436,5 +422,14 @@ fn evaluate_runtime_topic(
             "sample": full.samples.last().cloned(),
         });
         Ok((PushMode::Delta, delta))
+    } else {
+        let val = serde_json::to_value(full).map_err(|err| {
+            ApiError::with_message(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "serialization_error",
+                err.to_string(),
+            )
+        })?;
+        Ok((PushMode::Snapshot, val))
     }
 }

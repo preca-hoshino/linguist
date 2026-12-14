@@ -16,7 +16,7 @@ use crate::service::api_error::ApiError;
 use crate::state::AppState;
 
 use super::common::{
-    cached_stats_value, clean_opt, monitoring_cache_ttl, parse_log_time, to_api_value,
+    cached_stats_value, clean_opt, db_api_error, monitoring_cache_ttl, parse_log_time, to_api_value,
 };
 
 /// Maximum supported custom monitoring query span in days.
@@ -331,6 +331,9 @@ pub(crate) struct RuntimeMonitoringQuery {
     /// Unified time range (`1h`, `6h`, `24h`, `7d`, `30d`, `90d`).
     #[serde(default)]
     pub range: Option<String>,
+    /// Bucket granularity (`auto`, `minute`, `hour`, `day`).
+    #[serde(default)]
+    pub granularity: Option<String>,
     /// Optional inclusive custom start boundary (RFC 3339).
     #[serde(default, alias = "startTime")]
     pub start_time: Option<String>,
@@ -349,20 +352,35 @@ pub(crate) struct RuntimeBounds<'a> {
     pub end_time: Option<DateTime<Utc>>,
 }
 
+/// Returns `true` for legacy fine-grained 5s subscription windows (`5m`, `15m`).
+pub(crate) fn is_legacy_runtime_window(query: &RuntimeMonitoringQuery) -> bool {
+    clean_opt(query.range.as_deref()).is_none()
+        && clean_opt(query.start_time.as_deref()).is_none()
+        && clean_opt(query.end_time.as_deref()).is_none()
+        && matches!(clean_opt(query.window.as_deref()), Some("5m" | "15m"))
+}
+
 /// Parses and validates `RuntimeMonitoringQuery` boundaries.
 pub(crate) fn parse_runtime_bounds(
     query: &RuntimeMonitoringQuery,
 ) -> Result<RuntimeBounds<'_>, ApiError> {
     let start_time = parse_log_time(query.start_time.as_deref(), "start_time")?;
     let end_time = parse_log_time(query.end_time.as_deref(), "end_time")?;
-    if let (Some(st), Some(et)) = (start_time, end_time)
-        && st >= et
-    {
-        return Err(ApiError::with_message(
-            StatusCode::BAD_REQUEST,
-            "invalid_query",
-            "start_time must be strictly earlier than end_time",
-        ));
+    if let (Some(st), Some(et)) = (start_time, end_time) {
+        if st >= et {
+            return Err(ApiError::with_message(
+                StatusCode::BAD_REQUEST,
+                "invalid_query",
+                "start_time must be strictly earlier than end_time",
+            ));
+        }
+        if et - st > Duration::days(MAX_CUSTOM_RANGE_DAYS) {
+            return Err(ApiError::with_message(
+                StatusCode::BAD_REQUEST,
+                "invalid_query",
+                format!("custom time range cannot exceed {MAX_CUSTOM_RANGE_DAYS} days"),
+            ));
+        }
     }
     let range_or_window =
         clean_opt(query.range.as_deref()).or_else(|| clean_opt(query.window.as_deref()));
@@ -373,16 +391,48 @@ pub(crate) fn parse_runtime_bounds(
     })
 }
 
+/// Computes the full `RuntimeMonitoringResponse` for unified DB-backed or legacy fine windows.
+pub(crate) async fn compute_monitoring_runtime(
+    state: &AppState,
+    query: &RuntimeMonitoringQuery,
+) -> Result<crate::runtime_metrics::RuntimeMonitoringResponse, ApiError> {
+    let bounds = parse_runtime_bounds(query)?;
+    if is_legacy_runtime_window(query) {
+        return Ok(state.runtime.build_response_for_query(
+            state,
+            bounds.range_or_window,
+            bounds.start_time,
+            bounds.end_time,
+        ));
+    }
+    let filter = MonitoringFilter {
+        range: bounds.range_or_window.unwrap_or("24h"),
+        granularity: clean_opt(query.granularity.as_deref()).unwrap_or("auto"),
+        start_time: bounds.start_time,
+        end_time: bounds.end_time,
+        project_id: None,
+        provider_id: None,
+        model_id: None,
+        stream_mode: None,
+    };
+    if let Some(pool) = &state.db_pool {
+        monitoring_db::query_runtime_monitoring(pool, &state.config.ui, state, &filter)
+            .await
+            .map_err(|err| db_api_error(&err))
+    } else {
+        Ok(monitoring_db::query_runtime_monitoring_fallback(
+            &state.config.ui,
+            state,
+            &filter,
+        ))
+    }
+}
+
 /// Computes `/api/v1/stats/monitoring/runtime` payload for HTTP and WebSocket channels.
-pub(crate) fn query_monitoring_runtime_value(
+pub(crate) async fn query_monitoring_runtime_value(
     state: &AppState,
     query: &RuntimeMonitoringQuery,
 ) -> Result<Value, ApiError> {
-    let bounds = parse_runtime_bounds(query)?;
-    to_api_value(state.runtime.build_response_for_query(
-        state,
-        bounds.range_or_window,
-        bounds.start_time,
-        bounds.end_time,
-    ))
+    let resp = compute_monitoring_runtime(state, query).await?;
+    to_api_value(resp)
 }

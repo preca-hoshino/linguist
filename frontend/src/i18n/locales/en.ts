@@ -297,7 +297,6 @@ export const en = {
     runtimeInterval: "Interval {{secs}}s ({{os}})",
     granularityLabel: "Granularity: {{granularity}} ({{timezone}})",
     updatedAt: "Updated {{time}}",
-    runtimeClampedHint: "Runtime retains the last 24h in memory",
     loadFailed: "Failed to load monitoring data",
     emptyChart: "No data in selected time range",
     expandChart: "Expand",

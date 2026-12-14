@@ -5,6 +5,7 @@ import { usePreferences } from "@/context/preferences-provider";
 import { useErrorToast } from "@/hooks/use-error-toast";
 import { useRealtimeSubscription } from "@/hooks/use-realtime-subscription";
 import { dateRangeBounds, isDateRangeLive, parseLocalDate } from "@/lib/date-range";
+import { cn } from "@/lib/utils";
 import { GithubLink } from "@/components/github-link";
 import { LanguageSwitch } from "@/components/language-switch";
 import { Header } from "@/components/layout/header";
@@ -14,7 +15,6 @@ import { RealtimeStatusBadge } from "@/components/realtime-status-badge";
 import { Search } from "@/components/search";
 import { ThemeSwitch } from "@/components/theme-switch";
 import { TimeRangePicker } from "@/components/time-range-picker";
-import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   fetchCostMonitoring,
@@ -28,6 +28,12 @@ import {
 } from "./api";
 import { CostView } from "./components/views/cost-view";
 import { ErrorsView } from "./components/views/errors-view";
+import {
+  McpCostSessionsView,
+  McpErrorsView,
+  McpPerformanceForwardingView,
+  McpUsageView,
+} from "./components/views/mcp-views";
 import { PerformanceView } from "./components/views/performance-view";
 import { RoutingView } from "./components/views/routing-view";
 import { RuntimeView } from "./components/views/runtime-view";
@@ -39,24 +45,46 @@ import type {
   MonitoringDimension,
   PerformanceMonitoringResponse,
   RoutingMonitoringResponse,
-  RuntimeMonitoringDelta,
   RuntimeMonitoringResponse,
   ScriptsMonitoringResponse,
   TimeRangeKey,
   TrafficMonitoringResponse,
 } from "./types";
 
-const DIMENSIONS: MonitoringDimension[] = [
-  "usage",
-  "performance",
-  "routing",
-  "errors",
-  "cost",
-  "scripts",
-  "runtime",
+type DataScope = "core" | "model" | "mcp";
+
+const SCOPES: { key: DataScope; label: string }[] = [
+  { key: "core", label: "核心" },
+  { key: "model", label: "模型" },
+  { key: "mcp", label: "MCP" },
 ];
 
-function parseDimension(raw: string | null): MonitoringDimension {
+const CORE_TABS: { key: "scripts" | "runtime"; label: string }[] = [
+  { key: "scripts", label: "脚本" },
+  { key: "runtime", label: "运行时" },
+];
+
+const MODEL_TABS: { key: "usage" | "performance" | "routing" | "errors" | "cost"; label: string }[] = [
+  { key: "usage", label: "用量" },
+  { key: "performance", label: "性能" },
+  { key: "routing", label: "路由" },
+  { key: "errors", label: "异常" },
+  { key: "cost", label: "成本" },
+];
+
+const MCP_TABS: { key: "usage" | "performance" | "errors" | "cost"; label: string }[] = [
+  { key: "usage", label: "用量" },
+  { key: "performance", label: "性能与转发" },
+  { key: "errors", label: "异常" },
+  { key: "cost", label: "成本与会话" },
+];
+
+function parseScope(raw: string | null): DataScope {
+  if (raw === "core" || raw === "model" || raw === "mcp") return raw;
+  return "model";
+}
+
+function parseDimension(raw: string): MonitoringDimension {
   if (
     raw === "usage" ||
     raw === "performance" ||
@@ -85,11 +113,36 @@ function parseRangeKey(raw: string | null, fallback: TimeRangeKey): TimeRangeKey
   return fallback;
 }
 
-const MonitoringHeader = memo(function MonitoringHeader() {
+const MonitoringHeader = memo(function MonitoringHeader({
+  scope,
+  onScopeChange,
+}: {
+  scope: DataScope;
+  onScopeChange: (next: DataScope) => void;
+}) {
   return (
     <Header fixed>
-      <Search className="me-auto min-w-0" />
-      <div className="flex items-center gap-2">
+      <nav aria-label="数据维度切换" className="flex items-center gap-4 lg:gap-6">
+        {SCOPES.map((item) => {
+          const active = scope === item.key;
+          return (
+            <button
+              key={item.key}
+              type="button"
+              aria-current={active ? "page" : undefined}
+              onClick={() => { onScopeChange(item.key); }}
+              className={cn(
+                "cursor-pointer whitespace-nowrap text-sm font-medium transition-colors hover:text-primary",
+                active ? "text-foreground" : "text-muted-foreground",
+              )}
+            >
+              {item.label}
+            </button>
+          );
+        })}
+      </nav>
+      <div className="ms-auto flex items-center gap-2">
+        <Search className="min-w-0" />
         <RealtimeStatusBadge />
         <GithubLink />
         <LanguageSwitch />
@@ -105,7 +158,14 @@ export function DataMonitoringPage() {
   const { preferences } = usePreferences();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const dimension = parseDimension(searchParams.get("tab"));
+  const scope = parseScope(searchParams.get("scope"));
+  const activeTabs = scope === "core" ? CORE_TABS : scope === "model" ? MODEL_TABS : MCP_TABS;
+  const rawTab = searchParams.get("tab");
+  const activeTab = activeTabs.some((item) => item.key === rawTab)
+    ? (rawTab as string)
+    : (activeTabs[0]?.key ?? "usage");
+  const dimension = parseDimension(activeTab);
+
   const rawFrom = searchParams.get("from") ?? "";
   const rawTo = searchParams.get("to") ?? "";
   const dateFrom = parseLocalDate(rawFrom) ? rawFrom : "";
@@ -172,10 +232,11 @@ export function DataMonitoringPage() {
   const { isRefreshing, errorMsg } = useRealtimeSubscription<unknown>({
     topic: activeTopic,
     params: wsParams,
+    enabled: scope !== "mcp",
     pollIntervalMs: effectivePollMs,
     autoRefresh,
     trackLastUpdated: false,
-    onData: (payload, mode) => {
+    onData: (payload) => {
       if (dimension === "usage") {
         setUsageData({ key: queryKey, data: payload as TrafficMonitoringResponse });
       } else if (dimension === "performance") {
@@ -188,49 +249,6 @@ export function DataMonitoringPage() {
         setCostData({ key: queryKey, data: payload as CostMonitoringResponse });
       } else if (dimension === "scripts") {
         setScriptsData({ key: queryKey, data: payload as ScriptsMonitoringResponse });
-      } else if (mode === "delta") {
-        const delta = payload as RuntimeMonitoringDelta;
-        const maxSamples =
-          delta.window === "5m"
-            ? 60
-            : delta.window === "15m"
-              ? 180
-              : delta.window === "1h"
-                ? 720
-                : delta.window === "6h"
-                  ? 360
-                  : 1440;
-        setRuntimeData((prev) => {
-          if (!prev || prev.key !== queryKey || prev.data.window !== delta.window) {
-            return {
-              key: queryKey,
-              data: {
-                window: delta.window,
-                intervalSecs: delta.intervalSecs,
-                retainedSince: delta.retainedSince,
-                clamped: delta.clamped,
-                snapshot: delta.snapshot,
-                channels: delta.channels,
-                samples: delta.sample ? [delta.sample] : [],
-              },
-            };
-          }
-          const nextSamples = delta.sample
-            ? [...prev.data.samples, delta.sample].slice(-maxSamples)
-            : prev.data.samples;
-          return {
-            key: queryKey,
-            data: {
-              window: delta.window,
-              intervalSecs: delta.intervalSecs,
-              retainedSince: delta.retainedSince ?? prev.data.retainedSince,
-              clamped: delta.clamped ?? prev.data.clamped,
-              snapshot: delta.snapshot,
-              channels: delta.channels,
-              samples: nextSamples,
-            },
-          };
-        });
       } else {
         setRuntimeData({ key: queryKey, data: payload as RuntimeMonitoringResponse });
       }
@@ -268,24 +286,44 @@ export function DataMonitoringPage() {
   const curScripts = scriptsData?.key === queryKey ? scriptsData.data : null;
   const curRuntime = runtimeData?.key === queryKey ? runtimeData.data : null;
 
-  useErrorToast(t("monitoring.loadFailed"), errorMsg);
+  useErrorToast(t("monitoring.loadFailed"), scope !== "mcp" ? errorMsg : null);
+
+  const tabsListClass =
+    scope === "core"
+      ? "grid w-full grid-cols-2"
+      : scope === "model"
+        ? "grid w-full min-w-[360px] grid-cols-5"
+        : "grid w-full min-w-[320px] grid-cols-4";
 
   return (
     <>
-      <MonitoringHeader />
+      <MonitoringHeader
+        scope={scope}
+        onScopeChange={(nextScope) => {
+          updateParams((next) => {
+            next.set("scope", nextScope);
+            next.delete("tab");
+          });
+        }}
+      />
 
       <Main className="flex min-w-0 flex-1 flex-col gap-5">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div className="min-w-0 space-y-1">
-            <h1 className="text-2xl font-bold tracking-tight">{t("monitoring.title")}</h1>
-            <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-              <span>{t("monitoring.subtitle")}</span>
-              {dimension === "runtime" && curRuntime?.clamped ? (
-                <Badge variant="outline" className="text-[11px] font-normal text-amber-600 dark:text-amber-400">
-                  {t("monitoring.runtimeClampedHint")}
-                </Badge>
-              ) : null}
-            </div>
+            <h1 className="text-2xl font-bold tracking-tight">
+              {scope === "core"
+                ? "核心数据监控"
+                : scope === "model"
+                  ? "模型数据监控"
+                  : "MCP 数据监控"}
+            </h1>
+            <p className="text-sm text-muted-foreground">
+              {scope === "core"
+                ? "网关公共底座遥测（全域脚本执行引擎与进程运行时状态）"
+                : scope === "model"
+                  ? "LLM 模型推理用量、Token 消耗、动态路由、异常与成本分析"
+                  : "MCP 工具调用量、执行延迟、转发映射、三层错误与会话能力监控"}
+            </p>
           </div>
 
           <TimeRangePicker
@@ -323,7 +361,7 @@ export function DataMonitoringPage() {
         </div>
 
         <Tabs
-          value={dimension}
+          value={activeTab}
           onValueChange={(v) => {
             updateParams((next) => {
               next.set("tab", v);
@@ -332,36 +370,58 @@ export function DataMonitoringPage() {
           className="space-y-5"
         >
           <div className="w-full overflow-x-auto pb-1">
-            <TabsList className="grid w-full min-w-[440px] grid-cols-7">
-              {DIMENSIONS.map((d) => (
-                <TabsTrigger key={d} value={d}>
-                  {t(`nav.items.${d}`)}
+            <TabsList className={tabsListClass}>
+              {activeTabs.map((d) => (
+                <TabsTrigger key={d.key} value={d.key}>
+                  {d.label}
                 </TabsTrigger>
               ))}
             </TabsList>
           </div>
 
-          <TabsContent value="usage" className="mt-0">
-            <UsageView data={curUsage} loading={isRefreshing && !curUsage} />
-          </TabsContent>
-          <TabsContent value="performance" className="mt-0">
-            <PerformanceView data={curPerf} loading={isRefreshing && !curPerf} />
-          </TabsContent>
-          <TabsContent value="routing" className="mt-0">
-            <RoutingView data={curRouting} loading={isRefreshing && !curRouting} />
-          </TabsContent>
-          <TabsContent value="errors" className="mt-0">
-            <ErrorsView data={curErrors} loading={isRefreshing && !curErrors} />
-          </TabsContent>
-          <TabsContent value="cost" className="mt-0">
-            <CostView data={curCost} loading={isRefreshing && !curCost} />
-          </TabsContent>
-          <TabsContent value="scripts" className="mt-0">
-            <ScriptsView data={curScripts} loading={isRefreshing && !curScripts} />
-          </TabsContent>
-          <TabsContent value="runtime" className="mt-0">
-            <RuntimeView data={curRuntime} loading={isRefreshing && !curRuntime} />
-          </TabsContent>
+          {scope === "core" ? (
+            <>
+              <TabsContent value="scripts" className="mt-0">
+                <ScriptsView data={curScripts} loading={isRefreshing && !curScripts} />
+              </TabsContent>
+              <TabsContent value="runtime" className="mt-0">
+                <RuntimeView data={curRuntime} loading={isRefreshing && !curRuntime} />
+              </TabsContent>
+            </>
+          ) : scope === "model" ? (
+            <>
+              <TabsContent value="usage" className="mt-0">
+                <UsageView data={curUsage} loading={isRefreshing && !curUsage} />
+              </TabsContent>
+              <TabsContent value="performance" className="mt-0">
+                <PerformanceView data={curPerf} loading={isRefreshing && !curPerf} />
+              </TabsContent>
+              <TabsContent value="routing" className="mt-0">
+                <RoutingView data={curRouting} loading={isRefreshing && !curRouting} />
+              </TabsContent>
+              <TabsContent value="errors" className="mt-0">
+                <ErrorsView data={curErrors} loading={isRefreshing && !curErrors} />
+              </TabsContent>
+              <TabsContent value="cost" className="mt-0">
+                <CostView data={curCost} loading={isRefreshing && !curCost} />
+              </TabsContent>
+            </>
+          ) : (
+            <>
+              <TabsContent value="usage" className="mt-0">
+                <McpUsageView queryParams={queryParams} />
+              </TabsContent>
+              <TabsContent value="performance" className="mt-0">
+                <McpPerformanceForwardingView queryParams={queryParams} />
+              </TabsContent>
+              <TabsContent value="errors" className="mt-0">
+                <McpErrorsView queryParams={queryParams} />
+              </TabsContent>
+              <TabsContent value="cost" className="mt-0">
+                <McpCostSessionsView queryParams={queryParams} />
+              </TabsContent>
+            </>
+          )}
         </Tabs>
       </Main>
     </>

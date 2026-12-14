@@ -219,6 +219,7 @@ impl RuntimeMetrics {
         }
         guard.fine.push_back(sample.clone());
 
+        let mut coarse_to_persist = None;
         guard.coarse_acc.push(sample);
         if guard.coarse_acc.len() >= COARSE_STRIDE {
             let agg = aggregate_coarse_samples(&guard.coarse_acc);
@@ -226,9 +227,16 @@ impl RuntimeMetrics {
             if guard.coarse.len() >= COARSE_CAPACITY {
                 guard.coarse.pop_front();
             }
-            guard.coarse.push_back(agg);
+            guard.coarse.push_back(agg.clone());
+            coarse_to_persist = Some(agg);
         }
         drop(guard);
+
+        if let Some(coarse) = coarse_to_persist
+            && let Some(tx) = self.persist_tx.lock().ok().and_then(|g| g.clone())
+        {
+            let _ = tx.try_send(coarse);
+        }
         state
             .realtime
             .emit(crate::realtime::RealtimeSignal::RuntimeSampled);

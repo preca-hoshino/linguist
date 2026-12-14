@@ -151,5 +151,5 @@ async fn monitoring_runtime_handler(
     State(state): State<AppState>,
     Query(query): Query<RuntimeMonitoringQuery>,
 ) -> Response {
-    value_or_error_response(query_monitoring_runtime_value(&state, &query))
+    value_or_error_response(query_monitoring_runtime_value(&state, &query).await)
 }
