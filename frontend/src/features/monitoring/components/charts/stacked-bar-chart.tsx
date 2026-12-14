@@ -26,6 +26,7 @@ interface StackedBarChartProps {
   formatValue?: (v: number) => string;
   height?: number;
   showLegend?: boolean;
+  allowDecimals?: boolean;
   highlightedKey?: string | null;
   syncId?: string;
 }
@@ -36,6 +37,7 @@ export function StackedBarChart({
   formatValue = (v) => v.toFixed(0),
   height = 220,
   showLegend = true,
+  allowDecimals = true,
   highlightedKey,
   syncId,
 }: StackedBarChartProps) {
@@ -114,6 +116,7 @@ export function StackedBarChart({
             width={56}
             fontSize={11}
             tickCount={5}
+            allowDecimals={allowDecimals}
             tickFormatter={(v: number) => formatValue(v)}
           />
           <ChartTooltip

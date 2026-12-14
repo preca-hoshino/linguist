@@ -31,14 +31,14 @@ import type {
   OverviewResponse,
 } from "./types";
 
+const OVERVIEW_DAILY_DAYS = 30;
+
 export function DashboardPage() {
   const { t } = useTranslation();
   const { preferences } = usePreferences();
 
   const [leaderboardSort, setLeaderboardSort] = useState<LeaderboardSort>("p50_decode_tps");
   const leaderboardDays = 30;
-  const [dailyDays, setDailyDays] = useState(30);
-  const [mcpDailyDays, setMcpDailyDays] = useState(30);
 
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [leaderboard, setLeaderboard] = useState<LeaderboardItem[] | null>(null);
@@ -48,20 +48,32 @@ export function DashboardPage() {
   const [mcpLoading, setMcpLoading] = useState(true);
   const [dailyMcp, setDailyMcp] = useState<DailyMcpDay[]>([]);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    setMcpLoading(true);
-    void fetchDailyMcp(mcpDailyDays, controller.signal)
-      .then(setDailyMcp)
-      .catch(() => {})
-      .finally(() => {
-        if (!controller.signal.aborted) setMcpLoading(false);
-      });
-    return () => { controller.abort(); };
-  }, [overview, mcpDailyDays]);
-
   const effectivePollMs =
     preferences.pollingIntervalMs > 0 ? preferences.pollingIntervalMs : 5000;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const load = () => {
+      void fetchDailyMcp(OVERVIEW_DAILY_DAYS, controller.signal)
+        .then((rows) => {
+          if (!controller.signal.aborted) {
+            setDailyMcp(rows);
+            setMcpLoading(false);
+          }
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) {
+            setMcpLoading(false);
+          }
+        });
+    };
+    load();
+    const timer = window.setInterval(load, effectivePollMs);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+    };
+  }, [effectivePollMs]);
 
   const overviewSub = useRealtimeSubscription<OverviewResponse>({
     topic: "stats.overview",
@@ -99,13 +111,13 @@ export function DashboardPage() {
 
   const dailySub = useRealtimeSubscription<DailyModelDay[]>({
     topic: "stats.dailyModels",
-    params: { projectId: "", providerId: "", days: dailyDays },
+    params: { projectId: "", providerId: "", days: OVERVIEW_DAILY_DAYS },
     pollIntervalMs: effectivePollMs,
     autoRefresh: true,
     onData: (data) => {
       setDailyModels(data);
     },
-    httpFetcher: (signal) => fetchDailyModels("", "", dailyDays, signal),
+    httpFetcher: (signal) => fetchDailyModels("", "", OVERVIEW_DAILY_DAYS, signal),
   });
 
   const billingSub = useRealtimeSubscription<BillingDashboard>({
@@ -131,8 +143,6 @@ export function DashboardPage() {
   });
 
   const errorMsg = overviewSub.errorMsg ?? leaderboardSub.errorMsg ?? dailySub.errorMsg;
-  const lastUpdated =
-    overviewSub.lastUpdated ?? leaderboardSub.lastUpdated ?? dailySub.lastUpdated;
 
   useErrorToast(t("dashboard.loadFailed"), errorMsg);
 
@@ -153,11 +163,10 @@ export function DashboardPage() {
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold tracking-tight">
-              {overview?.title ?? t("dashboard.title")}
+              {t("dashboard.title")}
             </h1>
             <p className="text-sm text-muted-foreground">
               {t("dashboard.subtitle")}
-              {lastUpdated ? ` · ${t("dashboard.updatedAt", { time: lastUpdated })}` : ""}
             </p>
           </div>
         </div>
@@ -185,16 +194,14 @@ export function DashboardPage() {
 
         <TokenStackedChart
           daysData={dailyModels ?? []}
-          daysWindow={dailyDays}
+          daysWindow={OVERVIEW_DAILY_DAYS}
           loading={!dailyModels && dailySub.isRefreshing}
-          onDaysWindowChange={setDailyDays}
         />
 
         <McpDailyCallsChart
           daysData={dailyMcp}
-          daysWindow={mcpDailyDays}
+          daysWindow={OVERVIEW_DAILY_DAYS}
           loading={mcpLoading && dailyMcp.length === 0}
-          onDaysWindowChange={setMcpDailyDays}
         />
       </Main>
     </>

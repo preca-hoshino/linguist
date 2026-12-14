@@ -7,7 +7,8 @@ export type MonitoringDimension =
   | "errors"
   | "cost"
   | "scripts"
-  | "runtime";
+  | "runtime"
+  | "storage";
 export type TimeRangeKey = "1h" | "6h" | "24h" | "7d" | "30d" | "90d";
 
 export interface MonitoringMeta {
@@ -40,9 +41,13 @@ export interface TrafficBucket {
   extraTokensTotal: number;
   cacheHitRate: number;
   avgInputTokens: number;
+  p50InputTokens: number;
   p90InputTokens: number;
+  p99InputTokens: number;
   avgOutputTokens: number;
+  p50OutputTokens: number;
   p90OutputTokens: number;
+  p99OutputTokens: number;
   tpmIn: number;
   tpmOut: number;
   tpmTotal: number;
@@ -92,6 +97,7 @@ export interface PerformanceBucket {
   decodeTpsAvg: number;
   decodeTpsP50: number;
   decodeTpsP90: number;
+  decodeTpsP99?: number;
   avgTtftMs: number;
   avgGenerationMs: number;
   avgTotalDurationMs: number;
@@ -101,6 +107,7 @@ export interface PerformanceBucket {
   avgE2eTps: number;
   e2eTpsP50?: number;
   e2eTpsP90?: number;
+  e2eTpsP99?: number;
   tpotAvg: number;
   tpotP50: number;
   tpotP90: number;
@@ -573,4 +580,125 @@ export interface RuntimeMonitoringDelta {
   snapshot: RuntimeSnapshot;
   channels: HttpChannelRow[];
   sample: RuntimeSample | null;
+}
+
+export interface PostgresTableStat {
+  tableName: string;
+  totalBytes: number;
+  tableBytes: number;
+  indexBytes: number;
+  rowEstimate: number;
+}
+
+export interface PostgresWriteTableStat {
+  tableName: string;
+  totalWrites: number;
+  inserts: number;
+  updates: number;
+  deletes: number;
+  deadTuples: number;
+  seqScans: number;
+  idxScans: number;
+}
+
+export interface PostgresStorageStats {
+  connected: boolean;
+  version: string;
+  databaseName: string;
+  databaseSizeBytes: number;
+  poolSize: number;
+  poolIdle: number;
+  poolMax: number;
+  activeConnections: number;
+  idleConnections: number;
+  idleInTxConnections: number;
+  otherConnections: number;
+  totalConnections: number;
+  maxConnections: number;
+  totalTableBytes: number;
+  totalIndexBytes: number;
+  totalSeqScans: number;
+  totalIdxScans: number;
+  cacheHitRatio: number;
+  txCommitted: number;
+  txRolledBack: number;
+  deadlocks: number;
+  tupReturned: number;
+  tupFetched: number;
+  tupInserted: number;
+  tupUpdated: number;
+  tupDeleted: number;
+  totalTables: number;
+  topTables: PostgresTableStat[];
+  topWriteTables: PostgresWriteTableStat[];
+}
+
+export interface RedisCommandStat {
+  command: string;
+  calls: number;
+  avgLatencyMs: number;
+  failedCalls: number;
+}
+
+export interface RedisInfoSummary {
+  serverVersion: string;
+  uptimeSecs: number;
+  connectedClients: number;
+  usedMemoryBytes: number;
+  usedMemoryPeakBytes: number;
+  usedMemoryDatasetBytes: number;
+  usedMemoryOverheadBytes: number;
+  usedMemoryLuaBytes: number;
+  maxMemoryBytes: number;
+  memFragmentationRatio: number;
+  instantaneousOpsPerSec: number;
+  totalCommandsProcessed: number;
+  keyspaceHits: number;
+  keyspaceMisses: number;
+  serverHitRate: number;
+  expiredKeys: number;
+  evictedKeys: number;
+  totalKeys: number;
+  expiringKeys: number;
+  topCommands: RedisCommandStat[];
+}
+
+export interface RedisStorageStats {
+  enabled: boolean;
+  connected: boolean;
+  keyPrefix: string;
+  pubsubEnabled: boolean;
+  failOpen: boolean;
+  opsTotal: number;
+  hits: number;
+  misses: number;
+  writes: number;
+  errors: number;
+  lastLatencyMs: number;
+  hitRate: number;
+  server: RedisInfoSummary | null;
+}
+
+export interface CatalogStorageStatus {
+  revision: number;
+  loadedRevision: number;
+  synced: boolean;
+  writeMode: string;
+  updatedAt?: string | null;
+}
+
+export interface LogQueueStorageStats {
+  queueDepth: number;
+  queueCapacity: number;
+  enqueued: number;
+  persisted: number;
+  retries: number;
+  dropped: number;
+}
+
+export interface StorageMonitoringResponse {
+  postgres: PostgresStorageStats;
+  redis: RedisStorageStats;
+  catalog: CatalogStorageStatus;
+  logQueue: LogQueueStorageStats;
 }

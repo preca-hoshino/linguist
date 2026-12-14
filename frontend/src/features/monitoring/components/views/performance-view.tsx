@@ -244,12 +244,18 @@ export function PerformanceView({ data, loading }: PerformanceViewProps) {
             syncId={SYNC_ID}
             data={buckets.map((b) => ({
               label: b.label,
-              values: { avg: b.decodeTpsAvg, p50: b.decodeTpsP50, p90: b.decodeTpsP90 },
+              values: {
+                p99: b.decodeTpsP99 ?? 0,
+                p90: b.decodeTpsP90,
+                p50: b.decodeTpsP50,
+                avg: b.decodeTpsAvg,
+              },
             }))}
             series={[
-              { key: "avg", label: "AVG", color: colors.token("blue"), area: true },
-              { key: "p50", label: "P50", color: colors.token("teal") },
+              { key: "p99", label: "P99", color: colors.token("rose"), dashed: true },
               { key: "p90", label: "P90", color: colors.token("indigo") },
+              { key: "p50", label: "P50", color: colors.token("teal") },
+              { key: "avg", label: "AVG", color: colors.token("blue"), area: true },
             ]}
             formatValue={(v) => `${v.toFixed(1)} t/s`}
           />
@@ -266,15 +272,17 @@ export function PerformanceView({ data, loading }: PerformanceViewProps) {
             data={buckets.map((b) => ({
               label: b.label,
               values: {
-                avg: b.avgE2eTps,
-                p50: b.e2eTpsP50 ?? 0,
+                p99: b.e2eTpsP99 ?? 0,
                 p90: b.e2eTpsP90 ?? 0,
+                p50: b.e2eTpsP50 ?? 0,
+                avg: b.avgE2eTps,
               },
             }))}
             series={[
-              { key: "avg", label: "AVG", color: colors.token("amber"), area: true },
-              { key: "p50", label: "P50", color: colors.token("teal") },
+              { key: "p99", label: "P99", color: colors.token("rose"), dashed: true },
               { key: "p90", label: "P90", color: colors.token("indigo") },
+              { key: "p50", label: "P50", color: colors.token("teal") },
+              { key: "avg", label: "AVG", color: colors.token("amber"), area: true },
             ]}
             formatValue={(v) => `${v.toFixed(1)} t/s`}
           />

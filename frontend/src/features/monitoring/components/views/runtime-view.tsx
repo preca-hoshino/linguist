@@ -1,6 +1,5 @@
-import { Activity, ArrowDownToLine, ArrowUpFromLine, Cpu, Database, HardDrive } from "lucide-react";
+import { Activity, ArrowDownToLine, ArrowUpFromLine, Cpu, HardDrive, Layers } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { cn } from "@/lib/utils";
 import { formatBps, formatBytes, formatCompactNumber, formatMs, formatUptime } from "../../api";
 import { useMonitoringColors } from "../../palette";
 import type { HttpChannelRow, RuntimeMonitoringResponse } from "../../types";
@@ -28,28 +27,13 @@ function parseChannelDisplay(label: string, key: string): { title: string; route
 
 function ChannelCell({ channel }: { channel: HttpChannelRow }) {
   const { title, route } = parseChannelDisplay(channel.label, channel.key);
-  const isInbound = channel.direction === "inbound";
   return (
-    <div className="flex min-w-0 items-center gap-2.5">
-      <div
-        className={cn(
-          "flex size-8 shrink-0 items-center justify-center rounded-lg border bg-background shadow-xs",
-          isInbound ? "text-blue-500" : "text-teal-500",
-        )}
-      >
-        {isInbound ? (
-          <ArrowDownToLine className="size-4" />
-        ) : (
-          <ArrowUpFromLine className="size-4" />
-        )}
+    <div className="flex min-w-0 flex-col justify-center gap-0.5">
+      <div className="truncate text-xs font-semibold text-foreground" title={title}>
+        {title}
       </div>
-      <div className="flex min-w-0 flex-col justify-center gap-0.5">
-        <div className="truncate text-xs font-semibold text-foreground" title={title}>
-          {title}
-        </div>
-        <div className="mono truncate text-[11px] text-muted-foreground" title={route}>
-          {route}
-        </div>
+      <div className="mono truncate text-[11px] text-muted-foreground" title={route}>
+        {route}
       </div>
     </div>
   );
@@ -72,10 +56,7 @@ export function RuntimeView({ data, loading }: RuntimeViewProps) {
       s.inbound2xx + s.inbound3xx + s.inbound4xx + s.inbound5xx > 0 ||
       s.outbound2xx + s.outbound429 + s.outboundErr + s.outboundConnErr + s.outboundSseInterrupted > 0 ||
       s.logPersistedRps > 0 ||
-      s.scriptCallsRps > 0 ||
-      s.redisHitsRps > 0 ||
-      s.redisMissesRps > 0 ||
-      s.redisWritesRps > 0,
+      s.scriptCallsRps > 0,
   );
 
   const rssSub = snap?.cgroupLimitBytes
@@ -87,8 +68,6 @@ export function RuntimeView({ data, loading }: RuntimeViewProps) {
         peak: formatBytes(snap?.peakRssBytes ?? 0),
         total: formatBytes(snap?.systemTotalBytes ?? 0),
       });
-
-  const pgActive = snap ? Math.max(0, snap.pgPoolSize - snap.pgPoolIdle) : 0;
 
   return (
     <div className="space-y-6">
@@ -152,21 +131,20 @@ export function RuntimeView({ data, loading }: RuntimeViewProps) {
         />
         <StatKpiCard
           loading={loading}
-          title={t("monitoring.runtime.kpi.pgAndQueue")}
-          value={`${pgActive} / ${snap?.pgPoolSize ?? 0}`}
+          title={t("monitoring.runtime.kpi.runtimeEnv")}
+          value={snap?.os ?? "—"}
           splitItems={[
             {
-              label: t("monitoring.runtime.kpi.logQueue"),
-              value: `${snap?.logQueueDepth ?? 0}/${snap?.logQueueCapacity ?? 1024}`,
+              label: t("monitoring.runtime.kpi.threads"),
+              value: snap?.threads !== null && snap?.threads !== undefined ? String(snap.threads) : "—",
             },
             {
-              label: t("monitoring.runtime.kpi.dropped"),
-              value: String(snap?.logDropped ?? 0),
+              label: t("monitoring.runtime.kpi.cacheSamples"),
+              value: formatCompactNumber(snap?.metricsCacheSamples ?? 0),
             },
           ]}
-          helpText={t("monitoring.runtime.kpi.pgAndQueueHelp")}
-          tone={(snap?.logDropped ?? 0) > 0 ? "red" : "default"}
-          icon={<Database className="size-4" />}
+          helpText={t("monitoring.runtime.kpi.runtimeEnvHelp")}
+          icon={<Layers className="size-4" />}
         />
       </div>
 
@@ -474,7 +452,7 @@ export function RuntimeView({ data, loading }: RuntimeViewProps) {
       <SectionGroup
         title={t("monitoring.runtime.sections.engineTitle")}
         subtitle={t("monitoring.runtime.sections.engineSub")}
-        columns={snap?.redisEnabled ? 2 : 3}
+        columns={2}
       >
         <ChartCard
           title={t("monitoring.runtime.charts.stageLatency")}
@@ -493,31 +471,6 @@ export function RuntimeView({ data, loading }: RuntimeViewProps) {
               { key: "prep", label: t("monitoring.performance.series.prep"), color: colors.token("sky") },
             ]}
             formatValue={formatMs}
-          />
-        </ChartCard>
-
-        <ChartCard
-          title={t("monitoring.runtime.charts.pgAndQueue")}
-          helpText={t("monitoring.runtime.charts.pgAndQueueHelp")}
-          loading={loading}
-          empty={!hasSamples}
-        >
-          <LineAreaChart
-            syncId={SYNC_ID}
-            data={samples.map((s) => ({
-              label: s.label,
-              values: {
-                pgActive: s.pgActive,
-                pgIdle: s.pgIdle,
-                queue: s.logQueueDepth,
-              },
-            }))}
-            series={[
-              { key: "pgActive", label: t("monitoring.runtime.series.pgActive"), color: colors.token("blue") },
-              { key: "pgIdle", label: t("monitoring.runtime.series.pgIdle"), color: colors.token("teal") },
-              { key: "queue", label: t("monitoring.runtime.series.logQueue"), color: colors.token("amber") },
-            ]}
-            formatValue={formatCompactNumber}
           />
         </ChartCard>
 
@@ -552,33 +505,6 @@ export function RuntimeView({ data, loading }: RuntimeViewProps) {
             formatValue={(v) => `${v.toFixed(2)}/s`}
           />
         </ChartCard>
-
-        {snap?.redisEnabled ? (
-          <ChartCard
-            title={t("monitoring.runtime.charts.redisTrend")}
-            helpText={t("monitoring.runtime.charts.redisTrendHelp")}
-            loading={loading}
-            empty={!hasSamples}
-          >
-            <LineAreaChart
-              syncId={SYNC_ID}
-              data={samples.map((s) => ({
-                label: s.label,
-                values: {
-                  hits: s.redisHitsRps,
-                  misses: s.redisMissesRps,
-                  writes: s.redisWritesRps,
-                },
-              }))}
-              series={[
-                { key: "hits", label: t("monitoring.runtime.series.redisHits"), color: colors.token("emerald"), area: true },
-                { key: "misses", label: t("monitoring.runtime.series.redisMisses"), color: colors.token("amber") },
-                { key: "writes", label: t("monitoring.runtime.series.redisWrites"), color: colors.token("blue") },
-              ]}
-              formatValue={(v) => `${v.toFixed(2)}/s`}
-            />
-          </ChartCard>
-        ) : null}
       </SectionGroup>
     </div>
   );

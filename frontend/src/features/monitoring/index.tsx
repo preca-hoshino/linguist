@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { usePreferences } from "@/context/preferences-provider";
@@ -23,6 +23,7 @@ import {
   fetchRoutingMonitoring,
   fetchRuntimeMonitoring,
   fetchScriptsMonitoring,
+  fetchStorageMonitoring,
   fetchTrafficMonitoring,
   type MonitoringQueryParams,
 } from "./api";
@@ -38,6 +39,7 @@ import { PerformanceView } from "./components/views/performance-view";
 import { RoutingView } from "./components/views/routing-view";
 import { RuntimeView } from "./components/views/runtime-view";
 import { ScriptsView } from "./components/views/scripts-view";
+import { StorageView } from "./components/views/storage-view";
 import { UsageView } from "./components/views/usage-view";
 import type {
   CostMonitoringResponse,
@@ -47,6 +49,7 @@ import type {
   RoutingMonitoringResponse,
   RuntimeMonitoringResponse,
   ScriptsMonitoringResponse,
+  StorageMonitoringResponse,
   TimeRangeKey,
   TrafficMonitoringResponse,
 } from "./types";
@@ -59,9 +62,10 @@ const SCOPES: { key: DataScope; labelKey: string }[] = [
   { key: "mcp", labelKey: "monitoring.scopes.mcp" },
 ];
 
-const CORE_TABS: { key: "scripts" | "runtime"; labelKey: string }[] = [
-  { key: "scripts", labelKey: "nav.items.scripts" },
-  { key: "runtime", labelKey: "nav.items.runtime" },
+const CORE_TABS: { key: "scripts" | "runtime" | "storage"; labelKey: string }[] = [
+  { key: "scripts", labelKey: "monitoring.coreTabs.scripts" },
+  { key: "runtime", labelKey: "monitoring.coreTabs.runtime" },
+  { key: "storage", labelKey: "monitoring.coreTabs.storage" },
 ];
 
 const MODEL_TABS: { key: "usage" | "performance" | "routing" | "errors" | "cost"; labelKey: string }[] = [
@@ -92,7 +96,8 @@ function parseDimension(raw: string): MonitoringDimension {
     raw === "errors" ||
     raw === "cost" ||
     raw === "scripts" ||
-    raw === "runtime"
+    raw === "runtime" ||
+    raw === "storage"
   ) {
     return raw;
   }
@@ -181,6 +186,8 @@ export function DataMonitoringPage() {
   const [costData, setCostData] = useState<{ key: string; data: CostMonitoringResponse } | null>(null);
   const [scriptsData, setScriptsData] = useState<{ key: string; data: ScriptsMonitoringResponse } | null>(null);
   const [runtimeData, setRuntimeData] = useState<{ key: string; data: RuntimeMonitoringResponse } | null>(null);
+  const [storageData, setStorageData] = useState<StorageMonitoringResponse | null>(null);
+  const [storageLoading, setStorageLoading] = useState(false);
 
   const effectivePollMs =
     preferences.pollingIntervalMs > 0 ? preferences.pollingIntervalMs : 5000;
@@ -287,11 +294,33 @@ export function DataMonitoringPage() {
   const curScripts = scriptsData?.key === queryKey ? scriptsData.data : null;
   const curRuntime = runtimeData?.key === queryKey ? runtimeData.data : null;
 
+  useEffect(() => {
+    if (scope !== "core" || activeTab !== "storage") return;
+    let active = true;
+    const loadStorage = (initial: boolean) => {
+      if (initial) setStorageLoading(true);
+      void fetchStorageMonitoring()
+        .then((res) => {
+          if (active) setStorageData(res);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (active && initial) setStorageLoading(false);
+        });
+    };
+    loadStorage(true);
+    const timer = autoRefresh ? window.setInterval(() => { loadStorage(false); }, effectivePollMs) : null;
+    return () => {
+      active = false;
+      if (timer !== null) window.clearInterval(timer);
+    };
+  }, [scope, activeTab, autoRefresh, effectivePollMs]);
+
   useErrorToast(t("monitoring.loadFailed"), scope !== "mcp" ? errorMsg : null);
 
   const tabsListClass =
     scope === "core"
-      ? "grid w-full grid-cols-2"
+      ? "grid w-full grid-cols-3"
       : scope === "model"
         ? "grid w-full min-w-[360px] grid-cols-5"
         : "grid w-full min-w-[320px] grid-cols-4";
@@ -387,6 +416,13 @@ export function DataMonitoringPage() {
               </TabsContent>
               <TabsContent value="runtime" className="mt-0">
                 <RuntimeView data={curRuntime} loading={isRefreshing && !curRuntime} />
+              </TabsContent>
+              <TabsContent value="storage" className="mt-0">
+                <StorageView
+                  runtime={curRuntime}
+                  storage={storageData}
+                  loading={(isRefreshing && !curRuntime) || (storageLoading && !storageData)}
+                />
               </TabsContent>
             </>
           ) : scope === "model" ? (

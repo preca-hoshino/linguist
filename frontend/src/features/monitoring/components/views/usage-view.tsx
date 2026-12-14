@@ -270,11 +270,18 @@ export function UsageView({ data, loading }: UsageViewProps) {
             syncId={SYNC_ID}
             data={buckets.map((b) => ({
               label: b.label,
-              values: { avg: b.avgInputTokens, p90: b.p90InputTokens },
+              values: {
+                p99: b.p99InputTokens,
+                p90: b.p90InputTokens,
+                p50: b.p50InputTokens,
+                avg: b.avgInputTokens,
+              },
             }))}
             series={[
-              { key: "avg", label: t("monitoring.avg"), color: colors.token("blue"), area: true },
+              { key: "p99", label: "P99", color: colors.token("rose"), dashed: true },
               { key: "p90", label: "P90", color: colors.token("sky"), dashed: true },
+              { key: "p50", label: "P50", color: colors.token("teal") },
+              { key: "avg", label: t("monitoring.avg"), color: colors.token("blue"), area: true },
             ]}
             formatValue={formatCompactNumber}
           />
@@ -290,11 +297,18 @@ export function UsageView({ data, loading }: UsageViewProps) {
             syncId={SYNC_ID}
             data={buckets.map((b) => ({
               label: b.label,
-              values: { avg: b.avgOutputTokens, p90: b.p90OutputTokens },
+              values: {
+                p99: b.p99OutputTokens,
+                p90: b.p90OutputTokens,
+                p50: b.p50OutputTokens,
+                avg: b.avgOutputTokens,
+              },
             }))}
             series={[
-              { key: "avg", label: t("monitoring.avg"), color: colors.token("teal"), area: true },
+              { key: "p99", label: "P99", color: colors.token("amber"), dashed: true },
               { key: "p90", label: "P90", color: colors.token("indigo"), dashed: true },
+              { key: "p50", label: "P50", color: colors.token("emerald") },
+              { key: "avg", label: t("monitoring.avg"), color: colors.token("teal"), area: true },
             ]}
             formatValue={formatCompactNumber}
           />

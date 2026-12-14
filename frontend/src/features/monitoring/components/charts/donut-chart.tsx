@@ -166,7 +166,7 @@ export function DonutChart({
 
       <div
         className={cn(
-          "grid min-w-0 gap-2 overflow-y-auto pr-1",
+          "grid min-w-0 grid-cols-1 gap-2 overflow-y-auto overflow-x-hidden pr-1",
           isExpanded ? "max-h-80" : "max-h-[268px]",
         )}
       >
@@ -181,7 +181,7 @@ export function DonutChart({
               <div
                 key={a.key}
                 className={cn(
-                  "flex w-full items-center justify-between gap-3 rounded-lg border px-3 py-2 text-xs transition-colors",
+                  "flex min-w-0 w-full items-center justify-between gap-3 rounded-lg border px-3 py-2 text-xs transition-colors",
                   isFocused
                     ? "border-primary/35 bg-muted/45"
                     : "border-border/60 bg-muted/20 hover:bg-muted/35",
@@ -226,7 +226,7 @@ export function DonutChart({
               type="button"
               aria-pressed={isLocked}
               className={cn(
-                "flex w-full items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left text-xs transition-colors",
+                "flex min-w-0 w-full items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left text-xs transition-colors",
                 isFocused
                   ? "border-border bg-muted font-medium"
                   : "border-border/50 bg-card/40 hover:bg-muted/50",

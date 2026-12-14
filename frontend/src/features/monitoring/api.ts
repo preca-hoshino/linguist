@@ -6,6 +6,7 @@ import type {
   RoutingMonitoringResponse,
   RuntimeMonitoringResponse,
   ScriptsMonitoringResponse,
+  StorageMonitoringResponse,
   TimeRangeKey,
   TrafficMonitoringResponse,
 } from "./types";
@@ -164,6 +165,15 @@ export function fetchRuntimeMonitoring(
         sig,
       ),
   });
+}
+
+export function fetchStorageMonitoring(
+  signal?: AbortSignal,
+): Promise<StorageMonitoringResponse> {
+  return fetchMonitoringJson<StorageMonitoringResponse>(
+    "/api/v1/stats/monitoring/storage",
+    signal,
+  );
 }
 
 export function formatCompactNumber(value: number): string {

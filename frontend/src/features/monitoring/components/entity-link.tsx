@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { catalogPath } from "@/features/catalog/navigation";
 import type { FilterEntityItem } from "@/features/dashboard/types";
@@ -17,6 +18,7 @@ export interface ResolvedEntity {
 }
 
 export function useMonitoringDirectory(meta?: MonitoringMeta) {
+  const { t } = useTranslation();
   return useMemo(() => {
     const providerMap = new Map<string, FilterEntityItem>();
     for (const p of meta?.providers ?? []) providerMap.set(p.id, p);
@@ -59,6 +61,14 @@ export function useMonitoringDirectory(meta?: MonitoringMeta) {
     };
 
     const resolveProject = (id: string, fallbackName?: string): ResolvedEntity => {
+      if (id === "system") {
+        return {
+          id,
+          slug: "",
+          name: t("logs.system"),
+          icon: "system",
+        };
+      }
       const item = projectMap.get(id);
       const name = item?.name || fallbackName || id;
       const slug = item?.slug || "";
@@ -101,6 +111,15 @@ export function useMonitoringDirectory(meta?: MonitoringMeta) {
     };
 
     const resolveCallModel = (idOrSlug: string, fallbackName?: string): ResolvedEntity => {
+      if (idOrSlug === "health_probe") {
+        return {
+          id: idOrSlug,
+          slug: "",
+          name: fallbackName || idOrSlug,
+          icon: "system",
+          parentIcon: "system",
+        };
+      }
       const item = callModelMap.get(idOrSlug) ?? callModelBySlug.get(idOrSlug);
       const id = item?.id ?? idOrSlug;
       const projectId = callModelProjects[id];
@@ -144,7 +163,7 @@ export function useMonitoringDirectory(meta?: MonitoringMeta) {
       resolveCallModel,
       resolveRoute,
     };
-  }, [meta]);
+  }, [meta, t]);
 }
 
 export function MonitoringModelCell({ entity }: { entity: ResolvedEntity }) {

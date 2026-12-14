@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Activity,
   AlertTriangle,
-  CheckCircle2,
+  ArrowRight,
   Coins,
   Database,
   GitCompareArrows,
@@ -15,16 +15,21 @@ import {
   Wrench,
   XCircle,
 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
-import { cn, formatShortDateTime } from "@/lib/utils";
-import { formatCompactNumber, formatMs, type MonitoringQueryParams } from "../../api";
+import { currencyFlag } from "@/lib/currency";
+import { cn } from "@/lib/utils";
+import {
+  formatCompactNumber,
+  formatMoney,
+  formatMs,
+  type MonitoringQueryParams,
+} from "../../api";
 import { useMonitoringColors } from "../../palette";
 import { ChartCard } from "../chart-card";
 import { DonutChart } from "../charts/donut-chart";
 import { HorizontalBarChart } from "../charts/horizontal-bar-chart";
 import { LineAreaChart } from "../charts/line-area-chart";
-import { ScatterChart } from "../charts/scatter-chart";
 import { StackedBarChart } from "../charts/stacked-bar-chart";
+import { MonitoringEntityCell } from "../entity-link";
 import { SectionGroup } from "../section-group";
 import { StatKpiCard } from "../stat-kpi-card";
 
@@ -44,6 +49,44 @@ function formatBytes(bytes: number): string {
   return `${Math.round(bytes)} B`;
 }
 
+function McpServerToolRow({
+  serverId,
+  serverSlug,
+  serverName,
+  serverIcon,
+  toolName,
+  toolSub,
+}: {
+  serverId: string;
+  serverSlug?: string;
+  serverName: string;
+  serverIcon?: string;
+  toolName: string;
+  toolSub?: ReactNode;
+}) {
+  return (
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+      <div className="min-w-0">
+        <MonitoringEntityCell
+          entity={{
+            id: serverId,
+            slug: serverSlug || serverId,
+            name: serverName,
+            icon: serverIcon || "plug",
+            to: `/mcp-servers?edit=${encodeURIComponent(serverId)}`,
+          }}
+        />
+      </div>
+      <div className="flex min-w-0 shrink-0 flex-col items-end justify-center gap-0.5 text-end">
+        <span className="mono max-w-44 truncate text-xs font-medium text-foreground" title={toolName}>
+          {toolName}
+        </span>
+        {toolSub}
+      </div>
+    </div>
+  );
+}
+
 interface McpUsageResponse {
   summary: { businessCalls: number; protocolCalls: number; totalBytes: number };
   buckets: { label: string; businessCalls: number; protocolCalls: number }[];
@@ -51,7 +94,9 @@ interface McpUsageResponse {
   byMethod: { name: string; count: number }[];
   topTools: {
     serverId: string;
+    serverSlug?: string;
     serverName: string;
+    serverIcon?: string;
     toolName: string;
     count: number;
     avgResponseBytes: number;
@@ -133,16 +178,27 @@ export function McpUsageView({ queryParams }: { queryParams: MonitoringQueryPara
 
   const topToolItems = useMemo(
     () =>
-      (data?.topTools ?? []).slice(0, 10).map((tool, i) => ({
-        key: `${tool.serverId}-${tool.toolName}-${i}`,
-        label: tool.toolName || "(protocol)",
-        subLabel: t("monitoring.mcp.usage.avgResponseSub", {
-          server: tool.serverName,
-          bytes: formatBytes(tool.avgResponseBytes),
-        }),
-        value: tool.count,
-        color: colors.entity(tool.serverId),
-      })),
+      (data?.topTools ?? []).slice(0, 10).map((tool, i) => {
+        const displayTool = tool.toolName || "(protocol)";
+        return {
+          key: `${tool.serverId}-${tool.toolName}-${i}`,
+          label: displayTool,
+          leading: (
+            <McpServerToolRow
+              serverId={tool.serverId}
+              serverSlug={tool.serverSlug}
+              serverName={tool.serverName}
+              serverIcon={tool.serverIcon}
+              toolName={displayTool}
+            />
+          ),
+          subLabel: t("monitoring.mcp.usage.avgResponseSub", {
+            bytes: formatBytes(tool.avgResponseBytes),
+          }),
+          value: tool.count,
+          color: colors.entity(tool.serverId),
+        };
+      }),
     [data, colors, t],
   );
 
@@ -198,11 +254,11 @@ export function McpUsageView({ queryParams }: { queryParams: MonitoringQueryPara
       <SectionGroup
         title={t("monitoring.mcp.usage.secTrendTitle")}
         subtitle={t("monitoring.mcp.usage.secTrendSub")}
+        columns={2}
       >
         <ChartCard
           title={t("monitoring.mcp.usage.chartTrendTitle")}
-          description={t("monitoring.mcp.usage.chartTrendDesc")}
-          span={2}
+          helpText={t("monitoring.mcp.usage.chartTrendDesc")}
           loading={loading && !data}
           empty={bucketPoints.length === 0 || totalCalls === 0}
         >
@@ -220,6 +276,7 @@ export function McpUsageView({ queryParams }: { queryParams: MonitoringQueryPara
                 color: colors.token("sky"),
               },
             ]}
+            allowDecimals={false}
             formatValue={(v) =>
               t("monitoring.mcp.callsUnit", {
                 count: Math.round(v).toLocaleString() as never,
@@ -232,7 +289,7 @@ export function McpUsageView({ queryParams }: { queryParams: MonitoringQueryPara
 
         <ChartCard
           title={t("monitoring.mcp.usage.chartTransportTitle")}
-          description={t("monitoring.mcp.usage.chartTransportDesc")}
+          helpText={t("monitoring.mcp.usage.chartTransportDesc")}
           loading={loading && !data}
           empty={transportSlices.length === 0}
         >
@@ -247,11 +304,11 @@ export function McpUsageView({ queryParams }: { queryParams: MonitoringQueryPara
       <SectionGroup
         title={t("monitoring.mcp.usage.secHotTitle")}
         subtitle={t("monitoring.mcp.usage.secHotSub")}
+        columns={2}
       >
         <ChartCard
           title={t("monitoring.mcp.usage.chartTopToolsTitle")}
-          description={t("monitoring.mcp.usage.chartTopToolsDesc")}
-          span={2}
+          helpText={t("monitoring.mcp.usage.chartTopToolsDesc")}
           loading={loading && !data}
           empty={topToolItems.length === 0}
         >
@@ -269,7 +326,7 @@ export function McpUsageView({ queryParams }: { queryParams: MonitoringQueryPara
 
         <ChartCard
           title={t("monitoring.mcp.usage.chartMethodsTitle")}
-          description={t("monitoring.mcp.usage.chartMethodsDesc")}
+          helpText={t("monitoring.mcp.usage.chartMethodsDesc")}
           loading={loading && !data}
           empty={methodSlices.length === 0}
         >
@@ -287,15 +344,21 @@ export function McpUsageView({ queryParams }: { queryParams: MonitoringQueryPara
 interface McpPerformanceResponse {
   buckets: {
     label: string;
+    avgMs?: number;
     p50Ms: number;
+    p90Ms?: number;
     p95Ms: number;
+    p99Ms?: number;
     sessionInitMs: number;
     gatewayOverheadMs: number;
   }[];
   byServer: {
     serverId: string;
+    serverSlug?: string;
     serverName: string;
+    serverIcon?: string;
     calls: number;
+    avgMs?: number;
     p50Ms: number;
     p95Ms: number;
   }[];
@@ -305,9 +368,13 @@ interface McpForwardingResponse {
   summary: { totalCalls: number; fallbackCalls: number; activeBindings: number };
   mappings: {
     endpointId: string;
+    endpointSlug?: string;
     endpointName: string;
+    endpointIcon?: string;
     serverId: string;
+    serverSlug?: string;
     serverName: string;
+    serverIcon?: string;
     calls: number;
     fallbacks: number;
     successes: number;
@@ -368,8 +435,11 @@ export function McpPerformanceForwardingView({
       (perf?.buckets ?? []).map((b) => ({
         label: b.label,
         values: {
-          p50: b.p50Ms,
+          p99: b.p99Ms ?? b.p95Ms,
           p95: b.p95Ms,
+          p90: b.p90Ms ?? b.p95Ms,
+          p50: b.p50Ms,
+          avg: b.avgMs ?? b.p50Ms,
         },
       })),
     [perf],
@@ -387,17 +457,32 @@ export function McpPerformanceForwardingView({
     [perf],
   );
 
-  const serverScatterPoints = useMemo(
+  const serverLatencyItems = useMemo(
     () =>
-      (perf?.byServer ?? []).map((s) => ({
-        key: s.serverId,
-        label: s.serverName,
-        subLabel: t("monitoring.mcp.callsUnit", { count: s.calls.toLocaleString() as never }),
-        x: s.p50Ms,
-        y: s.p95Ms,
-        size: s.calls,
-        color: colors.entity(s.serverId),
-      })),
+      [...(perf?.byServer ?? [])]
+        .sort((a, b) => b.p95Ms - a.p95Ms || b.calls - a.calls)
+        .slice(0, 10)
+        .map((s) => ({
+          key: s.serverId,
+          label: s.serverName,
+          leading: (
+            <MonitoringEntityCell
+              entity={{
+                id: s.serverId,
+                slug: s.serverSlug || s.serverId,
+                name: s.serverName,
+                icon: s.serverIcon || "plug",
+                to: `/mcp-servers?edit=${encodeURIComponent(s.serverId)}`,
+              }}
+            />
+          ),
+          subLabel: t("monitoring.mcp.perf.serverLatencySub", {
+            p50: formatMs(s.p50Ms),
+            calls: s.calls.toLocaleString(),
+          }),
+          value: s.p95Ms,
+          color: colors.entity(s.serverId),
+        })),
     [perf, colors, t],
   );
 
@@ -412,12 +497,41 @@ export function McpPerformanceForwardingView({
         return {
           key: `${m.endpointId}-${m.serverId}-${i}`,
           label: `${m.endpointName} → ${m.serverName}`,
+          leading: (
+            <div className="grid min-w-0 grid-cols-1 gap-1.5 sm:grid-cols-[minmax(0,184px)_56px_minmax(0,1fr)] sm:items-center">
+              <div className="min-w-0">
+                <MonitoringEntityCell
+                  entity={{
+                    id: m.endpointId,
+                    slug: m.endpointSlug || m.endpointId,
+                    name: m.endpointName,
+                    icon: m.endpointId === "system" ? "system" : m.endpointIcon || "webhook",
+                    to: `/mcp-endpoints?edit=${encodeURIComponent(m.endpointId)}`,
+                  }}
+                />
+              </div>
+              <div className="hidden items-center justify-center sm:flex" aria-hidden="true">
+                <ArrowRight className="size-4 text-muted-foreground/75" />
+              </div>
+              <div className="min-w-0">
+                <MonitoringEntityCell
+                  entity={{
+                    id: m.serverId,
+                    slug: m.serverSlug || m.serverId,
+                    name: m.serverName,
+                    icon: m.serverIcon || "plug",
+                    to: `/mcp-servers?edit=${encodeURIComponent(m.serverId)}`,
+                  }}
+                />
+              </div>
+            </div>
+          ),
           subLabel: t("monitoring.mcp.perf.mappingSub", {
             rate: rate.toFixed(1),
             fallback: fallbackPart,
           }),
           value: m.calls,
-          color: colors.entity(m.endpointId),
+          color: colors.entity(`${m.endpointId}/${m.serverId}`),
         };
       }),
     [fwd, colors, t],
@@ -471,11 +585,11 @@ export function McpPerformanceForwardingView({
       <SectionGroup
         title={t("monitoring.mcp.perf.secLatencyTitle")}
         subtitle={t("monitoring.mcp.perf.secLatencySub")}
+        columns={2}
       >
         <ChartCard
           title={t("monitoring.mcp.perf.chartLatencyTitle")}
-          description={t("monitoring.mcp.perf.chartLatencyDesc")}
-          span={2}
+          helpText={t("monitoring.mcp.perf.chartLatencyDesc")}
           loading={loading && !perf}
           empty={latencyLinePoints.length === 0}
         >
@@ -483,16 +597,32 @@ export function McpPerformanceForwardingView({
             data={latencyLinePoints}
             series={[
               {
-                key: "p50",
-                label: t("monitoring.mcp.perf.seriesP50"),
-                color: colors.token("teal"),
-                area: true,
+                key: "p99",
+                label: "P99",
+                color: colors.token("rose"),
+                dashed: true,
               },
               {
                 key: "p95",
                 label: t("monitoring.mcp.perf.seriesP95"),
                 color: colors.token("amber"),
                 dashed: true,
+              },
+              {
+                key: "p90",
+                label: "P90",
+                color: colors.token("indigo"),
+              },
+              {
+                key: "p50",
+                label: t("monitoring.mcp.perf.seriesP50"),
+                color: colors.token("teal"),
+              },
+              {
+                key: "avg",
+                label: t("monitoring.avg"),
+                color: colors.token("blue"),
+                area: true,
               },
             ]}
             formatValue={(v) => formatMs(v)}
@@ -503,7 +633,7 @@ export function McpPerformanceForwardingView({
 
         <ChartCard
           title={t("monitoring.mcp.perf.chartOverheadTitle")}
-          description={t("monitoring.mcp.perf.chartOverheadDesc")}
+          helpText={t("monitoring.mcp.perf.chartOverheadDesc")}
           loading={loading && !perf}
           empty={overheadPoints.length === 0}
         >
@@ -534,29 +664,21 @@ export function McpPerformanceForwardingView({
         columns={2}
       >
         <ChartCard
-          title={t("monitoring.mcp.perf.chartScatterTitle")}
-          description={t("monitoring.mcp.perf.chartScatterDesc")}
+          title={t("monitoring.mcp.perf.chartServerLatencyTitle")}
+          helpText={t("monitoring.mcp.perf.chartServerLatencyDesc")}
           loading={loading && !perf}
-          empty={serverScatterPoints.length === 0}
+          empty={serverLatencyItems.length === 0}
         >
-          <ScatterChart
-            points={serverScatterPoints}
-            xLabel={t("monitoring.mcp.perf.xLabel")}
-            yLabel={t("monitoring.mcp.perf.yLabel")}
-            formatX={(v) => formatMs(v)}
-            formatY={(v) => formatMs(v)}
-            formatSize={(v) =>
-              t("monitoring.mcp.callsUnit", {
-                count: Math.round(v).toLocaleString() as never,
-              })
-            }
-            height={250}
+          <HorizontalBarChart
+            items={serverLatencyItems}
+            formatValue={(v) => formatMs(v)}
+            showRank
           />
         </ChartCard>
 
         <ChartCard
           title={t("monitoring.mcp.perf.chartForwardingTitle")}
-          description={t("monitoring.mcp.perf.chartForwardingDesc")}
+          helpText={t("monitoring.mcp.perf.chartForwardingDesc")}
           loading={loading && !fwd}
           empty={mappingBarItems.length === 0}
         >
@@ -591,11 +713,25 @@ interface McpErrorsResponse {
   }[];
   topFailingTools: {
     serverId: string;
+    serverSlug?: string;
     serverName: string;
+    serverIcon?: string;
     toolName: string;
     errorLayer: string;
     count: number;
   }[];
+}
+
+function errorLayerTextClass(layer: string): string {
+  if (layer === "transport") return "text-rose-600 dark:text-rose-400";
+  if (layer === "jsonrpc") return "text-amber-600 dark:text-amber-400";
+  return "text-violet-600 dark:text-violet-400";
+}
+
+function errorLayerDotClass(layer: string): string {
+  if (layer === "transport") return "bg-rose-500";
+  if (layer === "jsonrpc") return "bg-amber-500";
+  return "bg-violet-500";
 }
 
 export function McpErrorsView({ queryParams }: { queryParams: MonitoringQueryParams }) {
@@ -670,26 +806,53 @@ export function McpErrorsView({ queryParams }: { queryParams: MonitoringQueryPar
 
   const failingToolItems = useMemo(
     () =>
-      (data?.topFailingTools ?? []).slice(0, 10).map((tool, i) => ({
-        key: `${tool.serverId}-${tool.toolName}-${tool.errorLayer}-${i}`,
-        label: tool.toolName || "(protocol)",
-        subLabel: `${tool.serverName} · ${
+      (data?.topFailingTools ?? []).slice(0, 10).map((tool, i) => {
+        const displayTool = tool.toolName || "(protocol)";
+        const layerLabel =
           tool.errorLayer === "transport"
             ? t("monitoring.mcp.errorLayers.transport")
             : tool.errorLayer === "jsonrpc"
               ? t("monitoring.mcp.errorLayers.jsonrpc")
               : tool.errorLayer === "tool"
                 ? t("monitoring.mcp.errorLayers.tool")
-                : tool.errorLayer
-        }`,
-        value: tool.count,
-        color:
-          tool.errorLayer === "transport"
-            ? colors.token("rose")
-            : tool.errorLayer === "jsonrpc"
-              ? colors.token("amber")
-              : colors.token("violet"),
-      })),
+                : tool.errorLayer;
+        return {
+          key: `${tool.serverId}-${tool.toolName}-${tool.errorLayer}-${i}`,
+          label: displayTool,
+          leading: (
+            <McpServerToolRow
+              serverId={tool.serverId}
+              serverSlug={tool.serverSlug}
+              serverName={tool.serverName}
+              serverIcon={tool.serverIcon}
+              toolName={displayTool}
+              toolSub={
+                <span
+                  className={cn(
+                    "inline-flex items-center gap-1.5 text-[11px] font-medium",
+                    errorLayerTextClass(tool.errorLayer),
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "size-1.5 shrink-0 rounded-full",
+                      errorLayerDotClass(tool.errorLayer),
+                    )}
+                  />
+                  <span>{layerLabel}</span>
+                </span>
+              }
+            />
+          ),
+          value: tool.count,
+          color:
+            tool.errorLayer === "transport"
+              ? colors.token("rose")
+              : tool.errorLayer === "jsonrpc"
+                ? colors.token("amber")
+                : colors.token("violet"),
+        };
+      }),
     [data, colors, t],
   );
 
@@ -702,6 +865,7 @@ export function McpErrorsView({ queryParams }: { queryParams: MonitoringQueryPar
           value={totalErrors.toLocaleString()}
           tone={totalErrors > 0 ? "red" : "green"}
           subValue={t("monitoring.mcp.errors.kpiTotalSub")}
+          helpText={t("monitoring.mcp.errors.kpiTotalHelp")}
           icon={<AlertTriangle className="size-4" />}
         />
         <StatKpiCard
@@ -710,6 +874,7 @@ export function McpErrorsView({ queryParams }: { queryParams: MonitoringQueryPar
           value={transportErrors.toLocaleString()}
           subValue={t("monitoring.mcp.errors.kpiL1Sub")}
           tone={transportErrors > 0 ? "red" : "default"}
+          helpText={t("monitoring.mcp.errors.kpiL1Help")}
           icon={<ShieldAlert className="size-4" />}
         />
         <StatKpiCard
@@ -718,6 +883,7 @@ export function McpErrorsView({ queryParams }: { queryParams: MonitoringQueryPar
           value={rpcErrors.toLocaleString()}
           subValue={t("monitoring.mcp.errors.kpiL2Sub")}
           tone={rpcErrors > 0 ? "amber" : "default"}
+          helpText={t("monitoring.mcp.errors.kpiL2Help")}
           icon={<XCircle className="size-4" />}
         />
         <StatKpiCard
@@ -725,6 +891,7 @@ export function McpErrorsView({ queryParams }: { queryParams: MonitoringQueryPar
           title={t("monitoring.mcp.errors.kpiL3")}
           value={toolErrors.toLocaleString()}
           subValue={t("monitoring.mcp.errors.kpiL3Sub")}
+          helpText={t("monitoring.mcp.errors.kpiL3Help")}
           icon={<Wrench className="size-4" />}
         />
       </div>
@@ -735,8 +902,8 @@ export function McpErrorsView({ queryParams }: { queryParams: MonitoringQueryPar
       >
         <ChartCard
           title={t("monitoring.mcp.errors.chartTrendTitle")}
-          description={t("monitoring.mcp.errors.chartTrendDesc")}
-          span={2}
+          helpText={t("monitoring.mcp.errors.chartTrendDesc")}
+          fullWidth
           loading={loading && !data}
           empty={bucketPoints.length === 0 || totalErrors === 0}
         >
@@ -759,6 +926,7 @@ export function McpErrorsView({ queryParams }: { queryParams: MonitoringQueryPar
                 color: colors.token("violet"),
               },
             ]}
+            allowDecimals={false}
             formatValue={(v) =>
               t("monitoring.mcp.callsUnit", {
                 count: Math.round(v).toLocaleString() as never,
@@ -767,10 +935,16 @@ export function McpErrorsView({ queryParams }: { queryParams: MonitoringQueryPar
             height={230}
           />
         </ChartCard>
+      </SectionGroup>
 
+      <SectionGroup
+        title={t("monitoring.mcp.errors.secTopTitle")}
+        subtitle={t("monitoring.mcp.errors.secTopSub")}
+        columns={2}
+      >
         <ChartCard
           title={t("monitoring.mcp.errors.chartDonutTitle")}
-          description={t("monitoring.mcp.errors.chartDonutDesc")}
+          helpText={t("monitoring.mcp.errors.chartDonutDesc")}
           loading={loading && !data}
           empty={layerSlices.length === 0}
         >
@@ -784,16 +958,10 @@ export function McpErrorsView({ queryParams }: { queryParams: MonitoringQueryPar
             }
           />
         </ChartCard>
-      </SectionGroup>
 
-      <SectionGroup
-        title={t("monitoring.mcp.errors.secTopTitle")}
-        subtitle={t("monitoring.mcp.errors.secTopSub")}
-      >
         <ChartCard
           title={t("monitoring.mcp.errors.chartTopTitle")}
-          description={t("monitoring.mcp.errors.chartTopDesc")}
-          fullWidth
+          helpText={t("monitoring.mcp.errors.chartTopDesc")}
           loading={loading && !data}
           empty={failingToolItems.length === 0}
         >
@@ -818,7 +986,9 @@ interface McpCostResponse {
   buckets: { label: string; currency: string; amount: number }[];
   byEndpoint: {
     endpointId: string;
+    endpointSlug?: string;
     endpointName: string;
+    endpointIcon?: string;
     currency: string;
     amount: number;
   }[];
@@ -833,7 +1003,9 @@ interface McpSessionsResponse {
   };
   capabilities: {
     serverId: string;
+    serverSlug?: string;
     serverName: string;
+    serverIcon?: string;
     protocolVersion: string | null;
     toolCount: number;
     syncedAt: string;
@@ -882,6 +1054,7 @@ export function McpCostSessionsView({
   }, [queryParams]);
 
   const primaryCurrency = cost?.byEndpoint[0]?.currency ?? cost?.buckets[0]?.currency ?? "CNY";
+  const flag = currencyFlag(primaryCurrency);
   const totalAmount = cost?.summary.totalAmount ?? 0;
 
   const costBucketPoints = useMemo(() => {
@@ -900,6 +1073,17 @@ export function McpCostSessionsView({
       (cost?.byEndpoint ?? []).map((e) => ({
         key: e.endpointId,
         label: e.endpointName,
+        leading: (
+          <MonitoringEntityCell
+            entity={{
+              id: e.endpointId,
+              slug: e.endpointSlug || e.endpointId,
+              name: e.endpointName,
+              icon: e.endpointId === "system" ? "system" : e.endpointIcon || "webhook",
+              to: `/mcp-endpoints?edit=${encodeURIComponent(e.endpointId)}`,
+            }}
+          />
+        ),
         subLabel: e.currency,
         value: e.amount,
         color: colors.entity(e.endpointId),
@@ -915,7 +1099,14 @@ export function McpCostSessionsView({
         <StatKpiCard
           loading={loading && !cost}
           title={t("monitoring.mcp.cost.kpiTotal")}
-          value={`${primaryCurrency} ${totalAmount.toFixed(2)}`}
+          prefix={
+            <span className="inline-flex items-center gap-1 text-base font-semibold text-muted-foreground">
+              {flag ? <span aria-hidden="true">{flag}</span> : null}
+              <span className="mono">{primaryCurrency}</span>
+            </span>
+          }
+          value={totalAmount.toFixed(2)}
+          exactValue={formatMoney(totalAmount, primaryCurrency)}
           subValue={t("monitoring.mcp.cost.kpiTotalSub")}
           helpText={t("monitoring.mcp.cost.kpiTotalHelp")}
           icon={<Coins className="size-4" />}
@@ -925,6 +1116,7 @@ export function McpCostSessionsView({
           title={t("monitoring.mcp.cost.kpiInflight")}
           value={(sessions?.summary.activeInflight ?? 0).toLocaleString()}
           subValue={t("monitoring.mcp.cost.kpiInflightSub")}
+          helpText={t("monitoring.mcp.cost.kpiInflightHelp")}
           icon={<Network className="size-4" />}
         />
         <StatKpiCard
@@ -941,6 +1133,7 @@ export function McpCostSessionsView({
               value: String(sessions?.summary.totalEndpoints ?? 0),
             },
           ]}
+          helpText={t("monitoring.mcp.cost.kpiTopologyHelp")}
           icon={<Plug className="size-4" />}
         />
         <StatKpiCard
@@ -950,6 +1143,7 @@ export function McpCostSessionsView({
           subValue={t("monitoring.mcp.cost.kpiCapabilitiesSub", {
             tools: capabilities.reduce((acc, cap) => acc + cap.toolCount, 0),
           })}
+          helpText={t("monitoring.mcp.cost.kpiCapabilitiesHelp")}
           icon={<Timer className="size-4" />}
         />
       </div>
@@ -957,11 +1151,11 @@ export function McpCostSessionsView({
       <SectionGroup
         title={t("monitoring.mcp.cost.secCostTitle")}
         subtitle={t("monitoring.mcp.cost.secCostSub")}
+        columns={2}
       >
         <ChartCard
           title={t("monitoring.mcp.cost.chartCostTitle")}
-          description={t("monitoring.mcp.cost.chartCostDesc", { currency: primaryCurrency })}
-          span={2}
+          helpText={t("monitoring.mcp.cost.chartCostDesc", { currency: primaryCurrency })}
           loading={loading && !cost}
           empty={costBucketPoints.length === 0 || totalAmount <= 0}
         >
@@ -974,82 +1168,23 @@ export function McpCostSessionsView({
                 color: colors.token("emerald"),
               },
             ]}
-            formatValue={(v) => `${primaryCurrency} ${v.toFixed(3)}`}
+            formatValue={(v) => formatMoney(v, primaryCurrency)}
             height={230}
           />
         </ChartCard>
 
         <ChartCard
           title={t("monitoring.mcp.cost.chartByEndpointTitle")}
-          description={t("monitoring.mcp.cost.chartByEndpointDesc")}
+          helpText={t("monitoring.mcp.cost.chartByEndpointDesc")}
           loading={loading && !cost}
           empty={endpointCostItems.length === 0}
         >
           <HorizontalBarChart
             items={endpointCostItems}
-            formatValue={(v) => `${primaryCurrency} ${v.toFixed(2)}`}
+            formatValue={(v) => formatMoney(v, primaryCurrency)}
             showRank
             showShare
           />
-        </ChartCard>
-      </SectionGroup>
-
-      <SectionGroup
-        title={t("monitoring.mcp.cost.secCapTitle")}
-        subtitle={t("monitoring.mcp.cost.secCapSub")}
-      >
-        <ChartCard
-          title={t("monitoring.mcp.cost.chartCapTitle")}
-          description={t("monitoring.mcp.cost.chartCapDesc")}
-          fullWidth
-          expandable={false}
-          loading={loading && !sessions}
-          empty={capabilities.length === 0}
-        >
-          <div className="divide-y rounded-lg border">
-            {capabilities.map((cap) => (
-              <div
-                key={cap.serverId}
-                className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm transition-colors hover:bg-muted/30"
-              >
-                <div className="flex min-w-0 items-center gap-3">
-                  {cap.lastError ? (
-                    <XCircle className="size-4 shrink-0 text-destructive" />
-                  ) : (
-                    <CheckCircle2 className="size-4 shrink-0 text-emerald-500" />
-                  )}
-                  <div className="min-w-0">
-                    <div className="truncate font-medium text-foreground">{cap.serverName}</div>
-                    <div className="mono truncate text-xs text-muted-foreground">
-                      {t("monitoring.mcp.cost.capMeta", {
-                        id: cap.serverId,
-                        protocol:
-                          cap.protocolVersion ?? t("monitoring.mcp.cost.protocolUnnegotiated"),
-                        time: formatShortDateTime(cap.syncedAt),
-                      })}
-                    </div>
-                  </div>
-                </div>
-                <div className="flex shrink-0 items-center gap-2.5">
-                  <Badge variant="secondary" className="mono text-xs">
-                    <Wrench className="mr-1 size-3" />
-                    {t("monitoring.mcp.cost.toolsBadge", { count: cap.toolCount })}
-                  </Badge>
-                  <Badge
-                    variant={cap.lastError ? "destructive" : "outline"}
-                    className={cn(
-                      "text-xs",
-                      !cap.lastError && "text-emerald-600 dark:text-emerald-400",
-                    )}
-                  >
-                    {cap.lastError
-                      ? t("monitoring.mcp.cost.syncError")
-                      : t("monitoring.mcp.cost.syncReady")}
-                  </Badge>
-                </div>
-              </div>
-            ))}
-          </div>
         </ChartCard>
       </SectionGroup>
     </div>

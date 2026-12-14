@@ -213,6 +213,7 @@ export interface DailyMcpDay {
   totalCalls: number;
   servers: {
     serverId: string;
+    serverSlug?: string;
     serverName: string;
     serverIcon: string;
     calls: number;

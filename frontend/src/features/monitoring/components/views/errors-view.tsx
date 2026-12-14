@@ -337,14 +337,6 @@ export function ErrorsView({ data, loading }: ErrorsViewProps) {
                 leading: (
                   <div className="min-w-0 space-y-1.5">
                     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                      <span
-                        className={cn(
-                          "mono inline-flex h-5 shrink-0 items-center rounded border px-1.5 text-[11px] font-semibold tabular-nums",
-                          statusBadgeClass(d.statusCode),
-                        )}
-                      >
-                        {d.statusCode}
-                      </span>
                       <div className="min-w-0 flex-1">
                         <MonitoringModelCell entity={model} />
                       </div>
@@ -377,14 +369,24 @@ export function ErrorsView({ data, loading }: ErrorsViewProps) {
                         )
                       ) : null}
                     </div>
-                    {d.errorSnippet ? (
-                      <p
-                        className="mono truncate rounded bg-muted/40 px-2 py-1 text-[11px] text-muted-foreground"
-                        title={d.errorSnippet}
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span
+                        className={cn(
+                          "mono inline-flex h-5 shrink-0 items-center rounded border px-1.5 text-[11px] font-semibold tabular-nums",
+                          statusBadgeClass(d.statusCode),
+                        )}
                       >
-                        {d.errorSnippet}
-                      </p>
-                    ) : null}
+                        {d.statusCode}
+                      </span>
+                      {d.errorSnippet ? (
+                        <p
+                          className="mono min-w-0 flex-1 truncate rounded bg-muted/40 px-2 py-1 text-[11px] text-muted-foreground"
+                          title={d.errorSnippet}
+                        >
+                          {d.errorSnippet}
+                        </p>
+                      ) : null}
+                    </div>
                   </div>
                 ),
                 value: d.count,

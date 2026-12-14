@@ -69,9 +69,7 @@ function ScriptRankLeading({ item }: { item: ScriptRankItem }) {
 
   const scriptBody = (
     <div className="flex min-w-0 items-center gap-2.5">
-      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-background/60">
-        <ScriptLangIcon ext={parts.ext} size={18} />
-      </span>
+      <ScriptLangIcon ext={parts.ext} size={20} />
       <div className="min-w-0">
         <div className="truncate text-sm font-medium text-foreground" title={item.scriptName}>
           {item.scriptName || item.scriptSlug}
@@ -290,7 +288,13 @@ export function ScriptsView({ data, loading }: ScriptsViewProps) {
             formatValue={formatCompactNumber}
           />
         </ChartCard>
+      </SectionGroup>
 
+      <SectionGroup
+        title={t("monitoring.scripts.sections.latencyTitle")}
+        subtitle={t("monitoring.scripts.sections.latencySub")}
+        columns={2}
+      >
         <ChartCard
           title={t("monitoring.scripts.charts.durationPercentiles")}
           helpText={t("monitoring.scripts.charts.durationPercentilesHelp")}
