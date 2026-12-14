@@ -333,7 +333,7 @@ impl McpServerConfig {
         self.credentials
             .get("slots")
             .and_then(serde_json::Value::as_array)
-            .map(|slots| {
+            .map_or_else(Vec::new, |slots| {
                 slots
                     .iter()
                     .filter_map(|slot| {
@@ -350,7 +350,6 @@ impl McpServerConfig {
                     })
                     .collect()
             })
-            .unwrap_or_default()
     }
 }
 
