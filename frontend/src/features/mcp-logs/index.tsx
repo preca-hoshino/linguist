@@ -316,7 +316,6 @@ export function McpLogsPage() {
   const liveItems = page === 1 ? liveRequests.filter((item) => {
     const terminal = item.phase === "completed" || item.phase === "failed";
     if (terminal && persistedIds.has(item.attemptUid ?? item.requestUid)) return false;
-    if (item.phase === "failed" && !item.attemptUid) return false;
     if (!selectedMethod && !showAllKinds && item.callKind !== "business") return false;
     if (selectedMethod && item.rpcMethod !== selectedMethod) return false;
     if (selectedEndpoint && item.mcpEndpointId !== selectedEndpoint) return false;

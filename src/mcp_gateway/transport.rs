@@ -54,6 +54,8 @@ pub struct UpstreamMcpResponse {
 
 /// Dispatches a JSON-RPC request to the configured upstream MCP transport.
 ///
+/// Calls `on_stream_start` when the first upstream SSE JSON event is received.
+///
 /// # Errors
 /// Returns an error on connection, protocol, timeout, or process failure.
 pub async fn call_upstream(
@@ -62,16 +64,33 @@ pub async fn call_upstream(
     payload: &Value,
     overrides: &UpstreamRequestOverrides,
     timeout_ms: u64,
+    on_stream_start: impl FnOnce() + Send,
 ) -> Result<UpstreamMcpResponse> {
     match server.transport_type {
         McpTransportType::Builtin => {
             call_builtin_admin(state, overrides.force_read_only, payload).await
         }
         McpTransportType::StreamableHttp => {
-            call_streamable_http(&state.http_client, server, payload, overrides, timeout_ms).await
+            call_streamable_http(
+                &state.http_client,
+                server,
+                payload,
+                overrides,
+                timeout_ms,
+                on_stream_start,
+            )
+            .await
         }
         McpTransportType::Sse => {
-            call_legacy_sse(&state.http_client, server, payload, overrides, timeout_ms).await
+            call_legacy_sse(
+                &state.http_client,
+                server,
+                payload,
+                overrides,
+                timeout_ms,
+                on_stream_start,
+            )
+            .await
         }
         McpTransportType::Stdio => call_stdio(server, payload, overrides, timeout_ms).await,
     }
@@ -136,12 +155,14 @@ pub async fn call_builtin_admin(
 }
 
 /// Calls a Streamable HTTP upstream MCP server (supports JSON and SSE responses).
+#[allow(clippy::too_many_lines)]
 async fn call_streamable_http(
     client: &reqwest::Client,
     server: &McpServerConfig,
     payload: &Value,
     overrides: &UpstreamRequestOverrides,
     timeout_ms: u64,
+    on_stream_start: impl FnOnce(),
 ) -> Result<UpstreamMcpResponse> {
     let started = Instant::now();
     let url = server
@@ -192,6 +213,7 @@ async fn call_streamable_http(
         let mut stream = resp.bytes_stream();
         let mut buf = String::new();
         let mut events = Vec::new();
+        let mut on_stream_start = Some(on_stream_start);
 
         while let Some(chunk) = stream.next().await {
             let bytes = chunk.context("error reading upstream MCP SSE stream")?;
@@ -204,6 +226,9 @@ async fn call_streamable_http(
                     if !trimmed.is_empty()
                         && let Ok(parsed) = serde_json::from_str::<Value>(trimmed)
                     {
+                        if let Some(notify) = on_stream_start.take() {
+                            notify();
+                        }
                         events.push(parsed);
                     }
                 }
@@ -252,12 +277,14 @@ async fn call_streamable_http(
 }
 
 /// Calls a Legacy HTTP+SSE upstream MCP server (`GET /sse` -> `event: endpoint` -> `POST`).
+#[allow(clippy::too_many_lines)]
 async fn call_legacy_sse(
     client: &reqwest::Client,
     server: &McpServerConfig,
     payload: &Value,
     overrides: &UpstreamRequestOverrides,
     timeout_ms: u64,
+    on_stream_start: impl FnOnce(),
 ) -> Result<UpstreamMcpResponse> {
     let started = Instant::now();
     let sse_url = server
@@ -326,6 +353,7 @@ async fn call_legacy_sse(
 
     let target_id = payload.get("id").cloned();
     let mut events = Vec::new();
+    let mut on_stream_start = Some(on_stream_start);
     loop {
         let next = tokio::time::timeout_at(deadline, stream.next())
             .await
@@ -341,6 +369,9 @@ async fn call_legacy_sse(
             if let Some(data) = line.strip_prefix("data:") {
                 let trimmed = data.trim();
                 if let Ok(parsed) = serde_json::from_str::<Value>(trimmed) {
+                    if let Some(notify) = on_stream_start.take() {
+                        notify();
+                    }
                     let is_match = target_id.is_none() || parsed.get("id") == target_id.as_ref();
                     events.push(parsed.clone());
                     if is_match {

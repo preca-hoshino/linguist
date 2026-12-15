@@ -794,19 +794,27 @@ async fn mcp_catalog_discovery_and_failure_receipts() {
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn mcp_gateway_key_pool_rotation_kv_cooldown_and_lifecycle_hooks() {
+    use axum::response::IntoResponse;
+    use futures::StreamExt;
     use linguist::models::{
         McpEndpointBindingConfig, McpEndpointConfig, McpServerConfig, McpTransportType, ScriptItem,
         ScriptOwner, ScriptOwnerEntity,
     };
+    use linguist::realtime::RealtimeSignal;
     use linguist::script_engine::compiler::ScriptScope;
+    use std::time::Duration;
+    use tokio::sync::Notify;
 
     let seen_auth = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let seen_auth_srv = Arc::clone(&seen_auth);
+    let finish_stream = Arc::new(Notify::new());
+    let finish_stream_srv = Arc::clone(&finish_stream);
 
     let mock_upstream = Router::new().route(
         "/mcp",
         axum::routing::post(move |hdrs: axum::http::HeaderMap, body: String| {
             let seen = Arc::clone(&seen_auth_srv);
+            let finish_stream = Arc::clone(&finish_stream_srv);
             async move {
                 let auth = hdrs
                     .get(axum::http::header::AUTHORIZATION)
@@ -830,16 +838,30 @@ async fn mcp_gateway_key_pool_rotation_kv_cooldown_and_lifecycle_hooks() {
                             "id": id,
                             "error": { "code": -32029, "message": "rate limited key 1" }
                         })),
-                    );
+                    )
+                        .into_response();
                 }
+                let result = json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": { "ok": true, "usedAuth": auth }
+                });
+                if id != json!(7) {
+                    return axum::Json(result).into_response();
+                }
+                let stream =
+                    futures::stream::iter([Ok::<_, std::io::Error>(bytes::Bytes::from_static(
+                        b"data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}\n\n",
+                    ))])
+                    .chain(futures::stream::once(async move {
+                        finish_stream.notified().await;
+                        Ok(bytes::Bytes::from(format!("data: {result}\n\n")))
+                    }));
                 (
-                    StatusCode::OK,
-                    axum::Json(json!({
-                        "jsonrpc": "2.0",
-                        "id": id,
-                        "result": { "ok": true, "usedAuth": auth }
-                    })),
+                    [(header::CONTENT_TYPE, "text/event-stream")],
+                    Body::from_stream(stream),
                 )
+                    .into_response()
             }
         }),
     );
@@ -980,20 +1002,62 @@ async fn mcp_gateway_key_pool_rotation_kv_cooldown_and_lifecycle_hooks() {
     )
     .unwrap()
     .with_oidc(dummy_oidc());
+    let realtime = Arc::clone(&base_state.realtime);
+    let mut lifecycle = realtime.subscribe();
     let app = web::build_router(base_state);
-
-    let (status, resp1) = post_mcp(
-        &app,
-        "/mcp/pool-ep",
-        Some("lmcp_ep_key"),
-        json!({
-            "jsonrpc": "2.0",
-            "id": 7,
-            "method": "tools/call",
-            "params": { "name": "search", "arguments": {} }
-        }),
-    )
-    .await;
+    let streaming_app = app.clone();
+    let call = tokio::spawn(async move {
+        post_mcp(
+            &streaming_app,
+            "/mcp/pool-ep",
+            Some("lmcp_ep_key"),
+            json!({
+                "jsonrpc": "2.0",
+                "id": 7,
+                "method": "tools/call",
+                "params": { "name": "search", "arguments": {} }
+            }),
+        )
+        .await
+    });
+    let (phases, transferring) = tokio::time::timeout(Duration::from_secs(10), async {
+        let mut phases = Vec::new();
+        loop {
+            if let RealtimeSignal::McpRequestLifecycle { item } = lifecycle.recv().await.unwrap() {
+                phases.push(item.phase.clone());
+                if item.phase == "transferring" {
+                    break (phases, item);
+                }
+            }
+        }
+    })
+    .await
+    .expect("the first SSE event must be visible before the stream finishes");
+    assert_eq!(
+        phases,
+        [
+            "received",
+            "sending",
+            "waiting",
+            "sending",
+            "waiting",
+            "transferring"
+        ]
+    );
+    assert_eq!(transferring.attempt_index, 2);
+    assert!(transferring.is_stream);
+    assert!(!call.is_finished());
+    finish_stream.notify_one();
+    let (status, resp1) = tokio::time::timeout(Duration::from_secs(10), call)
+        .await
+        .unwrap()
+        .unwrap();
+    let snapshot = realtime.mcp_request_snapshot();
+    assert_eq!(snapshot.len(), 1);
+    assert_eq!(snapshot[0].request_uid, transferring.request_uid);
+    assert_eq!(snapshot[0].attempt_uid, transferring.attempt_uid);
+    assert_eq!(snapshot[0].phase, "completed");
+    assert!(snapshot[0].version > transferring.version);
     assert_eq!(status, StatusCode::OK);
     assert_eq!(resp1["result"]["ok"], true);
     assert_eq!(resp1["result"]["usedAuth"], "Bearer pool-secret-2");

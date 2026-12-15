@@ -312,7 +312,7 @@ pub(crate) async fn probe_server_with_hooks(
     .await?
     {
         McpPrepareExit::Continue => {
-            call_upstream(state, server, &body, &overrides, timeout_ms).await
+            call_upstream(state, server, &body, &overrides, timeout_ms, || {}).await
         }
         McpPrepareExit::Rejected(rej) => anyhow::bail!("probe rejected: {}", rej.message),
     }
@@ -489,7 +489,7 @@ async fn handle_tools_list(
                     force_read_only: binding.read_only_only,
                     ..UpstreamRequestOverrides::default()
                 };
-                call_upstream(state, server, &probe_req, &overrides, 10_000).await
+                call_upstream(state, server, &probe_req, &overrides, 10_000, || {}).await
             } else {
                 probe_server_with_hooks(state, server, probe_req, "tools/list", 10_000).await
             };
@@ -1094,6 +1094,7 @@ async fn execute_forwarded_rpc(
                 item.attempt_uid = Some(attempt_uid);
                 item.attempt_index = u16::try_from(attempt_index).unwrap_or(1);
                 item.is_fallback = *is_fallback;
+                item.is_stream = false;
                 item.mcp_server_id.clone_from(&server.id);
                 item.mcp_server_slug.clone_from(&server.slug);
                 item.mcp_server_name.clone_from(&server.name);
@@ -1264,16 +1265,9 @@ async fn execute_forwarded_rpc(
             }
             let attempt_prep_ms = attempt_start.elapsed().as_secs_f64() * 1000.0;
 
-            state.realtime.update_mcp_request(parent_uid, |item| {
-                item.phase = "waiting".into();
-                item.attempt_uid = Some(attempt_uid);
-                item.attempt_index = u16::try_from(attempt_index).unwrap_or(1);
-                item.mcp_server_id.clone_from(&server.id);
-                item.mcp_server_slug.clone_from(&server.slug);
-                item.mcp_server_name.clone_from(&server.name);
-                item.mcp_server_icon.clone_from(&server.icon);
-                item.transport_type = server.transport_type.as_str().to_string();
-            });
+            state
+                .realtime
+                .update_mcp_request(parent_uid, |item| item.phase = "waiting".into());
 
             match call_upstream(
                 state,
@@ -1281,6 +1275,12 @@ async fn execute_forwarded_rpc(
                 &attempt_body,
                 &attempt_overrides,
                 attempt_timeout,
+                || {
+                    state.realtime.update_mcp_request(parent_uid, |item| {
+                        item.phase = "transferring".into();
+                        item.is_stream = true;
+                    });
+                },
             )
             .await
             {
