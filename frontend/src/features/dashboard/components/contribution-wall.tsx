@@ -113,11 +113,7 @@ export function ContributionWall({
         const iso = toIsoDate(cur);
         const entry = byDate.get(iso) ?? null;
         const costDay = billingDays.get(iso);
-        const cost =
-          costDay?.wallAmount ??
-          (currency
-            ? costDay?.totals.find((total) => total.currency === currency)?.amount
-            : costDay?.totals[0]?.amount);
+        const cost = costDay?.wallAmount;
         const val = metric === "cost" ? Number(cost ?? 0) : metricValue(entry, metric);
         if (val > peak) peak = val;
 
@@ -144,7 +140,7 @@ export function ContributionWall({
       maxMetric: peak,
       rangeStart: toIsoDate(firstDay),
     };
-  }, [days, metric, billingDays, currency, billing?.today, i18n.language]);
+  }, [days, metric, billingDays, billing?.today, i18n.language]);
 
   const cellSize = 12;
   const cellGap = 3;
@@ -228,14 +224,11 @@ export function ContributionWall({
 
                   {cells.map((cell) => {
                     const costDay = billingDays.get(cell.dateStr);
-                    const cost =
-                      costDay?.wallAmount ??
-                      (currency
-                        ? costDay?.totals.find((total) => total.currency === currency)?.amount
-                        : costDay?.totals[0]?.amount);
+                    const cost = costDay?.wallAmount;
                     const val =
                       metric === "cost" ? Number(cost ?? 0) : metricValue(cell.data, metric);
-                    const fill = quantileColor(val, maxMetric, wallColors);
+                    const unavailable = metric === "cost" && Boolean(costDay?.totals.length) && costDay?.wallAmount == null;
+                    const fill = unavailable ? "var(--muted-foreground)" : quantileColor(val, maxMetric, wallColors);
                     return (
                       <rect
                         key={cell.dateStr}
@@ -245,6 +238,9 @@ export function ContributionWall({
                         height={cellSize}
                         rx={2.5}
                         fill={fill}
+                        fillOpacity={unavailable ? 0.35 : 1}
+                        stroke={unavailable ? "var(--foreground)" : undefined}
+                        strokeDasharray={unavailable ? "2 1" : undefined}
                         className="cursor-pointer transition-opacity hover:opacity-80"
                         onMouseEnter={(e) => {
                           setTooltip({
@@ -362,6 +358,7 @@ export function ContributionWall({
               return (
                 <div className="mono text-[11px]">
                   {t("dashboard.wall.costAmount", { amount: costText || "—" })}
+                  {costDay.wallAmount == null ? <div className="mt-1 font-sans text-amber-600 dark:text-amber-400">{t("monitoring.fx.unavailableDay")}</div> : null}
                 </div>
               );
             })()

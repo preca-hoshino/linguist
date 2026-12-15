@@ -3,6 +3,7 @@
 mod attempts;
 mod common;
 mod dashboard;
+mod fx_history;
 mod report;
 
 pub(crate) use attempts::{
@@ -11,4 +12,5 @@ pub(crate) use attempts::{
 pub(crate) use dashboard::{
     DashboardQuery, FxQuery, query_billing_dashboard_value, query_fx_value,
 };
+pub(crate) use fx_history::{FxHistoryQuery, query_history as query_fx_history_value};
 pub(crate) use report::{ReportQuery, query_billing_report_value};

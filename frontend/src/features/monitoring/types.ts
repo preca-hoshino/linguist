@@ -8,7 +8,8 @@ export type MonitoringDimension =
   | "cost"
   | "scripts"
   | "runtime"
-  | "storage";
+  | "storage"
+  | "fx";
 export type TimeRangeKey = "1h" | "6h" | "24h" | "7d" | "30d" | "90d";
 
 export interface MonitoringMeta {
@@ -348,9 +349,9 @@ export interface CurrencyTotal {
 }
 
 export interface CostSummary {
-  totalAmount: number;
-  costPer1mTokens: number;
-  avgCostPerRequest: number;
+  totalAmount: number | null;
+  costPer1mTokens: number | null;
+  avgCostPerRequest: number | null;
   pricedCount: number;
   unpricedCount: number;
   scriptErrorCount: number;
@@ -369,8 +370,10 @@ export interface CostComponentTotals {
 export interface CostMonitoringResponse {
   meta: MonitoringMeta;
   currency: string | null;
+  fxComplete: boolean;
+  fxMissing: CurrencyTotal[];
   summary: CostSummary;
-  componentTotals: CostComponentTotals;
+  componentTotals: CostComponentTotals | null;
   seriesKeys: CostSeriesMeta[];
   projectSeriesKeys: CostSeriesMeta[];
   buckets: CostBucket[];

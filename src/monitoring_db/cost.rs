@@ -3,27 +3,20 @@
 use super::{
     BTreeMap, BTreeSet, BillingConfig, CostBucket, CostComponentTotals, CostDetailRow,
     CostMonitoringResponse, CostRankItem, CostSeriesMeta, CostSummary, CurrencyTotal, Decimal,
-    FromStr, HashMap, MonitoringFilter, NaiveDateTime, NamedCount, PgPool, RateSnapshot, Result,
-    Row, RuntimeCatalog, ToPrimitive, UiConfig, Value, build_meta, convert_totals, resolve_window,
+    FromStr, HashMap, MonitoringFilter, NaiveDateTime, NamedCount, PgPool, Result, Row,
+    RuntimeCatalog, ToPrimitive, UiConfig, build_meta, resolve_window,
 };
 
 mod helpers;
 
-/// Converts a per-currency `Decimal` map into an `f64` amount in the target currency.
-fn convert_decimal_map(
-    amounts: &BTreeMap<String, Decimal>,
-    target_currency: Option<&str>,
-    snapshot: Option<&RateSnapshot>,
-) -> f64 {
-    if amounts.is_empty() {
-        return 0.0;
+/// Sums amounts already converted to the selected currency.
+fn convert_decimal_map(amounts: &BTreeMap<String, Decimal>, target_currency: Option<&str>) -> f64 {
+    match target_currency {
+        Some(target) => amounts.get(target).copied().unwrap_or(Decimal::ZERO),
+        None => Decimal::ZERO,
     }
-    let converted = match target_currency {
-        Some(target) => convert_totals(amounts, target, snapshot),
-        None if amounts.len() == 1 => amounts.values().next().copied(),
-        None => None,
-    };
-    converted.and_then(|d| d.to_f64()).unwrap_or(0.0)
+    .to_f64()
+    .unwrap_or(0.0)
 }
 
 /// Parses a `Decimal` string returned by PostgreSQL `NUMERIC::text`, defaulting to zero.
@@ -115,17 +108,11 @@ pub async fn query_cost_monitoring(
     );
     let meta = build_meta(catalog, ui_cfg, filter);
 
-    let fx_raw: Option<Value> =
-        sqlx::query_scalar("SELECT billing_fx_rates FROM catalog_state WHERE singleton")
-            .fetch_optional(pool)
-            .await?
-            .flatten();
-    let snapshot: Option<RateSnapshot> = fx_raw.map(serde_json::from_value).transpose()?;
-
     let rows = sqlx::query(
         r"
         SELECT
             date_trunc($1, created_at AT TIME ZONE 'UTC' + make_interval(secs => $2::int)) AS bucket,
+            (created_at AT TIME ZONE 'UTC' + make_interval(secs => $2::int))::date AS billing_day,
             project_id,
             provider_id,
             model_id,
@@ -146,7 +133,7 @@ pub async fn query_cost_monitoring(
           AND ($5::TEXT IS NULL OR project_id = $5)
           AND ($6::TEXT IS NULL OR provider_id = $6)
           AND ($7::TEXT IS NULL OR model_id = $7)
-        GROUP BY bucket, project_id, provider_id, model_id, billing_currency, COALESCE(billing_status, 'unpriced')
+        GROUP BY bucket, billing_day, project_id, provider_id, model_id, billing_currency, COALESCE(billing_status, 'unpriced')
         ",
     )
     .bind(win.pg_unit)
@@ -159,11 +146,32 @@ pub async fn query_cost_monitoring(
     .fetch_all(pool)
     .await?;
 
+    let seen_in_rows: BTreeSet<String> = rows
+        .iter()
+        .filter_map(|row| {
+            row.try_get::<Option<String>, _>("billing_currency")
+                .ok()
+                .flatten()
+        })
+        .collect();
+    let target_owned = billing_cfg.display_currency.clone().or_else(|| {
+        (seen_in_rows.len() == 1)
+            .then(|| seen_in_rows.iter().next().cloned())
+            .flatten()
+    });
+    let target_currency = target_owned.as_deref();
+    let start_day = crate::db::local_stat_date(win.start_utc, win.offset_secs);
+    let end_day = crate::db::local_stat_date(
+        win.end_utc.unwrap_or_else(chrono::Utc::now),
+        win.offset_secs,
+    );
+    let history = crate::billing::fx_history::load(pool, start_day, end_day).await?;
+    let mut missing_rates: BTreeMap<String, Decimal> = BTreeMap::new();
+    let mut converted_totals: BTreeMap<String, Decimal> = BTreeMap::new();
     let mut bucket_accs: HashMap<NaiveDateTime, CostBucketAcc> = HashMap::new();
     let mut model_ranks: HashMap<String, CostRankAcc> = HashMap::new();
     let mut project_ranks: HashMap<String, CostRankAcc> = HashMap::new();
     let mut provider_ranks: HashMap<String, CostRankAcc> = HashMap::new();
-    let mut seen_currencies: BTreeSet<String> = BTreeSet::new();
     let mut raw_currency_totals: BTreeMap<String, Decimal> = BTreeMap::new();
     let mut status_counts_map: BTreeMap<String, i64> = BTreeMap::new();
     let mut total_input_cur: BTreeMap<String, Decimal> = BTreeMap::new();
@@ -178,6 +186,7 @@ pub async fn query_cost_monitoring(
 
     for row in rows {
         let dt: NaiveDateTime = row.try_get("bucket")?;
+        let billing_day: chrono::NaiveDate = row.try_get("billing_day")?;
         let project_id = row
             .try_get::<Option<String>, _>("project_id")?
             .unwrap_or_else(|| "system".into());
@@ -242,7 +251,6 @@ pub async fn query_cost_monitoring(
             && let Some(curr) = currency
         {
             let amt = parse_decimal_or_zero(&sum_amount_str);
-            seen_currencies.insert(curr.clone());
             acc.priced_requests += priced_count;
             acc.priced_tokens += priced_tokens;
             total_priced_reqs += priced_count;
@@ -252,6 +260,23 @@ pub async fn query_cost_monitoring(
             mod_acc.priced_tokens += priced_tokens;
 
             add_currency_amount(&mut raw_currency_totals, &curr, amt);
+            let rate = target_currency.and_then(|target| {
+                history
+                    .rate_for(&curr, target, billing_day)
+                    .map(|value| value.0)
+            });
+            let Some(rate) = rate else {
+                if !amt.is_zero() {
+                    *missing_rates.entry(curr).or_default() += amt;
+                }
+                continue;
+            };
+            let converted_currency = target_currency.unwrap_or(&curr);
+            let amt = amt
+                .checked_mul(rate)
+                .ok_or_else(|| anyhow::anyhow!("historical FX amount overflow"))?;
+            add_currency_amount(&mut converted_totals, converted_currency, amt);
+            let curr = converted_currency.to_owned();
             add_currency_amount(&mut acc.total_currencies, &curr, amt);
             add_currency_amount(acc.by_model.entry(model_key).or_default(), &curr, amt);
             add_currency_amount(acc.by_project.entry(project_id).or_default(), &curr, amt);
@@ -259,14 +284,19 @@ pub async fn query_cost_monitoring(
             add_currency_amount(&mut provider_acc.currencies, &curr, amt);
             add_currency_amount(&mut mod_acc.currencies, &curr, amt);
 
-            let d_in = parse_decimal_or_zero(&sum_input_str);
-            let d_out = parse_decimal_or_zero(&sum_output_str);
-            let cache_read_amt = parse_decimal_or_zero(&sum_cache_read_str);
-            let cache_write_amt = parse_decimal_or_zero(&sum_cache_write_str);
-            let d_other = parse_decimal_or_zero(&sum_other_str);
+            let converted = |value: &str| {
+                parse_decimal_or_zero(value)
+                    .checked_mul(rate)
+                    .ok_or_else(|| anyhow::anyhow!("historical FX component overflow"))
+            };
+            let d_in = converted(&sum_input_str)?;
+            let d_out = converted(&sum_output_str)?;
+            let cache_read_amt = converted(&sum_cache_read_str)?;
+            let cache_write_amt = converted(&sum_cache_write_str)?;
+            let d_other = converted(&sum_other_str)?;
             let d_cache = cache_read_amt
                 .checked_add(cache_write_amt)
-                .unwrap_or(cache_read_amt);
+                .ok_or_else(|| anyhow::anyhow!("historical FX cache component overflow"))?;
 
             add_currency_amount(&mut acc.input_currencies, &curr, d_in);
             add_currency_amount(&mut acc.output_currencies, &curr, d_out);
@@ -289,18 +319,9 @@ pub async fn query_cost_monitoring(
         }
     }
 
-    let target_currency = billing_cfg.display_currency.as_deref().or_else(|| {
-        (seen_currencies.len() == 1)
-            .then(|| seen_currencies.iter().next().map(String::as_str))
-            .flatten()
-    });
-
-    let mut rank_by_model =
-        helpers::build_cost_ranks(&model_ranks, target_currency, snapshot.as_ref());
-    let mut rank_by_project =
-        helpers::build_cost_ranks(&project_ranks, target_currency, snapshot.as_ref());
-    let mut rank_by_provider =
-        helpers::build_cost_ranks(&provider_ranks, target_currency, snapshot.as_ref());
+    let mut rank_by_model = helpers::build_cost_ranks(&model_ranks, target_currency);
+    let mut rank_by_project = helpers::build_cost_ranks(&project_ranks, target_currency);
+    let mut rank_by_provider = helpers::build_cost_ranks(&provider_ranks, target_currency);
 
     let (top_keys, series_keys) = helpers::build_cost_series_keys(&rank_by_model);
     let (top_proj_keys, project_series_keys) = helpers::build_cost_series_keys(&rank_by_project);
@@ -326,20 +347,10 @@ pub async fn query_cost_monitoring(
                     avg_cost_per_request: 0.0,
                 };
             };
-            let total_amount =
-                convert_decimal_map(&acc.total_currencies, target_currency, snapshot.as_ref());
-            let by_model = helpers::fold_cost_series(
-                acc.by_model,
-                &top_keys,
-                target_currency,
-                snapshot.as_ref(),
-            );
-            let by_project = helpers::fold_cost_series(
-                acc.by_project,
-                &top_proj_keys,
-                target_currency,
-                snapshot.as_ref(),
-            );
+            let total_amount = convert_decimal_map(&acc.total_currencies, target_currency);
+            let by_model = helpers::fold_cost_series(acc.by_model, &top_keys, target_currency);
+            let by_project =
+                helpers::fold_cost_series(acc.by_project, &top_proj_keys, target_currency);
             #[allow(clippy::cast_precision_loss)]
             let cost_per_1m_tokens = if acc.priced_tokens > 0 {
                 total_amount * 1_000_000.0 / (acc.priced_tokens as f64)
@@ -359,53 +370,36 @@ pub async fn query_cost_monitoring(
                 script_error_count: acc.script_error_count,
                 by_model,
                 by_project,
-                input_amount: convert_decimal_map(
-                    &acc.input_currencies,
-                    target_currency,
-                    snapshot.as_ref(),
-                ),
-                output_amount: convert_decimal_map(
-                    &acc.output_currencies,
-                    target_currency,
-                    snapshot.as_ref(),
-                ),
-                cache_read_amount: convert_decimal_map(
-                    &acc.cache_read_currencies,
-                    target_currency,
-                    snapshot.as_ref(),
-                ),
+                input_amount: convert_decimal_map(&acc.input_currencies, target_currency),
+                output_amount: convert_decimal_map(&acc.output_currencies, target_currency),
+                cache_read_amount: convert_decimal_map(&acc.cache_read_currencies, target_currency),
                 cache_write_amount: convert_decimal_map(
                     &acc.cache_write_currencies,
                     target_currency,
-                    snapshot.as_ref(),
                 ),
-                other_amount: convert_decimal_map(
-                    &acc.other_currencies,
-                    target_currency,
-                    snapshot.as_ref(),
-                ),
+                other_amount: convert_decimal_map(&acc.other_currencies, target_currency),
                 cost_per_1m_tokens,
                 avg_cost_per_request,
             }
         })
         .collect();
 
-    let total_amount =
-        convert_decimal_map(&raw_currency_totals, target_currency, snapshot.as_ref());
+    let total_amount = convert_decimal_map(&converted_totals, target_currency);
+    let fx_complete = missing_rates.is_empty();
     let total_reqs_all = total_priced_reqs + total_unpriced_reqs;
     #[allow(clippy::cast_precision_loss)]
     let summary = CostSummary {
-        total_amount,
-        cost_per_1m_tokens: if total_priced_tokens > 0 {
+        total_amount: fx_complete.then_some(total_amount),
+        cost_per_1m_tokens: fx_complete.then_some(if total_priced_tokens > 0 {
             total_amount * 1_000_000.0 / (total_priced_tokens as f64)
         } else {
             0.0
-        },
-        avg_cost_per_request: if total_priced_reqs > 0 {
+        }),
+        avg_cost_per_request: fx_complete.then_some(if total_priced_reqs > 0 {
             total_amount / (total_priced_reqs as f64)
         } else {
             0.0
-        },
+        }),
         priced_count: total_priced_reqs,
         unpriced_count: total_unpriced_reqs,
         script_error_count: total_script_errors,
@@ -424,19 +418,11 @@ pub async fn query_cost_monitoring(
     };
 
     let component_totals = CostComponentTotals {
-        input_amount: convert_decimal_map(&total_input_cur, target_currency, snapshot.as_ref()),
-        output_amount: convert_decimal_map(&total_output_cur, target_currency, snapshot.as_ref()),
-        cache_read_amount: convert_decimal_map(
-            &total_cache_read_cur,
-            target_currency,
-            snapshot.as_ref(),
-        ),
-        cache_write_amount: convert_decimal_map(
-            &total_cache_write_cur,
-            target_currency,
-            snapshot.as_ref(),
-        ),
-        other_amount: convert_decimal_map(&total_other_cur, target_currency, snapshot.as_ref()),
+        input_amount: convert_decimal_map(&total_input_cur, target_currency),
+        output_amount: convert_decimal_map(&total_output_cur, target_currency),
+        cache_read_amount: convert_decimal_map(&total_cache_read_cur, target_currency),
+        cache_write_amount: convert_decimal_map(&total_cache_write_cur, target_currency),
+        other_amount: convert_decimal_map(&total_other_cur, target_currency),
     };
 
     let billing_status_counts = status_counts_map
@@ -445,26 +431,13 @@ pub async fn query_cost_monitoring(
         .collect();
 
     let mut detail_rows = Vec::new();
-    helpers::append_cost_details(
-        &mut detail_rows,
-        "model",
-        &model_ranks,
-        target_currency,
-        snapshot.as_ref(),
-    );
-    helpers::append_cost_details(
-        &mut detail_rows,
-        "project",
-        &project_ranks,
-        target_currency,
-        snapshot.as_ref(),
-    );
+    helpers::append_cost_details(&mut detail_rows, "model", &model_ranks, target_currency);
+    helpers::append_cost_details(&mut detail_rows, "project", &project_ranks, target_currency);
     helpers::append_cost_details(
         &mut detail_rows,
         "provider",
         &provider_ranks,
         target_currency,
-        snapshot.as_ref(),
     );
 
     rank_by_model.truncate(10);
@@ -474,15 +447,112 @@ pub async fn query_cost_monitoring(
     Ok(CostMonitoringResponse {
         meta,
         currency: target_currency.map(str::to_string),
+        fx_complete,
+        fx_missing: missing_rates
+            .into_iter()
+            .filter_map(|(currency, dec)| {
+                dec.to_f64()
+                    .map(|amount| CurrencyTotal { currency, amount })
+            })
+            .collect(),
         summary,
-        component_totals,
-        series_keys,
-        project_series_keys,
-        buckets,
-        rank_by_project,
-        rank_by_model,
-        rank_by_provider,
+        component_totals: fx_complete.then_some(component_totals),
+        series_keys: if fx_complete { series_keys } else { Vec::new() },
+        project_series_keys: if fx_complete {
+            project_series_keys
+        } else {
+            Vec::new()
+        },
+        buckets: if fx_complete { buckets } else { Vec::new() },
+        rank_by_project: if fx_complete {
+            rank_by_project
+        } else {
+            Vec::new()
+        },
+        rank_by_model: if fx_complete {
+            rank_by_model
+        } else {
+            Vec::new()
+        },
+        rank_by_provider: if fx_complete {
+            rank_by_provider
+        } else {
+            Vec::new()
+        },
         billing_status_counts,
-        detail_rows,
+        detail_rows: if fx_complete { detail_rows } else { Vec::new() },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+    use chrono::{DateTime, Utc};
+
+    #[sqlx::test(migrations = "./migrations")]
+    #[ignore = "requires a disposable PostgreSQL server via DATABASE_URL"]
+    async fn historical_rates_convert_by_day_and_hide_incomplete_costs(pool: PgPool) -> Result<()> {
+        sqlx::query("INSERT INTO catalog_providers (id, slug, position, name, icon) VALUES ('prv_11111111', 'provider', 0, 'Provider', 'openai')").execute(&pool).await?;
+        sqlx::query("INSERT INTO catalog_provider_models (id, provider_id, slug, position, name, icon) VALUES ('mdl_11111111', 'prv_11111111', 'model', 0, 'Model', 'openai')").execute(&pool).await?;
+        sqlx::query("INSERT INTO catalog_projects (id, slug, position, name, icon, api_key) VALUES ('prj_11111111', 'project', 0, 'Project', 'openai', 'test')").execute(&pool).await?;
+        sqlx::query("INSERT INTO catalog_project_models (id, project_id, slug, position, name, icon) VALUES ('cml_11111111', 'prj_11111111', 'model', 0, 'Model', 'openai')").execute(&pool).await?;
+        sqlx::query("INSERT INTO billing_fx_daily (source, rate_date, base_currency, quote_currency, rate) VALUES ('frankfurter', '2026-01-09', 'USD', 'CNY', 7), ('frankfurter', '2026-01-12', 'USD', 'CNY', 8)").execute(&pool).await?;
+        for (time, amount) in [("2026-01-10T00:00:00Z", "2"), ("2026-01-12T00:00:00Z", "3")] {
+            sqlx::query("INSERT INTO request_logs (request_uid, created_at, project_id, call_model_id, provider_id, model_id, status_code, billing_amount, billing_currency, billing_status, total_tokens, billing_details) VALUES ($1, $2, 'prj_11111111', 'cml_11111111', 'prv_11111111', 'mdl_11111111', 200, $3, 'USD', 'priced', 100, $4)")
+                .bind(uuid::Uuid::new_v4())
+                .bind(DateTime::parse_from_rfc3339(time)?.with_timezone(&Utc))
+                .bind(Decimal::from_str(amount)?)
+                .bind(serde_json::json!({"inputAmount": amount}))
+                .execute(&pool).await?;
+        }
+        let catalog = RuntimeCatalog::new(vec![], vec![], vec![]);
+        let ui = UiConfig {
+            timezone: "UTC".into(),
+            ..UiConfig::default()
+        };
+        let billing = BillingConfig {
+            display_currency: Some("CNY".into()),
+        };
+        let start = DateTime::parse_from_rfc3339("2026-01-10T00:00:00Z")?.with_timezone(&Utc);
+        let end = DateTime::parse_from_rfc3339("2026-01-13T00:00:00Z")?.with_timezone(&Utc);
+        let filter = MonitoringFilter {
+            range: "custom",
+            granularity: "day",
+            start_time: Some(start),
+            end_time: Some(end),
+            project_id: None,
+            provider_id: None,
+            model_id: None,
+            stream_mode: None,
+        };
+        let report = query_cost_monitoring(&pool, &catalog, &ui, &billing, &filter).await?;
+        assert!(report.fx_complete);
+        assert_eq!(report.summary.total_amount, Some(38.0));
+        assert_eq!(
+            report.buckets.iter().map(|b| b.total_amount).sum::<f64>(),
+            38.0
+        );
+        assert_eq!(
+            report
+                .component_totals
+                .expect("complete totals")
+                .input_amount,
+            38.0
+        );
+        assert_eq!(report.summary.currency_totals[0].currency, "USD");
+        assert_eq!(report.summary.currency_totals[0].amount, 5.0);
+
+        sqlx::query("DELETE FROM billing_fx_daily WHERE rate_date = '2026-01-09'")
+            .execute(&pool)
+            .await?;
+        let incomplete = query_cost_monitoring(&pool, &catalog, &ui, &billing, &filter).await?;
+        assert!(!incomplete.fx_complete);
+        assert_eq!(incomplete.summary.total_amount, None);
+        assert!(incomplete.buckets.is_empty());
+        assert!(incomplete.component_totals.is_none());
+        assert_eq!(incomplete.fx_missing[0].currency, "USD");
+        assert_eq!(incomplete.fx_missing[0].amount, 2.0);
+        Ok(())
+    }
 }

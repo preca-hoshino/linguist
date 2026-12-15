@@ -43,6 +43,13 @@ function resolveBillingDisplay(billing: BillingDashboard): {
       exactSummary: money(billing.convertedTotal, billing.displayCurrency),
     };
   }
+  if ((billing.displayCurrency || billing.totals.length > 1) && billing.totals.length > 0) {
+    return {
+      currency: billing.displayCurrency,
+      compactAmount: "—",
+      exactSummary: billing.totals.map((total) => money(total.amount, total.currency)).join(" · "),
+    };
+  }
   const primary = billing.totals[0];
   if (primary) {
     return {

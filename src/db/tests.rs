@@ -66,7 +66,7 @@ async fn recent_requests_filter_both_open_ends_and_count(pool: PgPool) -> Result
     let end = DateTime::parse_from_rfc3339(times[2])?.with_timezone(&Utc);
     let query = |from, to| {
         query_recent_requests(
-            &pool, &catalog, None, None, None, None, None, from, to, 1, 1,
+            &pool, &catalog, None, 0, None, None, None, None, from, to, 1, 1,
         )
     };
     let both = query(Some(start), Some(end)).await?;

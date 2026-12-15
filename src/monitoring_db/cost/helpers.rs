@@ -2,21 +2,20 @@
 
 use super::{
     BTreeMap, BTreeSet, CostDetailRow, CostRankAcc, CostRankItem, CostSeriesMeta, Decimal, HashMap,
-    RateSnapshot, convert_decimal_map,
+    convert_decimal_map,
 };
 
 /// Converts a map of `CostRankAcc` into sorted `CostRankItem`s.
 pub(super) fn build_cost_ranks(
     map: &HashMap<String, CostRankAcc>,
     target_currency: Option<&str>,
-    snapshot: Option<&RateSnapshot>,
 ) -> Vec<CostRankItem> {
     let mut out: Vec<CostRankItem> = map
         .iter()
         .map(|(id, acc)| CostRankItem {
             id: id.clone(),
             name: acc.name.clone(),
-            amount: convert_decimal_map(&acc.currencies, target_currency, snapshot),
+            amount: convert_decimal_map(&acc.currencies, target_currency),
             unpriced_count: acc.unpriced_count,
             request_count: acc.request_count,
         })
@@ -56,7 +55,6 @@ pub(super) fn fold_cost_series(
     raw: HashMap<String, BTreeMap<String, Decimal>>,
     top_keys: &BTreeSet<String>,
     target_currency: Option<&str>,
-    snapshot: Option<&RateSnapshot>,
 ) -> BTreeMap<String, f64> {
     let mut out = BTreeMap::new();
     for (k, curr_map) in raw {
@@ -65,7 +63,7 @@ pub(super) fn fold_cost_series(
         } else {
             "__other__".to_string()
         };
-        let val = convert_decimal_map(&curr_map, target_currency, snapshot);
+        let val = convert_decimal_map(&curr_map, target_currency);
         *out.entry(target_k).or_insert(0.0) += val;
     }
     out
@@ -77,12 +75,11 @@ pub(super) fn append_cost_details(
     group_by: &str,
     map: &HashMap<String, CostRankAcc>,
     target_currency: Option<&str>,
-    snapshot: Option<&RateSnapshot>,
 ) {
     let mut rows: Vec<CostDetailRow> = map
         .iter()
         .map(|(id, acc)| {
-            let total_amount = convert_decimal_map(&acc.currencies, target_currency, snapshot);
+            let total_amount = convert_decimal_map(&acc.currencies, target_currency);
             #[allow(clippy::cast_precision_loss)]
             let cost_per_1m_tokens = if acc.priced_tokens > 0 {
                 total_amount * 1_000_000.0 / (acc.priced_tokens as f64)
@@ -95,14 +92,10 @@ pub(super) fn append_cost_details(
                 name: acc.name.clone(),
                 total_amount,
                 share_percent: 0.0,
-                input_amount: convert_decimal_map(&acc.input_currencies, target_currency, snapshot),
-                output_amount: convert_decimal_map(
-                    &acc.output_currencies,
-                    target_currency,
-                    snapshot,
-                ),
-                cache_amount: convert_decimal_map(&acc.cache_currencies, target_currency, snapshot),
-                other_amount: convert_decimal_map(&acc.other_currencies, target_currency, snapshot),
+                input_amount: convert_decimal_map(&acc.input_currencies, target_currency),
+                output_amount: convert_decimal_map(&acc.output_currencies, target_currency),
+                cache_amount: convert_decimal_map(&acc.cache_currencies, target_currency),
+                other_amount: convert_decimal_map(&acc.other_currencies, target_currency),
                 cost_per_1m_tokens,
                 request_count: acc.request_count,
                 unpriced_count: acc.unpriced_count,

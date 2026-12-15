@@ -244,8 +244,15 @@ pub(crate) async fn query_monitoring_cost_value(
         return to_api_value(CostMonitoringResponse {
             meta: monitoring_db::build_meta(&catalog, &state.config.ui, &filter),
             currency: state.config.billing.display_currency.clone(),
-            summary: CostSummary::default(),
-            component_totals: CostComponentTotals::default(),
+            fx_complete: true,
+            fx_missing: Vec::new(),
+            summary: CostSummary {
+                total_amount: Some(0.0),
+                cost_per_1m_tokens: Some(0.0),
+                avg_cost_per_request: Some(0.0),
+                ..CostSummary::default()
+            },
+            component_totals: Some(CostComponentTotals::default()),
             series_keys: Vec::new(),
             project_series_keys: Vec::new(),
             buckets: Vec::new(),
@@ -264,7 +271,7 @@ pub(crate) async fn query_monitoring_cost_value(
         .unwrap_or("");
     let cache_key = monitoring_cache_key("cost", &filter, &state.config.ui.timezone, display);
     let ttl = effective_monitoring_ttl(&filter);
-    cached_stats_value(state, &cache_key, ttl, bypass_cache, || {
+    let result = cached_stats_value(state, &cache_key, ttl, bypass_cache, || {
         monitoring_db::query_cost_monitoring(
             pool,
             &catalog,
@@ -273,7 +280,32 @@ pub(crate) async fn query_monitoring_cost_value(
             &filter,
         )
     })
-    .await
+    .await?;
+    if result.get("fxComplete").and_then(Value::as_bool) == Some(false) {
+        let today = chrono::Utc::now().date_naive();
+        let start = filter
+            .start_time
+            .map_or(today - chrono::Duration::days(90), |date| date.date_naive());
+        let end = filter
+            .end_time
+            .map_or(today, |date| date.date_naive())
+            .min(today);
+        if end >= start && (end - start).num_days() <= 370 {
+            crate::billing::fx_history::backfill(
+                state,
+                start,
+                end,
+                state
+                    .config
+                    .billing
+                    .display_currency
+                    .iter()
+                    .cloned()
+                    .collect(),
+            );
+        }
+    }
+    Ok(result)
 }
 
 /// Computes `/api/v1/stats/monitoring/scripts` payload for HTTP and WebSocket channels.

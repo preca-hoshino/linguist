@@ -2,6 +2,9 @@
 
 pub mod fx;
 
+/// Historical exchange-rate storage and conversion.
+pub(crate) mod fx_history;
+
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
 use tracing::warn;

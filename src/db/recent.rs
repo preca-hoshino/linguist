@@ -1,6 +1,5 @@
 //! Recent request log queries and row projections.
 
-use std::collections::BTreeMap;
 use std::str::FromStr;
 
 use anyhow::Result;
@@ -9,7 +8,7 @@ use rust_decimal::Decimal;
 use serde_json::Value;
 use sqlx::{PgPool, Row};
 
-use crate::billing::fx::{RateSnapshot, convert_totals};
+use crate::billing::fx_history::{self, History};
 use crate::catalog::RuntimeCatalog;
 use crate::models::{RecentRequestItem, RecentRequestsResponse};
 
@@ -24,6 +23,7 @@ pub async fn query_recent_requests(
     pool: &PgPool,
     catalog: &RuntimeCatalog,
     display_currency: Option<&str>,
+    tz_offset: i32,
     project_id: Option<&str>,
     provider_id: Option<&str>,
     model_id: Option<&str>,
@@ -115,13 +115,12 @@ pub async fn query_recent_requests(
     .fetch_all(&mut *tx)
     .await?;
 
-    let raw_fx: Option<Value> =
-        sqlx::query_scalar("SELECT billing_fx_rates FROM catalog_state WHERE singleton")
-            .fetch_one(&mut *tx)
-            .await?;
     tx.commit().await?;
-
-    let fx_snapshot: Option<RateSnapshot> = raw_fx.map(serde_json::from_value).transpose()?;
+    let history = if display_currency.is_some() {
+        fx_history::load_for_log_rows(pool, &rows, tz_offset).await?
+    } else {
+        History::default()
+    };
     let mut items = Vec::with_capacity(rows.len());
 
     for row in &rows {
@@ -129,7 +128,8 @@ pub async fn query_recent_requests(
             row,
             catalog,
             display_currency,
-            fx_snapshot.as_ref(),
+            &history,
+            tz_offset,
         )?);
     }
 
@@ -180,7 +180,8 @@ fn map_recent_request_row(
     row: &sqlx::postgres::PgRow,
     catalog: &RuntimeCatalog,
     display_currency: Option<&str>,
-    fx_snapshot: Option<&RateSnapshot>,
+    history: &History,
+    tz_offset: i32,
 ) -> Result<RecentRequestItem> {
     let project_id: String = row.try_get("project_id")?;
     let call_model_id: String = row.try_get("call_model_id")?;
@@ -198,13 +199,16 @@ fn map_recent_request_row(
         .as_ref()
         .and_then(|id| catalog.directory.routes.get(id));
 
+    let created_at: DateTime<Utc> = row.try_get("created_at")?;
     let billing_currency: Option<String> = row.try_get("billing_currency")?;
     let billing_amount: Option<String> = row.try_get("billing_amount")?;
     let billing_converted_amount = match (&billing_currency, &billing_amount, display_currency) {
         (Some(currency), Some(amount), Some(target)) => {
             Decimal::from_str(amount).ok().and_then(|dec| {
-                let values = BTreeMap::from([(currency.clone(), dec)]);
-                convert_totals(&values, target, fx_snapshot).map(|v| v.to_string())
+                let day = super::local_stat_date(created_at, tz_offset);
+                history
+                    .convert_amount(dec, currency, target, day)
+                    .map(|v| v.to_string())
             })
         }
         _ => None,
@@ -218,7 +222,7 @@ fn map_recent_request_row(
     Ok(RecentRequestItem {
         probe: row.try_get("probe")?,
         request_uid: row.try_get("request_uid")?,
-        created_at: row.try_get("created_at")?,
+        created_at,
         project_id,
         project_slug,
         project_name,

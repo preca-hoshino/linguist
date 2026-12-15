@@ -83,6 +83,7 @@ pub(crate) async fn query_recent_requests_value(
         pool,
         &catalog,
         display_currency,
+        db::timezone_offset_secs(&state.config.ui.timezone),
         clean_opt(query.project_id.as_deref()),
         clean_opt(query.provider_id.as_deref()),
         clean_opt(query.model_id.as_deref()),

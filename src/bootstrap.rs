@@ -237,6 +237,7 @@ async fn run_serve(cfg: AppConfig) -> Result<()> {
     }
 
     crate::billing::fx::start(&state);
+    crate::billing::fx_history::start(&state);
     crate::runtime_metrics::start_sampler(&state);
 
     let addr_str = format!("{}:{}", cfg.server.host, cfg.server.port);

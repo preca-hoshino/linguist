@@ -1,6 +1,5 @@
 //! Retry-chain billing lookup services.
 
-use std::collections::BTreeMap;
 use std::str::FromStr;
 
 use axum::http::StatusCode;
@@ -11,7 +10,7 @@ use serde_json::{Value, json};
 use sqlx::{PgPool, Row, postgres::PgRow};
 use uuid::Uuid;
 
-use crate::billing::fx::{RateSnapshot, convert_totals};
+use crate::billing::fx_history::{self, History};
 use crate::service::api_error::ApiError;
 use crate::state::AppState;
 
@@ -62,7 +61,7 @@ pub(crate) async fn query_billing_attempts_page_value(
     }
 }
 
-/// Reads one retry chain and its snapshot from the same database revision.
+/// Reads a retry chain and converts each attempt on its own billing date.
 async fn fetch_attempts(
     pool: &PgPool,
     state: &AppState,
@@ -87,23 +86,24 @@ async fn fetch_attempts(
     let rows = sqlx::query(
         "SELECT request_uid, parent_request_uid, attempt_index, created_at, project_id, provider_id, model_id, status_code, billing_currency, billing_amount::text AS amount, billing_status, billing_details FROM request_logs WHERE parent_request_uid=$1 OR (request_uid=$1 AND parent_request_uid IS NULL) ORDER BY attempt_index, created_at, id LIMIT $3 OFFSET $2",
     ).bind(root).bind(offset).bind(fetch_limit).fetch_all(&mut *tx).await?;
-    let totals = sqlx::query("SELECT billing_currency, sum(billing_amount)::text AS amount, count(*) AS count FROM request_logs WHERE (parent_request_uid=$1 OR (request_uid=$1 AND parent_request_uid IS NULL)) AND billing_amount IS NOT NULL GROUP BY billing_currency ORDER BY billing_currency")
+    let totals = sqlx::query("SELECT billing_currency, sum(billing_amount)::text AS amount, count(*) AS count FROM request_logs WHERE (parent_request_uid=$1 OR (request_uid=$1 AND parent_request_uid IS NULL)) AND billing_amount IS NOT NULL AND billing_currency IS NOT NULL GROUP BY billing_currency ORDER BY billing_currency")
         .bind(root).fetch_all(&mut *tx).await?;
-    let unpriced: i64 = sqlx::query_scalar("SELECT count(*) FROM request_logs WHERE (parent_request_uid=$1 OR (request_uid=$1 AND parent_request_uid IS NULL)) AND billing_amount IS NULL")
+    let unpriced: i64 = sqlx::query_scalar("SELECT count(*) FROM request_logs WHERE (parent_request_uid=$1 OR (request_uid=$1 AND parent_request_uid IS NULL)) AND (billing_amount IS NULL OR billing_currency IS NULL)")
         .bind(root).fetch_one(&mut *tx).await?;
-    let raw: Option<Value> =
-        sqlx::query_scalar("SELECT billing_fx_rates FROM catalog_state WHERE singleton")
-            .fetch_one(&mut *tx)
-            .await?;
     tx.commit().await?;
-    let snapshot: Option<RateSnapshot> = raw.map(serde_json::from_value).transpose()?;
     let catalog = state.catalog.load();
     let display = state.config.billing.display_currency.as_deref();
+    let tz_offset = crate::db::timezone_offset_secs(&state.config.ui.timezone);
     let has_next = rows.len() > page_size;
+    let rows = &rows[..rows.len().min(page_size)];
+    let history = if display.is_some() {
+        fx_history::load_for_log_rows(pool, rows, tz_offset).await?
+    } else {
+        History::default()
+    };
     let items: Vec<Value> = rows
         .iter()
-        .take(page_size)
-        .map(|row| attempt_json(row, &catalog.directory, display, snapshot.as_ref()))
+        .map(|row| attempt_json(row, &catalog.directory, display, &history, tz_offset))
         .collect::<Result<_, _>>()?;
     let totals: Vec<Value> = totals.iter().map(|row| Ok(json!({"currency":row.try_get::<String,_>("billing_currency")?,"amount":row.try_get::<String,_>("amount")?,"count":row.try_get::<i64,_>("count")?}))).collect::<Result<_,sqlx::Error>>()?;
     Ok(Some(
@@ -116,7 +116,8 @@ pub(super) fn attempt_json(
     row: &PgRow,
     directory: &crate::models::EntityDirectory,
     display: Option<&str>,
-    snapshot: Option<&RateSnapshot>,
+    history: &History,
+    tz_offset: i32,
 ) -> Result<Value, sqlx::Error> {
     let project_id = row
         .try_get::<Option<String>, _>("project_id")?
@@ -126,21 +127,23 @@ pub(super) fn attempt_json(
     let (_, project_name, _, _) = directory.project_display(&project_id);
     let (_, provider_name, _, _) = directory.provider_display(&provider_id);
     let (_, model_name, _, _) = directory.model_display(&provider_id, &model_id);
+    let created_at: DateTime<Utc> = row.try_get("created_at")?;
     let currency: Option<String> = row.try_get("billing_currency")?;
     let amount: Option<String> = row.try_get("amount")?;
     let converted = match (&currency, &amount, display) {
         (Some(currency), Some(amount), Some(target)) => {
-            let values = BTreeMap::from([(
-                currency.clone(),
-                Decimal::from_str(amount).map_err(|error| sqlx::Error::Decode(Box::new(error)))?,
-            )]);
-            convert_totals(&values, target, snapshot).map(|value| value.to_string())
+            let value =
+                Decimal::from_str(amount).map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
+            let day = crate::db::local_stat_date(created_at, tz_offset);
+            history
+                .convert_amount(value, currency, target, day)
+                .map(|value| value.to_string())
         }
         _ => None,
     };
     Ok(json!({
         "requestUid": row.try_get::<Uuid,_>("request_uid")?, "parentRequestUid": row.try_get::<Option<Uuid>,_>("parent_request_uid")?,
-        "attemptIndex": row.try_get::<i16,_>("attempt_index")?, "createdAt": row.try_get::<DateTime<Utc>,_>("created_at")?,
+        "attemptIndex": row.try_get::<i16,_>("attempt_index")?, "createdAt": created_at,
         "projectId": project_id, "projectName": project_name,
         "providerId": provider_id, "providerName": provider_name,
         "modelId": model_id, "modelName": model_name,

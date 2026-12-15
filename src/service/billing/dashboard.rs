@@ -4,14 +4,15 @@ use std::collections::BTreeMap;
 use std::str::FromStr;
 
 use axum::http::StatusCode;
-use chrono::{Duration, FixedOffset, Utc};
+use chrono::{Duration, FixedOffset, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
-use crate::billing::fx::{RateSnapshot, convert_totals};
+use crate::billing::fx::RateSnapshot;
+use crate::billing::fx_history;
 use crate::service::api_error::ApiError;
 use crate::state::AppState;
 
@@ -144,7 +145,8 @@ async fn build_dashboard(
 ) -> Result<Value, anyhow::Error> {
     let offset = crate::db::timezone_offset_secs(&state.config.ui.timezone);
     let today = crate::db::local_stat_date(Utc::now(), offset);
-    let start = (today - Duration::days(364))
+    let first_day = today - Duration::days(364);
+    let start = first_day
         .and_hms_opt(0, 0, 0)
         .and_then(|date| {
             FixedOffset::east_opt(offset).and_then(|tz| date.and_local_timezone(tz).single())
@@ -156,9 +158,9 @@ async fn build_dashboard(
         .execute(&mut *tx)
         .await?;
     let rows = sqlx::query(
-        "SELECT (created_at AT TIME ZONE 'UTC' + make_interval(secs => $4::int))::date::text AS day, \
-         billing_currency, sum(billing_amount)::text AS amount, \
-         count(*) FILTER (WHERE billing_amount IS NULL) AS unpriced \
+        "SELECT (created_at AT TIME ZONE 'UTC' + make_interval(secs => $4::int))::date AS day, \
+         billing_currency, (sum(billing_amount) FILTER (WHERE billing_currency IS NOT NULL))::text AS amount, \
+         count(*) FILTER (WHERE billing_amount IS NULL OR billing_currency IS NULL) AS unpriced \
          FROM request_logs WHERE created_at >= $1 \
          AND ($2::text IS NULL OR project_id=$2) AND ($3::text IS NULL OR provider_id=$3) \
          GROUP BY day, billing_currency ORDER BY day, billing_currency",
@@ -170,7 +172,7 @@ async fn build_dashboard(
     .fetch_all(&mut *tx)
     .await?;
     let recent = sqlx::query(
-        "SELECT request_uid, billing_currency, billing_amount::text AS amount, billing_status \
+        "SELECT request_uid, created_at, billing_currency, billing_amount::text AS amount, billing_status \
          FROM request_logs WHERE request_uid = ANY($1) \
          AND ($2::text IS NULL OR project_id=$2) AND ($3::text IS NULL OR provider_id=$3)",
     )
@@ -179,13 +181,8 @@ async fn build_dashboard(
     .bind(&query.provider_id)
     .fetch_all(&mut *tx)
     .await?;
-    let raw: Option<Value> =
-        sqlx::query_scalar("SELECT billing_fx_rates FROM catalog_state WHERE singleton")
-            .fetch_one(&mut *tx)
-            .await?;
     tx.commit().await?;
-    let snapshot: Option<RateSnapshot> = raw.map(serde_json::from_value).transpose()?;
-    let mut daily: BTreeMap<String, DashboardDay> = BTreeMap::new();
+    let mut daily: BTreeMap<NaiveDate, DashboardDay> = BTreeMap::new();
     let mut totals: BTreeMap<String, Decimal> = BTreeMap::new();
     let mut unpriced = 0_i64;
     for row in rows {
@@ -211,34 +208,53 @@ async fn build_dashboard(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .or(state.config.billing.display_currency.as_deref());
-    let converted = display
-        .filter(|_| !totals.is_empty())
-        .and_then(|currency| convert_totals(&totals, currency, snapshot.as_ref()));
-    if converted.is_none()
-        && !totals.is_empty()
-        && let Some(target) = display
-        && totals.keys().any(|base| base != target)
-    {
-        crate::billing::fx::refresh_for_display_currency(state, target);
-    }
-    let wall_currency = if converted.is_some() {
-        display
-    } else if totals.len() == 1 {
-        totals.keys().next().map(String::as_str)
+    let history = if display.is_some() && !totals.is_empty() {
+        fx_history::load(pool, first_day, today).await?
+    } else {
+        fx_history::History::default()
+    };
+    let wall_currency = display.or_else(|| {
+        (totals.len() == 1)
+            .then(|| totals.keys().next().map(String::as_str))
+            .flatten()
+    });
+    let mut missing_fx_days = 0u64;
+    let mut converted_total = Some(Decimal::ZERO);
+    let days: Vec<Value> = daily
+        .iter()
+        .map(|(date, day)| {
+            let converted = wall_currency
+                .and_then(|currency| history.convert_totals(&day.amounts, currency, *date));
+            if display.is_some() && !day.amounts.is_empty() {
+                if let Some(value) = converted {
+                    converted_total = converted_total.and_then(|sum| sum.checked_add(value));
+                } else {
+                    missing_fx_days += 1;
+                }
+            }
+            json!({"date": date, "totals": amount_list(&day.amounts), "unpriced": day.unpriced, "wallAmount": converted.map(|value| value.to_string())})
+        })
+        .collect();
+    let converted = if display.is_some() && !totals.is_empty() && missing_fx_days == 0 {
+        converted_total
     } else {
         None
     };
+    if missing_fx_days > 0 {
+        fx_history::backfill(
+            state,
+            first_day,
+            today.min(Utc::now().date_naive()),
+            display.into_iter().map(str::to_owned).collect(),
+        );
+    }
     let approximate =
         wall_currency.is_some_and(|currency| totals.keys().any(|base| base != currency));
-    let days: Vec<Value> = daily
-        .into_iter()
-        .map(|(date, day)| {
-            let amount = wall_currency
-                .filter(|_| !day.amounts.is_empty())
-                .and_then(|currency| convert_totals(&day.amounts, currency, snapshot.as_ref()));
-            json!({"date": date, "totals": amount_list(&day.amounts), "unpriced": day.unpriced, "wallAmount": amount.map(|value| value.to_string())})
-        })
-        .collect();
+    let recent_history = if display.is_some() {
+        fx_history::load_for_log_rows(pool, &recent, offset).await?
+    } else {
+        fx_history::History::default()
+    };
     let items: Vec<Value> = recent
         .into_iter()
         .map(|row| {
@@ -246,8 +262,9 @@ async fn build_dashboard(
             let amount: Option<String> = row.try_get("amount")?;
             let converted = match (&currency, &amount, display) {
                 (Some(currency), Some(amount), Some(target)) => {
-                    let values = BTreeMap::from([(currency.clone(), Decimal::from_str(amount)?)]);
-                    convert_totals(&values, target, snapshot.as_ref())
+                    let day = crate::db::local_stat_date(row.try_get("created_at")?, offset);
+                    recent_history
+                        .convert_amount(Decimal::from_str(amount)?, currency, target, day)
                         .map(|value| value.to_string())
                 }
                 _ => None,
@@ -262,6 +279,6 @@ async fn build_dashboard(
     Ok(json!({
         "today": today, "totals": amount_list(&totals), "unpriced": unpriced, "days": days, "items": items,
         "displayCurrency": display, "convertedTotal": converted.map(|value| value.to_string()),
-        "wallCurrency": wall_currency, "wallApproximate": approximate
+        "wallCurrency": wall_currency, "wallApproximate": approximate, "fxMissingDays": missing_fx_days
     }))
 }

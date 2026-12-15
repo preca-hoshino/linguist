@@ -28,6 +28,7 @@ import {
   type MonitoringQueryParams,
 } from "./api";
 import { CostView } from "./components/views/cost-view";
+import { FxView } from "./components/views/fx-view";
 import { ErrorsView } from "./components/views/errors-view";
 import {
   McpCostSessionsView,
@@ -62,10 +63,11 @@ const SCOPES: { key: DataScope; labelKey: string }[] = [
   { key: "mcp", labelKey: "monitoring.scopes.mcp" },
 ];
 
-const CORE_TABS: { key: "scripts" | "runtime" | "storage"; labelKey: string }[] = [
+const CORE_TABS: { key: "scripts" | "runtime" | "storage" | "fx"; labelKey: string }[] = [
   { key: "scripts", labelKey: "monitoring.coreTabs.scripts" },
   { key: "runtime", labelKey: "monitoring.coreTabs.runtime" },
   { key: "storage", labelKey: "monitoring.coreTabs.storage" },
+  { key: "fx", labelKey: "monitoring.coreTabs.fx" },
 ];
 
 const MODEL_TABS: { key: "usage" | "performance" | "routing" | "errors" | "cost"; labelKey: string }[] = [
@@ -97,6 +99,7 @@ function parseDimension(raw: string): MonitoringDimension {
     raw === "cost" ||
     raw === "scripts" ||
     raw === "runtime" ||
+    raw === "fx" ||
     raw === "storage"
   ) {
     return raw;
@@ -147,10 +150,10 @@ const MonitoringHeader = memo(function MonitoringHeader({
           );
         })}
       </nav>
-      <div className="ms-auto flex items-center gap-2">
-        <Search className="min-w-0" />
+      <div className="ms-auto flex items-center gap-1 sm:gap-2">
+        <Search className="hidden min-w-0 sm:flex" />
         <RealtimeStatusBadge />
-        <GithubLink />
+        <span className="hidden sm:inline-flex"><GithubLink /></span>
         <LanguageSwitch />
         <ThemeSwitch />
         <ProfileDropdown />
@@ -240,7 +243,7 @@ export function DataMonitoringPage() {
   const { isRefreshing, errorMsg } = useRealtimeSubscription<unknown>({
     topic: activeTopic,
     params: wsParams,
-    enabled: scope !== "mcp",
+    enabled: scope !== "mcp" && activeTab !== "fx",
     pollIntervalMs: effectivePollMs,
     autoRefresh,
     trackLastUpdated: false,
@@ -316,11 +319,11 @@ export function DataMonitoringPage() {
     };
   }, [scope, activeTab, autoRefresh, effectivePollMs]);
 
-  useErrorToast(t("monitoring.loadFailed"), scope !== "mcp" ? errorMsg : null);
+  useErrorToast(t("monitoring.loadFailed"), scope !== "mcp" && activeTab !== "fx" ? errorMsg : null);
 
   const tabsListClass =
     scope === "core"
-      ? "grid w-full grid-cols-3"
+      ? "grid w-full min-w-[320px] grid-cols-4"
       : scope === "model"
         ? "grid w-full min-w-[360px] grid-cols-5"
         : "grid w-full min-w-[320px] grid-cols-4";
@@ -416,6 +419,9 @@ export function DataMonitoringPage() {
               </TabsContent>
               <TabsContent value="runtime" className="mt-0">
                 <RuntimeView data={curRuntime} loading={isRefreshing && !curRuntime} />
+              </TabsContent>
+              <TabsContent value="fx" className="mt-0">
+                <FxView queryParams={queryParams} />
               </TabsContent>
               <TabsContent value="storage" className="mt-0">
                 <StorageView

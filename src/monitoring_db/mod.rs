@@ -7,10 +7,8 @@ use anyhow::Result;
 use chrono::{DateTime, Duration, FixedOffset, NaiveDateTime, Timelike, Utc};
 use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
-use serde_json::Value;
 use sqlx::{PgPool, Row};
 
-use crate::billing::fx::{RateSnapshot, convert_totals};
 use crate::catalog::RuntimeCatalog;
 use crate::config::{BillingConfig, UiConfig};
 use crate::db::timezone_offset_secs;

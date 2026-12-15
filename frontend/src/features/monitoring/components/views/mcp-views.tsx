@@ -16,6 +16,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { currencyFlag } from "@/lib/currency";
+import { useRealtime } from "@/context/realtime-provider";
 import { cn } from "@/lib/utils";
 import {
   formatCompactNumber,
@@ -982,7 +983,11 @@ export function McpErrorsView({ queryParams }: { queryParams: MonitoringQueryPar
 }
 
 interface McpCostResponse {
-  summary: { totalAmount: number };
+  summary: { totalAmount: number | null };
+  currency: string | null;
+  fxComplete: boolean;
+  fxMissing: { currency: string; amount: number }[];
+  currencyTotals: { currency: string; amount: number }[];
   buckets: { label: string; currency: string; amount: number }[];
   byEndpoint: {
     endpointId: string;
@@ -1023,7 +1028,10 @@ export function McpCostSessionsView({
   const [cost, setCost] = useState<McpCostResponse | null>(null);
   const [sessions, setSessions] = useState<McpSessionsResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const { onEvent } = useRealtime();
 
+  useEffect(() => onEvent("billing.fx_updated", () => { setRefreshVersion((version) => version + 1); }), [onEvent]);
   useEffect(() => {
     const c = new AbortController();
     setLoading(true);
@@ -1051,11 +1059,12 @@ export function McpCostSessionsView({
       if (!c.signal.aborted) setLoading(false);
     });
     return () => { c.abort(); };
-  }, [queryParams]);
+  }, [queryParams, refreshVersion]);
 
-  const primaryCurrency = cost?.byEndpoint[0]?.currency ?? cost?.buckets[0]?.currency ?? "CNY";
+  const primaryCurrency = cost?.currency ?? "";
   const flag = currencyFlag(primaryCurrency);
   const totalAmount = cost?.summary.totalAmount ?? 0;
+  const hasTotal = cost?.summary.totalAmount != null;
 
   const costBucketPoints = useMemo(() => {
     const byLabel = new Map<string, number>();
@@ -1095,6 +1104,11 @@ export function McpCostSessionsView({
 
   return (
     <div className="space-y-6">
+      {cost && !cost.fxComplete ? (
+        <div role="alert" className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-700 dark:text-amber-300">
+          {t("monitoring.fx.partialCost", { amounts: cost.fxMissing.map((item) => formatMoney(item.amount, item.currency)).join(" · ") || "—" })}
+        </div>
+      ) : null}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatKpiCard
           loading={loading && !cost}
@@ -1105,9 +1119,9 @@ export function McpCostSessionsView({
               <span className="mono">{primaryCurrency}</span>
             </span>
           }
-          value={totalAmount.toFixed(2)}
-          exactValue={formatMoney(totalAmount, primaryCurrency)}
-          subValue={t("monitoring.mcp.cost.kpiTotalSub")}
+          value={primaryCurrency && hasTotal ? totalAmount.toFixed(2) : "—"}
+          exactValue={primaryCurrency && hasTotal ? formatMoney(totalAmount, primaryCurrency) : undefined}
+          subValue={cost?.currencyTotals.length ? cost.currencyTotals.map((item) => formatMoney(item.amount, item.currency)).join(" · ") : t("monitoring.mcp.cost.kpiTotalSub")}
           helpText={t("monitoring.mcp.cost.kpiTotalHelp")}
           icon={<Coins className="size-4" />}
         />

@@ -1062,6 +1062,7 @@ async fn mcp_errors_handler(
 }
 
 /// `GET /api/v1/stats/monitoring/mcp/cost`: MCP cost by day, server, and endpoint.
+#[allow(clippy::too_many_lines)]
 pub(crate) async fn query_mcp_cost(state: &AppState, q: &RangeQuery) -> Result<Value, ApiError> {
     let pool = require_pool(state)?;
     let (start_utc, end_utc, _) = resolve_bounds(q);
@@ -1070,65 +1071,113 @@ pub(crate) async fn query_mcp_cost(state: &AppState, q: &RangeQuery) -> Result<V
     let end_date = local_stat_date(end_utc, tz_offset);
     let catalog = state.catalog.load_full();
 
-    let res: Result<Value, ApiError> = async {
-        let daily_rows = sqlx::query(
-            "SELECT stat_date, currency, COALESCE(SUM(total_amount), 0)::DOUBLE PRECISION AS amount \
-             FROM daily_mcp_cost_stats WHERE stat_date >= $1 AND stat_date <= $2 \
-             GROUP BY stat_date, currency ORDER BY stat_date ASC",
-        )
-        .bind(start_date)
-        .bind(end_date)
-        .fetch_all(pool)
+    let rows = sqlx::query(
+        "SELECT (created_at AT TIME ZONE 'UTC' + make_interval(secs => $3::int))::date AS stat_date, \
+         mcp_endpoint_id, billing_currency AS currency, SUM(billing_amount) AS amount \
+         FROM business_mcp_request_logs WHERE created_at >= $1 AND created_at < $2 \
+         AND mcp_endpoint_id IS NOT NULL AND billing_currency IS NOT NULL AND billing_amount IS NOT NULL \
+         GROUP BY stat_date, mcp_endpoint_id, billing_currency ORDER BY stat_date ASC",
+    )
+    .bind(start_utc)
+    .bind(end_utc)
+    .bind(tz_offset)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| err_internal(e.to_string()))?;
+    let currencies: std::collections::BTreeSet<String> =
+        rows.iter().map(|row| row.get("currency")).collect();
+    let target = state.config.billing.display_currency.clone().or_else(|| {
+        (currencies.len() == 1)
+            .then(|| currencies.iter().next().cloned())
+            .flatten()
+    });
+    let history = crate::billing::fx_history::load(pool, start_date, end_date)
         .await
         .map_err(|e| err_internal(e.to_string()))?;
-
-        let mut total_amount = 0.0f64;
-        let buckets: Vec<Value> = daily_rows
-            .into_iter()
-            .map(|r| {
-                let amt: f64 = r.get("amount");
-                total_amount += amt;
-                json!({
-                    "label": r.get::<NaiveDate, _>("stat_date").format("%m-%d").to_string(),
-                    "currency": r.get::<String, _>("currency"),
-                    "amount": amt,
-                })
-            })
-            .collect();
-
-        let by_endpoint = sqlx::query(
-            "SELECT mcp_endpoint_id, currency, COALESCE(SUM(total_amount), 0)::DOUBLE PRECISION AS amount \
-             FROM daily_mcp_cost_stats WHERE stat_date >= $1 AND stat_date <= $2 \
-             GROUP BY mcp_endpoint_id, currency ORDER BY amount DESC LIMIT 10",
-        )
-        .bind(start_date)
-        .bind(end_date)
-        .fetch_all(pool)
-        .await
-        .map_err(|e| err_internal(e.to_string()))?
-        .into_iter()
-        .map(|r| {
-            let ep_id: String = r.get("mcp_endpoint_id");
-            let (ep_slug, name, icon, _) = catalog.directory.mcp_endpoint_display(&ep_id);
-            json!({
-                "endpointId": ep_id,
-                "endpointSlug": ep_slug,
-                "endpointName": name,
-                "endpointIcon": icon,
-                "currency": r.get::<String, _>("currency"),
-                "amount": r.get::<f64, _>("amount"),
-            })
-        })
-        .collect::<Vec<_>>();
-
-        Ok(json!({
-            "summary": { "totalAmount": total_amount },
-            "buckets": buckets,
-            "byEndpoint": by_endpoint,
-        }))
+    let mut buckets = std::collections::BTreeMap::<NaiveDate, rust_decimal::Decimal>::new();
+    let mut endpoints = std::collections::BTreeMap::<String, rust_decimal::Decimal>::new();
+    let mut missing = std::collections::BTreeMap::<String, rust_decimal::Decimal>::new();
+    let mut raw = std::collections::BTreeMap::<String, rust_decimal::Decimal>::new();
+    for row in rows {
+        let day: NaiveDate = row.get("stat_date");
+        let endpoint: String = row.get("mcp_endpoint_id");
+        let currency: String = row.get("currency");
+        let amount: rust_decimal::Decimal = row.get("amount");
+        let raw_total = raw.entry(currency.clone()).or_default();
+        *raw_total = raw_total
+            .checked_add(amount)
+            .ok_or_else(|| err_internal("raw currency total overflow"))?;
+        let rate = target.as_deref().and_then(|quote| {
+            history
+                .rate_for(&currency, quote, day)
+                .map(|result| result.0)
+        });
+        if let Some(rate) = rate {
+            let converted = amount
+                .checked_mul(rate)
+                .ok_or_else(|| err_internal("historical FX amount overflow"))?;
+            let bucket = buckets.entry(day).or_default();
+            *bucket = bucket
+                .checked_add(converted)
+                .ok_or_else(|| err_internal("historical FX bucket overflow"))?;
+            let endpoint_total = endpoints.entry(endpoint).or_default();
+            *endpoint_total = endpoint_total
+                .checked_add(converted)
+                .ok_or_else(|| err_internal("historical FX endpoint overflow"))?;
+        } else if !amount.is_zero() {
+            let missing_total = missing.entry(currency).or_default();
+            *missing_total = missing_total
+                .checked_add(amount)
+                .ok_or_else(|| err_internal("missing FX amount overflow"))?;
+        }
     }
-    .await;
-    res
+    if !missing.is_empty() && end_date >= start_date && (end_date - start_date).num_days() <= 370 {
+        crate::billing::fx_history::backfill(
+            state,
+            start_date,
+            end_date.min(Utc::now().date_naive()),
+            target.iter().cloned().collect(),
+        );
+    }
+    let fx_complete = missing.is_empty();
+    let total = buckets
+        .values()
+        .try_fold(rust_decimal::Decimal::ZERO, |sum, amount| {
+            sum.checked_add(*amount)
+        })
+        .ok_or_else(|| err_internal("historical FX total overflow"))?;
+    let to_amount = |amount: rust_decimal::Decimal| {
+        rust_decimal::prelude::ToPrimitive::to_f64(&amount).unwrap_or(0.0)
+    };
+    let bucket_values: Vec<_> = buckets.into_iter().map(|(day, amount)| json!({
+        "label": day.format("%m-%d").to_string(), "currency": target, "amount": to_amount(amount),
+    })).collect();
+    let mut endpoint_values: Vec<_> = endpoints.into_iter().map(|(id, amount)| {
+        let (slug, name, icon, _) = catalog.directory.mcp_endpoint_display(&id);
+        json!({ "endpointId": id, "endpointSlug": slug, "endpointName": name, "endpointIcon": icon,
+            "currency": target, "amount": to_amount(amount) })
+    }).collect();
+    endpoint_values.sort_by(|a, b| {
+        b["amount"]
+            .as_f64()
+            .unwrap_or(0.0)
+            .total_cmp(&a["amount"].as_f64().unwrap_or(0.0))
+    });
+    endpoint_values.truncate(10);
+    let missing_values: Vec<_> = missing
+        .iter()
+        .map(|(currency, amount)| json!({"currency": currency, "amount": to_amount(*amount)}))
+        .collect();
+    let raw_values: Vec<_> = raw
+        .iter()
+        .map(|(currency, amount)| json!({"currency": currency, "amount": to_amount(*amount)}))
+        .collect();
+    Ok(
+        json!({ "summary": { "totalAmount": fx_complete.then(|| to_amount(total)) }, "currency": target,
+        "fxComplete": fx_complete, "fxMissing": missing_values, "currencyTotals": raw_values,
+        "buckets": if fx_complete { bucket_values } else { Vec::new() },
+        "byEndpoint": if fx_complete { endpoint_values } else { Vec::new() } }),
+    )
 }
 
 /// HTTP handler for MCP cost monitoring metrics.
@@ -1192,4 +1241,74 @@ async fn mcp_sessions_handler(
     Query(_q): Query<RangeQuery>,
 ) -> Response {
     to_resp(query_mcp_sessions(&state).await)
+}
+
+#[cfg(test)]
+mod fx_cost_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+    use crate::catalog::RuntimeCatalog;
+    use crate::config::{AppConfig, MetricsConfig, ScriptEngineConfig};
+    use crate::metrics_cache::MetricsCache;
+    use crate::script_engine::ScriptEngine;
+    use arc_swap::ArcSwap;
+    use std::sync::Arc;
+
+    #[sqlx::test(migrations = "./migrations")]
+    #[ignore = "requires a disposable PostgreSQL server via DATABASE_URL"]
+    async fn mcp_cost_converts_by_day_and_excludes_out_of_range(
+        pool: sqlx::PgPool,
+    ) -> anyhow::Result<()> {
+        let mut config = AppConfig::default();
+        config.ui.timezone = "UTC".into();
+        config.billing.display_currency = Some("CNY".into());
+        let state = AppState::new(
+            config,
+            Arc::new(ArcSwap::from_pointee(RuntimeCatalog::new(
+                vec![],
+                vec![],
+                vec![],
+            ))),
+            MetricsCache::new(&MetricsConfig::default()),
+            ScriptEngine::new(ScriptEngineConfig::default()),
+            Some(pool.clone()),
+            None,
+        )?;
+        sqlx::query("INSERT INTO billing_fx_daily (source, rate_date, base_currency, quote_currency, rate) VALUES ('frankfurter', '2026-01-09', 'USD', 'CNY', 7), ('frankfurter', '2026-01-12', 'USD', 'CNY', 8)").execute(&pool).await?;
+        for (time, amount) in [
+            ("2026-01-10T00:00:00Z", "2"),
+            ("2026-01-12T00:00:00Z", "3"),
+            ("2026-01-13T00:00:00Z", "99"),
+        ] {
+            sqlx::query("INSERT INTO mcp_request_logs (request_uid, created_at, mcp_endpoint_id, mcp_server_id, call_kind, transport_type, rpc_method, status_code, billing_currency, billing_amount) VALUES ($1, $2, 'mep_00000000', 'msv_00000000', 'business', 'builtin', 'tools/call', 200, 'USD', $3)")
+                .bind(uuid::Uuid::new_v4()).bind(DateTime::parse_from_rfc3339(time)?.with_timezone(&Utc)).bind(amount.parse::<rust_decimal::Decimal>()?).execute(&pool).await?;
+        }
+        let query = RangeQuery {
+            start_time: Some(
+                DateTime::parse_from_rfc3339("2026-01-10T00:00:00Z")?.with_timezone(&Utc),
+            ),
+            end_time: Some(
+                DateTime::parse_from_rfc3339("2026-01-13T00:00:00Z")?.with_timezone(&Utc),
+            ),
+            ..RangeQuery::default()
+        };
+        let report = query_mcp_cost(&state, &query)
+            .await
+            .map_err(|error| anyhow::anyhow!(error.code))?;
+        assert_eq!(report["currency"], "CNY");
+        assert_eq!(report["summary"]["totalAmount"], 38.0);
+        assert_eq!(report["currencyTotals"][0]["amount"], 5.0);
+        assert_eq!(report["buckets"].as_array().expect("buckets").len(), 2);
+        sqlx::query("DELETE FROM billing_fx_daily WHERE rate_date = '2026-01-09'")
+            .execute(&pool)
+            .await?;
+        let incomplete = query_mcp_cost(&state, &query)
+            .await
+            .map_err(|error| anyhow::anyhow!(error.code))?;
+        assert_eq!(incomplete["fxComplete"], false);
+        assert!(incomplete["summary"]["totalAmount"].is_null());
+        assert_eq!(incomplete["fxMissing"][0]["amount"], 2.0);
+        assert_eq!(incomplete["buckets"], json!([]));
+        Ok(())
+    }
 }

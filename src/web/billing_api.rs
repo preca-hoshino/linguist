@@ -9,8 +9,9 @@ use serde_json::Value;
 
 use crate::service::api_error::ApiError;
 pub(crate) use crate::service::billing::{
-    AttemptsQuery, DashboardQuery, FxQuery, ReportQuery, query_billing_attempts_value,
-    query_billing_dashboard_value, query_billing_report_value, query_fx_value,
+    AttemptsQuery, DashboardQuery, FxHistoryQuery, FxQuery, ReportQuery,
+    query_billing_attempts_value, query_billing_dashboard_value, query_billing_report_value,
+    query_fx_history_value, query_fx_value,
 };
 use crate::state::AppState;
 
@@ -18,6 +19,7 @@ use crate::state::AppState;
 pub(super) fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/billing/fx", get(exchange_rate))
+        .route("/api/v1/billing/fx/history", get(exchange_history))
         .route("/api/v1/billing/report", get(report))
         .route("/api/v1/billing/attempts", get(attempts))
 }
@@ -32,6 +34,14 @@ pub(super) fn stats_router() -> Router<AppState> {
 /// Returns the cached reference rate without contacting the provider in the request path.
 async fn exchange_rate(State(state): State<AppState>, Query(query): Query<FxQuery>) -> Response {
     billing_http_response(query_fx_value(&state, &query).await)
+}
+
+/// Returns historical reference rates for a currency pair.
+async fn exchange_history(
+    State(state): State<AppState>,
+    Query(query): Query<FxHistoryQuery>,
+) -> Response {
+    billing_http_response(query_fx_history_value(&state, &query).await)
 }
 
 /// Returns cost data for the existing public telemetry dashboard.

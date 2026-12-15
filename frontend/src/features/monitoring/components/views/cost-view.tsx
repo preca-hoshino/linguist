@@ -51,6 +51,11 @@ export function CostView({ data, loading }: CostViewProps) {
 
   return (
     <div className="space-y-6">
+      {data && !data.fxComplete ? (
+        <div role="alert" className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-700 dark:text-amber-300">
+          {t("monitoring.fx.partialCost", { amounts: data.fxMissing.map((item) => formatMoney(item.amount, item.currency)).join(" · ") || "—" })}
+        </div>
+      ) : null}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatKpiCard
           loading={loading}
@@ -63,12 +68,8 @@ export function CostView({ data, loading }: CostViewProps) {
               </span>
             ) : undefined
           }
-          value={
-            currency
-              ? (summary?.totalAmount ?? 0).toFixed(2)
-              : fmtCost(summary?.totalAmount ?? 0)
-          }
-          exactValue={fmtCost(summary?.totalAmount ?? 0)}
+          value={summary?.totalAmount == null ? "—" : currency ? summary.totalAmount.toFixed(2) : fmtCost(summary.totalAmount)}
+          exactValue={summary?.totalAmount == null ? undefined : fmtCost(summary.totalAmount)}
           subValue={t("monitoring.cost.kpi.rawCurrencies", { raw: rawCurrenciesSub })}
           helpText={t("monitoring.cost.kpi.totalCostHelp")}
           icon={<Wallet className="size-4" />}
@@ -76,7 +77,7 @@ export function CostView({ data, loading }: CostViewProps) {
         <StatKpiCard
           loading={loading}
           title={t("monitoring.cost.kpi.per1m")}
-          value={fmtCost(summary?.costPer1mTokens ?? 0)}
+          value={summary?.costPer1mTokens == null ? "—" : fmtCost(summary.costPer1mTokens)}
           subValue={t("monitoring.cost.kpi.per1mSub")}
           helpText={t("monitoring.cost.kpi.per1mHelp")}
           icon={<Calculator className="size-4" />}
@@ -84,7 +85,7 @@ export function CostView({ data, loading }: CostViewProps) {
         <StatKpiCard
           loading={loading}
           title={t("monitoring.cost.kpi.avgPerReq")}
-          value={fmtCost(summary?.avgCostPerRequest ?? 0)}
+          value={summary?.avgCostPerRequest == null ? "—" : fmtCost(summary.avgCostPerRequest)}
           subValue={t("monitoring.cost.kpi.pricedCount", {
             total: formatCompactNumber(summary?.pricedCount ?? 0),
           })}

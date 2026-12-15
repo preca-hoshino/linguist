@@ -108,12 +108,12 @@ pub struct CurrencyTotal {
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CostSummary {
-    /// Total converted spend.
-    pub total_amount: f64,
-    /// Overall unit cost per 1M tokens.
-    pub cost_per_1m_tokens: f64,
-    /// Overall average cost per priced request.
-    pub avg_cost_per_request: f64,
+    /// Total converted spend, absent when any required exchange rate is missing.
+    pub total_amount: Option<f64>,
+    /// Overall unit cost per 1M tokens, absent when conversion is incomplete.
+    pub cost_per_1m_tokens: Option<f64>,
+    /// Overall average cost per priced request, absent when conversion is incomplete.
+    pub avg_cost_per_request: Option<f64>,
     /// Total priced requests.
     pub priced_count: i64,
     /// Total unpriced requests.
@@ -150,10 +150,14 @@ pub struct CostMonitoringResponse {
     pub meta: MonitoringMeta,
     /// Target currency code used for chart values (if convertible).
     pub currency: Option<String>,
+    /// Whether every priced currency/day could be converted.
+    pub fx_complete: bool,
+    /// Original currency amounts excluded due to missing historical rates.
+    pub fx_missing: Vec<CurrencyTotal>,
     /// Window cost summary KPIs.
     pub summary: CostSummary,
-    /// Window 5-bucket component totals.
-    pub component_totals: CostComponentTotals,
+    /// Window component totals, absent when conversion is incomplete.
+    pub component_totals: Option<CostComponentTotals>,
     /// Ordered series keys for stacked model cost chart.
     pub series_keys: Vec<CostSeriesMeta>,
     /// Ordered series keys for stacked project cost chart.
