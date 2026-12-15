@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
@@ -14,10 +14,16 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { usePreferences } from "@/context/preferences-provider";
+import { useRealtime } from "@/context/realtime-provider";
+import { useRealtimeSubscription } from "@/hooks/use-realtime-subscription";
+import { PHASE_ICONS } from "@/features/logs/components/phase-icons";
+import { RequestRowDecoration } from "@/features/logs/components/request-row-decoration";
+import { isActivePhase, type RequestPhase } from "@/features/logs/lifecycle";
+import { useLiveMcpRequests } from "./use-live-mcp-requests";
 import { currencyFlag, formatCompactCurrencyAmount } from "@/lib/currency";
 import { formatShortDateTime } from "@/lib/utils";
 import { DateRangeFilter } from "@/features/logs/components/date-range-filter";
-import { dateRangeBounds, parseLocalDate } from "@/features/logs/date-range";
+import { dateRangeBounds, isWithinDateRange, parseLocalDate } from "@/features/logs/date-range";
 import { McpTransportLabel } from "@/features/mcp-gateway/mcp-transport-label";
 import { formatMs } from "@/features/monitoring/api";
 import { DataTable, type DataTableFilterConfig } from "@/components/data-table";
@@ -87,6 +93,8 @@ interface McpLogRow {
   billingAmount: number | null;
   billingCurrency: string | null;
   billingStatus: string | null;
+  livePhase?: RequestPhase;
+  liveRoot?: string;
 }
 
 interface McpLogsResponse {
@@ -168,6 +176,8 @@ const McpLogTime = memo(function McpLogTime({
 function McpStatusCell({ item }: { item: McpLogRow }) {
   const { t } = useTranslation();
   const failed = Boolean(item.errorLayer) || item.statusCode >= 400 || item.toolIsError;
+  const phase = item.livePhase ?? (failed ? "failed" : "completed");
+  const { Icon, className } = PHASE_ICONS[phase];
   const errorTag =
     item.errorLayer === "transport"
       ? item.statusCode >= 400
@@ -181,7 +191,7 @@ function McpStatusCell({ item }: { item: McpLogRow }) {
           ? "isError"
           : null;
 
-  const tooltip = `${failed ? t("common.failed") : t("common.success")} · HTTP ${item.statusCode}${
+  const tooltip = `${t(`logs.phases.${phase}`)}${item.statusCode ? ` · HTTP ${item.statusCode}` : ""}${
     item.errorLayer ? ` · ${item.errorLayer}` : ""
   }${item.rpcErrorCode != null ? ` (${item.rpcErrorCode})` : ""} · ${formatShortDateTime(
     item.createdAt,
@@ -195,11 +205,7 @@ function McpStatusCell({ item }: { item: McpLogRow }) {
           aria-label={tooltip}
           className="inline-flex items-center gap-1 rounded-md p-1 focus-visible:ring-2 focus-visible:ring-ring"
         >
-          {failed ? (
-            <CircleX className="size-4 text-destructive" />
-          ) : (
-            <CircleCheck className="size-4 text-emerald-500" />
-          )}
+          <Icon className={`size-4 motion-reduce:animate-none ${className}`} />
           {errorTag ? (
             <span className="mono rounded bg-destructive/10 px-1.5 py-0.5 text-[11px] font-medium text-destructive">
               {errorTag}
@@ -258,8 +264,7 @@ export function McpLogsPage() {
       ? rawPageSize
       : preferences.defaultLogsPageSize;
 
-  const [resp, setResp] = useState<McpLogsResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [history, setHistory] = useState<{ key: string; data: McpLogsResponse } | null>(null);
   const [selectedRow, setSelectedRow] = useState<McpLogRow | null>(null);
 
   const updateParams = useCallback(
@@ -276,46 +281,75 @@ export function McpLogsPage() {
     [setSearchParams],
   );
 
-  useEffect(() => {
-    const c = new AbortController();
-    setLoading(true);
-    const qs = new URLSearchParams({
-      page: String(page),
-      pageSize: String(pageSize),
-    });
-    if (selectedMethod || showAllKinds) qs.set("callKind", "all");
-    if (selectedMethod) qs.set("rpcMethod", selectedMethod);
-    if (selectedEndpoint) qs.set("endpointId", selectedEndpoint);
-    if (selectedServer) qs.set("serverId", selectedServer);
-    if (selectedErrorLayer) qs.set("errorLayer", selectedErrorLayer);
-    if (dateBounds.startTime) qs.set("startTime", dateBounds.startTime);
-    if (dateBounds.endTime) qs.set("endTime", dateBounds.endTime);
-
-    fetch(`/api/v1/stats/mcp-recent-requests?${qs.toString()}`, {
-      credentials: "same-origin",
-      signal: c.signal,
-    })
-      .then((r) => (r.ok ? (r.json() as Promise<McpLogsResponse>) : null))
-      .then((d) => {
-        if (d) setResp(d);
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (!c.signal.aborted) setLoading(false);
-      });
-    return () => { c.abort(); };
-  }, [
+  const historyParams = {
     page,
     pageSize,
-    selectedMethod,
-    showAllKinds,
-    selectedEndpoint,
-    selectedServer,
-    selectedErrorLayer,
-    dateBounds,
-  ]);
-
-  const items = resp?.items ?? [];
+    ...(selectedMethod || showAllKinds ? { callKind: "all" } : {}),
+    ...(selectedMethod ? { rpcMethod: selectedMethod } : {}),
+    ...(selectedEndpoint ? { endpointId: selectedEndpoint } : {}),
+    ...(selectedServer ? { serverId: selectedServer } : {}),
+    ...(selectedErrorLayer ? { errorLayer: selectedErrorLayer } : {}),
+    ...dateBounds,
+  };
+  const historyKey = JSON.stringify(historyParams);
+  const { isLiveWs } = useRealtime();
+  const liveRequests = useLiveMcpRequests(isLiveWs);
+  const { isRefreshing } = useRealtimeSubscription<McpLogsResponse>({
+    topic: "stats.mcpRecentRequests",
+    params: historyParams,
+    pollIntervalMs: preferences.pollingIntervalMs || 5000,
+    autoRefresh: preferences.transportMode === "ws" || preferences.pollingIntervalMs > 0,
+    trackLastUpdated: false,
+    onData: (data) => { setHistory({ key: historyKey, data }); },
+    httpFetcher: async (signal) => {
+      const qs = new URLSearchParams(Object.entries(historyParams).map(([key, value]) => [key, String(value)]));
+      const response = await fetch(`/api/v1/stats/mcp-recent-requests?${qs.toString()}`, {
+        credentials: "same-origin", signal,
+      });
+      if (!response.ok) throw new Error("Failed to load MCP logs");
+      return response.json() as Promise<McpLogsResponse>;
+    },
+  });
+  const resp = history?.key === historyKey ? history.data : null;
+  const historyItems = resp?.items ?? [];
+  const persistedIds = new Set(historyItems.map((item) => item.requestUid));
+  const liveItems = page === 1 ? liveRequests.filter((item) => {
+    const terminal = item.phase === "completed" || item.phase === "failed";
+    if (terminal && persistedIds.has(item.attemptUid ?? item.requestUid)) return false;
+    if (item.phase === "failed" && !item.attemptUid) return false;
+    if (!selectedMethod && !showAllKinds && item.callKind !== "business") return false;
+    if (selectedMethod && item.rpcMethod !== selectedMethod) return false;
+    if (selectedEndpoint && item.mcpEndpointId !== selectedEndpoint) return false;
+    if (selectedServer && item.mcpServerId !== selectedServer) return false;
+    if (!isWithinDateRange(item.createdAt, dateBounds)) return false;
+    if (selectedErrorLayer === "ok" && item.phase !== "completed") return false;
+    if (selectedErrorLayer === "error" && item.phase !== "failed") return false;
+    if (["transport", "jsonrpc", "tool"].includes(selectedErrorLayer) && item.errorLayer !== selectedErrorLayer) return false;
+    return true;
+  }).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((item): McpLogRow => ({
+    ...item,
+    requestUid: item.attemptUid ?? item.requestUid,
+    parentRequestUid: item.requestUid,
+    statusCode: item.statusCode ?? 0,
+    rpcErrorCode: null,
+    toolIsError: item.errorLayer === "tool",
+    upstreamToolName: null,
+    requestBytes: 0,
+    responseBytes: 0,
+    totalDurationMs: 0,
+    gatewayOverheadMs: 0,
+    sessionInitMs: 0,
+    billingAmount: null,
+    billingCurrency: null,
+    billingStatus: null,
+    livePhase: item.phase,
+    liveRoot: item.requestUid,
+  })) : [];
+  const liveIds = new Set(liveItems.map((item) => item.requestUid));
+  const finishedRoots = new Map(liveRequests
+    .filter((item) => item.attemptUid && (item.phase === "completed" || item.phase === "failed"))
+    .map((item) => [item.attemptUid, item.requestUid]));
+  const items = [...liveItems, ...historyItems.filter((item) => !liveIds.has(item.requestUid))];
   const total = resp?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / Math.max(1, pageSize)));
   const endpoints = useMemo(() => resp?.endpoints ?? [], [resp]);
@@ -444,6 +478,7 @@ export function McpLogsPage() {
         meta: { label: t("mcpLogs.columns.payload") },
         header: () => t("mcpLogs.columns.payload"),
         cell: ({ row: { original: item } }) => {
+          if (item.livePhase) return <span className="text-muted-foreground">—</span>;
           const totalBytes = item.requestBytes + item.responseBytes;
           return (
             <Tooltip>
@@ -512,7 +547,7 @@ export function McpLogsPage() {
         meta: { label: t("mcpLogs.columns.latency") },
         header: () => <div className="text-end">{t("mcpLogs.columns.latency")}</div>,
         cell: ({ row: { original: item } }) => (
-          <div className="text-end tabular-nums">
+          item.livePhase ? <div className="text-end text-muted-foreground">—</div> : <div className="text-end tabular-nums">
             <div className={`mono text-xs font-semibold ${latencyColorClass(item.totalDurationMs)}`}>
               {formatMs(item.totalDurationMs)}
             </div>
@@ -531,7 +566,7 @@ export function McpLogsPage() {
         cell: ({ row: { original: item } }) => (
           <div className="flex items-center justify-end gap-1">
             <McpLogTime iso={item.createdAt} formatters={formatters} />
-            <DropdownMenu modal={false}>
+            {!item.livePhase && <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <Button
                   type="button"
@@ -553,7 +588,7 @@ export function McpLogsPage() {
                   {t("mcpLogs.viewDetails")}
                 </DropdownMenuItem>
               </DropdownMenuContent>
-            </DropdownMenu>
+            </DropdownMenu>}
           </div>
         ),
       },
@@ -671,8 +706,8 @@ export function McpLogsPage() {
           columns={columns}
           initialColumnVisibility={{ billing: false }}
           data={items}
-          isLoading={loading && !resp}
-          isFetching={loading && Boolean(resp)}
+          isLoading={isRefreshing && !resp}
+          isFetching={isRefreshing && Boolean(resp)}
           hideSearch
           filters={filters}
           extraFilters={
@@ -726,9 +761,14 @@ export function McpLogsPage() {
               }
             });
           }}
-          getRowId={(item) => item.requestUid}
+          getRowId={(item) => {
+            const root = item.liveRoot ?? finishedRoots.get(item.requestUid);
+            return root ? `request-${root}` : `attempt-${item.requestUid}`;
+          }}
+          renderRowDecoration={(row) => <RequestRowDecoration rowVersion={row.original} active={isActivePhase(row.original.livePhase)} />}
+          getRowProps={(row) => ({ className: isActivePhase(row.original.livePhase) ? "logs-request-row logs-active-row bg-primary/[0.035]" : "logs-request-row" })}
           onRowClick={(row) => {
-            setSelectedRow(row.original);
+            if (!row.original.livePhase) setSelectedRow(row.original);
           }}
         />
       </Main>

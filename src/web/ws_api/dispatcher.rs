@@ -5,6 +5,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::auth::session::AdminSession;
+use crate::mcp_gateway::admin_api::{McpLogsQuery, query_recent_mcp_logs_value};
 use crate::service::api_error::ApiError;
 use crate::service::billing::{
     AttemptsQuery, DashboardQuery, FxQuery, ReportQuery, query_billing_attempts_value,
@@ -302,7 +303,14 @@ pub(super) fn validate_subscription(topic: &str, params: &Value) -> Result<(), A
             let _: DashboardQuery = parse_params(params.clone())?;
             Ok(())
         }
-        "stats.requestLifecycle" | "stats.scriptLogLifecycle" | "catalog.status" => Ok(()),
+        "stats.requestLifecycle"
+        | "stats.mcpRequestLifecycle"
+        | "stats.scriptLogLifecycle"
+        | "catalog.status" => Ok(()),
+        "stats.mcpRecentRequests" => {
+            let _: McpLogsQuery = parse_params(params.clone())?;
+            Ok(())
+        }
         "catalog.list" | "catalog.detail" => {
             let _: CatalogResourceParams = parse_params(params.clone())?;
             Ok(())
@@ -339,6 +347,12 @@ pub(super) async fn evaluate_topic_push(
             json!({"items": items, "dropped": dropped}),
         ));
     }
+    if topic == "stats.mcpRequestLifecycle" {
+        return Ok((
+            PushMode::Snapshot,
+            json!({ "items": state.realtime.mcp_request_snapshot() }),
+        ));
+    }
     if topic == "stats.requestLifecycle" {
         return Ok((
             PushMode::Snapshot,
@@ -358,6 +372,10 @@ pub(super) async fn evaluate_topic_push(
         "stats.dailyModels" => {
             let query: DailyModelsQuery = parse_params(params.clone())?;
             query_daily_models_value(state, &query, bypass_cache).await?
+        }
+        "stats.mcpRecentRequests" => {
+            let query: McpLogsQuery = parse_params(params.clone())?;
+            query_recent_mcp_logs_value(state, &query).await?
         }
         "stats.recentRequests" => {
             let query: RecentRequestsQuery = parse_params(params.clone())?;

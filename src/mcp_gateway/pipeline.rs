@@ -630,13 +630,18 @@ async fn execute_builtin_admin_rpc(
         mcp_server_icon: srv_icon,
         transport_type: "builtin".to_string(),
         rpc_method: method.to_string(),
+        call_kind: call_kind.to_string(),
         tool_name: tool_name.clone(),
         attempt_index: 1,
+        is_fallback: false,
         status_code: None,
         error_layer: None,
         is_stream: false,
     });
 
+    state.realtime.update_mcp_request(request_uid, |item| {
+        item.phase = "waiting".into();
+    });
     match call_builtin_admin(state, false, &body).await {
         Ok(up) => {
             let final_body = restore_rpc_id(up.body.clone(), rpc_id);
@@ -1036,8 +1041,10 @@ async fn execute_forwarded_rpc(
         mcp_server_icon: primary_server.icon.clone(),
         transport_type: primary_server.transport_type.as_str().to_string(),
         rpc_method: method.to_string(),
+        call_kind: call_kind.to_string(),
         tool_name: tool_name.clone(),
         attempt_index: 1,
+        is_fallback: false,
         status_code: None,
         error_layer: None,
         is_stream: false,
@@ -1056,6 +1063,11 @@ async fn execute_forwarded_rpc(
         }
     }
     if candidates.is_empty() {
+        state.realtime.update_mcp_request(parent_uid, |item| {
+            item.phase = "failed".into();
+            item.status_code = Some(503);
+            item.error_layer = Some("gateway".into());
+        });
         return jsonrpc_http_error(
             StatusCode::SERVICE_UNAVAILABLE,
             rpc_id,
@@ -1077,6 +1089,17 @@ async fn execute_forwarded_rpc(
             total_attempt_index = total_attempt_index.saturating_add(1);
             let attempt_index = total_attempt_index;
             let attempt_uid = Uuid::new_v4();
+            state.realtime.update_mcp_request(parent_uid, |item| {
+                item.phase = "sending".into();
+                item.attempt_uid = Some(attempt_uid);
+                item.attempt_index = u16::try_from(attempt_index).unwrap_or(1);
+                item.is_fallback = *is_fallback;
+                item.mcp_server_id.clone_from(&server.id);
+                item.mcp_server_slug.clone_from(&server.slug);
+                item.mcp_server_name.clone_from(&server.name);
+                item.mcp_server_icon.clone_from(&server.icon);
+                item.transport_type = server.transport_type.as_str().to_string();
+            });
             let attempt_start = Instant::now();
             let mut attempt_overrides = base_overrides.clone();
             let mut attempt_body = body.clone();
@@ -1242,7 +1265,7 @@ async fn execute_forwarded_rpc(
             let attempt_prep_ms = attempt_start.elapsed().as_secs_f64() * 1000.0;
 
             state.realtime.update_mcp_request(parent_uid, |item| {
-                item.phase = "invoking".into();
+                item.phase = "waiting".into();
                 item.attempt_uid = Some(attempt_uid);
                 item.attempt_index = u16::try_from(attempt_index).unwrap_or(1);
                 item.mcp_server_id.clone_from(&server.id);
@@ -2003,6 +2026,11 @@ async fn execute_forwarded_rpc(
         }
     }
 
+    state.realtime.update_mcp_request(parent_uid, |item| {
+        item.phase = "failed".into();
+        item.status_code = Some(502);
+        item.error_layer = Some("transport".into());
+    });
     jsonrpc_http_error(
         StatusCode::BAD_GATEWAY,
         rpc_id,

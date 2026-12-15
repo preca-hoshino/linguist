@@ -323,11 +323,17 @@ async fn handle_socket(socket: WebSocket, state: AppState, session: AdminSession
                         }
                     }
                     Ok(signal) => {
-                        if let RealtimeSignal::RequestLifecycle { item } = &signal {
+                        let lifecycle = match &signal {
+                            RealtimeSignal::RequestLifecycle { item } =>
+                                Some(("stats.requestLifecycle", json!({ "item": item }))),
+                            RealtimeSignal::McpRequestLifecycle { item } =>
+                                Some(("stats.mcpRequestLifecycle", json!({ "item": item }))),
+                            _ => None,
+                        };
+                        if let Some((topic, data)) = lifecycle {
                             for (sub_id, entry) in &mut subs {
-                                if entry.topic == "stats.requestLifecycle" {
-                                    // If the initial snapshot is still in flight, request another
-                                    // snapshot instead of allowing it to overwrite a newer delta.
+                                if entry.topic == topic {
+                                    // Avoid letting an in-flight snapshot overwrite a newer event.
                                     if entry.inflight {
                                         entry.dirty = true;
                                     } else {
@@ -335,7 +341,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, session: AdminSession
                                         let frame = ServerFrame::Push {
                                             sub_id: sub_id.clone(), topic: entry.topic.clone(),
                                             seq: entry.seq, ts: Utc::now().timestamp_millis(),
-                                            mode: PushMode::Delta, data: json!({ "item": item }),
+                                            mode: PushMode::Delta, data: data.clone(),
                                         };
                                         if out_tx.try_send(frame).is_err() { entry.dirty = true; }
                                     }
@@ -645,6 +651,7 @@ fn topic_min_interval(state: &AppState, topic: &str) -> Duration {
     match topic {
         "monitoring.runtime"
         | "stats.requestLifecycle"
+        | "stats.mcpRequestLifecycle"
         | "catalog.status"
         | "catalog.list"
         | "catalog.detail" => Duration::ZERO,

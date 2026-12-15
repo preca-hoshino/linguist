@@ -120,10 +120,14 @@ pub struct LiveMcpRequest {
     pub transport_type: String,
     /// JSON-RPC method.
     pub rpc_method: String,
+    /// Business call or protocol frame.
+    pub call_kind: String,
     /// Tool name if applicable.
     pub tool_name: Option<String>,
     /// 1-based attempt index.
     pub attempt_index: u16,
+    /// Whether the selected server is a fallback.
+    pub is_fallback: bool,
     /// Final HTTP status code.
     pub status_code: Option<u16>,
     /// Three-layer error classification.
@@ -325,9 +329,14 @@ impl RealtimeHub {
         let Ok(mut map) = self.mcp_requests.lock() else {
             return Vec::new();
         };
-        let cutoff = chrono::Utc::now() - chrono::Duration::seconds(60);
+        let now = chrono::Utc::now();
         map.retain(|_, item| {
-            !matches!(item.phase.as_str(), "completed" | "failed") || item.updated_at >= cutoff
+            let seconds = if matches!(item.phase.as_str(), "completed" | "failed") {
+                60
+            } else {
+                7200
+            };
+            (now - item.updated_at).num_seconds() < seconds
         });
         let mut items: Vec<LiveMcpRequest> = map.values().cloned().collect();
         items.sort_by_key(|item| std::cmp::Reverse(item.created_at));
@@ -340,8 +349,12 @@ impl RealtimeHub {
             if map.len() >= 256
                 && let Some(evict) = map
                     .iter()
-                    .filter(|(_, v)| matches!(v.phase.as_str(), "completed" | "failed"))
-                    .min_by_key(|(_, v)| v.updated_at)
+                    .min_by_key(|(_, v)| {
+                        (
+                            !matches!(v.phase.as_str(), "completed" | "failed"),
+                            v.updated_at,
+                        )
+                    })
                     .map(|(k, _)| *k)
             {
                 map.remove(&evict);

@@ -255,6 +255,60 @@ async fn ws_full_realtime_lifecycle_and_parallel_http(pool: PgPool) {
     assert_eq!(next["data"]["item"]["phase"], "waiting");
     assert!(next["data"]["item"]["version"].as_u64() > delta["data"]["item"]["version"].as_u64());
 
+    // MCP lifecycle uses the same snapshot/delta contract and contains no payloads.
+    ws.send(Message::Text(
+        json!({ "type": "sub", "id": "s-mcp-live", "subId": "mcp-live", "topic": "stats.mcpRequestLifecycle", "params": {} })
+            .to_string().into(),
+    )).await.unwrap();
+    let ack: Value =
+        serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert_eq!(ack["ok"], true);
+    let snapshot: Value =
+        serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert_eq!(snapshot["mode"], "snapshot");
+    assert_eq!(snapshot["data"]["items"], json!([]));
+    let mcp_id = uuid::Uuid::new_v4();
+    state
+        .realtime
+        .start_mcp_request(linguist::realtime::LiveMcpRequest {
+            request_uid: mcp_id,
+            attempt_uid: None,
+            version: 1,
+            phase: "received".into(),
+            created_at: now,
+            updated_at: now,
+            mcp_endpoint_id: "ep".into(),
+            mcp_endpoint_slug: "endpoint".into(),
+            mcp_endpoint_name: "Endpoint".into(),
+            mcp_endpoint_icon: String::new(),
+            mcp_server_id: "server".into(),
+            mcp_server_slug: "upstream".into(),
+            mcp_server_name: "Upstream".into(),
+            mcp_server_icon: String::new(),
+            transport_type: "streamable_http".into(),
+            rpc_method: "tools/call".into(),
+            call_kind: "business".into(),
+            tool_name: Some("search".into()),
+            attempt_index: 1,
+            is_fallback: false,
+            status_code: None,
+            error_layer: None,
+            is_stream: false,
+        });
+    let delta: Value =
+        serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert_eq!(delta["topic"], "stats.mcpRequestLifecycle");
+    assert_eq!(delta["data"]["item"]["requestUid"], mcp_id.to_string());
+    assert_eq!(delta["data"]["item"]["phase"], "received");
+    assert!(delta["data"]["item"].get("arguments").is_none());
+    state
+        .realtime
+        .update_mcp_request(mcp_id, |item| item.phase = "waiting".into());
+    let next: Value =
+        serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert_eq!(next["data"]["item"]["phase"], "waiting");
+    assert!(next["data"]["item"]["version"].as_u64() > delta["data"]["item"]["version"].as_u64());
+
     // 6. Write RPC without CSRF token is rejected with 403 csrf_mismatch.
     ws.send(Message::Text(
         json!({
