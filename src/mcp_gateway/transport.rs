@@ -64,7 +64,9 @@ pub async fn call_upstream(
     timeout_ms: u64,
 ) -> Result<UpstreamMcpResponse> {
     match server.transport_type {
-        McpTransportType::Builtin => call_builtin(state, overrides, payload).await,
+        McpTransportType::Builtin => {
+            call_builtin_admin(state, overrides.force_read_only, payload).await
+        }
         McpTransportType::StreamableHttp => {
             call_streamable_http(&state.http_client, server, payload, overrides, timeout_ms).await
         }
@@ -76,9 +78,12 @@ pub async fn call_upstream(
 }
 
 /// In-process dispatch to the built-in Linguist Admin MCP runtime.
-async fn call_builtin(
+///
+/// # Errors
+/// Returns an error when built-in Admin MCP is disabled in settings or unavailable.
+pub async fn call_builtin_admin(
     state: &AppState,
-    overrides: &UpstreamRequestOverrides,
+    force_read_only: bool,
     payload: &Value,
 ) -> Result<UpstreamMcpResponse> {
     let started = Instant::now();
@@ -92,10 +97,9 @@ async fn call_builtin(
                 if !settings.enabled {
                     bail!("Built-in Linguist Admin MCP is disabled in settings");
                 }
-                let force_ro = overrides.force_read_only;
                 crate::mcp::auth::McpAccessPolicy {
-                    read_only: !settings.allow_write_operations || force_ro,
-                    allow_destructive: settings.allow_destructive_operations && !force_ro,
+                    read_only: !settings.allow_write_operations || force_read_only,
+                    allow_destructive: settings.allow_destructive_operations && !force_read_only,
                     allow_code_mode: settings.allow_code_mode,
                     redact_secrets: settings.redact_secrets,
                     scopes: crate::mcp::auth::McpScopeSet::from_flags(
@@ -110,7 +114,7 @@ async fn call_builtin(
             }
             Err(_) => crate::mcp::auth::McpAccessPolicy::full_access(true),
         }
-    } else if overrides.force_read_only {
+    } else if force_read_only {
         crate::mcp::auth::McpAccessPolicy::read_only_all(true)
     } else {
         crate::mcp::auth::McpAccessPolicy::full_access(true)

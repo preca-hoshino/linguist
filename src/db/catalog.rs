@@ -305,6 +305,7 @@ impl CatalogProvider for PgCatalogProvider {
                     name: e.name,
                     icon: e.icon,
                     enabled: e.enabled,
+                    is_system: e.is_system,
                     api_key: e.api_key,
                     previous_api_key: e.previous_api_key,
                     previous_api_key_expires_at: e.previous_api_key_expires_at,

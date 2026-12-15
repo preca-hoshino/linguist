@@ -33,6 +33,15 @@ interface AdminSettings {
   maxOutputChars: number;
 }
 
+interface BuiltinEndpoint {
+  id: string;
+  slug: string;
+  name: string;
+  icon: string;
+  enabled: boolean;
+  allowQueryToken: boolean;
+}
+
 interface BoundEndpoint {
   id: string;
   slug: string;
@@ -96,6 +105,7 @@ export function McpSettings() {
   const { t } = useTranslation();
   const { csrfToken } = useAuth();
   const [settings, setSettings] = useState<AdminSettings | null>(null);
+  const [builtinEndpoint, setBuiltinEndpoint] = useState<BuiltinEndpoint | null>(null);
   const [boundEndpoints, setBoundEndpoints] = useState<BoundEndpoint[]>([]);
   const [saving, setSaving] = useState(false);
 
@@ -104,9 +114,11 @@ export function McpSettings() {
     if (res.ok) {
       const data = (await res.json()) as {
         settings: AdminSettings;
+        builtinEndpoint?: BuiltinEndpoint | null;
         boundEndpoints: BoundEndpoint[];
       };
       setSettings(data.settings);
+      setBuiltinEndpoint(data.builtinEndpoint ?? null);
       setBoundEndpoints(data.boundEndpoints);
     }
   }, []);
@@ -362,30 +374,51 @@ export function McpSettings() {
               </Link>
             </Button>
           </CardHeader>
-          <CardContent className="space-y-2">
-            {boundEndpoints.length === 0 ? (
-              <p className="text-xs text-muted-foreground">{t("settings.mcp.noBindings")}</p>
-            ) : (
-              boundEndpoints.map((ep) => (
-                <div
-                  key={ep.id}
-                  className="flex items-center justify-between rounded border px-3 py-2 text-sm"
-                >
-                  <div>
-                    <span className="font-medium">{ep.name}</span>{" "}
-                    <span className="mono text-xs text-muted-foreground">/mcp/{ep.slug}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {ep.readOnlyOnly ? (
-                      <Badge variant="outline">{t("settings.mcp.readOnlyBadge")}</Badge>
-                    ) : null}
-                    <Badge variant={ep.enabled ? "secondary" : "outline"}>
-                      {ep.enabled ? t("common.enabled") : t("common.disabled")}
-                    </Badge>
-                  </div>
+          <CardContent className="space-y-3">
+            {builtinEndpoint ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/35 bg-emerald-500/5 px-3 py-2.5 text-sm">
+                <div>
+                  <span className="font-medium">{builtinEndpoint.name}</span>{" "}
+                  <span className="mono text-xs text-muted-foreground">/mcp/{builtinEndpoint.slug}</span>
                 </div>
-              ))
+                <div className="flex items-center gap-2">
+                  <Badge variant={builtinEndpoint.enabled ? "secondary" : "outline"}>
+                    {builtinEndpoint.enabled ? t("common.enabled") : t("common.disabled")}
+                  </Badge>
+                  <Button variant="outline" size="sm" asChild>
+                    <Link to={`/mcp-endpoints?edit=${encodeURIComponent(builtinEndpoint.id)}`}>
+                      {t("settings.mcp.configureEndpointBtn")}
+                    </Link>
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">{t("settings.mcp.noBindings")}</p>
             )}
+
+            {boundEndpoints.length > 0 ? (
+              <div className="space-y-2 border-t pt-2.5">
+                {boundEndpoints.map((ep) => (
+                  <div
+                    key={ep.id}
+                    className="flex items-center justify-between rounded border px-3 py-2 text-sm"
+                  >
+                    <div>
+                      <span className="font-medium">{ep.name}</span>{" "}
+                      <span className="mono text-xs text-muted-foreground">/mcp/{ep.slug}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {ep.readOnlyOnly ? (
+                        <Badge variant="outline">{t("settings.mcp.readOnlyBadge")}</Badge>
+                      ) : null}
+                      <Badge variant={ep.enabled ? "secondary" : "outline"}>
+                        {ep.enabled ? t("common.enabled") : t("common.disabled")}
+                      </Badge>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : null}
           </CardContent>
         </Card>
       </div>

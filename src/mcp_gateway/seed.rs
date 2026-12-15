@@ -21,10 +21,11 @@ pub async fn seed_mcp_demo(
     tz_offset_secs: i32,
     days: u32,
 ) -> Result<usize> {
-    let existing_eps: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM catalog_mcp_endpoints WHERE NOT is_deleted")
-            .fetch_one(pool)
-            .await?;
+    let existing_eps: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM catalog_mcp_endpoints WHERE NOT is_deleted AND NOT is_system",
+    )
+    .fetch_one(pool)
+    .await?;
 
     let (srv_admin, srv_gh, srv_brave, srv_pg, ep_admin, ep_coding, ep_sre, ep_ro) = if existing_eps
         == 0
@@ -393,21 +394,29 @@ async fn seed_mcp_catalog(
         .await?;
     }
 
-    let ep_admin = generate_random(EntityKind::McpEndpoint)?;
+    let ep_admin: String = if let Some(existing_sys) = sqlx::query_scalar::<_, String>(
+        "SELECT id FROM catalog_mcp_endpoints WHERE is_system AND NOT is_deleted LIMIT 1",
+    )
+    .fetch_optional(pool)
+    .await?
+    {
+        existing_sys
+    } else {
+        let id = "mep_00000000".to_string();
+        sqlx::query(
+            "INSERT INTO catalog_mcp_endpoints (id, slug, position, name, icon, enabled, is_system, api_key, allow_query_token) \
+             VALUES ($1,'linguist-admin',0,'Linguist 管理端 MCP','system',TRUE,TRUE,'lin-mcp-DemoAdminKey0001_LinguistAdminSeed01',TRUE)",
+        )
+        .bind(&id)
+        .execute(pool)
+        .await?;
+        id
+    };
     let ep_coding = generate_random(EntityKind::McpEndpoint)?;
     let ep_sre = generate_random(EntityKind::McpEndpoint)?;
     let ep_ro = generate_random(EntityKind::McpEndpoint)?;
 
     let endpoints = [
-        (
-            &ep_admin,
-            0i64,
-            "linguist-admin",
-            "Linguist 管理员入口",
-            "terminal",
-            "lin-mcp-DemoAdminKey0001_LinguistAdminSeed01",
-            true,
-        ),
         (
             &ep_coding,
             1i64,
@@ -455,20 +464,18 @@ async fn seed_mcp_catalog(
 
     let routes = [
         (
-            "linguist-admin-route",
+            "readonly-ops-route",
             0i64,
-            "管理端内置路由",
-            "terminal",
-            vec!["builtin", "admin"],
+            "只读管理审计路由",
+            "eye",
+            vec!["readonly", "admin"],
             vec!["onMcpListTools"],
             json!([
-                { "endpoints": ["linguist-admin"], "server": "linguist-admin", "fallbacks": [], "enabled": true, "namespacePrefix": "", "allowTools": null, "denyTools": [], "readOnlyOnly": false },
                 { "endpoints": ["readonly-ops"], "server": "linguist-admin", "fallbacks": [], "enabled": true, "namespacePrefix": "", "allowTools": null, "denyTools": [], "readOnlyOnly": true }
             ]),
-            r#"export const tags = ["builtin", "admin"];
+            r#"export const tags = ["readonly", "admin"];
 
 export const bindings: McpRouteBindingSpec[] = [
-  { endpoint: "linguist-admin", server: "linguist-admin" },
   { endpoint: "readonly-ops", server: "linguist-admin", readOnly: true },
 ];
 

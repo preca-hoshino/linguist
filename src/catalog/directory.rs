@@ -286,14 +286,24 @@ impl EntityDirectory {
             return (id.into(), "系统".into(), "system".into(), false);
         }
         if let Some(entry) = self.mcp_endpoints.get(id) {
+            let icon = if id == "mep_00000000" && entry.icon.trim().is_empty() {
+                "system".to_string()
+            } else {
+                entry.icon.clone()
+            };
             (
                 entry.slug.clone(),
                 entry.name.clone(),
-                entry.icon.clone(),
+                icon,
                 entry.is_deleted,
             )
         } else {
-            (id.to_string(), id.to_string(), "webhook".to_string(), false)
+            let icon = if id == "mep_00000000" {
+                "system".to_string()
+            } else {
+                "webhook".to_string()
+            };
+            (id.to_string(), id.to_string(), icon, false)
         }
     }
 

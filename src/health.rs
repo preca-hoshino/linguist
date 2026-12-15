@@ -183,7 +183,7 @@ async fn claim_mcp_job(pool: &PgPool, revision: i64) -> Result<Option<McpJob>, s
             SELECT h.mcp_server_id,ms.interval_secs,ms.timeout_ms
             FROM mcp_server_health h JOIN catalog_mcp_servers s ON s.id=h.mcp_server_id
             CROSS JOIN mcp_health_settings ms CROSS JOIN catalog_state c
-            WHERE c.revision=$1 AND ms.enabled AND s.enabled AND s.health_enabled AND NOT s.is_deleted
+            WHERE c.revision=$1 AND ms.enabled AND s.enabled AND s.health_enabled AND NOT s.is_deleted AND NOT s.is_system
               AND h.next_at<=now() AND (h.lease_until IS NULL OR h.lease_until<now())
             ORDER BY h.next_at LIMIT 1 FOR UPDATE OF h SKIP LOCKED)
         UPDATE mcp_server_health h SET lease=$2,lease_until=now()+((due.timeout_ms/1000)+60)*interval '1 second',

@@ -193,13 +193,14 @@ MCP_SERVERS = [
 
 MCP_ENDPOINTS = [
     {
-        "id": "mep_5c586443",
+        "id": "mep_00000000",
         "slug": "linguist-admin",
-        "name": "Linguist 管理员入口",
-        "icon": "mcp",
+        "name": "Linguist 管理端 MCP",
+        "icon": "system",
+        "is_system": True,
         "api_key": "lin-mcp-DemoAdminKey0001_LinguistAdminSeed01",
         "currency": "CNY",
-        "servers": [("msv_00000000", None, "", False)],
+        "servers": [],
     },
     {
         "id": "mep_21efbf1f",
@@ -799,7 +800,7 @@ def cmd_seed_mcp(args: argparse.Namespace) -> None:
             ) VALUES (
                 {sql_literal(srv['id'])}, {sql_literal(srv['slug'])}, {pos}, {sql_literal(srv['name'])},
                 {sql_literal(srv['icon'])}, true, {sql_literal(srv['is_system'])}, {sql_literal(srv['transport_type'])},
-                {sql_literal(srv['transport_config'])}, true, 'list_tools', false, NULL, now()
+                {sql_literal(srv['transport_config'])}, {sql_literal(not srv['is_system'])}, 'list_tools', false, NULL, now()
             )
             ON CONFLICT (id) DO UPDATE SET
                 slug = EXCLUDED.slug,
@@ -836,34 +837,36 @@ def cmd_seed_mcp(args: argparse.Namespace) -> None:
                 last_error = EXCLUDED.last_error;
             """.strip()
         )
-        health_status = "degraded" if srv["sync_error"] else "healthy"
-        stmts.append(
-            f"""
-            INSERT INTO mcp_server_health (mcp_server_id, next_at, lease, lease_until, suspended_at, reason, snapshot)
-            VALUES (
-                {sql_literal(srv['id'])}, now() + interval '5 minutes', NULL, NULL,
-                {'now() - interval \'12 minutes\'' if srv['sync_error'] else 'NULL'},
-                {sql_literal(srv['sync_error'])},
-                {sql_literal({'status': health_status, 'latency_ms': srv['base_ms'], 'checked_at': dt.datetime.now(dt.timezone.utc).isoformat()})}
+        if not srv["is_system"]:
+            health_status = "degraded" if srv["sync_error"] else "healthy"
+            stmts.append(
+                f"""
+                INSERT INTO mcp_server_health (mcp_server_id, next_at, lease, lease_until, suspended_at, reason, snapshot)
+                VALUES (
+                    {sql_literal(srv['id'])}, now() + interval '5 minutes', NULL, NULL,
+                    {'now() - interval \'12 minutes\'' if srv['sync_error'] else 'NULL'},
+                    {sql_literal(srv['sync_error'])},
+                    {sql_literal({'status': health_status, 'latency_ms': srv['base_ms'], 'checked_at': dt.datetime.now(dt.timezone.utc).isoformat()})}
+                )
+                ON CONFLICT (mcp_server_id) DO UPDATE SET
+                    next_at = EXCLUDED.next_at,
+                    suspended_at = EXCLUDED.suspended_at,
+                    reason = EXCLUDED.reason,
+                    snapshot = EXCLUDED.snapshot;
+                """.strip()
             )
-            ON CONFLICT (mcp_server_id) DO UPDATE SET
-                next_at = EXCLUDED.next_at,
-                suspended_at = EXCLUDED.suspended_at,
-                reason = EXCLUDED.reason,
-                snapshot = EXCLUDED.snapshot;
-            """.strip()
-        )
 
     srv_slug_by_id = {s["id"]: s["slug"] for s in MCP_SERVERS}
     for pos, ep in enumerate(MCP_ENDPOINTS):
+        ep_is_system = bool(ep.get("is_system", False))
         stmts.append(
             f"""
             INSERT INTO catalog_mcp_endpoints (
-                id, slug, position, name, icon, enabled, api_key, allow_query_token,
+                id, slug, position, name, icon, enabled, is_system, api_key, allow_query_token,
                 is_deleted, deleted_at, updated_at
             ) VALUES (
                 {sql_literal(ep['id'])}, {sql_literal(ep['slug'])}, {pos}, {sql_literal(ep['name'])},
-                {sql_literal(ep['icon'])}, true, {sql_literal(ep['api_key'])}, false,
+                {sql_literal(ep['icon'])}, true, {sql_literal(ep_is_system)}, {sql_literal(ep['api_key'])}, false,
                 false, NULL, now()
             )
             ON CONFLICT (id) DO UPDATE SET
@@ -872,12 +875,15 @@ def cmd_seed_mcp(args: argparse.Namespace) -> None:
                 name = EXCLUDED.name,
                 icon = EXCLUDED.icon,
                 enabled = true,
+                is_system = EXCLUDED.is_system,
                 api_key = EXCLUDED.api_key,
                 is_deleted = false,
                 deleted_at = NULL,
                 updated_at = now();
             """.strip()
         )
+        if ep_is_system:
+            continue
         route_bindings = []
         for srv_id, fb_id, ns, ro in ep["servers"]:
             route_bindings.append(

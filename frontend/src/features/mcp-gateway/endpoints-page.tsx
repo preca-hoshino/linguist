@@ -8,6 +8,7 @@ import {
   Code2,
   Copy,
   GitCompareArrows,
+  Lock,
   MoreVertical,
   Pencil,
   Plus,
@@ -352,21 +353,39 @@ export function McpEndpointsPage() {
         accessorKey: "bindingCount",
         meta: { label: t("mcpGateway.endpoints.colBindings") },
         header: ({ column }) => <DataTableColumnHeader column={column} title={t("mcpGateway.endpoints.colBindings")} />,
-        cell: ({ row }) => (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="-ms-2 h-7 gap-1.5 px-2 text-xs font-medium text-primary hover:bg-muted/80"
-            asChild
-          >
-            <Link to="/mcp-routes">
-              <GitCompareArrows className="size-3.5" />
-              <span className="mono tabular-nums">
-                {t("mcpGateway.common.bindingsCount", { count: row.original.bindingCount })}
-              </span>
-            </Link>
-          </Button>
-        ),
+        cell: ({ row }) => {
+          const ep = row.original;
+          if (ep.isSystem) {
+            return (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="-ms-2 h-7 gap-1.5 px-2 text-xs font-medium text-emerald-600 hover:bg-muted/80 dark:text-emerald-400"
+                asChild
+              >
+                <Link to="/settings/mcp">
+                  <Lock className="size-3.5" />
+                  <span>{t("mcpGateway.endpoints.builtinDirectLabel")}</span>
+                </Link>
+              </Button>
+            );
+          }
+          return (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="-ms-2 h-7 gap-1.5 px-2 text-xs font-medium text-primary hover:bg-muted/80"
+              asChild
+            >
+              <Link to="/mcp-routes">
+                <GitCompareArrows className="size-3.5" />
+                <span className="mono tabular-nums">
+                  {t("mcpGateway.common.bindingsCount", { count: ep.bindingCount })}
+                </span>
+              </Link>
+            </Button>
+          );
+        },
       },
       {
         id: "scriptCount",
@@ -375,6 +394,9 @@ export function McpEndpointsPage() {
         header: ({ column }) => <DataTableColumnHeader column={column} title={t("mcpGateway.endpoints.colScripts")} />,
         cell: ({ row }) => {
           const item = row.original;
+          if (item.isSystem) {
+            return <span className="text-xs text-muted-foreground">—</span>;
+          }
           const summary = item.scriptsSummary ?? [];
           const hooks = item.derivedHooks ?? [];
           const trigger = (
@@ -494,14 +516,18 @@ export function McpEndpointsPage() {
                       </>
                     )}
                   </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    variant="destructive"
-                    onSelect={() => void handleDelete(ep)}
-                  >
-                    <Trash2 className="size-4" />
-                    <span>{t("catalog.actions.delete")}</span>
-                  </DropdownMenuItem>
+                  {!ep.isSystem ? (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        variant="destructive"
+                        onSelect={() => void handleDelete(ep)}
+                      >
+                        <Trash2 className="size-4" />
+                        <span>{t("catalog.actions.delete")}</span>
+                      </DropdownMenuItem>
+                    </>
+                  ) : null}
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>

@@ -9,7 +9,6 @@ import {
   Copy,
   Globe,
   KeyRound,
-  Lock,
   MoreVertical,
   Pencil,
   Plus,
@@ -19,7 +18,6 @@ import {
   Trash2,
   Wrench,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { useAuth } from "@/context/auth-provider";
 import { useRealtime } from "@/context/realtime-provider";
@@ -73,38 +71,26 @@ function transportLabel(t: McpServerListItem["transportType"]): string {
     case "stdio":
       return "Stdio";
     case "builtin":
-      return "Builtin";
+      return "Streamable HTTP";
   }
 }
 
 function TransportIcon({
   type,
-  isSystem,
 }: {
   type: McpServerListItem["transportType"];
-  isSystem: boolean;
 }) {
   switch (type) {
-    case "streamable_http":
-      return <Globe className="size-4 shrink-0 text-muted-foreground" />;
     case "sse":
       return <Radio className="size-4 shrink-0 text-muted-foreground" />;
     case "stdio":
       return <Terminal className="size-4 shrink-0 text-muted-foreground" />;
-    case "builtin":
-      return (
-        <Lock
-          className={cn(
-            "size-4 shrink-0",
-            isSystem ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground",
-          )}
-        />
-      );
+    default:
+      return <Globe className="size-4 shrink-0 text-muted-foreground" />;
   }
 }
 
 function transportTarget(item: McpServerListItem): string {
-  if (item.transportType === "builtin") return "linguist://admin-mcp";
   if (item.transportType === "stdio") {
     const cmd = typeof item.transportConfig.command === "string" ? item.transportConfig.command : "";
     const args = Array.isArray(item.transportConfig.args)
@@ -288,7 +274,6 @@ export function McpServersPage() {
           { label: "Streamable HTTP", value: "streamable_http" },
           { label: "Legacy SSE", value: "sse" },
           { label: "Stdio", value: "stdio" },
-          { label: "Builtin", value: "builtin" },
         ],
       },
       {
@@ -393,16 +378,10 @@ export function McpServersPage() {
         header: ({ column }) => <DataTableColumnHeader column={column} title={t("mcpGateway.servers.colTransport")} />,
         cell: ({ row }) => {
           const item = row.original;
-          const isBuiltinGreen = item.isSystem || item.transportType === "builtin";
           return (
             <div className="flex items-center gap-2">
-              <span
-                className={cn(
-                  "inline-flex items-center gap-1.5 text-[13px] font-medium",
-                  isBuiltinGreen ? "text-emerald-600 dark:text-emerald-400" : "text-foreground",
-                )}
-              >
-                <TransportIcon type={item.transportType} isSystem={isBuiltinGreen} />
+              <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-foreground">
+                <TransportIcon type={item.transportType} />
                 <span>{transportLabel(item.transportType)}</span>
               </span>
               {item.hasCredentials ? (

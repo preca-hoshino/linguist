@@ -184,7 +184,7 @@ pub const TYPED_OPERATIONS: &[TypedOperation] = &[
         summary: "Probe an upstream MCP server via tools/list and sync its discovered tool capabilities.",
         keywords: "mcp server test probe tools sync capability 测试 连接 同步工具",
         arguments: "id: string (msv_...)",
-        example: "{\"op\":\"mcp.server.test\",\"args\":{\"id\":\"msv_00000000\"}}",
+        example: "{\"op\":\"mcp.server.test\",\"args\":{\"id\":\"msv_github01\"}}",
         scope_mask: SCOPE_MCP_CATALOG,
         side_effect: WRITE,
     },

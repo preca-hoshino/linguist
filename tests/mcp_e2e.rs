@@ -946,6 +946,7 @@ async fn mcp_gateway_key_pool_rotation_kv_cooldown_and_lifecycle_hooks() {
         name: "Pool Endpoint".into(),
         icon: "webhook".into(),
         enabled: true,
+        is_system: false,
         api_key: "lmcp_ep_key".into(),
         previous_api_key: None,
         previous_api_key_expires_at: None,
@@ -1156,6 +1157,7 @@ async fn mcp_route_script_bindings_list_tools_and_dynamic_route_work_end_to_end(
         name: "Route Endpoint".into(),
         icon: "webhook".into(),
         enabled: true,
+        is_system: false,
         api_key: "lin-mcp-TestRouteKey".into(),
         previous_api_key: None,
         previous_api_key_expires_at: None,
@@ -1253,5 +1255,124 @@ async fn mcp_route_script_bindings_list_tools_and_dynamic_route_work_end_to_end(
     )
     .await;
     assert_eq!(st_reject, StatusCode::FORBIDDEN);
+    assert_eq!(reject_resp["error"]["code"], -32003);
     assert_eq!(reject_resp["error"]["message"], "delete blocked");
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn builtin_system_mcp_endpoint_works_without_routes_or_scripts() {
+    let builtin_endpoint = linguist::models::McpEndpointConfig {
+        id: "mep_00000000".into(),
+        slug: "linguist-admin".into(),
+        name: "Linguist 管理端 MCP".into(),
+        icon: "system".into(),
+        enabled: true,
+        is_system: true,
+        api_key: "lin-mcp-BuiltinAdminTestKey".into(),
+        previous_api_key: None,
+        previous_api_key_expires_at: None,
+        allow_query_token: false,
+        bindings: vec![],
+        scripts: vec![],
+        compiled: linguist::models::CompiledScriptChain::default(),
+    };
+
+    // Zero MCP servers and zero MCP routes are required for the built-in system endpoint.
+    let catalog = RuntimeCatalog::new(vec![], vec![], vec![]).with_mcp(
+        vec![],
+        vec![builtin_endpoint],
+        vec![],
+    );
+    let mcp_cfg = McpConfig {
+        enabled: true,
+        ..McpConfig::default()
+    };
+    let base_state = AppState::new(
+        AppConfig {
+            mcp: mcp_cfg.clone(),
+            ..AppConfig::default()
+        },
+        Arc::new(ArcSwap::from_pointee(catalog)),
+        MetricsCache::new(&MetricsConfig::default()),
+        ScriptEngine::new(ScriptEngineConfig::default()),
+        None,
+        None,
+    )
+    .unwrap()
+    .with_oidc(dummy_oidc());
+
+    let runtime = McpRuntime::new_for_test(
+        mcp_cfg,
+        TEST_TOKEN.to_string(),
+        &base_state,
+        &tokio::runtime::Handle::current(),
+    );
+    let app = web::build_router(base_state.with_mcp(Some(Arc::new(runtime))));
+
+    let (st_init, init_resp) = post_mcp(
+        &app,
+        "/mcp/linguist-admin",
+        Some("lin-mcp-BuiltinAdminTestKey"),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-11-25",
+                "capabilities": {},
+                "clientInfo": { "name": "test-client", "version": "1.0.0" }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(st_init, StatusCode::OK);
+    assert_eq!(init_resp["id"], 1);
+
+    let (st_list, list_resp) = post_mcp(
+        &app,
+        "/mcp/linguist-admin",
+        Some("lin-mcp-BuiltinAdminTestKey"),
+        json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {} }),
+    )
+    .await;
+    assert_eq!(st_list, StatusCode::OK);
+    let tool_names: Vec<&str> = list_resp["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert!(tool_names.contains(&"search"));
+    assert!(tool_names.contains(&"execute"));
+
+    let (st_search, search_resp) = post_mcp(
+        &app,
+        "/mcp/linguist-admin",
+        Some("lin-mcp-BuiltinAdminTestKey"),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": { "name": "search", "arguments": { "q": "system.health", "limit": 2 } }
+        }),
+    )
+    .await;
+    assert_eq!(st_search, StatusCode::OK);
+    assert_eq!(search_resp["result"]["isError"], false);
+
+    let (st_exec, exec_resp) = post_mcp(
+        &app,
+        "/mcp/linguist-admin",
+        Some("lin-mcp-BuiltinAdminTestKey"),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": { "name": "execute", "arguments": { "op": "system.health" } }
+        }),
+    )
+    .await;
+    assert_eq!(st_exec, StatusCode::OK);
+    assert_eq!(exec_resp["result"]["isError"], false);
 }

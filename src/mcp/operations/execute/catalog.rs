@@ -109,7 +109,7 @@ fn resolve_catalog_entity(
         }
     }
     if policy.allows_scope(McpScope::McpCatalog) {
-        for srv in &catalog.mcp_servers {
+        for srv in catalog.mcp_servers.iter().filter(|s| !s.is_system) {
             result.consider(
                 "mcp_server",
                 &srv.id,

@@ -371,6 +371,8 @@ pub struct McpEndpointConfig {
     pub icon: String,
     /// Whether this endpoint is enabled.
     pub enabled: bool,
+    /// Whether this is the protected built-in Linguist Admin MCP endpoint.
+    pub is_system: bool,
     /// Plaintext endpoint authentication key.
     pub api_key: String,
     /// Previously active endpoint API key kept valid during a 10-minute rotation grace window.

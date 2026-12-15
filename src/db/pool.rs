@@ -72,7 +72,37 @@ pub async fn init_db_pool(config: &DatabaseConfig) -> Result<PgPool> {
         .await
         .context("failed to apply PostgreSQL migrations")?;
 
+    ensure_builtin_admin_endpoint_key(&pool)
+        .await
+        .context("failed to initialize built-in admin MCP endpoint API key")?;
+
     Ok(pool)
+}
+
+/// Generates a random `lin-mcp-<base64url>` API key for the built-in admin MCP endpoint if unset.
+async fn ensure_builtin_admin_endpoint_key(pool: &PgPool) -> Result<()> {
+    let suffix = crate::auth::jwt::random_token_b64(32)?;
+    let generated_key = format!("lin-mcp-{suffix}");
+    let mut tx = pool.begin().await?;
+    let updated: Option<String> = sqlx::query_scalar(
+        "UPDATE catalog_mcp_endpoints \
+         SET api_key = $1, updated_at = NOW() \
+         WHERE is_system AND NOT is_deleted AND (api_key IS NULL OR btrim(api_key) = '') \
+         RETURNING id",
+    )
+    .bind(&generated_key)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(id) = updated {
+        sqlx::query(
+            "UPDATE catalog_state SET revision = revision + 1, updated_at = NOW() WHERE singleton",
+        )
+        .execute(&mut *tx)
+        .await?;
+        info!(endpoint_id = %id, "initialized API key for built-in Linguist Admin MCP endpoint");
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 /// Detects SQLSTATE `3D000` (`invalid_catalog_name` / database does not exist).

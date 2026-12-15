@@ -29,7 +29,9 @@ use super::hooks::{
     run_mcp_response_hooks, run_mcp_route_hooks, run_mcp_stream_event_hooks,
     run_mcp_upstream_error_hooks,
 };
-use super::transport::{UpstreamMcpResponse, UpstreamRequestOverrides, call_upstream};
+use super::transport::{
+    UpstreamMcpResponse, UpstreamRequestOverrides, call_builtin_admin, call_upstream,
+};
 
 /// Maximum per-server attempts (`1` initial + up to `4` same-server `retryAttempt` retries).
 const MAX_ATTEMPTS_PER_SERVER: i16 = 5;
@@ -444,6 +446,19 @@ async fn handle_tools_list(
     headers: &HeaderMap,
     rpc_id: Option<Value>,
 ) -> Response {
+    if ep.is_system {
+        let probe_req = json!({
+            "jsonrpc": "2.0",
+            "id": rpc_id.clone().unwrap_or_else(|| Value::from(1)),
+            "method": "tools/list",
+            "params": {},
+        });
+        return match call_builtin_admin(state, false, &probe_req).await {
+            Ok(up) => Json(restore_rpc_id(up.body, rpc_id)).into_response(),
+            Err(err) => jsonrpc_http_error(StatusCode::FORBIDDEN, rpc_id, -32000, &err.to_string()),
+        };
+    }
+
     let bindings = collect_effective_bindings(catalog, ep);
     let mut tools = Vec::new();
     for binding in &bindings {
@@ -565,6 +580,215 @@ async fn handle_tools_list(
     .into_response()
 }
 
+/// Directly executes an authenticated built-in Linguist Admin MCP RPC without routes or scripts.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+async fn execute_builtin_admin_rpc(
+    state: &AppState,
+    catalog: &RuntimeCatalog,
+    ep: &McpEndpointConfig,
+    body: Value,
+    rpc_id: Option<Value>,
+    method: &str,
+    call_kind: &'static str,
+    tool_name: Option<String>,
+    req_bytes: i64,
+    t_start: Instant,
+) -> Response {
+    let request_uid = Uuid::new_v4();
+    let started_at = Utc::now();
+    let jsonrpc_id_str = rpc_id
+        .as_ref()
+        .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string));
+
+    let (srv_id, srv_slug, srv_name, srv_icon) =
+        catalog.find_mcp_server("msv_00000000").map_or_else(
+            || {
+                (
+                    "msv_00000000".to_string(),
+                    "linguist-admin".to_string(),
+                    "Linguist 管理端 MCP".to_string(),
+                    "system".to_string(),
+                )
+            },
+            |s| (s.id.clone(), s.slug.clone(), s.name.clone(), s.icon.clone()),
+        );
+
+    state.realtime.start_mcp_request(LiveMcpRequest {
+        request_uid,
+        attempt_uid: Some(request_uid),
+        version: 1,
+        phase: "received".into(),
+        created_at: started_at,
+        updated_at: started_at,
+        mcp_endpoint_id: ep.id.clone(),
+        mcp_endpoint_slug: ep.slug.clone(),
+        mcp_endpoint_name: ep.name.clone(),
+        mcp_endpoint_icon: ep.icon.clone(),
+        mcp_server_id: srv_id.clone(),
+        mcp_server_slug: srv_slug,
+        mcp_server_name: srv_name,
+        mcp_server_icon: srv_icon,
+        transport_type: "builtin".to_string(),
+        rpc_method: method.to_string(),
+        tool_name: tool_name.clone(),
+        attempt_index: 1,
+        status_code: None,
+        error_layer: None,
+        is_stream: false,
+    });
+
+    match call_builtin_admin(state, false, &body).await {
+        Ok(up) => {
+            let final_body = restore_rpc_id(up.body.clone(), rpc_id);
+            let (rpc_error_code, tool_is_error, error_layer, status_code, upstream_outcome) =
+                classify_mcp_response(&up, &final_body);
+            let total_duration_ms = t_start.elapsed().as_secs_f64() * 1000.0;
+            let resp_bytes =
+                i64::try_from(serde_json::to_vec(&final_body).map_or(0, |v| v.len())).unwrap_or(0);
+
+            state.realtime.update_mcp_request(request_uid, |item| {
+                item.phase = if error_layer.is_some() {
+                    "failed".into()
+                } else {
+                    "completed".into()
+                };
+                item.status_code = Some(u16::try_from(status_code).unwrap_or(200));
+                item.error_layer.clone_from(&error_layer);
+            });
+
+            emit_mcp_log(
+                state,
+                McpRequestLogRecord {
+                    request_uid,
+                    parent_request_uid: Some(request_uid),
+                    attempt_index: 1,
+                    is_fallback: false,
+                    started_at,
+                    created_at: Utc::now(),
+                    mcp_endpoint_id: Some(ep.id.clone()),
+                    mcp_route_id: None,
+                    mcp_server_id: srv_id,
+                    mcp_tool_id: None,
+                    call_kind: call_kind.to_string(),
+                    transport_type: "builtin".to_string(),
+                    is_stream: false,
+                    mcp_session_id: None,
+                    protocol_version: up.protocol_version,
+                    jsonrpc_id: jsonrpc_id_str,
+                    rpc_method: method.to_string(),
+                    tool_name,
+                    upstream_tool_name: None,
+                    resource_uri: body
+                        .pointer("/params/uri")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                    prompt_name: body
+                        .pointer("/params/name")
+                        .and_then(Value::as_str)
+                        .filter(|_| method == "prompts/get")
+                        .map(str::to_string),
+                    status_code,
+                    upstream_status_code: up.upstream_status_code,
+                    rpc_error_code,
+                    tool_is_error,
+                    error_layer,
+                    upstream_outcome: Some(upstream_outcome),
+                    downstream_status_code: Some(status_code),
+                    downstream_outcome: Some("delivered".to_string()),
+                    request_bytes: req_bytes,
+                    response_bytes: resp_bytes,
+                    stream_event_count: 0,
+                    total_duration_ms,
+                    gateway_overhead_ms: (total_duration_ms - up.first_byte_ms).max(0.0),
+                    binding_ms: 0.0,
+                    attempt_prep_ms: 0.0,
+                    session_init_ms: 0.0,
+                    upstream_first_byte_ms: up.first_byte_ms,
+                    script_state: json!({}),
+                    error_message: None,
+                    request_headers: None,
+                    request_body: None,
+                    response_body: None,
+                    stderr_excerpt: None,
+                    truncated: false,
+                    billing_amount: None,
+                    billing_currency: None,
+                    billing_status: None,
+                    billing_details: None,
+                },
+            );
+
+            let out_status = StatusCode::from_u16(u16::try_from(status_code).unwrap_or(200))
+                .unwrap_or(StatusCode::OK);
+            (out_status, Json(final_body)).into_response()
+        }
+        Err(err) => {
+            let err_msg = err.to_string();
+            let total_duration_ms = t_start.elapsed().as_secs_f64() * 1000.0;
+            state.realtime.update_mcp_request(request_uid, |item| {
+                item.phase = "failed".into();
+                item.status_code = Some(403);
+                item.error_layer = Some("gateway".into());
+            });
+            emit_mcp_log(
+                state,
+                McpRequestLogRecord {
+                    request_uid,
+                    parent_request_uid: Some(request_uid),
+                    attempt_index: 1,
+                    is_fallback: false,
+                    started_at,
+                    created_at: Utc::now(),
+                    mcp_endpoint_id: Some(ep.id.clone()),
+                    mcp_route_id: None,
+                    mcp_server_id: srv_id,
+                    mcp_tool_id: None,
+                    call_kind: call_kind.to_string(),
+                    transport_type: "builtin".to_string(),
+                    is_stream: false,
+                    mcp_session_id: None,
+                    protocol_version: None,
+                    jsonrpc_id: jsonrpc_id_str,
+                    rpc_method: method.to_string(),
+                    tool_name,
+                    upstream_tool_name: None,
+                    resource_uri: None,
+                    prompt_name: None,
+                    status_code: 403,
+                    upstream_status_code: None,
+                    rpc_error_code: Some(-32000),
+                    tool_is_error: false,
+                    error_layer: Some("gateway".to_string()),
+                    upstream_outcome: Some("builtin_disabled".to_string()),
+                    downstream_status_code: Some(403),
+                    downstream_outcome: Some("rejected".to_string()),
+                    request_bytes: req_bytes,
+                    response_bytes: 0,
+                    stream_event_count: 0,
+                    total_duration_ms,
+                    gateway_overhead_ms: total_duration_ms,
+                    binding_ms: 0.0,
+                    attempt_prep_ms: 0.0,
+                    session_init_ms: 0.0,
+                    upstream_first_byte_ms: 0.0,
+                    script_state: json!({}),
+                    error_message: Some(err_msg.clone()),
+                    request_headers: None,
+                    request_body: None,
+                    response_body: None,
+                    stderr_excerpt: None,
+                    truncated: false,
+                    billing_amount: None,
+                    billing_currency: None,
+                    billing_status: None,
+                    billing_details: None,
+                },
+            );
+            jsonrpc_http_error(StatusCode::FORBIDDEN, rpc_id, -32000, &err_msg)
+        }
+    }
+}
+
 /// Executes a forwarded JSON-RPC request through `onMcpIngress -> onMcpRoute -> onMcpPrepareAttempt -> upstream -> response/billing/finalize`.
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 async fn execute_forwarded_rpc(
@@ -580,6 +804,12 @@ async fn execute_forwarded_rpc(
     req_bytes: i64,
     t_start: Instant,
 ) -> Response {
+    if ep.is_system {
+        return execute_builtin_admin_rpc(
+            state, catalog, ep, body, rpc_id, method, call_kind, tool_name, req_bytes, t_start,
+        )
+        .await;
+    }
     let parent_uid = Uuid::new_v4();
     let started_at = Utc::now();
     let jsonrpc_id_str = rpc_id

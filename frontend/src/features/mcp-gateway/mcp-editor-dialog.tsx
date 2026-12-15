@@ -99,6 +99,7 @@ export interface McpEndpointListItem {
   name: string;
   icon: string;
   enabled: boolean;
+  isSystem?: boolean;
   allowQueryToken: boolean;
   derivedTags?: string[];
   derivedHooks?: string[];
@@ -1074,46 +1075,48 @@ export function McpServerEditorDialog({
 
               {mode === "edit" ? (
                 <>
-                  <div
-                    role="tablist"
-                    aria-label={t("mcpGateway.common.modeSwitchAria")}
-                    className="inline-flex h-9 items-center rounded-lg border border-border/80 bg-muted/40 p-0.5"
-                  >
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={activeTab === "properties"}
-                      onClick={() => { setActiveTab("properties"); }}
-                      className={cn(
-                        "inline-flex h-7.5 items-center rounded-md px-3 text-xs font-medium transition-all",
-                        activeTab === "properties"
-                          ? "bg-background text-foreground shadow-xs"
-                          : "text-muted-foreground hover:text-foreground",
-                      )}
+                  {!isSystem ? (
+                    <div
+                      role="tablist"
+                      aria-label={t("mcpGateway.common.modeSwitchAria")}
+                      className="inline-flex h-9 items-center rounded-lg border border-border/80 bg-muted/40 p-0.5"
                     >
-                      {t("mcpGateway.common.properties")}
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={activeTab === "scripts"}
-                      onClick={() => { setActiveTab("scripts"); }}
-                      className={cn(
-                        "inline-flex h-7.5 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-all",
-                        activeTab === "scripts"
-                          ? "bg-background text-foreground shadow-xs"
-                          : "text-muted-foreground hover:text-foreground",
-                      )}
-                    >
-                      <span>{t("mcpGateway.common.scripts")}</span>
-                      <Badge
-                        variant={activeTab === "scripts" ? "secondary" : "outline"}
-                        className="mono h-4 px-1.5 text-[10px] font-normal"
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activeTab === "properties"}
+                        onClick={() => { setActiveTab("properties"); }}
+                        className={cn(
+                          "inline-flex h-7.5 items-center rounded-md px-3 text-xs font-medium transition-all",
+                          activeTab === "properties"
+                            ? "bg-background text-foreground shadow-xs"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
                       >
-                        {scripts.length}
-                      </Badge>
-                    </button>
-                  </div>
+                        {t("mcpGateway.common.properties")}
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activeTab === "scripts"}
+                        onClick={() => { setActiveTab("scripts"); }}
+                        className={cn(
+                          "inline-flex h-7.5 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-all",
+                          activeTab === "scripts"
+                            ? "bg-background text-foreground shadow-xs"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        <span>{t("mcpGateway.common.scripts")}</span>
+                        <Badge
+                          variant={activeTab === "scripts" ? "secondary" : "outline"}
+                          className="mono h-4 px-1.5 text-[10px] font-normal"
+                        >
+                          {scripts.length}
+                        </Badge>
+                      </button>
+                    </div>
+                  ) : null}
 
                   <label className="flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-border/80 bg-muted/25 px-3 text-xs select-none">
                     <span
@@ -1165,25 +1168,7 @@ export function McpServerEditorDialog({
                   onChangeSlug={setSlug}
                 />
 
-                {isSystem ? (
-                  <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/35 bg-emerald-500/5 p-4">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2 text-xs font-medium text-emerald-600 dark:text-emerald-400">
-                        <Lock className="size-3.5" />
-                        <span>{t("mcpGateway.servers.builtinTitle")}</span>
-                      </div>
-                      <p className="text-xs text-muted-foreground">
-                        {t("mcpGateway.servers.builtinDesc")}
-                      </p>
-                    </div>
-                    <Button variant="outline" size="sm" asChild>
-                      <Link to="/settings/mcp">
-                        <Settings2 className="size-3.5" />
-                        {t("mcpGateway.servers.actionAdminSettings")}
-                      </Link>
-                    </Button>
-                  </section>
-                ) : (
+                {isSystem ? null : (
                   <section className="space-y-4 rounded-xl border border-border/80 bg-card/40 p-4">
                     <div className="space-y-2">
                       <Label className="text-xs font-medium text-muted-foreground">
@@ -1532,7 +1517,7 @@ export function McpServerEditorDialog({
                   </section>
                 ) : null}
 
-                {mode === "edit" ? (
+                {mode === "edit" && !isSystem ? (
                   <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-card/40 p-4">
                     <div className="min-w-0 flex-1 space-y-1.5">
                       <div className="flex items-center gap-2">
@@ -1718,6 +1703,7 @@ export function McpEndpointEditorDialog({
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
 
+  const [isSystem, setIsSystem] = useState(false);
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [icon, setIcon] = useState("mcp");
@@ -1744,9 +1730,9 @@ export function McpEndpointEditorDialog({
         enabled,
         apiKey,
         allowQueryToken,
-        scripts: toPayloadScripts(scripts),
+        scripts: isSystem ? [] : toPayloadScripts(scripts),
       }),
-    [name, slug, icon, enabled, apiKey, allowQueryToken, scripts],
+    [name, slug, icon, enabled, apiKey, allowQueryToken, scripts, isSystem],
   );
 
   useEffect(() => {
@@ -1771,6 +1757,7 @@ export function McpEndpointEditorDialog({
               name: string;
               icon: string;
               enabled: boolean;
+              isSystem?: boolean;
               apiKey: string;
               allowQueryToken: boolean;
               derivedHooks: string[];
@@ -1781,21 +1768,25 @@ export function McpEndpointEditorDialog({
         ) => {
           if (!d?.item) return;
           const it = d.item;
-          const drafted = toScriptDrafts(it.scripts);
+          const sys = Boolean(it.isSystem);
+          const drafted = sys ? [] : toScriptDrafts(it.scripts);
+          const resolvedIcon = it.icon || (sys ? "system" : "mcp");
+          setIsSystem(sys);
+          if (sys) setActiveTab("properties");
           setName(it.name);
           setSlug(it.slug);
-          setIcon(it.icon || "mcp");
+          setIcon(resolvedIcon);
           setEnabled(it.enabled);
           setApiKey(it.apiKey || "");
           setAllowQueryToken(it.allowQueryToken);
-          setDerivedHooks(it.derivedHooks);
-          setDerivedTags(it.derivedTags);
+          setDerivedHooks(sys ? [] : it.derivedHooks);
+          setDerivedTags(sys ? [] : it.derivedTags);
           setScripts(drafted);
           setInitialSnapshot(
             JSON.stringify({
               name: it.name,
               slug: it.slug,
-              icon: it.icon || "mcp",
+              icon: resolvedIcon,
               enabled: it.enabled,
               apiKey: it.apiKey || "",
               allowQueryToken: it.allowQueryToken,
@@ -1841,11 +1832,11 @@ export function McpEndpointEditorDialog({
           ...(mode === "edit" && endpointId ? { id: endpointId } : {}),
           slug: slug.trim(),
           name: name.trim(),
-          icon: icon.trim() || "mcp",
+          icon: icon.trim() || (isSystem ? "system" : "mcp"),
           enabled,
           ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
           allowQueryToken,
-          scripts: toPayloadScripts(scripts),
+          ...(isSystem ? {} : { scripts: toPayloadScripts(scripts) }),
         }),
       });
       if (!res.ok) {
@@ -1882,7 +1873,7 @@ export function McpEndpointEditorDialog({
   };
 
   const handleDelete = async () => {
-    if (!endpointId) return;
+    if (!endpointId || isSystem) return;
     setSaving(true);
     try {
       const res = await fetch(`/api/v1/mcp/endpoints?id=${encodeURIComponent(endpointId)}`, {
@@ -2007,46 +1998,48 @@ export function McpEndpointEditorDialog({
 
               {mode === "edit" ? (
                 <>
-                  <div
-                    role="tablist"
-                    aria-label={t("mcpGateway.common.modeSwitchAria")}
-                    className="inline-flex h-9 items-center rounded-lg border border-border/80 bg-muted/40 p-0.5"
-                  >
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={activeTab === "properties"}
-                      onClick={() => { setActiveTab("properties"); }}
-                      className={cn(
-                        "inline-flex h-7.5 items-center rounded-md px-3 text-xs font-medium transition-all",
-                        activeTab === "properties"
-                          ? "bg-background text-foreground shadow-xs"
-                          : "text-muted-foreground hover:text-foreground",
-                      )}
+                  {!isSystem ? (
+                    <div
+                      role="tablist"
+                      aria-label={t("mcpGateway.common.modeSwitchAria")}
+                      className="inline-flex h-9 items-center rounded-lg border border-border/80 bg-muted/40 p-0.5"
                     >
-                      {t("mcpGateway.common.properties")}
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={activeTab === "scripts"}
-                      onClick={() => { setActiveTab("scripts"); }}
-                      className={cn(
-                        "inline-flex h-7.5 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-all",
-                        activeTab === "scripts"
-                          ? "bg-background text-foreground shadow-xs"
-                          : "text-muted-foreground hover:text-foreground",
-                      )}
-                    >
-                      <span>{t("mcpGateway.common.scripts")}</span>
-                      <Badge
-                        variant={activeTab === "scripts" ? "secondary" : "outline"}
-                        className="mono h-4 px-1.5 text-[10px] font-normal"
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activeTab === "properties"}
+                        onClick={() => { setActiveTab("properties"); }}
+                        className={cn(
+                          "inline-flex h-7.5 items-center rounded-md px-3 text-xs font-medium transition-all",
+                          activeTab === "properties"
+                            ? "bg-background text-foreground shadow-xs"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
                       >
-                        {scripts.length}
-                      </Badge>
-                    </button>
-                  </div>
+                        {t("mcpGateway.common.properties")}
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activeTab === "scripts"}
+                        onClick={() => { setActiveTab("scripts"); }}
+                        className={cn(
+                          "inline-flex h-7.5 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-all",
+                          activeTab === "scripts"
+                            ? "bg-background text-foreground shadow-xs"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        <span>{t("mcpGateway.common.scripts")}</span>
+                        <Badge
+                          variant={activeTab === "scripts" ? "secondary" : "outline"}
+                          className="mono h-4 px-1.5 text-[10px] font-normal"
+                        >
+                          {scripts.length}
+                        </Badge>
+                      </button>
+                    </div>
+                  ) : null}
 
                   <label className="flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-border/80 bg-muted/25 px-3 text-xs select-none">
                     <span
@@ -2079,7 +2072,7 @@ export function McpEndpointEditorDialog({
               <Skeleton className="mx-auto h-20 max-w-3xl rounded-xl" />
               <Skeleton className="mx-auto h-44 max-w-3xl rounded-xl" />
             </div>
-          ) : mode === "create" || activeTab === "properties" ? (
+          ) : mode === "create" || isSystem || activeTab === "properties" ? (
             <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
               <div className="mx-auto w-full max-w-3xl space-y-4">
                 <IdentityCapsule
@@ -2088,10 +2081,31 @@ export function McpEndpointEditorDialog({
                   slug={slug}
                   namePlaceholder={t("mcpGateway.endpoints.namePlaceholder")}
                   slugPlaceholder={t("mcpGateway.endpoints.slugPlaceholder")}
+                  slugDisabled={isSystem}
                   onChangeIcon={setIcon}
                   onChangeName={setName}
                   onChangeSlug={setSlug}
                 />
+
+                {isSystem ? (
+                  <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/35 bg-emerald-500/5 p-4">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                        <Lock className="size-3.5" />
+                        <span>{t("mcpGateway.endpoints.builtinTitle")}</span>
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        {t("mcpGateway.endpoints.builtinDesc")}
+                      </p>
+                    </div>
+                    <Button variant="outline" size="sm" asChild>
+                      <Link to="/settings/mcp">
+                        <Settings2 className="size-3.5" />
+                        {t("mcpGateway.servers.actionAdminSettings")}
+                      </Link>
+                    </Button>
+                  </section>
+                ) : null}
 
                 <section className="space-y-3.5 rounded-xl border border-border/80 bg-card/40 p-4">
                   <div className="space-y-1.5">
@@ -2202,7 +2216,7 @@ export function McpEndpointEditorDialog({
                   </div>
                 </section>
 
-                {mode === "edit" ? (
+                {mode === "edit" && !isSystem ? (
                   <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-card/40 p-4">
                     <div className="min-w-0 flex-1 space-y-1.5">
                       <div className="flex items-center gap-2">
@@ -2296,7 +2310,7 @@ export function McpEndpointEditorDialog({
 
           <DialogFooter className="flex-row items-center justify-between border-t border-border/75 px-5 py-3 sm:justify-between">
             <div>
-              {mode === "edit" ? (
+              {mode === "edit" && !isSystem ? (
                 <Button
                   type="button"
                   variant="ghost"

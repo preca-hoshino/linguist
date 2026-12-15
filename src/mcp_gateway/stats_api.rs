@@ -1174,7 +1174,7 @@ pub(crate) async fn query_mcp_sessions(state: &AppState) -> Result<Value, ApiErr
 
         Ok(json!({
             "summary": {
-                "totalServers": catalog.mcp_servers.len(),
+                "totalServers": catalog.mcp_servers.iter().filter(|s| !s.is_system).count(),
                 "totalEndpoints": catalog.mcp_endpoints.len(),
                 "activeInflight": active_sessions,
                 "cachedCapabilities": caps.len(),

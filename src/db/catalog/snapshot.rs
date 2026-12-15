@@ -510,9 +510,9 @@ async fn read_mcp_endpoints(
     }
 
     let rows = sqlx::query_as::<_, McpEndpointRow>(
-        "SELECT id, slug, name, icon, enabled, api_key, previous_api_key, previous_api_key_expires_at, allow_query_token, is_deleted, deleted_at \
+        "SELECT id, slug, name, icon, enabled, is_system, api_key, previous_api_key, previous_api_key_expires_at, allow_query_token, is_deleted, deleted_at \
          FROM catalog_mcp_endpoints \
-         ORDER BY is_deleted ASC, position ASC NULLS LAST, id ASC",
+         ORDER BY is_deleted ASC, is_system DESC, position ASC NULLS LAST, id ASC",
     )
     .fetch_all(&mut **tx)
     .await?;
@@ -535,17 +535,22 @@ async fn read_mcp_endpoints(
             continue;
         }
         let bindings = bindings_by_endpoint.remove(&row.id).unwrap_or_default();
-        let unit_scripts = scripts
-            .mcp_endpoints
-            .get(&row.id)
-            .cloned()
-            .unwrap_or_default();
+        let unit_scripts = if row.is_system {
+            Vec::new()
+        } else {
+            scripts
+                .mcp_endpoints
+                .get(&row.id)
+                .cloned()
+                .unwrap_or_default()
+        };
         active.push(RawMcpEndpoint {
             id: row.id,
             slug: row.slug,
             name: row.name,
             icon: row.icon,
             enabled: row.enabled,
+            is_system: row.is_system,
             api_key: row.api_key.unwrap_or_default(),
             previous_api_key: row.previous_api_key,
             previous_api_key_expires_at: row.previous_api_key_expires_at,
@@ -727,6 +732,7 @@ pub(super) struct RawMcpEndpoint {
     pub(super) name: String,
     pub(super) icon: String,
     pub(super) enabled: bool,
+    pub(super) is_system: bool,
     pub(super) api_key: String,
     pub(super) previous_api_key: Option<String>,
     pub(super) previous_api_key_expires_at: Option<DateTime<Utc>>,
@@ -882,12 +888,14 @@ mod rows {
     }
 
     #[derive(FromRow)]
+    #[allow(clippy::struct_excessive_bools)]
     pub(super) struct McpEndpointRow {
         pub(super) id: String,
         pub(super) slug: String,
         pub(super) name: String,
         pub(super) icon: String,
         pub(super) enabled: bool,
+        pub(super) is_system: bool,
         pub(super) api_key: Option<String>,
         pub(super) previous_api_key: Option<String>,
         pub(super) previous_api_key_expires_at: Option<DateTime<Utc>>,

@@ -281,7 +281,7 @@ pub(crate) async fn query_servers_list(
         .await
         .map_err(|e| err_internal(e.to_string()))?;
     let total: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM catalog_mcp_servers WHERE NOT is_deleted \
+        "SELECT count(*) FROM catalog_mcp_servers WHERE NOT is_deleted AND NOT is_system \
          AND ($1::text IS NULL OR strpos(lower(id), lower($1)) > 0 OR strpos(lower(slug), lower($1)) > 0 OR strpos(lower(name), lower($1)) > 0)",
     )
     .bind(search)
@@ -301,9 +301,9 @@ pub(crate) async fn query_servers_list(
                 COALESCE((SELECT jsonb_agg(jsonb_build_object('id', cs.id, 'slug', cs.slug, 'name', cs.name, 'enabled', cs.enabled) ORDER BY cs.position ASC, cs.id ASC) FROM catalog_scripts cs WHERE cs.mcp_server_id = s.id AND NOT cs.is_deleted), '[]'::jsonb) AS scripts_summary \
          FROM catalog_mcp_servers s \
          LEFT JOIN mcp_server_capabilities c ON c.mcp_server_id = s.id \
-         WHERE NOT s.is_deleted \
+         WHERE NOT s.is_deleted AND NOT s.is_system \
            AND ($1::text IS NULL OR strpos(lower(s.id), lower($1)) > 0 OR strpos(lower(s.slug), lower($1)) > 0 OR strpos(lower(s.name), lower($1)) > 0) \
-         ORDER BY s.is_system DESC, s.position ASC NULLS LAST, s.id ASC \
+         ORDER BY s.position ASC NULLS LAST, s.id ASC \
          LIMIT $2 OFFSET $3",
     )
     .bind(search)
@@ -582,6 +582,11 @@ pub(crate) async fn update_server_value(
     .await
     .map_err(|e| err_internal(e.to_string()))?
     .ok_or_else(|| err_not_found("MCP server not found"))?;
+    if is_system {
+        return Err(err_bad_request(
+            "Built-in Linguist Admin MCP is managed via MCP Endpoints & Admin Settings",
+        ));
+    }
 
     let secrets = CatalogSecrets::from_env().map_err(|e| err_internal(e.to_string()))?;
     let enc_creds = if let Some(creds) = input.credentials {
@@ -898,7 +903,7 @@ pub(crate) async fn query_endpoints_list(
     .map_err(|e| err_internal(e.to_string()))?;
 
     let rows = sqlx::query(
-        "SELECT e.id, e.slug, e.name, e.icon, e.enabled, e.position, e.allow_query_token, \
+        "SELECT e.id, e.slug, e.name, e.icon, e.enabled, e.is_system, e.position, e.allow_query_token, \
                 e.derived_tags, e.derived_hooks, \
                 (SELECT count(*) FROM catalog_mcp_endpoint_bindings b WHERE b.endpoint_id = e.id) AS binding_count, \
                 (SELECT count(*) FROM catalog_scripts cs WHERE cs.mcp_endpoint_id = e.id AND NOT cs.is_deleted) AS script_count, \
@@ -906,7 +911,7 @@ pub(crate) async fn query_endpoints_list(
          FROM catalog_mcp_endpoints e \
          WHERE NOT e.is_deleted \
            AND ($1::text IS NULL OR strpos(lower(e.id), lower($1)) > 0 OR strpos(lower(e.slug), lower($1)) > 0 OR strpos(lower(e.name), lower($1)) > 0) \
-         ORDER BY e.position ASC NULLS LAST, e.id ASC \
+         ORDER BY e.is_system DESC, e.position ASC NULLS LAST, e.id ASC \
          LIMIT $2 OFFSET $3",
     )
     .bind(search)
@@ -924,22 +929,27 @@ pub(crate) async fn query_endpoints_list(
         .map(|r| {
             let id = r.get::<String, _>("id");
             let slug = r.get::<String, _>("slug");
+            let is_system = r.get::<bool, _>("is_system");
             let legacy_binding_count = r.get::<i64, _>("binding_count");
             let mut matched_route_ids = std::collections::BTreeSet::new();
             let mut route_binding_count = 0i64;
-            for route in catalog.mcp_routes.iter().filter(|rt| rt.enabled) {
-                for b in &route.compiled.mcp_bindings {
-                    if b.enabled
-                        && b.endpoints
-                            .iter()
-                            .any(|t| t == "*" || t == &id || t == &slug)
-                    {
-                        matched_route_ids.insert(route.id.as_str());
-                        route_binding_count += 1;
+            if !is_system {
+                for route in catalog.mcp_routes.iter().filter(|rt| rt.enabled) {
+                    for b in &route.compiled.mcp_bindings {
+                        if b.enabled
+                            && b.endpoints
+                                .iter()
+                                .any(|t| t == "*" || t == &id || t == &slug)
+                        {
+                            matched_route_ids.insert(route.id.as_str());
+                            route_binding_count += 1;
+                        }
                     }
                 }
             }
-            let effective_binding_count = if route_binding_count > 0 {
+            let effective_binding_count = if is_system {
+                0
+            } else if route_binding_count > 0 {
                 route_binding_count
             } else {
                 legacy_binding_count
@@ -950,14 +960,15 @@ pub(crate) async fn query_endpoints_list(
                 "name": r.get::<String, _>("name"),
                 "icon": r.get::<String, _>("icon"),
                 "enabled": r.get::<bool, _>("enabled"),
+                "isSystem": is_system,
                 "position": r.get::<Option<i64>, _>("position"),
                 "allowQueryToken": r.get::<bool, _>("allow_query_token"),
-                "derivedTags": r.get::<Vec<String>, _>("derived_tags"),
-                "derivedHooks": r.get::<Vec<String>, _>("derived_hooks"),
+                "derivedTags": if is_system { Vec::<String>::new() } else { r.get::<Vec<String>, _>("derived_tags") },
+                "derivedHooks": if is_system { Vec::<String>::new() } else { r.get::<Vec<String>, _>("derived_hooks") },
                 "bindingCount": effective_binding_count,
                 "routeCount": matched_route_ids.len(),
-                "scriptCount": r.get::<i64, _>("script_count"),
-                "scriptsSummary": r.get::<Value, _>("scripts_summary"),
+                "scriptCount": if is_system { 0 } else { r.get::<i64, _>("script_count") },
+                "scriptsSummary": if is_system { json!([]) } else { r.get::<Value, _>("scripts_summary") },
             })
         })
         .collect();
@@ -988,7 +999,7 @@ pub(crate) async fn query_endpoint_detail(state: &AppState, id: &str) -> Result<
     }
 
     let row = sqlx::query(
-        "SELECT id, slug, name, icon, enabled, position, api_key, previous_api_key_expires_at, allow_query_token, derived_tags, derived_hooks \
+        "SELECT id, slug, name, icon, enabled, is_system, position, api_key, previous_api_key_expires_at, allow_query_token, derived_tags, derived_hooks \
          FROM catalog_mcp_endpoints WHERE id = $1 AND NOT is_deleted",
     )
     .bind(id)
@@ -996,6 +1007,7 @@ pub(crate) async fn query_endpoint_detail(state: &AppState, id: &str) -> Result<
     .await
     .map_err(|e| err_internal(e.to_string()))?
     .ok_or_else(|| err_not_found("MCP endpoint not found"))?;
+    let is_system = row.get::<bool, _>("is_system");
 
     let bindings = sqlx::query(
         "SELECT b.id, b.mcp_server_id, s.slug AS server_slug, s.name AS server_name, s.icon AS server_icon, s.transport_type, \
@@ -1059,14 +1071,15 @@ pub(crate) async fn query_endpoint_detail(state: &AppState, id: &str) -> Result<
             "name": row.get::<String, _>("name"),
             "icon": row.get::<String, _>("icon"),
             "enabled": row.get::<bool, _>("enabled"),
+            "isSystem": is_system,
             "position": row.get::<Option<i64>, _>("position"),
             "apiKey": row.get::<Option<String>, _>("api_key").unwrap_or_default(),
             "previousApiKeyExpiresAt": row.get::<Option<DateTime<Utc>>, _>("previous_api_key_expires_at"),
             "allowQueryToken": row.get::<bool, _>("allow_query_token"),
-            "derivedTags": row.get::<Vec<String>, _>("derived_tags"),
-            "derivedHooks": row.get::<Vec<String>, _>("derived_hooks"),
-            "bindings": bindings,
-            "scripts": scripts,
+            "derivedTags": if is_system { Vec::<String>::new() } else { row.get::<Vec<String>, _>("derived_tags") },
+            "derivedHooks": if is_system { Vec::<String>::new() } else { row.get::<Vec<String>, _>("derived_hooks") },
+            "bindings": if is_system { Vec::new() } else { bindings },
+            "scripts": if is_system { Vec::new() } else { scripts },
         }
     }))
 }
@@ -1168,6 +1181,7 @@ async fn create_endpoint(
 }
 
 /// Updates an MCP endpoint, its bindings, and scripts.
+#[allow(clippy::too_many_lines)]
 pub(crate) async fn update_endpoint_value(
     state: &AppState,
     input: EndpointWriteInput,
@@ -1180,20 +1194,62 @@ pub(crate) async fn update_endpoint_value(
     };
     let id = id.to_string();
 
-    let compiled = match input.scripts.as_deref() {
-        Some(scripts) => Some(
-            state
-                .engine
-                .compile_chain(scripts, ScriptScope::McpEndpoint)
-                .map_err(|e| err_bad_request(e.to_string()))?,
-        ),
-        None => None,
+    let existing = sqlx::query_as::<_, (bool, String)>(
+        "SELECT is_system, slug FROM catalog_mcp_endpoints WHERE id = $1 AND NOT is_deleted",
+    )
+    .bind(&id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| err_internal(e.to_string()))?
+    .ok_or_else(|| err_not_found("MCP endpoint not found"))?;
+    let (is_system, current_slug) = existing;
+
+    if is_system {
+        if input.scripts.as_ref().is_some_and(|s| !s.is_empty()) {
+            return Err(err_bad_request(
+                "Built-in Linguist Admin MCP endpoint does not support scripts",
+            ));
+        }
+        let req_slug = input.slug.trim();
+        if !req_slug.is_empty() && req_slug != current_slug {
+            return Err(err_bad_request(
+                "Built-in Linguist Admin MCP endpoint slug cannot be changed",
+            ));
+        }
+    }
+
+    let compiled = if is_system {
+        None
+    } else {
+        match input.scripts.as_deref() {
+            Some(scripts) => Some(
+                state
+                    .engine
+                    .compile_chain(scripts, ScriptScope::McpEndpoint)
+                    .map_err(|e| err_bad_request(e.to_string()))?,
+            ),
+            None => None,
+        }
     };
     let mut tx = pool
         .begin()
         .await
         .map_err(|e| err_internal(e.to_string()))?;
-    let updated = if let Some(ref c) = compiled {
+    let updated = if is_system {
+        sqlx::query(
+            "UPDATE catalog_mcp_endpoints SET name = $2, icon = $3, enabled = $4, \
+             allow_query_token = $5, derived_tags = '{}'::text[], derived_meta = '{}'::jsonb, derived_hooks = '{}'::text[], updated_at = NOW() \
+             WHERE id = $1 AND NOT is_deleted",
+        )
+        .bind(&id)
+        .bind(input.name.trim())
+        .bind(input.icon.trim())
+        .bind(input.enabled)
+        .bind(input.allow_query_token)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| err_bad_request(e.to_string()))?
+    } else if let Some(ref c) = compiled {
         sqlx::query(
             "UPDATE catalog_mcp_endpoints SET slug = $2, name = $3, icon = $4, enabled = $5, \
              allow_query_token = $6, derived_tags = $7, derived_meta = $8, derived_hooks = $9, updated_at = NOW() \
@@ -1245,23 +1301,25 @@ pub(crate) async fn update_endpoint_value(
             .map_err(|e| err_internal(e.to_string()))?;
     }
 
-    if let Some(ref bindings) = input.bindings {
-        replace_bindings(&mut tx, &id, bindings)
+    if !is_system {
+        if let Some(ref bindings) = input.bindings {
+            replace_bindings(&mut tx, &id, bindings)
+                .await
+                .map_err(|e| err_bad_request(e.to_string()))?;
+        }
+        if let Some(scripts) = input.scripts.as_deref() {
+            replace_scripts(
+                &mut tx,
+                &state.engine,
+                ScriptScope::McpEndpoint,
+                "mcp_endpoint",
+                "mcp_endpoint_id",
+                &id,
+                scripts,
+            )
             .await
-            .map_err(|e| err_bad_request(e.to_string()))?;
-    }
-    if let Some(scripts) = input.scripts.as_deref() {
-        replace_scripts(
-            &mut tx,
-            &state.engine,
-            ScriptScope::McpEndpoint,
-            "mcp_endpoint",
-            "mcp_endpoint_id",
-            &id,
-            scripts,
-        )
-        .await
-        .map_err(|e| err_internal(e.to_string()))?;
+            .map_err(|e| err_internal(e.to_string()))?;
+        }
     }
     let revision = bump_revision(&mut tx)
         .await
@@ -1288,6 +1346,19 @@ pub(crate) async fn delete_endpoint_value(state: &AppState, id: &str) -> Result<
     let id = id.trim();
     if id.is_empty() {
         return Err(err_bad_request("Missing 'id'"));
+    }
+    let is_system: bool = sqlx::query_scalar(
+        "SELECT is_system FROM catalog_mcp_endpoints WHERE id = $1 AND NOT is_deleted",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| err_internal(e.to_string()))?
+    .ok_or_else(|| err_not_found("MCP endpoint not found"))?;
+    if is_system {
+        return Err(err_bad_request(
+            "Built-in Linguist Admin MCP endpoint cannot be deleted",
+        ));
     }
     let mut tx = pool
         .begin()
@@ -1441,6 +1512,24 @@ async fn get_admin_settings(State(state): State<AppState>) -> Response {
             .await
             .map_err(|e| err_internal(e.to_string()))?;
 
+        let builtin_endpoint = sqlx::query(
+            "SELECT id, slug, name, icon, enabled, allow_query_token \
+             FROM catalog_mcp_endpoints WHERE is_system AND NOT is_deleted LIMIT 1",
+        )
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?
+        .map(|r| {
+            json!({
+                "id": r.get::<String, _>("id"),
+                "slug": r.get::<String, _>("slug"),
+                "name": r.get::<String, _>("name"),
+                "icon": r.get::<String, _>("icon"),
+                "enabled": r.get::<bool, _>("enabled"),
+                "allowQueryToken": r.get::<bool, _>("allow_query_token"),
+            })
+        });
+
         let catalog = state.catalog.load_full();
         let mut bound_endpoints: Vec<Value> = Vec::new();
         let mut seen_ep_ids = std::collections::HashSet::new();
@@ -1457,7 +1546,7 @@ async fn get_admin_settings(State(state): State<AppState>) -> Response {
                 if !targets_admin {
                     continue;
                 }
-                for ep in &catalog.mcp_endpoints {
+                for ep in catalog.mcp_endpoints.iter().filter(|ep| !ep.is_system) {
                     if decl
                         .endpoints
                         .iter()
@@ -1484,7 +1573,7 @@ async fn get_admin_settings(State(state): State<AppState>) -> Response {
                 "SELECT e.id, e.slug, e.name, e.icon, e.enabled, b.allow_tools, b.read_only_only \
                  FROM catalog_mcp_endpoint_bindings b \
                  JOIN catalog_mcp_endpoints e ON e.id = b.endpoint_id \
-                 WHERE b.mcp_server_id = 'msv_00000000' AND NOT e.is_deleted \
+                 WHERE b.mcp_server_id = 'msv_00000000' AND NOT e.is_deleted AND NOT e.is_system \
                  ORDER BY e.position ASC",
             )
             .fetch_all(pool)
@@ -1507,6 +1596,7 @@ async fn get_admin_settings(State(state): State<AppState>) -> Response {
 
         Ok(json!({
             "settings": settings,
+            "builtinEndpoint": builtin_endpoint,
             "boundEndpoints": bound_endpoints,
         }))
     }
