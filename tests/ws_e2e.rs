@@ -77,6 +77,144 @@ async fn ws_upgrade_requires_admin_session() {
 
 #[sqlx::test(migrations = "./migrations")]
 #[ignore = "requires a disposable PostgreSQL server via DATABASE_URL"]
+async fn custom_icons_enforce_auth_csrf_validation_and_persist(pool: PgPool) {
+    use std::io::Cursor;
+    let state = build_test_state(Some(pool.clone()));
+    let claims = IdTokenClaims {
+        iss: "https://idp.example.test/oidc".into(),
+        sub: "admin-sub".into(),
+        aud: Audience::Single("linguist-test".into()),
+        azp: None,
+        exp: i64::MAX,
+        nonce: None,
+        email: None,
+        name: None,
+        preferred_username: None,
+        picture: None,
+    };
+    let session =
+        upsert_identity_and_create_session(&pool, None, &claims, "https://idp.example.test/oidc")
+            .await
+            .unwrap();
+    let app = web::build_router(state);
+    let cookie = format!("{SESSION_COOKIE_NAME}={}", session.raw_token);
+    let mut output = Cursor::new(Vec::new());
+    image::DynamicImage::new_rgba8(64, 32)
+        .write_to(&mut output, image::ImageFormat::WebP)
+        .unwrap();
+    let valid = output.into_inner();
+    let post = |id: &str, bytes: Vec<u8>, authenticated: bool, csrf: bool| {
+        let mut request = Request::builder()
+            .method(Method::POST)
+            .uri(format!("/api/v1/catalog/icons/custom/{id}"))
+            .header(header::CONTENT_TYPE, "image/webp");
+        if authenticated {
+            request = request.header(header::COOKIE, &cookie);
+        }
+        if csrf {
+            request = request.header("x-csrf-token", &session.csrf_token);
+        }
+        request.body(Body::from(bytes)).unwrap()
+    };
+    let unauthorized = app
+        .clone()
+        .oneshot(post("provider", valid.clone(), false, false))
+        .await
+        .unwrap();
+    assert!(!unauthorized.status().is_success());
+    let forbidden = app
+        .clone()
+        .oneshot(post("provider", valid.clone(), true, false))
+        .await
+        .unwrap();
+    assert_eq!(forbidden.status(), StatusCode::FORBIDDEN);
+    let bad = app
+        .clone()
+        .oneshot(post("bad", b"<svg onload='alert(1)'>".to_vec(), true, true))
+        .await
+        .unwrap();
+    assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+    let invalid_id = app
+        .clone()
+        .oneshot(post("Upper", valid.clone(), true, true))
+        .await
+        .unwrap();
+    assert_eq!(invalid_id.status(), StatusCode::BAD_REQUEST);
+    let oversized = app
+        .clone()
+        .oneshot(post("huge", vec![0; 65_537], true, true))
+        .await
+        .unwrap();
+    assert_eq!(oversized.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    let created = app
+        .clone()
+        .oneshot(post("provider", valid.clone(), true, true))
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let duplicate = app
+        .clone()
+        .oneshot(post("provider", valid, true, true))
+        .await
+        .unwrap();
+    assert_eq!(duplicate.status(), StatusCode::CONFLICT);
+    let asset = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/icons/custom%3Aprovider.webp")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(asset.status(), StatusCode::OK);
+    assert_eq!(
+        asset.headers().get(header::CONTENT_TYPE).unwrap(),
+        "image/webp"
+    );
+    assert_eq!(
+        asset.headers().get("x-content-type-options").unwrap(),
+        "nosniff"
+    );
+    let body = axum::body::to_bytes(asset.into_body(), 65_536)
+        .await
+        .unwrap();
+    assert_eq!(&body[..4], b"RIFF");
+    let list = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/catalog/icons")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(list.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(list.into_body(), 1_000_000)
+        .await
+        .unwrap();
+    let value: Value = serde_json::from_slice(&body).unwrap();
+    assert!(value["packs"].as_array().unwrap().iter().any(|pack| {
+        pack["id"] == "custom"
+            && pack["icons"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|icon| icon["slug"] == "custom:provider")
+    }));
+    let stored: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM catalog_custom_icons WHERE id = 'provider'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(stored, 1);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires a disposable PostgreSQL server via DATABASE_URL"]
 async fn ws_full_realtime_lifecycle_and_parallel_http(pool: PgPool) {
     let state = build_test_state(Some(pool.clone()));
     let claims = IdTokenClaims {

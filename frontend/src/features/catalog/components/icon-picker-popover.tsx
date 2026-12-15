@@ -235,7 +235,7 @@ export function IconPickerPopover({
       event.preventDefault();
       const target = filteredIcons[highlightIndex];
       if (target) {
-        selectAndClose(activePack?.id === "lobehub" ? `lobehub:${target.slug}` : target.slug);
+        selectAndClose(target.slug);
       }
     }
   }
@@ -500,7 +500,7 @@ export function IconPickerPopover({
                             setHighlightIndex(idx);
                           }}
                           onClick={() => {
-                            selectAndClose(activePack?.id === "lobehub" ? `lobehub:${item.slug}` : item.slug);
+                            selectAndClose(item.slug);
                           }}
                           className={cn(
                             "flex h-[68px] flex-col items-center justify-center gap-1.5 rounded-lg border px-1.5 py-2 text-center transition-colors",

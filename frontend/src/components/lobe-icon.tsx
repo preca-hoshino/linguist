@@ -28,7 +28,8 @@ export function LobeIcon({
   loading = "eager",
 }: LobeIconProps) {
   const normalized = slug.trim().toLowerCase().replace(/\.svg$/, "");
-  const fallbackBase = normalized.endsWith("-color")
+  const isLobe = !normalized.includes(":") || normalized.startsWith("lobehub:");
+  const fallbackBase = isLobe && normalized.endsWith("-color")
     ? normalized.slice(0, -"-color".length)
     : "";
 
@@ -79,7 +80,7 @@ export function LobeIcon({
 
   const activeSlug = step === "primary" ? normalized : fallbackBase;
   const isMonochrome = activeSlug.startsWith("simpleicons:") ||
-    (!activeSlug.includes(":") || activeSlug.startsWith("lobehub:")) && !activeSlug.endsWith("-color");
+    (isLobe && !activeSlug.endsWith("-color"));
 
   return (
     <span
