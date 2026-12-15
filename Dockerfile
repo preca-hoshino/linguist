@@ -28,6 +28,8 @@ COPY Cargo.toml Cargo.lock linguist.d.ts ./
 COPY migrations ./migrations
 COPY src ./src
 COPY icons/lobe ./icons/lobe
+COPY icons/simpleicons ./icons/simpleicons
+COPY icons/svglogos ./icons/svglogos
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
 
 RUN TARGET="$(cat /tmp/rust-target)" \

@@ -24,7 +24,7 @@ pub(super) fn add_paths(paths: &mut Map<String, Value>) {
             "get": {
                 "tags": ["catalog"],
                 "operationId": "listCatalogIcons",
-                "summary": "List embedded LobeHub SVG icon packs and slugs",
+                "summary": "List bundled and custom icon packs and slugs",
                 "responses": { "200": { "description": "Available icon packs" } }
             }
         }),

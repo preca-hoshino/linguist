@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Search, Sparkles, X } from "lucide-react";
+import { Plus, Search, Sparkles, X } from "lucide-react";
 import { Slot } from "radix-ui";
 import { cn } from "@/lib/utils";
 import { LobeIcon } from "@/components/lobe-icon";
@@ -25,6 +25,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { getCachedCatalogIcons, listCatalogIcons } from "../api";
 import { filterAndSortIcons, type IconFilterMode } from "../icon-utils";
 import type { IconPack } from "../types";
+import { CustomIconUpload } from "./custom-icon-upload";
 
 interface IconPickerPopoverProps {
   value: string;
@@ -47,6 +48,7 @@ export function IconPickerPopover({
 }: IconPickerPopoverProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const [uploadOpen, setUploadOpen] = useState(false);
   const [selectOpen, setSelectOpen] = useState(false);
   const [packs, setPacks] = useState<IconPack[]>(() => getCachedCatalogIcons()?.packs ?? []);
   const [activePackId, setActivePackId] = useState("lobehub");
@@ -65,6 +67,7 @@ export function IconPickerPopover({
 
   const closePicker = useCallback(() => {
     setSelectOpen(false);
+    setUploadOpen(false);
     setOpen(false);
     window.requestAnimationFrame(() => {
       triggerRef.current?.focus();
@@ -139,7 +142,7 @@ export function IconPickerPopover({
 
   const filteredIcons = useMemo(() => {
     if (!activePack) return [];
-    return filterAndSortIcons(activePack.icons, filterMode, query);
+    return filterAndSortIcons(activePack.icons, activePack.id === "lobehub" ? filterMode : "all", query);
   }, [activePack, filterMode, query]);
 
   // Keep column count synced with actual modal width (6 cols desktop, 4 cols compact).
@@ -174,7 +177,7 @@ export function IconPickerPopover({
   useEffect(() => {
     if (!open) return;
     const selectedIdx = value
-      ? filteredIcons.findIndex((item) => item.slug === value.trim().toLowerCase())
+      ? filteredIcons.findIndex((item) => item.slug === value.trim().toLowerCase().replace(/^lobehub:/, ""))
       : -1;
     setHighlightIndex(selectedIdx >= 0 ? selectedIdx : 0);
   }, [open, filteredIcons, value]);
@@ -204,12 +207,12 @@ export function IconPickerPopover({
   }
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
-    if (selectOpen || event.key === "Escape") {
+    if (selectOpen || uploadOpen || event.key === "Escape") {
       return;
     }
 
     if (filteredIcons.length === 0) {
-      if (event.key === "Enter" && query.trim()) {
+      if (event.key === "Enter" && query.trim() && activePack?.id === "lobehub") {
         event.preventDefault();
         selectAndClose(query.trim().toLowerCase());
       }
@@ -232,7 +235,7 @@ export function IconPickerPopover({
       event.preventDefault();
       const target = filteredIcons[highlightIndex];
       if (target) {
-        selectAndClose(target.slug);
+        selectAndClose(activePack?.id === "lobehub" ? `lobehub:${target.slug}` : target.slug);
       }
     }
   }
@@ -291,6 +294,10 @@ export function IconPickerPopover({
                 setSelectOpen(false);
                 return;
               }
+              if (uploadOpen) {
+                setUploadOpen(false);
+                return;
+              }
               closePicker();
             }}
             onKeyDown={handleKeyDown}
@@ -304,26 +311,30 @@ export function IconPickerPopover({
             <div className="flex items-center justify-between gap-2 border-b border-border/70 bg-muted/20 px-4 pt-2 pb-1.5">
               <Tabs
                 value={activePack?.id ?? activePackId}
-                onValueChange={setActivePackId}
+                onValueChange={(pack) => { setActivePackId(pack); setUploadOpen(false); }}
                 className="min-w-0 flex-1 gap-0"
               >
-                <TabsList variant="line" className="h-8 p-0">
+                <TabsList variant="line" className="h-8 max-w-full overflow-x-auto p-0">
                   {tabPacks.map((pack) => (
                     <TabsTrigger
                       key={pack.id}
                       value={pack.id}
                       className="h-8 flex-none px-3 text-xs after:bottom-[-6px]"
                     >
-                      <span>{pack.label}</span>
+                      <span>{pack.id === "custom" ? t("catalogExtras.iconPicker.customPack") : pack.label}</span>
                       {pack.icons.length > 0 ? (
                         <span className="mono text-[10px] text-muted-foreground">
-                          {filteredIcons.length}
+                          {pack.id === activePack?.id ? filteredIcons.length : pack.icons.length}
                         </span>
                       ) : null}
                     </TabsTrigger>
                   ))}
                 </TabsList>
               </Tabs>
+
+              <button type="button" aria-label={t("catalogExtras.iconPicker.uploadTitle")} title={t("catalogExtras.iconPicker.uploadTitle")} onClick={() => { setUploadOpen(true); }} className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border/70 bg-background/60 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
+                <Plus className="size-3.5" />
+              </button>
 
               <button
                 type="button"
@@ -335,6 +346,24 @@ export function IconPickerPopover({
               </button>
             </div>
 
+            {uploadOpen ? (
+              <CustomIconUpload
+                onCancel={() => { setUploadOpen(false); }}
+                onSaved={(slug) => {
+                  const id = slug.slice("custom:".length);
+                  setPacks((current) => current.map((pack) => pack.id === "custom" ? {
+                    ...pack,
+                    icons: [...pack.icons, { slug, name: id, baseName: id, variant: "color" }],
+                  } : pack));
+                  setActivePackId("custom");
+                  setUploadOpen(false);
+                  setQuery("");
+                  onSelect(slug);
+                  void listCatalogIcons({ forceRefresh: true }).then((result) => { setPacks(result.packs); }).catch(() => {});
+                }}
+              />
+            ) : (
+              <>
             {/* Row 2: Search Box + Pack-specific Variant Filter */}
             <div className="flex items-center gap-2 border-b border-border/60 px-4 py-2.5">
               <div className="relative flex min-w-0 flex-1 items-center">
@@ -431,7 +460,7 @@ export function IconPickerPopover({
               ) : filteredIcons.length === 0 ? (
                 <div className="flex h-full flex-col items-center justify-center gap-2.5 px-4 text-center">
                   <p className="text-xs text-muted-foreground">{t("catalogExtras.iconPicker.notFound")}</p>
-                  {query.trim() ? (
+                  {query.trim() && activePack?.id === "lobehub" ? (
                     <Button
                       type="button"
                       variant="outline"
@@ -457,7 +486,7 @@ export function IconPickerPopover({
                   >
                     {visibleIcons.map((item, offset) => {
                       const idx = visibleStartIdx + offset;
-                      const isSelected = value.trim().toLowerCase() === item.slug;
+                      const isSelected = value.trim().toLowerCase().replace(/^lobehub:/, "") === item.slug;
                       const isHighlighted = idx === highlightIndex;
                       return (
                         <button
@@ -471,7 +500,7 @@ export function IconPickerPopover({
                             setHighlightIndex(idx);
                           }}
                           onClick={() => {
-                            selectAndClose(item.slug);
+                            selectAndClose(activePack?.id === "lobehub" ? `lobehub:${item.slug}` : item.slug);
                           }}
                           className={cn(
                             "flex h-[68px] flex-col items-center justify-center gap-1.5 rounded-lg border px-1.5 py-2 text-center transition-colors",
@@ -498,6 +527,9 @@ export function IconPickerPopover({
                 </div>
               )}
             </div>
+
+              </>
+            )}
 
             {/* Footer Micro Status */}
             <div className="flex items-center justify-between border-t border-border/60 bg-muted/20 px-4 py-2 text-[11px] text-muted-foreground">

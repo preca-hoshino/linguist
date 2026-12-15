@@ -36,8 +36,8 @@ use crate::service::billing::{
 use crate::service::catalog::{
     BatchInput, Parameters as CatalogParameters, ReorderInput, ValidateScriptsInput,
     batch_catalog_value, create_catalog_value, delete_catalog_value, query_catalog_detail_value,
-    query_catalog_icons_value, query_catalog_list_value, query_catalog_status_value,
-    reorder_catalog_value, update_catalog_value, validate_scripts_value,
+    query_catalog_list_value, query_catalog_status_value, reorder_catalog_value,
+    update_catalog_value, validate_scripts_value,
 };
 use crate::service::health::query_healthz_value;
 use crate::service::stats::{
@@ -169,10 +169,9 @@ async fn route_dispatch(
         ("GET", "/api/v1/catalog/status") => {
             result_to_response(query_catalog_status_value(state).await)
         }
-        ("GET", "/api/v1/catalog/icons") => McpApiResponse {
-            status: StatusCode::OK.as_u16(),
-            body: query_catalog_icons_value(),
-        },
+        ("GET", "/api/v1/catalog/icons") => {
+            result_to_response(crate::service::custom_icons::catalog(state.db_pool.as_ref()).await)
+        }
         ("POST", "/api/v1/catalog/scripts/validate") => {
             let input: ValidateScriptsInput = match parse_value(body, "invalid_payload") {
                 Ok(v) => v,

@@ -13,8 +13,8 @@ use crate::service::api_error::ApiError;
 pub(crate) use crate::service::catalog::{
     BatchInput, Parameters, ReorderInput, ValidateScriptsInput, batch_catalog_value,
     create_catalog_value, delete_catalog_value, query_catalog_detail_value,
-    query_catalog_icons_value, query_catalog_list_value, query_catalog_status_value,
-    reorder_catalog_value, update_catalog_value, validate_scripts_value,
+    query_catalog_list_value, query_catalog_status_value, reorder_catalog_value,
+    update_catalog_value, validate_scripts_value,
 };
 use crate::state::AppState;
 
@@ -23,6 +23,10 @@ pub(super) fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/catalog/status", get(status))
         .route("/api/v1/catalog/icons", get(list_icons))
+        .route(
+            "/api/v1/catalog/icons/custom/{id}",
+            post(upload_custom_icon).layer(axum::extract::DefaultBodyLimit::max(65_536)),
+        )
         .route("/api/v1/catalog/scripts/validate", post(validate_scripts))
         .route(
             "/api/v1/catalog/{resource}",
@@ -47,13 +51,41 @@ async fn status(State(state): State<AppState>) -> Response {
 }
 
 /// Returns available icon packs and embedded `LobeHub` icon metadata.
-async fn list_icons() -> Response {
+async fn list_icons(State(state): State<AppState>) -> Response {
     let mut headers = HeaderMap::new();
     headers.insert(
         HeaderName::from_static("cache-control"),
         HeaderValue::from_static("private, max-age=3600"),
     );
-    (StatusCode::OK, headers, Json(query_catalog_icons_value())).into_response()
+    match crate::service::custom_icons::catalog(state.db_pool.as_ref()).await {
+        Ok(data) => (StatusCode::OK, headers, Json(data)).into_response(),
+        Err(err) => err.into_response(),
+    }
+}
+
+/// Uploads one immutable, validated WebP custom icon.
+async fn upload_custom_icon(
+    State(state): State<AppState>,
+    Extension(session): Extension<AdminSession>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    bytes: bytes::Bytes,
+) -> Response {
+    if !crate::service::auth::verify_csrf(&session, &headers) {
+        return ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch").into_response();
+    }
+    let Some(pool) = state.db_pool.as_ref() else {
+        return ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "database_unavailable")
+            .into_response();
+    };
+    match crate::service::custom_icons::create(pool, &id, &bytes).await {
+        Ok(()) => (
+            StatusCode::CREATED,
+            Json(serde_json::json!({"id": format!("custom:{id}")})),
+        )
+            .into_response(),
+        Err(err) => err.into_response(),
+    }
 }
 
 /// Returns a page of entries for the requested resource.

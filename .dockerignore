@@ -8,6 +8,13 @@ icons/*
 icons/lobe/*
 !icons/lobe/*.svg
 !icons/lobe/LICENSE
+!icons/simpleicons/
+!icons/simpleicons/*.svg
+!icons/simpleicons/LICENSE.md
+!icons/simpleicons/DISCLAIMER.md
+!icons/svglogos/
+!icons/svglogos/*.svg
+!icons/svglogos/LICENSE.txt
 docker
 config.toml
 config.docker.toml

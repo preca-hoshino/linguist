@@ -149,6 +149,16 @@ pub(crate) fn query_catalog_icons_value() -> Value {
                 "id": "lobehub",
                 "label": "LobeHub",
                 "icons": crate::icons::list_lobe_icons(),
+            },
+            {
+                "id": "simpleicons",
+                "label": "Simple Icons",
+                "icons": crate::icons::list_pack_icons("simpleicons"),
+            },
+            {
+                "id": "svglogos",
+                "label": "SVG Logos",
+                "icons": crate::icons::list_pack_icons("svglogos"),
             }
         ]
     })

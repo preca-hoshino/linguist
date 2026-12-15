@@ -13,8 +13,8 @@ use crate::service::billing::{
 use crate::service::catalog::{
     BatchInput, Parameters as CatalogParameters, ReorderInput, ValidateScriptsInput,
     batch_catalog_value, create_catalog_value, delete_catalog_value, query_catalog_detail_value,
-    query_catalog_icons_value, query_catalog_list_value, query_catalog_status_value,
-    reorder_catalog_value, update_catalog_value, validate_scripts_value,
+    query_catalog_list_value, query_catalog_status_value, reorder_catalog_value,
+    update_catalog_value, validate_scripts_value,
 };
 use crate::service::stats::{
     DailyModelsQuery, LeaderboardQuery, MonitoringQuery, OverviewQuery, RecentRequestsQuery,
@@ -181,7 +181,9 @@ async fn dispatch_read_rpc(
             Err(err) => Err(err),
         }),
         "catalog.status" => Some(query_catalog_status_value(state).await),
-        "catalog.icons" => Some(Ok(query_catalog_icons_value())),
+        "catalog.icons" => {
+            Some(crate::service::custom_icons::catalog(state.db_pool.as_ref()).await)
+        }
         "catalog.list" => Some(
             match parse_params::<CatalogResourceParams>(params.clone()) {
                 Ok(p) => query_catalog_list_value(state, &p.resource, &p.query).await,

@@ -108,7 +108,7 @@ export function getCatalogStatus(signal: AbortSignal) {
   });
 }
 
-const ICON_CATALOG_STORAGE_KEY = "linguist:catalog-icons:v1";
+const ICON_CATALOG_STORAGE_KEY = "linguist:catalog-icons:v2";
 const ICON_CATALOG_TTL_MS = 24 * 60 * 60 * 1000;
 
 interface StoredIconCatalog {

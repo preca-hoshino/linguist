@@ -20,6 +20,18 @@ mod embedded {
     #[folder = "icons/lobe"]
     #[include = "*.svg"]
     pub(crate) struct LobeIcons;
+
+    /// Curated Simple Icons brand assets.
+    #[derive(RustEmbed)]
+    #[folder = "icons/simpleicons"]
+    #[include = "*.svg"]
+    pub(crate) struct SimpleIcons;
+
+    /// Curated SVG Logos brand assets.
+    #[derive(RustEmbed)]
+    #[folder = "icons/svglogos"]
+    #[include = "*.svg"]
+    pub(crate) struct SvgLogos;
 }
 
-pub(crate) use embedded::{FrontendDist, LobeIcons};
+pub(crate) use embedded::{FrontendDist, LobeIcons, SimpleIcons, SvgLogos};

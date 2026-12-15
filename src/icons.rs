@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 
 use serde::Serialize;
 
-use crate::assets::LobeIcons;
+use crate::assets::{LobeIcons, SimpleIcons, SvgLogos};
 
 /// Visual variant of an embedded `LobeHub` icon asset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -62,6 +62,34 @@ pub fn list_lobe_icons() -> &'static [IconCatalogItem] {
     })
 }
 
+/// Returns embedded icons for an explicitly prefixed additional pack.
+#[must_use]
+pub fn list_pack_icons(pack: &str) -> Vec<IconCatalogItem> {
+    let names = match pack {
+        "simpleicons" => SimpleIcons::iter().collect::<Vec<_>>(),
+        "svglogos" => SvgLogos::iter().collect::<Vec<_>>(),
+        _ => return Vec::new(),
+    };
+    let mut items: Vec<_> = names
+        .into_iter()
+        .filter_map(|name| {
+            let base = name.strip_suffix(".svg")?;
+            Some(IconCatalogItem {
+                slug: format!("{pack}:{base}"),
+                name: format_icon_display_name(base),
+                base_name: base.to_owned(),
+                variant: if pack == "simpleicons" {
+                    IconVariant::Mono
+                } else {
+                    IconVariant::Color
+                },
+            })
+        })
+        .collect();
+    items.sort_by(|a, b| a.slug.cmp(&b.slug));
+    items
+}
+
 /// Formats a kebab/snake-case icon base slug into a readable title label.
 fn format_icon_display_name(base_name: &str) -> String {
     base_name
@@ -85,8 +113,16 @@ fn format_icon_display_name(base_name: &str) -> String {
 /// Resolves an embedded SVG by slug, falling back to its monochrome icon when available.
 #[must_use]
 pub fn resolve_icon_svg(raw_name: &str) -> Option<Cow<'static, [u8]>> {
-    let slug = sanitize_icon_slug(raw_name)?;
-    let icon = LobeIcons::get(&format!("{slug}.svg")).or_else(|| {
+    let (pack, name) = raw_name.split_once(':').unwrap_or(("lobehub", raw_name));
+    let slug = sanitize_icon_slug(name)?;
+    let path = format!("{slug}.svg");
+    match pack {
+        "simpleicons" => return SimpleIcons::get(&path).map(|icon| icon.data),
+        "svglogos" => return SvgLogos::get(&path).map(|icon| icon.data),
+        "lobehub" => {}
+        _ => return None,
+    }
+    let icon = LobeIcons::get(&path).or_else(|| {
         slug.strip_suffix("-color")
             .and_then(|base| LobeIcons::get(&format!("{base}.svg")))
     })?;
@@ -119,6 +155,20 @@ pub fn sanitize_icon_slug(raw_name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prefixed_packs_resolve_without_cross_pack_fallback() {
+        assert!(resolve_icon_svg("lobehub:deepseek-color.svg").is_some());
+        assert!(resolve_icon_svg("simpleicons:cloudflare.svg").is_some());
+        assert!(resolve_icon_svg("svglogos:cloudflare-icon.svg").is_some());
+        assert!(resolve_icon_svg("unknown:cloudflare.svg").is_none());
+        assert!(resolve_icon_svg("svglogos:../cloudflare.svg").is_none());
+        assert!(
+            list_pack_icons("simpleicons")
+                .iter()
+                .any(|i| i.slug == "simpleicons:cloudflare")
+        );
+    }
 
     #[test]
     fn slug_sanitization_rejects_traversal() {

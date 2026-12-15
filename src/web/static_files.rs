@@ -1,7 +1,7 @@
 //! Embedded static React frontend (`rust-embed`), `LobeHub` SVG serving, and SPA fallback.
 
 use axum::Json;
-use axum::extract::Path;
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -18,7 +18,40 @@ pub(super) fn router() -> Router<AppState> {
 }
 
 /// Serves embedded bundled SVG icons from memory.
-async fn serve_icon_handler(Path(icon_name): Path<String>) -> Response {
+async fn serve_icon_handler(
+    State(state): State<AppState>,
+    Path(icon_name): Path<String>,
+) -> Response {
+    if let Some(id) = icon_name
+        .strip_prefix("custom:")
+        .and_then(|name| name.strip_suffix(".webp"))
+    {
+        if !crate::service::custom_icons::valid_id(id) {
+            return (StatusCode::NOT_FOUND, "Icon not found").into_response();
+        }
+        let Some(pool) = state.db_pool.as_ref() else {
+            return (StatusCode::SERVICE_UNAVAILABLE, "Database unavailable").into_response();
+        };
+        return match sqlx::query_scalar::<_, Vec<u8>>(
+            "SELECT content FROM catalog_custom_icons WHERE id = $1",
+        )
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+        {
+            Ok(Some(data)) => (
+                [
+                    ("content-type", "image/webp"),
+                    ("cache-control", "public, max-age=604800, immutable"),
+                    ("x-content-type-options", "nosniff"),
+                ],
+                Body::from(data),
+            )
+                .into_response(),
+            Ok(None) => (StatusCode::NOT_FOUND, "Icon not found").into_response(),
+            Err(_) => (StatusCode::SERVICE_UNAVAILABLE, "Icon unavailable").into_response(),
+        };
+    }
     let Some(svg) = icons::resolve_icon_svg(&icon_name) else {
         return (StatusCode::NOT_FOUND, "Icon not found").into_response();
     };

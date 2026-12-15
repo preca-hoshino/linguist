@@ -303,6 +303,8 @@ curl -fsS "http://127.0.0.1:${HOST_PORT}/" | grep -qi "<html"
 curl -fsS "http://127.0.0.1:${HOST_PORT}/icons/deepseek-color.svg" | grep -q "<svg"
 curl -fsS "http://127.0.0.1:${HOST_PORT}/icons/doubao-color.svg" | grep -q "Doubao"
 curl -fsS "http://127.0.0.1:${HOST_PORT}/icons/lobehub.svg" | grep -q "<svg"
+curl -fsS "http://127.0.0.1:${HOST_PORT}/icons/simpleicons:cloudflare.svg" | grep -q "<svg"
+curl -fsS "http://127.0.0.1:${HOST_PORT}/icons/svglogos:cloudflare-icon.svg" | grep -q "<svg"
 
 ICON_COUNT=0
 while IFS= read -r -d '' icon_file; do

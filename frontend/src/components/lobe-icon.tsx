@@ -78,7 +78,8 @@ export function LobeIcon({
   }
 
   const activeSlug = step === "primary" ? normalized : fallbackBase;
-  const isMonochrome = !activeSlug.endsWith("-color");
+  const isMonochrome = activeSlug.startsWith("simpleicons:") ||
+    (!activeSlug.includes(":") || activeSlug.startsWith("lobehub:")) && !activeSlug.endsWith("-color");
 
   return (
     <span
@@ -89,7 +90,7 @@ export function LobeIcon({
       style={{ width: size, height: size }}
     >
       <img
-        src={`/icons/${encodeURIComponent(activeSlug)}.svg`}
+        src={`/icons/${encodeURIComponent(activeSlug)}.${activeSlug.startsWith("custom:") ? "webp" : "svg"}`}
         alt={label}
         width={size}
         height={size}
