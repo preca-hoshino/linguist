@@ -44,7 +44,6 @@ import { ProfileDropdown } from "@/components/profile-dropdown";
 import { RealtimeStatusBadge } from "@/components/realtime-status-badge";
 import { Search } from "@/components/search";
 import { ThemeSwitch } from "@/components/theme-switch";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -440,17 +439,6 @@ export function McpEndpointsPage() {
             </Tooltip>
           );
         },
-      },
-      {
-        id: "authMode",
-        accessorKey: "allowQueryToken",
-        meta: { label: t("mcpGateway.endpoints.colAuth") },
-        header: () => t("mcpGateway.endpoints.colAuth"),
-        cell: ({ row }) => (
-          <Badge variant="outline" className="mono text-[11px] font-normal">
-            {row.original.allowQueryToken ? "Bearer / ?token=" : "Bearer"}
-          </Badge>
-        ),
       },
       {
         id: "tags",

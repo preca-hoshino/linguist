@@ -255,48 +255,6 @@ export function McpRoutesPage() {
         ),
       },
       {
-        id: "position",
-        accessorKey: "position",
-        meta: { label: t("catalog.columns.position") },
-        header: () => t("catalog.columns.position"),
-        cell: ({ row }) => {
-          const idx = items.findIndex((r) => r.id === row.original.id);
-          return (
-            <div className="flex items-center gap-1">
-              <span className="mono w-5 text-xs text-muted-foreground tabular-nums">
-                #{idx >= 0 ? idx + 1 : (row.original.position ?? 0) + 1}
-              </span>
-              {canReorder ? (
-                <div className="inline-flex items-center">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="size-6"
-                    disabled={busyId !== null || idx <= 0}
-                    onClick={() => void handleMove(row.original, -1)}
-                    aria-label={t("catalog.moveUp", { name: row.original.name || row.original.id })}
-                  >
-                    <ArrowUp className="size-3" />
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="size-6"
-                    disabled={busyId !== null || idx < 0 || idx >= items.length - 1}
-                    onClick={() => void handleMove(row.original, 1)}
-                    aria-label={t("catalog.moveDown", { name: row.original.name || row.original.id })}
-                  >
-                    <ArrowDown className="size-3" />
-                  </Button>
-                </div>
-              ) : null}
-            </div>
-          );
-        },
-      },
-      {
         id: "shortHash",
         accessorKey: "id",
         meta: { label: t("catalog.columns.id") },
@@ -332,6 +290,50 @@ export function McpRoutesPage() {
                 size={20}
               />
             </Button>
+          );
+        },
+      },
+      {
+        id: "position",
+        accessorKey: "position",
+        meta: { label: t("catalog.columns.position") },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title={t("catalog.columns.position")} />
+        ),
+        cell: ({ row }) => {
+          const idx = items.findIndex((r) => r.id === row.original.id);
+          return (
+            <div className="flex items-center gap-1">
+              <span className="mono w-5 text-xs text-muted-foreground tabular-nums">
+                {idx >= 0 ? idx + 1 : (row.original.position ?? 0) + 1}
+              </span>
+              {canReorder ? (
+                <div className="inline-flex items-center">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-6"
+                    disabled={busyId !== null || idx <= 0}
+                    onClick={() => void handleMove(row.original, -1)}
+                    aria-label={t("catalog.moveUp", { name: row.original.name || row.original.id })}
+                  >
+                    <ArrowUp className="size-3" />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-6"
+                    disabled={busyId !== null || idx < 0 || idx >= items.length - 1}
+                    onClick={() => void handleMove(row.original, 1)}
+                    aria-label={t("catalog.moveDown", { name: row.original.name || row.original.id })}
+                  >
+                    <ArrowDown className="size-3" />
+                  </Button>
+                </div>
+              ) : null}
+            </div>
           );
         },
       },
