@@ -83,10 +83,16 @@ jobs:
           cargo test --locked --test mcp_fixture -- --ignored
           cargo test --locked --test catalog_e2e -- --ignored
           cargo test --locked --lib recent_requests_filter_both_open_ends_and_count -- --ignored
+          cargo test --locked --lib historical_rates_convert_by_day_and_hide_incomplete_costs -- --ignored
+          cargo test --locked --lib mcp_cost_converts_by_day_and_excludes_out_of_range -- --ignored
+          cargo test --locked --lib reorder_mcp_routes_handles_sparse_positions_and_stale_revisions -- --ignored
+          cargo test --locked --lib fx_history_query_returns_publication_dates_and_rejects_invalid_ranges -- --ignored
+          cargo test --locked --lib billing_views_use_dated_rates_without_latest_snapshot_fallback -- --ignored
           cargo test --locked --lib billing_persists_unpriced_and_deduplicates_request_uid -- --ignored
           cargo test --locked --lib log_writer_prices_slow_batches_without_losing_attempts -- --ignored
           cargo test --locked --test gateway_e2e gateway_prices_each_attempt_from_its_captured_price -- --ignored
           cargo test --locked --test ws_e2e ws_full_realtime_lifecycle_and_parallel_http -- --ignored
+          cargo test --locked --test ws_e2e custom_icons_enforce_auth_csrf_validation_and_persist -- --ignored
 
   build:
     name: Build (${{ matrix.name }})
