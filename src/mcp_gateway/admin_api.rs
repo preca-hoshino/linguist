@@ -1671,12 +1671,29 @@ pub(crate) struct McpLogsQuery {
     /// Include protocol frames (`initialize`, `tools/list`, `ping`).
     #[serde(default)]
     pub include_protocol: Option<bool>,
+    /// Exact call kind, or `all` to include every kind. Overrides `include_protocol`.
+    #[serde(default)]
+    pub call_kind: Option<McpLogCallKind>,
     /// 1-based page.
     #[serde(default)]
     pub page: Option<i64>,
     /// Page size.
     #[serde(default)]
     pub page_size: Option<i64>,
+}
+
+/// Call types available in the MCP log filter.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum McpLogCallKind {
+    /// Business tool calls.
+    Business,
+    /// Protocol exchanges such as initialization and tool discovery.
+    Protocol,
+    /// Health probes.
+    Probe,
+    /// All call types.
+    All,
 }
 
 /// Returns paginated MCP request logs plus entity filter metadata.
@@ -1717,12 +1734,18 @@ pub(crate) async fn query_recent_mcp_logs_value(
         .as_deref()
         .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
         .map(|d| d.with_timezone(&Utc));
-    let include_protocol = q.include_protocol.unwrap_or(false);
+    let call_kind = match q.call_kind {
+        Some(McpLogCallKind::Protocol) => Some("protocol"),
+        Some(McpLogCallKind::Probe) => Some("probe"),
+        Some(McpLogCallKind::All) => None,
+        None if q.include_protocol.unwrap_or(false) => None,
+        Some(McpLogCallKind::Business) | None => Some("business"),
+    };
 
     let total: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM mcp_request_logs \
-         WHERE (mcp_endpoint_id IS NOT NULL OR ($1::boolean AND call_kind = 'probe')) \
-           AND ($1::boolean OR call_kind = 'business') \
+         WHERE (mcp_endpoint_id IS NOT NULL OR call_kind = 'probe') \
+           AND ($1::text IS NULL OR call_kind = $1) \
            AND ($2::text IS NULL OR mcp_endpoint_id = $2) \
            AND ($3::text IS NULL OR mcp_server_id = $3) \
            AND ($4::text IS NULL \
@@ -1733,7 +1756,7 @@ pub(crate) async fn query_recent_mcp_logs_value(
            AND ($5::timestamptz IS NULL OR created_at >= $5) \
            AND ($6::timestamptz IS NULL OR created_at < $6)",
     )
-    .bind(include_protocol)
+    .bind(call_kind)
     .bind(endpoint_id)
     .bind(server_id)
     .bind(error_layer)
@@ -1751,8 +1774,8 @@ pub(crate) async fn query_recent_mcp_logs_value(
                 gateway_overhead_ms, session_init_ms, billing_amount::DOUBLE PRECISION AS billing_amount, \
                 billing_currency, billing_status \
          FROM mcp_request_logs \
-         WHERE (mcp_endpoint_id IS NOT NULL OR ($1::boolean AND call_kind = 'probe')) \
-           AND ($1::boolean OR call_kind = 'business') \
+         WHERE (mcp_endpoint_id IS NOT NULL OR call_kind = 'probe') \
+           AND ($1::text IS NULL OR call_kind = $1) \
            AND ($2::text IS NULL OR mcp_endpoint_id = $2) \
            AND ($3::text IS NULL OR mcp_server_id = $3) \
            AND ($4::text IS NULL \
@@ -1765,7 +1788,7 @@ pub(crate) async fn query_recent_mcp_logs_value(
          ORDER BY created_at DESC, id DESC \
          LIMIT $7 OFFSET $8",
     )
-    .bind(include_protocol)
+    .bind(call_kind)
     .bind(endpoint_id)
     .bind(server_id)
     .bind(error_layer)

@@ -1719,7 +1719,6 @@ export const ja = {
     empty: "一致する MCP 呼び出しログがありません",
     protocolFrameBadge: "制御",
     probeFrameBadge: "プローブ",
-    protocolFilterToggle: "制御フレーム",
     viewDetails: "呼び出し詳細を表示",
     gatewayLatency: "GW {{ms}}",
     reqPayload: "要求ペイロード: {{bytes}} B",
@@ -1738,6 +1737,10 @@ export const ja = {
       time: "時刻",
     },
     filters: {
+      callKind: "呼び出し種別",
+      allCallKinds: "すべての種別",
+      business: "ツール呼び出し",
+      protocol: "プロトコル通信",
       endpoint: "MCP エンドポイント",
       server: "MCP サーバー",
       status: "ステータス / エラー層",

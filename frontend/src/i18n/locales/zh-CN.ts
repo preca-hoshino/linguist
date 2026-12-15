@@ -1719,7 +1719,6 @@ export const zhCN = {
     empty: "暂无符合条件的 MCP 调用日志",
     protocolFrameBadge: "协议帧",
     probeFrameBadge: "探测",
-    protocolFilterToggle: "协议帧",
     viewDetails: "查看调用详情",
     gatewayLatency: "网关 {{ms}}",
     reqPayload: "请求载荷: {{bytes}} B",
@@ -1738,6 +1737,10 @@ export const zhCN = {
       time: "时间",
     },
     filters: {
+      callKind: "调用类型",
+      allCallKinds: "全部类型",
+      business: "业务调用",
+      protocol: "协议交互",
       endpoint: "MCP 入口",
       server: "MCP 服务",
       status: "状态 / 错误层",

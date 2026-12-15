@@ -172,7 +172,7 @@ export function HealthBar({ id }: { id: string }) {
     if (isMcp) {
       const p = new URLSearchParams({ start: new Date(start).toISOString(), end: new Date(end).toISOString() });
       p.set(isMcpServer ? "server" : "endpoint", id);
-      if (isMcpServer) p.set("protocol", "1");
+      if (isMcpServer) p.set("kind", "all");
       return "/mcp-logs?" + p.toString();
     }
     const p = new URLSearchParams({ project: provider ? "system" : id, start: new Date(start).toISOString(), end: new Date(end).toISOString() });

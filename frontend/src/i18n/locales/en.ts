@@ -1719,7 +1719,6 @@ export const en = {
     empty: "No matching MCP call logs",
     protocolFrameBadge: "Protocol",
     probeFrameBadge: "Probe",
-    protocolFilterToggle: "Protocol Frames",
     viewDetails: "View Call Details",
     gatewayLatency: "Gateway {{ms}}",
     reqPayload: "Request payload: {{bytes}} B",
@@ -1738,6 +1737,10 @@ export const en = {
       time: "Time",
     },
     filters: {
+      callKind: "Call type",
+      allCallKinds: "All types",
+      business: "Business calls",
+      protocol: "Protocol exchanges",
       endpoint: "MCP Endpoint",
       server: "MCP Server",
       status: "Status / Layer",

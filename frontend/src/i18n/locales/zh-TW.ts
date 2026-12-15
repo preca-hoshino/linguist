@@ -1719,7 +1719,6 @@ export const zhTW = {
     empty: "暫無符合條件的 MCP 呼叫日誌",
     protocolFrameBadge: "協定幀",
     probeFrameBadge: "探測",
-    protocolFilterToggle: "協定幀",
     viewDetails: "檢視呼叫詳情",
     gatewayLatency: "閘道 {{ms}}",
     reqPayload: "請求載荷: {{bytes}} B",
@@ -1738,6 +1737,10 @@ export const zhTW = {
       time: "時間",
     },
     filters: {
+      callKind: "呼叫類型",
+      allCallKinds: "所有類型",
+      business: "業務呼叫",
+      protocol: "協定互動",
       endpoint: "MCP 入口",
       server: "MCP 服務",
       status: "狀態 / 錯誤層",

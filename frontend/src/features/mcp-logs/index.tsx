@@ -6,7 +6,7 @@ import {
   CircleCheck,
   CircleX,
   FileText,
-  Layers,
+  Cpu,
   MoreVertical,
   Plug,
   ShieldAlert,
@@ -45,7 +45,6 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 interface McpFilterEntity {
@@ -236,7 +235,7 @@ export function McpLogsPage() {
   const selectedEndpoint = searchParams.get("endpoint") ?? "";
   const selectedServer = searchParams.get("server") ?? "";
   const selectedErrorLayer = searchParams.get("status") ?? "";
-  const includeProtocol = searchParams.get("protocol") === "1";
+  const callKind = searchParams.get("kind") ?? "";
   const rawFrom = searchParams.get("from") ?? "";
   const rawTo = searchParams.get("to") ?? "";
   const dateFrom = parseLocalDate(rawFrom) ? rawFrom : "";
@@ -281,8 +280,8 @@ export function McpLogsPage() {
     const qs = new URLSearchParams({
       page: String(page),
       pageSize: String(pageSize),
-      includeProtocol: String(includeProtocol),
     });
+    if (callKind) qs.set("callKind", callKind);
     if (selectedEndpoint) qs.set("endpointId", selectedEndpoint);
     if (selectedServer) qs.set("serverId", selectedServer);
     if (selectedErrorLayer) qs.set("errorLayer", selectedErrorLayer);
@@ -305,7 +304,7 @@ export function McpLogsPage() {
   }, [
     page,
     pageSize,
-    includeProtocol,
+    callKind,
     selectedEndpoint,
     selectedServer,
     selectedErrorLayer,
@@ -345,7 +344,13 @@ export function McpLogsPage() {
         meta: { label: t("mcpLogs.columns.endpoint") },
         header: () => t("mcpLogs.columns.endpoint"),
         cell: ({ row: { original: item } }) => {
-          if (!item.mcpEndpointId) return item.mcpEndpointName;
+          if (!item.mcpEndpointId) {
+            return (
+              <span className="inline-flex items-center gap-1.5 text-sm font-medium">
+                <Cpu className="size-4" />{t("logs.system")}
+              </span>
+            );
+          }
           return (
             <Link
               to={`/mcp-endpoints?edit=${encodeURIComponent(item.mcpEndpointId)}`}
@@ -624,12 +629,31 @@ export function McpLogsPage() {
           { label: t("mcpLogs.filters.tool"), value: "tool", icon: Wrench },
         ],
       },
+      {
+        columnId: "callKind",
+        title: t("mcpLogs.filters.callKind"),
+        singleSelect: true,
+        value: callKind ? [callKind] : [],
+        onChange: ([value]) => {
+          updateParams((next) => {
+            if (value) next.set("kind", value);
+            else next.delete("kind");
+            next.delete("page");
+          });
+        },
+        options: [
+          { label: t("mcpLogs.filters.allCallKinds"), value: "all" },
+          { label: t("mcpLogs.filters.business"), value: "business" },
+          { label: t("mcpLogs.filters.protocol"), value: "protocol" },
+          { label: t("mcpLogs.probeFrameBadge"), value: "probe" },
+        ],
+      },
     ],
-    [endpoints, servers, selectedEndpoint, selectedServer, selectedErrorLayer, updateParams, t],
+    [endpoints, servers, selectedEndpoint, selectedServer, selectedErrorLayer, callKind, updateParams, t],
   );
 
   const isFiltered = Boolean(
-    selectedEndpoint || selectedServer || selectedErrorLayer || includeProtocol || dateFrom || dateTo || start || end,
+    selectedEndpoint || selectedServer || selectedErrorLayer || callKind || dateFrom || dateTo || start || end,
   );
 
   return (
@@ -651,37 +675,21 @@ export function McpLogsPage() {
           hideSearch
           filters={filters}
           extraFilters={
-            <>
-              <DateRangeFilter
-                from={dateFrom}
-                to={dateTo}
-                onChange={(from, to) => {
-                  updateParams((next) => {
-                    next.delete("start");
-                    next.delete("end");
-                    if (from) next.set("from", from);
-                    else next.delete("from");
-                    if (to) next.set("to", to);
-                    else next.delete("to");
-                    next.delete("page");
-                  });
-                }}
-              />
-              <label className="inline-flex h-8 cursor-pointer items-center gap-2 rounded-md border border-dashed px-2.5 text-xs text-muted-foreground hover:bg-accent/50 hover:text-foreground">
-                <Layers className="size-3.5" />
-                <span>{t("mcpLogs.protocolFilterToggle")}</span>
-                <Switch
-                  checked={includeProtocol}
-                  onCheckedChange={(checked) => {
-                    updateParams((next) => {
-                      if (checked) next.set("protocol", "1");
-                      else next.delete("protocol");
-                      next.delete("page");
-                    });
-                  }}
-                />
-              </label>
-            </>
+            <DateRangeFilter
+              from={dateFrom}
+              to={dateTo}
+              onChange={(from, to) => {
+                updateParams((next) => {
+                  next.delete("start");
+                  next.delete("end");
+                  if (from) next.set("from", from);
+                  else next.delete("from");
+                  if (to) next.set("to", to);
+                  else next.delete("to");
+                  next.delete("page");
+                });
+              }}
+            />
           }
           isFiltered={isFiltered}
           onResetFilters={() => {
@@ -689,7 +697,7 @@ export function McpLogsPage() {
               next.delete("endpoint");
               next.delete("server");
               next.delete("status");
-              next.delete("protocol");
+              next.delete("kind");
               next.delete("start");
               next.delete("end");
               next.delete("from");
@@ -756,7 +764,7 @@ export function McpLogsPage() {
                   </div>
                   <div>
                     <div className="text-muted-foreground">{t("mcpLogs.sheet.endpoint")}</div>
-                    <div className="mt-0.5 font-medium">{selectedRow.mcpEndpointName}</div>
+                    <div className="mt-0.5 font-medium">{selectedRow.mcpEndpointId ? selectedRow.mcpEndpointName : t("logs.system")}</div>
                   </div>
                   {selectedRow.mcpServerSlug !== "linguist-admin" && (
                     <div>
