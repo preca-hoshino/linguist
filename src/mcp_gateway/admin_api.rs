@@ -2072,6 +2072,7 @@ pub(crate) async fn create_mcp_route_value(
         .begin()
         .await
         .map_err(|e| err_internal(e.to_string()))?;
+    lock_catalog_revision(&mut tx).await?;
     let pos: i64 = sqlx::query_scalar(
         "SELECT COALESCE(MAX(position), -1) + 1 FROM catalog_mcp_routes WHERE NOT is_deleted",
     )
@@ -2158,6 +2159,7 @@ pub(crate) async fn update_mcp_route_value(
         .begin()
         .await
         .map_err(|e| err_internal(e.to_string()))?;
+    lock_catalog_revision(&mut tx).await?;
     let updated = if let Some(ref c) = compiled {
         let derived_bindings =
             serde_json::to_value(&c.mcp_bindings).map_err(|e| err_internal(e.to_string()))?;
@@ -2240,6 +2242,7 @@ pub(crate) async fn delete_mcp_route_value(state: &AppState, id: &str) -> Result
         .begin()
         .await
         .map_err(|e| err_internal(e.to_string()))?;
+    lock_catalog_revision(&mut tx).await?;
     sqlx::query(
         "UPDATE catalog_scripts SET is_deleted = TRUE, deleted_at = NOW(), position = NULL, updated_at = NOW() \
          WHERE mcp_route_id = $1 AND NOT is_deleted",
@@ -2291,11 +2294,7 @@ pub(crate) async fn reorder_mcp_routes_value(
         .begin()
         .await
         .map_err(|e| err_internal(e.to_string()))?;
-    let revision: i64 =
-        sqlx::query_scalar("SELECT revision FROM catalog_state WHERE singleton FOR UPDATE")
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(|e| err_internal(e.to_string()))?;
+    let revision = lock_catalog_revision(&mut tx).await?;
     if input
         .expected_revision
         .is_some_and(|expected| expected != revision)
@@ -2326,9 +2325,23 @@ pub(crate) async fn reorder_mcp_routes_value(
         }
     }
 
-    // Offset positions first to avoid unique index violations during swap
+    // Use positions above both the current and final ranges, so even sparse or
+    // previously high position values cannot collide with temporary assignments.
+    let current_max: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(position), -1) FROM catalog_mcp_routes WHERE NOT is_deleted",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| err_internal(e.to_string()))?;
+    let count = i64::try_from(ordered.len()).map_err(|_| err_internal("Too many MCP routes"))?;
+    let temporary_start = current_max
+        .checked_add(1)
+        .map(|next| next.max(count))
+        .and_then(|start| start.checked_add(count.saturating_sub(1)).map(|_| start))
+        .ok_or_else(|| err_internal("MCP route positions exceed supported range"))?;
     for (idx, id) in ordered.iter().enumerate() {
-        let tmp_pos = 1_000_000i64 + i64::try_from(idx).unwrap_or(0);
+        let tmp_pos = temporary_start
+            + i64::try_from(idx).map_err(|_| err_internal("Too many MCP routes"))?;
         sqlx::query("UPDATE catalog_mcp_routes SET position = $2 WHERE id = $1 AND NOT is_deleted")
             .bind(id)
             .bind(tmp_pos)
@@ -2455,6 +2468,16 @@ async fn replace_scripts(
     Ok(())
 }
 
+/// Serializes MCP route changes before taking route or script row locks.
+async fn lock_catalog_revision(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+) -> Result<i64, ApiError> {
+    sqlx::query_scalar("SELECT revision FROM catalog_state WHERE singleton FOR UPDATE")
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(|e| err_internal(e.to_string()))
+}
+
 /// Increments `catalog_state.revision` and returns the new revision.
 async fn bump_revision(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar(
@@ -2481,3 +2504,105 @@ async fn notify_catalog_changed(state: &AppState, revision: i64) {
 /// Unused helper guard so `PgPool` import stays clean.
 #[allow(dead_code)]
 fn _pool_marker(_: &PgPool) {}
+
+#[cfg(test)]
+mod route_order_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+    use crate::catalog::RuntimeCatalog;
+    use crate::config::{AppConfig, MetricsConfig, ScriptEngineConfig};
+    use crate::metrics_cache::MetricsCache;
+    use crate::script_engine::ScriptEngine;
+    use arc_swap::ArcSwap;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    #[sqlx::test(migrations = "./migrations")]
+    #[ignore = "requires a disposable PostgreSQL server via DATABASE_URL"]
+    async fn reorder_mcp_routes_handles_sparse_positions_and_stale_revisions(
+        pool: PgPool,
+    ) -> anyhow::Result<()> {
+        sqlx::query("INSERT INTO catalog_mcp_routes (id, slug, name, position) VALUES ('mrt_00000001', 'first', 'First', 0), ('mrt_00000002', 'second', 'Second', 1000000), ('mrt_00000003', 'third', 'Third', 1000001)").execute(&pool).await?;
+        let state = AppState::new(
+            AppConfig::default(),
+            Arc::new(ArcSwap::from_pointee(RuntimeCatalog::new(
+                vec![],
+                vec![],
+                vec![],
+            ))),
+            MetricsCache::new(&MetricsConfig::default()),
+            ScriptEngine::new(ScriptEngineConfig::default()),
+            Some(pool.clone()),
+            None,
+        )?;
+        let rev: i64 = sqlx::query_scalar("SELECT revision FROM catalog_state WHERE singleton")
+            .fetch_one(&pool)
+            .await?;
+        let input = McpRouteReorderInput {
+            ids: vec!["mrt_00000002".into(), "mrt_00000001".into()],
+            expected_revision: Some(rev),
+        };
+        let result = reorder_mcp_routes_value(&state, &input)
+            .await
+            .map_err(|err| anyhow::anyhow!("{err:?}"))?;
+        assert_eq!(result["revision"].as_i64(), Some(rev + 1));
+        let rows: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT id, position FROM catalog_mcp_routes WHERE NOT is_deleted ORDER BY position",
+        )
+        .fetch_all(&pool)
+        .await?;
+        assert_eq!(
+            rows,
+            vec![
+                ("mrt_00000002".into(), 0),
+                ("mrt_00000001".into(), 1),
+                ("mrt_00000003".into(), 2)
+            ]
+        );
+        let error = reorder_mcp_routes_value(&state, &input).await.unwrap_err();
+        assert_eq!(error.status, StatusCode::CONFLICT);
+        assert_eq!(error.code, "revision_conflict");
+        let unchanged: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT id, position FROM catalog_mcp_routes WHERE NOT is_deleted ORDER BY position",
+        )
+        .fetch_all(&pool)
+        .await?;
+        assert_eq!(unchanged, rows);
+
+        // Both paths acquire the revision lock first; racing them cannot deadlock.
+        let update = McpRouteWriteInput {
+            id: Some("mrt_00000001".into()),
+            slug: "first".into(),
+            name: "Updated".into(),
+            icon: "mcp".into(),
+            enabled: true,
+            scripts: None,
+        };
+        let reorder = McpRouteReorderInput {
+            ids: vec![
+                "mrt_00000003".into(),
+                "mrt_00000002".into(),
+                "mrt_00000001".into(),
+            ],
+            expected_revision: Some(rev + 1),
+        };
+        let (edited, reordered) = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(
+                update_mcp_route_value(&state, update),
+                reorder_mcp_routes_value(&state, &reorder)
+            )
+        })
+        .await?;
+        assert!(edited.is_ok(), "update failed: {edited:?}");
+        if let Err(error) = reordered {
+            assert_eq!(error.status, StatusCode::CONFLICT);
+        }
+        let positions: Vec<i64> = sqlx::query_scalar(
+            "SELECT position FROM catalog_mcp_routes WHERE NOT is_deleted ORDER BY position",
+        )
+        .fetch_all(&pool)
+        .await?;
+        assert_eq!(positions, vec![0, 1, 2]);
+        Ok(())
+    }
+}
