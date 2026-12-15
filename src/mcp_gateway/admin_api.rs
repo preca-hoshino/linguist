@@ -236,6 +236,9 @@ pub(crate) struct McpRouteWriteInput {
 pub(crate) struct McpRouteReorderInput {
     /// Ordered list of active MCP route IDs.
     ids: Vec<String>,
+    /// Optional catalog revision for optimistic concurrency.
+    #[serde(default)]
+    expected_revision: Option<i64>,
 }
 
 /// Default icon for MCP routes.
@@ -2288,6 +2291,21 @@ pub(crate) async fn reorder_mcp_routes_value(
         .begin()
         .await
         .map_err(|e| err_internal(e.to_string()))?;
+    let revision: i64 =
+        sqlx::query_scalar("SELECT revision FROM catalog_state WHERE singleton FOR UPDATE")
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| err_internal(e.to_string()))?;
+    if input
+        .expected_revision
+        .is_some_and(|expected| expected != revision)
+    {
+        return Err(ApiError::with_message(
+            StatusCode::CONFLICT,
+            "revision_conflict",
+            "Catalog changed while reordering; reload and try again",
+        ));
+    }
     let active_ids: Vec<String> = sqlx::query_scalar(
         "SELECT id FROM catalog_mcp_routes WHERE NOT is_deleted ORDER BY position ASC, id ASC",
     )

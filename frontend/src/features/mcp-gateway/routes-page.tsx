@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router";
 import type { ColumnDef, SortingState } from "@tanstack/react-table";
@@ -8,6 +8,7 @@ import {
   Ban,
   CheckCircle2,
   Code2,
+  GripVertical,
   MoreVertical,
   Pencil,
   Plus,
@@ -16,6 +17,7 @@ import {
 import { toast } from "sonner";
 import { useAuth } from "@/context/auth-provider";
 import { useRealtime } from "@/context/realtime-provider";
+import { cn } from "@/lib/utils";
 import {
   CatalogStatusBadge,
   ShortHashBadge,
@@ -47,6 +49,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { McpEditorTab } from "./mcp-editor-dialog";
 import { McpRouteEditorDialog, type McpRouteListItem } from "./mcp-route-editor-dialog";
+import { moveRoute } from "./route-order";
 
 export function McpRoutesPage() {
   const { t } = useTranslation();
@@ -59,6 +62,10 @@ export function McpRoutesPage() {
   const [searchValue, setSearchValue] = useState("");
   const [statusFilter, setStatusFilter] = useState<string[]>([]);
   const [sorting, setSorting] = useState<SortingState>([]);
+  const [revision, setRevision] = useState<number | null>(null);
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [dropId, setDropId] = useState<string | null>(null);
+  const loadSequence = useRef(0);
 
   const [editorState, setEditorState] = useState<
     | { mode: "create" }
@@ -73,20 +80,42 @@ export function McpRoutesPage() {
     (urlEditId ? { mode: "edit" as const, routeId: urlEditId, initialTab: urlTab } : null);
 
   const load = useCallback(async () => {
+    const sequence = ++loadSequence.current;
     setLoading(true);
+    setRevision(null);
     try {
-      const res = await fetch("/api/v1/mcp/routes?page=1&pageSize=100", {
-        credentials: "same-origin",
-      });
-      if (res.ok) {
-        const d = (await res.json()) as { items: McpRouteListItem[] };
-        setItems(d.items);
+      const all: McpRouteListItem[] = [];
+      let revision: number | null = null;
+      let page = 1;
+      let hasNext: boolean;
+      do {
+        const res = await fetch(`/api/v1/mcp/routes?page=${page}&pageSize=100`, {
+          credentials: "same-origin",
+        });
+        if (!res.ok) throw new Error("Failed to load MCP routes");
+        const result = (await res.json()) as {
+          items: McpRouteListItem[];
+          revision: number;
+          hasNext: boolean;
+        };
+        if (revision !== null && result.revision !== revision) {
+          throw new Error("Catalog changed while loading MCP routes");
+        }
+        revision = result.revision;
+        all.push(...result.items);
+        hasNext = result.hasNext;
+        page += 1;
+      } while (hasNext);
+      if (sequence === loadSequence.current) {
+        setItems(all);
+        setRevision(revision);
       }
+    } catch {
+      if (sequence === loadSequence.current) toast.error(t("mcpGateway.routes.toastLoadErr"));
     } finally {
-      setLoading(false);
+      if (sequence === loadSequence.current) setLoading(false);
     }
-  }, []);
-
+  }, [t]);
   useEffect(() => {
     void load();
   }, [load]);
@@ -99,16 +128,11 @@ export function McpRoutesPage() {
     [load, onEvent],
   );
 
-  const handleMove = useCallback(
-    async (item: McpRouteListItem, delta: -1 | 1) => {
-      const idx = items.findIndex((r) => r.id === item.id);
-      const targetIdx = idx + delta;
-      if (idx < 0 || targetIdx < 0 || targetIdx >= items.length) return;
-      const nextOrder = [...items];
-      const [moved] = nextOrder.splice(idx, 1);
-      if (!moved) return;
-      nextOrder.splice(targetIdx, 0, moved);
-      setBusyId(item.id);
+  const reorder = useCallback(
+    async (fromId: string, toId: string) => {
+      const nextOrder = moveRoute(items, fromId, toId);
+      if (!nextOrder || revision === null || busyId !== null) return;
+      setBusyId(fromId);
       try {
         const res = await fetch("/api/v1/mcp/routes/reorder", {
           method: "POST",
@@ -117,20 +141,27 @@ export function McpRoutesPage() {
             "content-type": "application/json",
             "x-csrf-token": csrfToken,
           },
-          body: JSON.stringify({ ids: nextOrder.map((r) => r.id) }),
+          body: JSON.stringify({ ids: nextOrder.map((route) => route.id), expectedRevision: revision }),
         });
-        if (!res.ok) {
-          toast.error(t("mcpGateway.routes.toastReorderErr"));
-          return;
-        }
-        setItems(nextOrder);
+        if (!res.ok) throw new Error("Failed to reorder MCP routes");
+      } catch {
+        toast.error(t("mcpGateway.routes.toastReorderErr"));
       } finally {
+        await load();
         setBusyId(null);
       }
     },
-    [csrfToken, items, t],
+    [busyId, csrfToken, items, load, revision, t],
   );
 
+  const handleMove = useCallback(
+    (item: McpRouteListItem, delta: -1 | 1) => {
+      const idx = items.findIndex((route) => route.id === item.id);
+      const target = items[idx + delta];
+      if (idx >= 0 && target) void reorder(item.id, target.id);
+    },
+    [items, reorder],
+  );
   const handleToggleEnabled = useCallback(
     async (item: McpRouteListItem) => {
       setBusyId(item.id);
@@ -205,7 +236,7 @@ export function McpRoutesPage() {
   }, [items, searchValue, statusFilter]);
 
   const isFiltered = Boolean(searchValue.trim()) || statusFilter.length > 0;
-  const canReorder = !isFiltered && sorting.length === 0 && items.length > 1;
+  const canReorder = !isFiltered && sorting.length === 0 && items.length > 1 && revision !== null && !loading && busyId === null;
 
   const filters: DataTableFilterConfig[] = useMemo(
     () => [
@@ -300,42 +331,16 @@ export function McpRoutesPage() {
         header: ({ column }) => (
           <DataTableColumnHeader column={column} title={t("catalog.columns.position")} />
         ),
-        cell: ({ row }) => {
-          const idx = items.findIndex((r) => r.id === row.original.id);
-          return (
-            <div className="flex items-center gap-1">
-              <span className="mono w-5 text-xs text-muted-foreground tabular-nums">
-                {idx >= 0 ? idx + 1 : (row.original.position ?? 0) + 1}
+        cell: ({ row }) => (
+          <div className="flex items-center gap-1.5">
+            {canReorder ? (
+              <span className="cursor-grab text-muted-foreground active:cursor-grabbing" title={t("catalog.dragToReorder")}>
+                <GripVertical className="size-3.5" />
               </span>
-              {canReorder ? (
-                <div className="inline-flex items-center">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="size-6"
-                    disabled={busyId !== null || idx <= 0}
-                    onClick={() => void handleMove(row.original, -1)}
-                    aria-label={t("catalog.moveUp", { name: row.original.name || row.original.id })}
-                  >
-                    <ArrowUp className="size-3" />
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="size-6"
-                    disabled={busyId !== null || idx < 0 || idx >= items.length - 1}
-                    onClick={() => void handleMove(row.original, 1)}
-                    aria-label={t("catalog.moveDown", { name: row.original.name || row.original.id })}
-                  >
-                    <ArrowDown className="size-3" />
-                  </Button>
-                </div>
-              ) : null}
-            </div>
-          );
-        },
+            ) : null}
+            <span className="mono text-xs">{row.original.position ?? "—"}</span>
+          </div>
+        ),
       },
       {
         id: "status",
@@ -458,14 +463,14 @@ export function McpRoutesPage() {
                       <DropdownMenuSeparator />
                       <DropdownMenuItem
                         disabled={idx <= 0}
-                        onClick={() => void handleMove(item, -1)}
+                        onClick={() => { handleMove(item, -1); }}
                       >
                         <ArrowUp className="size-4" />
                         <span>{t("catalog.moveUp", { name: item.name || item.id })}</span>
                       </DropdownMenuItem>
                       <DropdownMenuItem
                         disabled={idx < 0 || idx >= items.length - 1}
-                        onClick={() => void handleMove(item, 1)}
+                        onClick={() => { handleMove(item, 1); }}
                       >
                         <ArrowDown className="size-4" />
                         <span>{t("catalog.moveDown", { name: item.name || item.id })}</span>
@@ -544,6 +549,31 @@ export function McpRoutesPage() {
           onSortingChange={setSorting}
           enableRowSelection
           getRowId={(row) => row.id}
+          getRowProps={canReorder ? (row) => ({
+            draggable: true,
+            onDragStart: (event) => {
+              event.dataTransfer.effectAllowed = "move";
+              setDragId(row.original.id);
+            },
+            onDragOver: (event) => {
+              event.preventDefault();
+              setDropId(row.original.id);
+            },
+            onDrop: (event) => {
+              event.preventDefault();
+              if (dragId && dragId !== row.original.id) void reorder(dragId, row.original.id);
+              setDragId(null);
+              setDropId(null);
+            },
+            onDragEnd: () => {
+              setDragId(null);
+              setDropId(null);
+            },
+            className: cn(
+              dragId === row.original.id && "opacity-50",
+              dropId === row.original.id && dragId !== row.original.id && "border-t-2 border-t-primary bg-primary/5",
+            ),
+          }) : undefined}
           pageSizeOptions={[12, 25, 50, 100]}
           initialPageSize={25}
         />

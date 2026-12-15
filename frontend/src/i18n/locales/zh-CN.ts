@@ -1664,6 +1664,7 @@ export const zhCN = {
       toastStateErr: "更新路由状态失败",
       toastEnabled: "已启用 MCP 路由",
       toastDisabled: "已停用 MCP 路由",
+      toastLoadErr: "读取 MCP 路由失败，请重试",
       toastReorderErr: "调整 MCP 路由顺序失败",
       toastSaveErr: "保存 MCP 路由失败",
       toastCreated: "已创建 MCP 路由",

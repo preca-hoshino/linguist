@@ -1664,6 +1664,7 @@ export const ja = {
       toastStateErr: "ルート状態の更新に失敗しました",
       toastEnabled: "MCP ルートを有効化しました",
       toastDisabled: "MCP ルートを無効化しました",
+      toastLoadErr: "MCP ルートの読み込みに失敗しました。再試行してください。",
       toastReorderErr: "MCP ルートの並び替えに失敗しました",
       toastSaveErr: "MCP ルートの保存に失敗しました",
       toastCreated: "MCP ルートを作成しました",

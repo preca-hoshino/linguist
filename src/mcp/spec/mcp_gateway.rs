@@ -251,7 +251,8 @@ pub(super) fn add_paths(paths: &mut Map<String, Value>) {
                                 "type": "object",
                                 "required": ["ids"],
                                 "properties": {
-                                    "ids": { "type": "array", "items": { "type": "string" } }
+                                    "ids": { "type": "array", "items": { "type": "string" } },
+                                    "expectedRevision": { "type": "integer", "description": "Optional optimistic concurrency revision" }
                                 }
                             }
                         }

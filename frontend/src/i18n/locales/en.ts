@@ -1664,6 +1664,7 @@ export const en = {
       toastStateErr: "Failed to update route status",
       toastEnabled: "MCP route enabled",
       toastDisabled: "MCP route disabled",
+      toastLoadErr: "Failed to load MCP routes. Please retry.",
       toastReorderErr: "Failed to reorder MCP routes",
       toastSaveErr: "Failed to save MCP route",
       toastCreated: "Created MCP route",
