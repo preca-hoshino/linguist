@@ -349,7 +349,7 @@ export function McpLogsPage() {
           return (
             <Link
               to={`/mcp-endpoints?edit=${encodeURIComponent(item.mcpEndpointId)}`}
-              onClick={(event) => event.stopPropagation()}
+              onClick={(event) => { event.stopPropagation(); }}
               className="-ms-2 block max-w-48 rounded-md px-2 py-1 hover:bg-muted/80"
             >
               <EntityDisplay
@@ -374,7 +374,7 @@ export function McpLogsPage() {
           return (
             <Link
               to={`/mcp-servers?edit=${encodeURIComponent(item.mcpServerId)}`}
-              onClick={(event) => event.stopPropagation()}
+              onClick={(event) => { event.stopPropagation(); }}
               className="-ms-2 block max-w-48 rounded-md px-2 py-1 hover:bg-muted/80"
             >
               <EntityDisplay
