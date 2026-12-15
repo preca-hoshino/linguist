@@ -1665,7 +1665,7 @@ pub(crate) struct McpLogsQuery {
     /// Optional ISO-8601 start time bound (inclusive).
     #[serde(default)]
     pub start_time: Option<String>,
-    /// Optional ISO-8601 end time bound (exclusive/inclusive).
+    /// Optional ISO-8601 end time bound (exclusive).
     #[serde(default)]
     pub end_time: Option<String>,
     /// Include protocol frames (`initialize`, `tools/list`, `ping`).
@@ -1726,11 +1726,12 @@ pub(crate) async fn query_recent_mcp_logs_value(
            AND ($2::text IS NULL OR mcp_endpoint_id = $2) \
            AND ($3::text IS NULL OR mcp_server_id = $3) \
            AND ($4::text IS NULL \
-                OR ($4 = 'ok' AND error_layer IS NULL) \
-                OR ($4 = 'error' AND error_layer IS NOT NULL) \
+                OR ($4 = 'ok' AND error_layer IS NULL AND status_code < 400 AND NOT tool_is_error) \
+                OR ($4 = 'error' AND (error_layer IS NOT NULL OR status_code >= 400 OR tool_is_error)) \
+                OR ($4 = 'tool' AND tool_is_error) \
                 OR error_layer = $4) \
            AND ($5::timestamptz IS NULL OR created_at >= $5) \
-           AND ($6::timestamptz IS NULL OR created_at <= $6)",
+           AND ($6::timestamptz IS NULL OR created_at < $6)",
     )
     .bind(include_protocol)
     .bind(endpoint_id)
@@ -1755,11 +1756,12 @@ pub(crate) async fn query_recent_mcp_logs_value(
            AND ($2::text IS NULL OR mcp_endpoint_id = $2) \
            AND ($3::text IS NULL OR mcp_server_id = $3) \
            AND ($4::text IS NULL \
-                OR ($4 = 'ok' AND error_layer IS NULL) \
-                OR ($4 = 'error' AND error_layer IS NOT NULL) \
+                OR ($4 = 'ok' AND error_layer IS NULL AND status_code < 400 AND NOT tool_is_error) \
+                OR ($4 = 'error' AND (error_layer IS NOT NULL OR status_code >= 400 OR tool_is_error)) \
+                OR ($4 = 'tool' AND tool_is_error) \
                 OR error_layer = $4) \
            AND ($5::timestamptz IS NULL OR created_at >= $5) \
-           AND ($6::timestamptz IS NULL OR created_at <= $6) \
+           AND ($6::timestamptz IS NULL OR created_at < $6) \
          ORDER BY created_at DESC, id DESC \
          LIMIT $7 OFFSET $8",
     )

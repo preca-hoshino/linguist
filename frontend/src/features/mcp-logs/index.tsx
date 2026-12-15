@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
   AlertTriangle,
@@ -344,36 +344,50 @@ export function McpLogsPage() {
         accessorKey: "mcpEndpointName",
         meta: { label: t("mcpLogs.columns.endpoint") },
         header: () => t("mcpLogs.columns.endpoint"),
-        cell: ({ row: { original: item } }) => (
-          <div className="max-w-48">
-            <EntityDisplay
-              id={item.mcpEndpointSlug || item.mcpEndpointId}
-              name={item.mcpEndpointName || item.mcpEndpointId}
-              icon={item.mcpEndpointIcon}
-              subtitle={item.mcpEndpointSlug || item.mcpEndpointId}
-              size={18}
-              className="gap-1.5"
-            />
-          </div>
-        ),
+        cell: ({ row: { original: item } }) => {
+          if (!item.mcpEndpointId) return item.mcpEndpointName;
+          return (
+            <Link
+              to={`/mcp-endpoints?edit=${encodeURIComponent(item.mcpEndpointId)}`}
+              onClick={(event) => event.stopPropagation()}
+              className="-ms-2 block max-w-48 rounded-md px-2 py-1 hover:bg-muted/80"
+            >
+              <EntityDisplay
+                id={item.mcpEndpointSlug || item.mcpEndpointId}
+                name={item.mcpEndpointName || item.mcpEndpointId}
+                icon={item.mcpEndpointIcon}
+                subtitle={item.mcpEndpointSlug || item.mcpEndpointId}
+                size={18}
+                className="gap-1.5"
+              />
+            </Link>
+          );
+        },
       },
       {
         id: "server",
         accessorKey: "mcpServerName",
         meta: { label: t("mcpLogs.columns.server") },
         header: () => t("mcpLogs.columns.server"),
-        cell: ({ row: { original: item } }) => (
-          <div className="max-w-48">
-            <EntityDisplay
-              id={item.mcpServerSlug || item.mcpServerId}
-              name={item.mcpServerName || item.mcpServerId}
-              icon={item.mcpServerIcon}
-              subtitle={item.mcpServerSlug}
-              size={18}
-              className="gap-1.5"
-            />
-          </div>
-        ),
+        cell: ({ row: { original: item } }) => {
+          if (!item.mcpServerId || item.mcpServerSlug === "linguist-admin") return null;
+          return (
+            <Link
+              to={`/mcp-servers?edit=${encodeURIComponent(item.mcpServerId)}`}
+              onClick={(event) => event.stopPropagation()}
+              className="-ms-2 block max-w-48 rounded-md px-2 py-1 hover:bg-muted/80"
+            >
+              <EntityDisplay
+                id={item.mcpServerSlug || item.mcpServerId}
+                name={item.mcpServerName || item.mcpServerId}
+                icon={item.mcpServerIcon}
+                subtitle={item.mcpServerSlug}
+                size={18}
+                className="gap-1.5"
+              />
+            </Link>
+          );
+        },
       },
       {
         id: "tool",
@@ -383,8 +397,18 @@ export function McpLogsPage() {
         cell: ({ row: { original: item } }) => (
           <div className="min-w-0 max-w-56">
             <div className="mono truncate text-xs font-semibold text-foreground">
-              {item.toolName || item.rpcMethod}
+              {item.toolName || "—"}
             </div>
+          </div>
+        ),
+      },
+      {
+        id: "method",
+        accessorKey: "rpcMethod",
+        meta: { label: t("mcpLogs.columns.method") },
+        header: () => t("mcpLogs.columns.method"),
+        cell: ({ row: { original: item } }) => (
+          <div className="max-w-56">
             <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
               <span className="mono truncate">{item.rpcMethod}</span>
               {item.callKind === "protocol" || item.callKind === "probe" ? (
@@ -568,7 +592,7 @@ export function McpLogsPage() {
             next.delete("page");
           });
         },
-        options: servers.map((s) => ({
+        options: servers.filter((server) => server.slug !== "linguist-admin").map((s) => ({
           label: s.name,
           sublabel: s.slug || s.id,
           value: s.id,
@@ -605,7 +629,7 @@ export function McpLogsPage() {
   );
 
   const isFiltered = Boolean(
-    selectedEndpoint || selectedServer || selectedErrorLayer || includeProtocol || dateFrom || dateTo,
+    selectedEndpoint || selectedServer || selectedErrorLayer || includeProtocol || dateFrom || dateTo || start || end,
   );
 
   return (
@@ -620,6 +644,7 @@ export function McpLogsPage() {
 
         <DataTable
           columns={columns}
+          initialColumnVisibility={{ billing: false }}
           data={items}
           isLoading={loading && !resp}
           isFetching={loading && Boolean(resp)}
@@ -632,6 +657,8 @@ export function McpLogsPage() {
                 to={dateTo}
                 onChange={(from, to) => {
                   updateParams((next) => {
+                    next.delete("start");
+                    next.delete("end");
                     if (from) next.set("from", from);
                     else next.delete("from");
                     if (to) next.set("to", to);
@@ -663,6 +690,8 @@ export function McpLogsPage() {
               next.delete("server");
               next.delete("status");
               next.delete("protocol");
+              next.delete("start");
+              next.delete("end");
               next.delete("from");
               next.delete("to");
               next.delete("page");
@@ -729,10 +758,12 @@ export function McpLogsPage() {
                     <div className="text-muted-foreground">{t("mcpLogs.sheet.endpoint")}</div>
                     <div className="mt-0.5 font-medium">{selectedRow.mcpEndpointName}</div>
                   </div>
-                  <div>
-                    <div className="text-muted-foreground">{t("mcpLogs.sheet.server")}</div>
-                    <div className="mt-0.5 font-medium">{selectedRow.mcpServerName}</div>
-                  </div>
+                  {selectedRow.mcpServerSlug !== "linguist-admin" && (
+                    <div>
+                      <div className="text-muted-foreground">{t("mcpLogs.sheet.server")}</div>
+                      <div className="mt-0.5 font-medium">{selectedRow.mcpServerName}</div>
+                    </div>
+                  )}
                   <div>
                     <div className="text-muted-foreground">{t("mcpLogs.sheet.rpcMethod")}</div>
                     <div className="mono mt-0.5">{selectedRow.rpcMethod}</div>
