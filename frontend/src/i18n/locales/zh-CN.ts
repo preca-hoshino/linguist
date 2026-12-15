@@ -1737,10 +1737,6 @@ export const zhCN = {
       time: "时间",
     },
     filters: {
-      callKind: "调用类型",
-      allCallKinds: "全部类型",
-      business: "业务调用",
-      protocol: "协议交互",
       endpoint: "MCP 入口",
       server: "MCP 服务",
       status: "状态 / 错误层",

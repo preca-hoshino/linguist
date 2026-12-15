@@ -1737,10 +1737,6 @@ export const en = {
       time: "Time",
     },
     filters: {
-      callKind: "Call type",
-      allCallKinds: "All types",
-      business: "Business calls",
-      protocol: "Protocol exchanges",
       endpoint: "MCP Endpoint",
       server: "MCP Server",
       status: "Status / Layer",

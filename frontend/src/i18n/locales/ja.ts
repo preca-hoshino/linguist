@@ -1737,10 +1737,6 @@ export const ja = {
       time: "時刻",
     },
     filters: {
-      callKind: "呼び出し種別",
-      allCallKinds: "すべての種別",
-      business: "ツール呼び出し",
-      protocol: "プロトコル通信",
       endpoint: "MCP エンドポイント",
       server: "MCP サーバー",
       status: "ステータス / エラー層",

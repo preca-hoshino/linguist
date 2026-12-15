@@ -1674,6 +1674,9 @@ pub(crate) struct McpLogsQuery {
     /// Exact call kind, or `all` to include every kind. Overrides `include_protocol`.
     #[serde(default)]
     pub call_kind: Option<McpLogCallKind>,
+    /// Exact JSON-RPC method filter, e.g. `tools/call`.
+    #[serde(default)]
+    pub rpc_method: Option<String>,
     /// 1-based page.
     #[serde(default)]
     pub page: Option<i64>,
@@ -1734,6 +1737,11 @@ pub(crate) async fn query_recent_mcp_logs_value(
         .as_deref()
         .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
         .map(|d| d.with_timezone(&Utc));
+    let rpc_method = q
+        .rpc_method
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let call_kind = match q.call_kind {
         Some(McpLogCallKind::Protocol) => Some("protocol"),
         Some(McpLogCallKind::Probe) => Some("probe"),
@@ -1754,7 +1762,8 @@ pub(crate) async fn query_recent_mcp_logs_value(
                 OR ($4 = 'tool' AND tool_is_error) \
                 OR error_layer = $4) \
            AND ($5::timestamptz IS NULL OR created_at >= $5) \
-           AND ($6::timestamptz IS NULL OR created_at < $6)",
+           AND ($6::timestamptz IS NULL OR created_at < $6) \
+           AND ($7::text IS NULL OR rpc_method = $7)",
     )
     .bind(call_kind)
     .bind(endpoint_id)
@@ -1762,6 +1771,7 @@ pub(crate) async fn query_recent_mcp_logs_value(
     .bind(error_layer)
     .bind(start_dt)
     .bind(end_dt)
+    .bind(rpc_method)
     .fetch_one(pool)
     .await
     .map_err(|e| err_internal(e.to_string()))?;
@@ -1785,8 +1795,9 @@ pub(crate) async fn query_recent_mcp_logs_value(
                 OR error_layer = $4) \
            AND ($5::timestamptz IS NULL OR created_at >= $5) \
            AND ($6::timestamptz IS NULL OR created_at < $6) \
+           AND ($7::text IS NULL OR rpc_method = $7) \
          ORDER BY created_at DESC, id DESC \
-         LIMIT $7 OFFSET $8",
+         LIMIT $8 OFFSET $9",
     )
     .bind(call_kind)
     .bind(endpoint_id)
@@ -1794,6 +1805,7 @@ pub(crate) async fn query_recent_mcp_logs_value(
     .bind(error_layer)
     .bind(start_dt)
     .bind(end_dt)
+    .bind(rpc_method)
     .bind(size)
     .bind(offset)
     .fetch_all(pool)

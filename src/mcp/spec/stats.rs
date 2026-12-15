@@ -132,6 +132,7 @@ pub(super) fn add_paths(paths: &mut Map<String, Value>) {
                     param_query("errorLayer", "Filter: ok | error | transport | jsonrpc | tool", "string"),
                     param_query("includeProtocol", "Legacy: include protocol & health probe frames if callKind is omitted", "boolean"),
                     param_query("callKind", "Filter: business (default) | protocol | probe | all", "string"),
+                    param_query("rpcMethod", "Exact JSON-RPC method filter, e.g. tools/call", "string"),
                     param_query("startTime", "Inclusive RFC 3339 timestamp", "string"),
                     param_query("endTime", "Inclusive RFC 3339 timestamp", "string"),
                     param_query("page", "1-based page index (default 1)", "integer"),

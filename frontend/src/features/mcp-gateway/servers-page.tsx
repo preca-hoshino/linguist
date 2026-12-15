@@ -7,14 +7,11 @@ import {
   CheckCircle2,
   Code2,
   Copy,
-  Globe,
   KeyRound,
   MoreVertical,
   Pencil,
   Plus,
-  Radio,
   RefreshCw,
-  Terminal,
   Trash2,
   Wrench,
 } from "lucide-react";
@@ -61,34 +58,7 @@ import {
   type McpEditorTab,
   type McpServerListItem,
 } from "./mcp-editor-dialog";
-
-function transportLabel(t: McpServerListItem["transportType"]): string {
-  switch (t) {
-    case "streamable_http":
-      return "Streamable HTTP";
-    case "sse":
-      return "Legacy SSE";
-    case "stdio":
-      return "Stdio";
-    case "builtin":
-      return "Streamable HTTP";
-  }
-}
-
-function TransportIcon({
-  type,
-}: {
-  type: McpServerListItem["transportType"];
-}) {
-  switch (type) {
-    case "sse":
-      return <Radio className="size-4 shrink-0 text-muted-foreground" />;
-    case "stdio":
-      return <Terminal className="size-4 shrink-0 text-muted-foreground" />;
-    default:
-      return <Globe className="size-4 shrink-0 text-muted-foreground" />;
-  }
-}
+import { McpTransportLabel } from "./mcp-transport-label";
 
 function transportTarget(item: McpServerListItem): string {
   if (item.transportType === "stdio") {
@@ -380,10 +350,7 @@ export function McpServersPage() {
           const item = row.original;
           return (
             <div className="flex items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-foreground">
-                <TransportIcon type={item.transportType} />
-                <span>{transportLabel(item.transportType)}</span>
-              </span>
+              <McpTransportLabel type={item.transportType === "builtin" ? "streamable_http" : item.transportType} />
               {item.hasCredentials ? (
                 <KeyRound className="size-3.5 text-muted-foreground" aria-label={t("mcpGateway.common.credentialsEncrypted")} />
               ) : null}

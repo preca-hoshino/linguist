@@ -1737,10 +1737,6 @@ export const zhTW = {
       time: "時間",
     },
     filters: {
-      callKind: "呼叫類型",
-      allCallKinds: "所有類型",
-      business: "業務呼叫",
-      protocol: "協定互動",
       endpoint: "MCP 入口",
       server: "MCP 服務",
       status: "狀態 / 錯誤層",

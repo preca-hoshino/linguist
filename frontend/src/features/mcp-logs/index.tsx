@@ -18,6 +18,7 @@ import { currencyFlag, formatCompactCurrencyAmount } from "@/lib/currency";
 import { formatShortDateTime } from "@/lib/utils";
 import { DateRangeFilter } from "@/features/logs/components/date-range-filter";
 import { dateRangeBounds, parseLocalDate } from "@/features/logs/date-range";
+import { McpTransportLabel } from "@/features/mcp-gateway/mcp-transport-label";
 import { formatMs } from "@/features/monitoring/api";
 import { DataTable, type DataTableFilterConfig } from "@/components/data-table";
 import { EntityDisplay } from "@/components/entity-display";
@@ -105,20 +106,20 @@ function formatBytesCompact(bytes: number): string {
   return `${Math.round(bytes)} B`;
 }
 
-function transportShort(t: string): string {
-  switch (t) {
-    case "streamable_http":
-      return "Streamable HTTP";
-    case "sse":
-      return "SSE";
-    case "stdio":
-      return "Stdio";
-    case "builtin":
-      return "Builtin";
-    default:
-      return t;
-  }
-}
+const RPC_METHODS = [
+  "tools/call",
+  "tools/list",
+  "ping",
+  "resources/list",
+  "resources/templates/list",
+  "resources/read",
+  "resources/subscribe",
+  "resources/unsubscribe",
+  "prompts/list",
+  "prompts/get",
+  "completion/complete",
+  "logging/setLevel",
+];
 
 function latencyColorClass(ms: number): string {
   if (ms <= 150) return "text-emerald-600 dark:text-emerald-400";
@@ -235,7 +236,8 @@ export function McpLogsPage() {
   const selectedEndpoint = searchParams.get("endpoint") ?? "";
   const selectedServer = searchParams.get("server") ?? "";
   const selectedErrorLayer = searchParams.get("status") ?? "";
-  const callKind = searchParams.get("kind") ?? "";
+  const selectedMethod = searchParams.get("method") ?? "";
+  const showAllKinds = searchParams.get("kind") === "all";
   const rawFrom = searchParams.get("from") ?? "";
   const rawTo = searchParams.get("to") ?? "";
   const dateFrom = parseLocalDate(rawFrom) ? rawFrom : "";
@@ -281,7 +283,8 @@ export function McpLogsPage() {
       page: String(page),
       pageSize: String(pageSize),
     });
-    if (callKind) qs.set("callKind", callKind);
+    if (selectedMethod || showAllKinds) qs.set("callKind", "all");
+    if (selectedMethod) qs.set("rpcMethod", selectedMethod);
     if (selectedEndpoint) qs.set("endpointId", selectedEndpoint);
     if (selectedServer) qs.set("serverId", selectedServer);
     if (selectedErrorLayer) qs.set("errorLayer", selectedErrorLayer);
@@ -304,7 +307,8 @@ export function McpLogsPage() {
   }, [
     page,
     pageSize,
-    callKind,
+    selectedMethod,
+    showAllKinds,
     selectedEndpoint,
     selectedServer,
     selectedErrorLayer,
@@ -431,9 +435,7 @@ export function McpLogsPage() {
         meta: { label: t("mcpLogs.columns.transport") },
         header: () => t("mcpLogs.columns.transport"),
         cell: ({ row: { original: item } }) => (
-          <Badge variant="secondary" className="mono px-1.5 py-0 text-[11px] font-normal">
-            {transportShort(item.transportType)}
-          </Badge>
+          <McpTransportLabel type={item.transportType} />
         ),
       },
       {
@@ -630,30 +632,29 @@ export function McpLogsPage() {
         ],
       },
       {
-        columnId: "callKind",
-        title: t("mcpLogs.filters.callKind"),
+        columnId: "method",
+        title: t("mcpLogs.columns.method"),
         singleSelect: true,
-        value: callKind ? [callKind] : [],
+        value: selectedMethod ? [selectedMethod] : [],
         onChange: ([value]) => {
           updateParams((next) => {
-            if (value) next.set("kind", value);
-            else next.delete("kind");
+            if (value) next.set("method", value);
+            else next.delete("method");
             next.delete("page");
           });
         },
-        options: [
-          { label: t("mcpLogs.filters.allCallKinds"), value: "all" },
-          { label: t("mcpLogs.filters.business"), value: "business" },
-          { label: t("mcpLogs.filters.protocol"), value: "protocol" },
-          { label: t("mcpLogs.probeFrameBadge"), value: "probe" },
-        ],
+        options: RPC_METHODS.map((method) => ({
+          label: method.slice(method.lastIndexOf("/") + 1),
+          sublabel: method.includes("/") ? method : undefined,
+          value: method,
+        })),
       },
     ],
-    [endpoints, servers, selectedEndpoint, selectedServer, selectedErrorLayer, callKind, updateParams, t],
+    [endpoints, servers, selectedEndpoint, selectedServer, selectedErrorLayer, selectedMethod, updateParams, t],
   );
 
   const isFiltered = Boolean(
-    selectedEndpoint || selectedServer || selectedErrorLayer || callKind || dateFrom || dateTo || start || end,
+    selectedEndpoint || selectedServer || selectedErrorLayer || selectedMethod || showAllKinds || dateFrom || dateTo || start || end,
   );
 
   return (
@@ -698,6 +699,7 @@ export function McpLogsPage() {
               next.delete("server");
               next.delete("status");
               next.delete("kind");
+              next.delete("method");
               next.delete("start");
               next.delete("end");
               next.delete("from");
@@ -778,7 +780,7 @@ export function McpLogsPage() {
                   </div>
                   <div>
                     <div className="text-muted-foreground">{t("mcpLogs.sheet.transport")}</div>
-                    <div className="mono mt-0.5">{transportShort(selectedRow.transportType)}</div>
+                    <div className="mt-0.5"><McpTransportLabel type={selectedRow.transportType} /></div>
                   </div>
                   <div>
                     <div className="text-muted-foreground">{t("mcpLogs.sheet.upstreamTool")}</div>
