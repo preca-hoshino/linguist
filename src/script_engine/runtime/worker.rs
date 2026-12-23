@@ -255,6 +255,7 @@ mod tests {
             slug: "entity".to_string(),
             name: "Entity".to_string(),
             icon: "icon".to_string(),
+            model_type: None,
             tags: vec!["tag".to_string()],
             meta,
         }
@@ -265,6 +266,7 @@ mod tests {
             request_started_at_utc: "2026-01-01T00:00:00Z".to_string(),
             completed_at_utc: "2026-01-01T00:00:01Z".to_string(),
             attempt: 1,
+            model_type: "chat".to_string(),
             status_code: 200,
             is_stream: false,
             interrupted: false,

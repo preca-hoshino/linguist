@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
+use super::model_type::{DeclarativeRouteConfig, ModelType};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -287,6 +288,8 @@ pub struct ModelConfig {
     pub icon: String,
     /// Whether this model is enabled.
     pub enabled: bool,
+    /// Canonical model type (`chat`, `rerank`, `embedding`, `decision`, `image`).
+    pub model_type: ModelType,
     /// Ordered script chain.
     pub scripts: Vec<ScriptItem>,
     /// Pre-compiled declarations and hooks extracted from `scripts`.
@@ -312,6 +315,8 @@ pub struct ProjectConfig {
     pub previous_api_key: Option<String>,
     /// Expiration timestamp of `previous_api_key`.
     pub previous_api_key_expires_at: Option<DateTime<Utc>>,
+    /// Optional project-level model type whitelist (empty = allow all enabled call model types).
+    pub allowed_model_types: Vec<ModelType>,
     /// Ordered script chain.
     pub scripts: Vec<ScriptItem>,
     /// Pre-compiled declarations and hooks extracted from `scripts`.
@@ -335,6 +340,8 @@ pub struct CallModelConfig {
     pub icon: String,
     /// Whether this call model is enabled.
     pub enabled: bool,
+    /// Canonical model type (`chat`, `rerank`, `embedding`, `decision`, `image`).
+    pub model_type: ModelType,
     /// Ordered script chain.
     pub scripts: Vec<ScriptItem>,
     /// Pre-compiled declarations and hooks extracted from `scripts`.
@@ -356,6 +363,10 @@ pub struct RouteRuleConfig {
     pub enabled: bool,
     /// Ascending evaluation order.
     pub position: i64,
+    /// Optional model type scope (`None` = matches all types; `Some(t)` = zero-VM filter to `t`).
+    pub model_type: Option<ModelType>,
+    /// Optional declarative zero-VM routing rule specification.
+    pub route_config: Option<DeclarativeRouteConfig>,
     /// Ordered script chain.
     pub scripts: Vec<ScriptItem>,
     /// Pre-compiled declarations and hooks extracted from `scripts`.

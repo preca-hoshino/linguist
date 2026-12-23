@@ -37,6 +37,10 @@ pub struct RequestLogRecord {
     pub model_id: String,
     /// Matched route rule short-hash ID (when routed).
     pub route_rule_id: Option<String>,
+    /// Canonical model category (`chat`, `rerank`, `embedding`, `decision`, `image`).
+    pub model_type: String,
+    /// Optional human-readable route decision reason.
+    pub route_reason: Option<String>,
     /// Whether request was SSE streaming.
     pub is_stream: bool,
     /// HTTP status code from upstream or gateway rejection.

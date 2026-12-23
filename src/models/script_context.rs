@@ -6,6 +6,8 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use super::model_type::ModelType;
+
 /// Returns the default `true` value for serde-managed script fields.
 const fn default_true() -> bool {
     true
@@ -56,6 +58,9 @@ pub struct EntityInfo {
     pub tags: Vec<String>,
     /// Merged `export const meta` declared by the entity's scripts.
     pub meta: Map<String, Value>,
+    /// Canonical model type when this entity is a provider model or project call model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_type: Option<ModelType>,
 }
 
 /// Supply-side provider descriptor exposed to lifecycle hooks without credential material.
@@ -95,6 +100,9 @@ pub struct RouteState {
     pub continue_routing: bool,
     /// Whether response `model` should be rewritten to `callModel.id`.
     pub rewrite_response_model: bool,
+    /// Optional human-readable decision reason recorded by declarative or script routing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// Target endpoint pair (`providerId`, `modelId`).
@@ -111,6 +119,12 @@ pub struct RouteEndpoint {
         deserialize_with = "deserialize_max_attempts"
     )]
     pub max_attempts: u8,
+    /// Optional per-endpoint upstream timeout override in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+    /// Optional per-endpoint HTTP status codes triggering fallback.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_status_codes: Option<Vec<u16>>,
 }
 
 /// Default to a single attempt for existing route endpoints.
@@ -164,6 +178,18 @@ pub struct CandidateMetrics {
     /// Ratio of failed attempts in the active sliding window (`0.0..=1.0`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error_rate: Option<f64>,
+    /// Average total end-to-end latency in milliseconds (core metric for non-chat models).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avg_latency_ms: Option<f64>,
+    /// P95 total end-to-end latency in milliseconds over the sliding window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub p95_latency_ms: Option<f64>,
+    /// Total observed sample count in the active window.
+    #[serde(default)]
+    pub sample_count: usize,
+    /// Trailing consecutive error count for this `(provider, model)` endpoint.
+    #[serde(default)]
+    pub consecutive_errors: usize,
 }
 
 /// Outbound HTTP request state exposed as `ctx.request`.
@@ -174,11 +200,14 @@ pub struct RequestState {
     pub uid: String,
     /// 1-based attempt number (read-only).
     pub attempt: u16,
+    /// Canonical model category for this request.
+    #[serde(default)]
+    pub model_type: ModelType,
     /// Outbound HTTP URL (pre-populated before stage ④).
     pub url: String,
     /// Mutable outbound request headers.
     pub headers: BTreeMap<String, String>,
-    /// Mutable `OpenAI` chat completions JSON body.
+    /// Mutable JSON body sent upstream.
     pub body: Map<String, Value>,
     /// Whether the gateway injects `stream_options.include_usage = true` for streaming calls.
     #[serde(default = "default_true")]
@@ -205,8 +234,11 @@ pub struct RequestSignals {
     pub has_tools: bool,
     /// Number of messages in `body.messages`.
     pub message_count: usize,
-    /// Estimated total character length across `messages`.
+    /// Estimated total character length across primary text input.
     pub estimated_input_chars: usize,
+    /// Type-specific structured request signals (`documentCount`, `inputCount`, `imageCount`, `inputChars`, ...).
+    #[serde(default)]
+    pub details: Map<String, Value>,
 }
 
 /// Script rejection directive triggering an immediate HTTP error response.

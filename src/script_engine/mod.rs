@@ -240,6 +240,7 @@ mod tests {
             slug: id.to_string(),
             name: name.to_string(),
             icon: "openai".to_string(),
+            model_type: None,
             tags: vec!["tools".to_string()],
             meta: Map::new(),
         }
@@ -413,6 +414,7 @@ mod tests {
             request_started_at_utc: "2026-11-25T10:00:00Z".to_string(),
             completed_at_utc: "2026-11-25T10:00:02Z".to_string(),
             attempt: 1,
+            model_type: "chat".to_string(),
             status_code: 200,
             is_stream: true,
             interrupted: false,

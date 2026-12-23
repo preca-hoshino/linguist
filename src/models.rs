@@ -3,11 +3,13 @@
 use serde_json::{Map, Value};
 
 mod catalog;
+mod model_type;
 mod monitoring;
 mod request_log;
 mod script_context;
 mod stats;
 pub use catalog::*;
+pub use model_type::*;
 pub use monitoring::*;
 pub use request_log::{McpRequestLogRecord, RequestLogRecord};
 pub use script_context::*;
@@ -112,28 +114,102 @@ pub fn infer_model_icon(model_id: &str, model_name: &str, fallback_icon: &str) -
 /// duplicating `/v1` when an explicit `/vN` version suffix is already present.
 #[must_use]
 pub fn normalize_chat_completions_url(base_url: &str) -> String {
-    let trimmed = base_url.trim().trim_end_matches('/');
-    if trimmed.is_empty() {
-        return String::new();
-    }
-    if trimmed.ends_with("/chat/completions") {
-        trimmed.to_string()
-    } else if has_version_segment_suffix(trimmed) {
-        format!("{trimmed}/chat/completions")
-    } else {
-        format!("{trimmed}/v1/chat/completions")
-    }
+    normalize_model_endpoint_url(base_url, ModelType::Chat)
 }
 
-/// Checks if a URL ends with `/v<digits>` (e.g., `/v1`, `/api/v3`, `/api/paas/v4`).
-fn has_version_segment_suffix(url: &str) -> bool {
-    let Some((_, last)) = url.rsplit_once('/') else {
-        return false;
-    };
-    let Some(digits) = last.strip_prefix('v') else {
-        return false;
-    };
-    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+/// Extracts pre-computed `RequestSignals` from a standard request payload for the given [`ModelType`].
+#[must_use]
+#[allow(clippy::too_many_lines)]
+pub fn extract_request_signals_for_type(
+    model_type: ModelType,
+    body: &Map<String, Value>,
+) -> RequestSignals {
+    let mut signals = extract_request_signals(body);
+    match model_type {
+        ModelType::Chat => {}
+        ModelType::Rerank => {
+            signals.is_stream = false;
+            let query_chars = body
+                .get("query")
+                .and_then(Value::as_str)
+                .map_or(0, |s| s.chars().count());
+            let docs = body.get("documents").and_then(Value::as_array);
+            let doc_count = docs.map_or(0, Vec::len);
+            let mut doc_chars = 0usize;
+            if let Some(items) = docs {
+                for item in items {
+                    if let Some(s) = item.as_str() {
+                        doc_chars = doc_chars.saturating_add(s.chars().count());
+                    } else if let Some(s) = item.get("text").and_then(Value::as_str) {
+                        doc_chars = doc_chars.saturating_add(s.chars().count());
+                    }
+                }
+            }
+            signals.estimated_input_chars = query_chars.saturating_add(doc_chars);
+            signals
+                .details
+                .insert("documentCount".to_string(), Value::from(doc_count));
+            signals
+                .details
+                .insert("queryChars".to_string(), Value::from(query_chars));
+        }
+        ModelType::Embedding => {
+            signals.is_stream = false;
+            let (input_count, chars) = match body.get("input") {
+                Some(Value::String(s)) => (1usize, s.chars().count()),
+                Some(Value::Array(arr)) => {
+                    let c = arr
+                        .iter()
+                        .map(|v| v.as_str().map_or(0, |s| s.chars().count()))
+                        .sum();
+                    (arr.len(), c)
+                }
+                _ => (0, 0),
+            };
+            signals.estimated_input_chars = chars;
+            signals
+                .details
+                .insert("inputCount".to_string(), Value::from(input_count));
+        }
+        ModelType::Decision => {
+            signals.is_stream = false;
+            let chars = match body.get("input") {
+                Some(Value::String(s)) => s.chars().count(),
+                Some(other) => other.to_string().chars().count(),
+                None => 0,
+            };
+            let label_count = body
+                .get("labels")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            signals.estimated_input_chars = chars;
+            signals
+                .details
+                .insert("labelCount".to_string(), Value::from(label_count));
+        }
+        ModelType::Image => {
+            signals.is_stream = false;
+            let prompt_chars = body
+                .get("prompt")
+                .and_then(Value::as_str)
+                .map_or(0, |s| s.chars().count());
+            let count = body
+                .get("n")
+                .and_then(Value::as_u64)
+                .unwrap_or(1)
+                .clamp(1, 16);
+            signals.estimated_input_chars = prompt_chars;
+            signals
+                .details
+                .insert("imageCount".to_string(), Value::from(count));
+            if let Some(size) = body.get("size").and_then(Value::as_str) {
+                signals
+                    .details
+                    .insert("size".to_string(), Value::String(size.to_string()));
+            }
+        }
+    }
+    signals
 }
 
 /// Extracts pre-computed `RequestSignals` from an OpenAI-compatible JSON payload.
@@ -169,6 +245,7 @@ pub fn extract_request_signals(body: &Map<String, Value>) -> RequestSignals {
         has_tools,
         message_count,
         estimated_input_chars,
+        details: Map::new(),
     }
 }
 
@@ -213,6 +290,7 @@ impl ProviderConfig {
             icon: self.icon.clone(),
             tags: self.compiled.tags.clone(),
             meta: self.compiled.meta.clone(),
+            model_type: None,
         }
     }
 
@@ -242,6 +320,7 @@ impl ModelConfig {
             icon: self.icon.clone(),
             tags: self.compiled.tags.clone(),
             meta: self.compiled.meta.clone(),
+            model_type: Some(self.model_type),
         }
     }
 }
@@ -257,6 +336,7 @@ impl ProjectConfig {
             icon: self.icon.clone(),
             tags: self.compiled.tags.clone(),
             meta: self.compiled.meta.clone(),
+            model_type: None,
         }
     }
 }
@@ -272,6 +352,7 @@ impl CallModelConfig {
             icon: self.icon.clone(),
             tags: self.compiled.tags.clone(),
             meta: self.compiled.meta.clone(),
+            model_type: Some(self.model_type),
         }
     }
 }
@@ -287,6 +368,7 @@ impl RouteRuleConfig {
             icon: self.icon.clone(),
             tags: self.compiled.tags.clone(),
             meta: self.compiled.meta.clone(),
+            model_type: self.model_type,
         }
     }
 }
@@ -302,6 +384,7 @@ impl McpServerConfig {
             icon: self.icon.clone(),
             tags: self.compiled.tags.clone(),
             meta: self.compiled.meta.clone(),
+            model_type: None,
         }
     }
 
@@ -364,6 +447,7 @@ impl McpToolOverrideConfig {
             icon: self.icon.clone(),
             tags: self.compiled.tags.clone(),
             meta: self.compiled.meta.clone(),
+            model_type: None,
         }
     }
 }
@@ -379,6 +463,7 @@ impl McpEndpointConfig {
             icon: self.icon.clone(),
             tags: self.compiled.tags.clone(),
             meta: self.compiled.meta.clone(),
+            model_type: None,
         }
     }
 }
@@ -394,6 +479,7 @@ impl McpRouteConfig {
             icon: self.icon.clone(),
             tags: self.compiled.tags.clone(),
             meta: self.compiled.meta.clone(),
+            model_type: None,
         }
     }
 }

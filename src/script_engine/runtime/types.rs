@@ -101,6 +101,8 @@ pub struct BillingInput {
     pub completed_at_utc: String,
     /// 1-based attempt number.
     pub attempt: i16,
+    /// Canonical model category (`chat`, `rerank`, `embedding`, `decision`, `image`).
+    pub model_type: String,
     /// Upstream HTTP status code.
     pub status_code: i32,
     /// Whether the request was streaming.

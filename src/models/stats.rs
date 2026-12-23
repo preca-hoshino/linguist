@@ -6,6 +6,11 @@ use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+/// Default model type string for backward-compatible deserialization.
+fn default_chat_model_type() -> String {
+    "chat".to_string()
+}
+
 /// Filter metadata returned by `/api/v1/stats/overview`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -52,6 +57,9 @@ pub struct OverviewSummary {
     /// Average decode throughput in tokens/sec across the active range.
     #[serde(default)]
     pub avg_decode_tps: Option<f64>,
+    /// Average total request duration in milliseconds across the active range.
+    #[serde(default)]
+    pub avg_total_duration_ms: Option<f64>,
     /// Average gateway overhead in milliseconds if available.
     #[serde(default)]
     pub avg_gateway_overhead_ms: Option<f64>,
@@ -164,6 +172,9 @@ pub struct LeaderboardItem {
     /// 90th-percentile TTFT in milliseconds.
     #[serde(default)]
     pub p90_ttft_ms: f64,
+    /// Average end-to-end request duration in milliseconds (useful for non-chat models).
+    #[serde(default)]
+    pub avg_total_duration_ms: f64,
     /// Delivered success rate percentage (`0..=100`, excluding `stream_error`).
     #[serde(default)]
     pub success_rate: f64,
@@ -302,6 +313,12 @@ pub struct RecentRequestItem {
     pub token_source: String,
     /// Cache-hit percentage when the input and reported cache counters are reliable.
     pub cache_hit_rate: Option<f64>,
+    /// Canonical model type (`chat`, `rerank`, `embedding`, `decision`, `image`).
+    #[serde(default = "default_chat_model_type")]
+    pub model_type: String,
+    /// Optional human-readable route selection reason.
+    #[serde(default)]
+    pub route_reason: Option<String>,
     /// Streaming request flag.
     pub is_stream: bool,
     /// Input tokens.

@@ -17,11 +17,23 @@ type ScriptScope =
 type JsonPrimitive = string | number | boolean | null;
 type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
 
+type ModelType = "chat" | "rerank" | "embedding" | "decision" | "image";
+
+interface RequestSignals {
+  readonly isStream: boolean;
+  readonly hasTools: boolean;
+  readonly hasImages: boolean;
+  readonly messageCount: number;
+  readonly estimatedInputChars: number;
+  readonly details?: Readonly<Record<string, JsonValue>>;
+}
+
 interface EntityInfo {
   readonly id: string;
   readonly slug: string;
   readonly name: string;
   readonly icon: string;
+  readonly modelType?: ModelType;
   readonly tags: readonly string[];
   readonly meta: Readonly<Record<string, unknown>>;
 }
@@ -30,6 +42,7 @@ interface RequestSummary {
   readonly requestId: string;
   readonly attemptId?: string;
   readonly attempt: number;
+  readonly modelType: ModelType;
   readonly isStream: boolean;
   readonly project: EntityInfo;
   readonly callModel: EntityInfo;
@@ -73,14 +86,22 @@ interface CandidateItem {
     readonly p50DecodeTps?: number;
     readonly avgTtftMs?: number;
     readonly errorRate?: number;
+    readonly avgLatencyMs?: number;
+    readonly p95LatencyMs?: number;
+    readonly sampleCount: number;
+    readonly consecutiveErrors: number;
   };
 }
 
 interface RouteEndpoint {
   readonly providerId: string;
   readonly modelId: string;
-  /** Maximum attempts for this endpoint, including its initial request. */
+  /** Maximum attempts for this endpoint, including its initial request (1..=5). */
   readonly maxAttempts?: number;
+  /** Optional per-endpoint upstream timeout override in milliseconds. */
+  readonly timeoutMs?: number;
+  /** Optional per-endpoint HTTP status codes that trigger fallback. */
+  readonly retryStatusCodes?: readonly number[];
 }
 
 interface RequestPatch {
@@ -116,7 +137,12 @@ type IngressDecision =
 
 /** Candidate selection happens once; the host validates and freezes the resulting plan. */
 interface RouteContext {
-  readonly request: RequestSummary & { readonly body: Readonly<Record<string, JsonValue>> };
+  readonly request: RequestSummary & {
+    readonly path: string;
+    readonly headers: Readonly<Record<string, string>>;
+    readonly signals: RequestSignals;
+    readonly body: Readonly<Record<string, JsonValue>>;
+  };
   readonly candidates: readonly CandidateItem[];
   readonly constraints: {
     readonly allowedProviderIds: readonly string[] | null;
@@ -128,15 +154,27 @@ interface RouteContext {
 type RouteDecision =
   | { readonly kind: "continue"; readonly statePatch?: Readonly<Record<string, JsonValue>> }
   | { readonly kind: "skip"; readonly statePatch?: Readonly<Record<string, JsonValue>> }
-  | { readonly kind: "selectRoute"; readonly target: RouteEndpoint; readonly fallbacks?: readonly RouteEndpoint[]; readonly statePatch?: Readonly<Record<string, JsonValue>> }
+  | {
+      readonly kind: "selectRoute";
+      readonly target: RouteEndpoint;
+      readonly fallbacks?: readonly RouteEndpoint[];
+      readonly reason?: string;
+      readonly rewriteResponseModel?: boolean;
+      readonly statePatch?: Readonly<Record<string, JsonValue>>;
+    }
   | { readonly kind: "reject"; readonly statusCode: number; readonly message: string };
 
 /** Per-upstream-attempt preparation. Credentials are host-bound references, never secrets. */
 interface PrepareAttemptContext {
-  readonly request: RequestSummary & { readonly body: Readonly<Record<string, JsonValue>>; readonly headers: Readonly<Record<string, string>> };
+  readonly request: RequestSummary & {
+    readonly url: string;
+    readonly body: Readonly<Record<string, JsonValue>>;
+    readonly headers: Readonly<Record<string, string>>;
+  };
   readonly route: { readonly ruleId: string | null; readonly target: RouteEndpoint; readonly attempt: number };
   readonly provider: EntityInfo & { readonly credentialRef: string };
   readonly model: EntityInfo & { readonly upstreamModel: string };
+  readonly state: Readonly<Record<string, JsonValue>>;
 }
 
 type PrepareAttemptDecision =
@@ -154,6 +192,7 @@ interface UpstreamResponseSummary {
 interface ResponseHeadersContext {
   readonly request: RequestSummary;
   readonly upstream: UpstreamResponseSummary;
+  readonly attemptState: Readonly<Record<string, JsonValue>>;
   readonly state: Readonly<Record<string, JsonValue>>;
 }
 
@@ -165,6 +204,7 @@ interface ResponseContext {
   readonly request: RequestSummary;
   readonly upstream: UpstreamResponseSummary;
   readonly originalJson: JsonValue;
+  readonly attemptState: Readonly<Record<string, JsonValue>>;
   readonly responseState: Readonly<Record<string, JsonValue>>;
 }
 
@@ -193,7 +233,10 @@ interface UpstreamErrorContext {
     readonly statusCode: number | null;
     readonly code: string | null;
     readonly type: string | null;
+    readonly rawBody?: string | null;
+    readonly upstreamHeaders?: Readonly<Record<string, string>> | null;
   };
+  readonly attemptState: Readonly<Record<string, JsonValue>>;
   readonly downstream: { readonly committed: boolean; readonly statusCode: number | null };
 }
 
@@ -246,6 +289,7 @@ interface BillingContext {
   readonly requestStartedAtUtc: string;
   readonly completedAtUtc: string;
   readonly attempt: number;
+  readonly modelType: ModelType;
   /** Upstream HTTP status code recorded for this attempt. */
   readonly statusCode: number;
   readonly isStream: boolean;
