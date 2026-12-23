@@ -385,9 +385,6 @@ export function RouteSimulatorDialog({
                             )}
                             <span className="truncate font-medium">{step.name || step.slug}</span>
                             <ModelTypeBadge type={step.modelType} compact />
-                            <Badge variant="outline" className="mono px-1.5 py-0 text-[10px]">
-                              {step.mode}
-                            </Badge>
                           </div>
                           <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
                             <span className="truncate">{step.detail}</span>
@@ -423,8 +420,8 @@ export function RouteSimulatorDialog({
                           <div className="flex items-center gap-2">
                             <Badge variant={prev.role === "primary" ? "default" : "secondary"} className="text-[10px]">
                               {prev.role === "primary"
-                                ? t("catalogExtras.routeConfig.primary")
-                                : t("catalogExtras.routeConfig.fallbackN", { index: idx })}
+                                ? t("catalogExtras.simulator.primary")
+                                : t("catalogExtras.simulator.fallbackN", { index: idx })}
                             </Badge>
                             <span className="text-xs font-semibold">
                               {prev.providerName} / {prev.modelName}

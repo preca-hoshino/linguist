@@ -7,47 +7,14 @@ export type CatalogResource =
 
 export type ModelType = "chat" | "rerank" | "embedding" | "decision" | "image";
 
-export interface DeclarativeRouteMatch {
-  projects?: string[];
-  callModels?: string[];
-  requireModelTags?: string[];
-  onlyWhenStream?: boolean | null;
-}
-
-export type DeclarativeRouteStrategy =
-  | { kind: "priority" }
-  | { kind: "lowestLatency"; metric?: "avg" | "p95" }
-  | { kind: "fastestTps" }
-  | { kind: "lowestErrorRate" }
-  | { kind: "weighted" };
-
-export interface DeclarativeRouteTarget {
-  providerId: string;
-  modelId: string;
-  maxAttempts?: number;
-  timeoutMs?: number | null;
-  retryStatusCodes?: number[] | null;
-  weight?: number;
-}
-
-export interface DeclarativeRouteConfig {
-  match?: DeclarativeRouteMatch;
-  strategy?: DeclarativeRouteStrategy;
-  targets?: DeclarativeRouteTarget[];
-  maxFallbacks?: number | null;
-  rewriteResponseModel?: boolean;
-}
-
 export interface RouteSimulationTraceEntry {
   ruleId: string;
   slug: string;
   name: string;
   modelType: ModelType | null;
-  mode: "declarative" | "script" | "hybrid";
+  mode: "script";
   outcome:
     | "skipped_by_type"
-    | "skipped_by_match"
-    | "skipped_by_no_candidates"
     | "all_suspended"
     | "script_skip"
     | "script_continue"
@@ -193,7 +160,6 @@ export interface ProjectModel extends CatalogBaseItem {
 
 export interface CatalogRoute extends CatalogBaseItem {
   modelType?: ModelType | null;
-  routeConfig?: DeclarativeRouteConfig | null;
 }
 
 export interface ListItems {

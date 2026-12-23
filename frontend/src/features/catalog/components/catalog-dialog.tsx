@@ -116,7 +116,6 @@ function defaultForm(
     modelType: defaultModelType ?? "chat",
     routeModelType: defaultModelType ?? null,
     allowedModelTypes: [],
-    routeConfig: null,
     apiKey: resource === "projects" ? generateProjectKey() : "",
     clearApiKey: false,
     hasApiKey: false,
@@ -177,8 +176,6 @@ function detailToForm<K extends CatalogResource>(
     resource === "projects" && "allowedModelTypes" in item && Array.isArray(item.allowedModelTypes)
       ? item.allowedModelTypes
       : [];
-  const routeConfig =
-    resource === "routes" && "routeConfig" in item ? (item.routeConfig ?? null) : null;
 
   return {
     id: item.id,
@@ -190,7 +187,6 @@ function detailToForm<K extends CatalogResource>(
     modelType,
     routeModelType,
     allowedModelTypes,
-    routeConfig,
     apiKey,
     clearApiKey: false,
     hasApiKey,
@@ -218,7 +214,6 @@ function toEditableSnapshot(form: FullFormState) {
     modelType: form.modelType,
     routeModelType: form.routeModelType,
     allowedModelTypes: form.allowedModelTypes,
-    routeConfig: form.routeConfig,
     apiKey: form.apiKey,
     clearApiKey: form.clearApiKey,
     healthCheckEnabled: form.healthCheckEnabled,
@@ -718,7 +713,6 @@ export function CatalogDialog<K extends CatalogResource>({
       payload.allowedModelTypes = form.allowedModelTypes;
     } else if (resource === "routes") {
       payload.modelType = form.routeModelType;
-      payload.routeConfig = form.routeConfig;
     }
 
     const titleLabel = getCatalogTitle(resource);
@@ -1009,29 +1003,6 @@ export function CatalogDialog<K extends CatalogResource>({
                 }}
                 onOpenScripts={() => {
                   setActiveTab("scripts");
-                }}
-                onExportRouteScript={(tsCode) => {
-                  const existingSlugs = new Set(form.scripts.map((s) => s.slug.trim().toLowerCase()));
-                  const slug = uniqueScriptSlug("declarative-route", existingSlugs);
-                  const unit: ScriptDraftItem = {
-                    id: "",
-                    clientKey: createClientKey(),
-                    slug,
-                    name: t("catalogExtras.routeConfig.exportedScriptName"),
-                    enabled: true,
-                    code: tsCode,
-                    config: {},
-                    configVersion: 1,
-                  };
-                  const nextIdx = form.scripts.length;
-                  setForm((prev) => ({
-                    ...prev,
-                    routeConfig: null,
-                    scripts: [...prev.scripts, unit],
-                  }));
-                  setActiveScriptIdx(nextIdx);
-                  setActiveTab("scripts");
-                  setValidation(null);
                 }}
                 onUpdateScript={updateScript}
                 onEditScript={(idx) => {

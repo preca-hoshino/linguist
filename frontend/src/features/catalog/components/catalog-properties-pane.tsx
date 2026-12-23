@@ -36,7 +36,6 @@ import {
 import {
   catalogPath,
   type CatalogResource,
-  type DeclarativeRouteConfig,
   type ModelType,
   type NamedItem,
   type ParentItem,
@@ -47,7 +46,6 @@ import { EntityScriptsInspectorSection } from "@/features/script-inspector";
 import { IconPickerPopover } from "./icon-picker-popover";
 import { ModelTypeBadge, ModelTypeHorizontalTabs } from "./model-type-tabs";
 import { ProjectEndpointsCard } from "./project-endpoints-card";
-import { RouteConfigEditor } from "./route-config-editor";
 
 export interface CatalogFormState {
   id: string;
@@ -59,7 +57,6 @@ export interface CatalogFormState {
   modelType: ModelType;
   routeModelType: ModelType | null;
   allowedModelTypes: ModelType[];
-  routeConfig: DeclarativeRouteConfig | null;
   apiKey: string;
   clearApiKey: boolean;
   hasApiKey: boolean;
@@ -101,7 +98,6 @@ interface CatalogPropertiesPaneProps {
   onChange: (patch: Partial<CatalogFormState>) => void;
   onGenerateProjectKey: () => void;
   onOpenScripts: () => void;
-  onExportRouteScript?: (tsCode: string) => void;
   onUpdateScript?: (idx: number, patch: Partial<ScriptDraftItem>) => void;
   onEditScript?: (idx: number) => void;
 }
@@ -360,7 +356,6 @@ export function CatalogPropertiesPane({
   onChange,
   onGenerateProjectKey,
   onOpenScripts,
-  onExportRouteScript,
   onUpdateScript,
   onEditScript,
 }: CatalogPropertiesPaneProps) {
@@ -755,35 +750,23 @@ export function CatalogPropertiesPane({
         </section>
       )}
 
-      {/* Route Model Type Scope & Visual Declarative Editor */}
+      {/* Route Model Type Scope */}
       {resource === "routes" && (
-        <>
-          <section className="space-y-2.5 rounded-xl border border-border/80 bg-card/40 p-4">
-            <Label className="text-xs font-medium text-muted-foreground">
-              {t("catalogExtras.routeConfig.scopeLabel")}
-            </Label>
-            <ModelTypeHorizontalTabs
-              value={form.routeModelType}
-              includeGlobal
-              onChange={(nextType) => {
-                onChange({ routeModelType: nextType });
-              }}
-            />
-            <p className="text-[11px] text-muted-foreground">
-              {t("catalogExtras.routeConfig.scopeHint")}
-            </p>
-          </section>
-
-          <RouteConfigEditor
-            modelType={form.routeModelType}
-            value={form.routeConfig}
-            hasRouteScript={derivedHooks.includes("onRoute")}
-            onChange={(nextCfg) => {
-              onChange({ routeConfig: nextCfg });
+        <section className="space-y-2.5 rounded-xl border border-border/80 bg-card/40 p-4">
+          <Label className="text-xs font-medium text-muted-foreground">
+            {t("catalogExtras.routeScope.label")}
+          </Label>
+          <ModelTypeHorizontalTabs
+            value={form.routeModelType}
+            includeGlobal
+            onChange={(nextType) => {
+              onChange({ routeModelType: nextType });
             }}
-            onExportScript={onExportRouteScript}
           />
-        </>
+          <p className="text-[11px] text-muted-foreground">
+            {t("catalogExtras.routeScope.hint")}
+          </p>
+        </section>
       )}
 
       {/* Route Order Info Card */}

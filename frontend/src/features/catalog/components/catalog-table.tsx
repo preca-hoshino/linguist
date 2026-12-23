@@ -39,14 +39,12 @@ import {
   catalogPath,
   type CatalogBatchAction,
   type CatalogResource,
-  type CatalogRoute,
   type ListItems,
 } from "../types";
 import { MODEL_TYPE_LIST, MODEL_TYPE_META, normalizeModelType } from "../model-types";
 import { AvailabilityAction, CircuitBadge, HealthBar } from "./health-history";
 import { CatalogCard } from "./catalog-card";
 import { ModelTypeBadge } from "./model-type-tabs";
-import { Badge } from "@/components/ui/badge";
 import {
   CatalogEntityCell,
   ParentEntityLinkCell,
@@ -248,56 +246,7 @@ function buildColumns<K extends CatalogResource>({
           <DataTableColumnHeader column={column} title={t("catalog.columns.routeScope")} />
         ),
         cell: ({ row }) => {
-          const item = row.original as CatalogRoute;
-          return <ModelTypeBadge type={item.modelType ?? null} />;
-        },
-      },
-      {
-        id: "routeTopology",
-        enableSorting: false,
-        meta: { label: t("catalog.columns.routeTopology") },
-        header: () => t("catalog.columns.routeTopology"),
-        cell: ({ row }) => {
-          const item = row.original as CatalogRoute;
-          const cfg = item.routeConfig;
-          const hasOnRoute = item.derivedHooks.includes("onRoute");
-          if (!cfg) {
-            return (
-              <Badge variant="outline" className="px-1.5 py-0 text-[10px] font-normal text-muted-foreground">
-                {hasOnRoute
-                  ? t("catalogExtras.routeConfig.modeScript")
-                  : t("catalogExtras.routeConfig.modeEmpty")}
-              </Badge>
-            );
-          }
-          const stratKind = cfg.strategy?.kind ?? "priority";
-          const targetCount = cfg.targets?.length ?? 0;
-          const projectMatch = cfg.match?.projects?.length
-            ? cfg.match.projects.slice(0, 2).join(", ")
-            : "*";
-          const cmMatch = cfg.match?.callModels?.length
-            ? cfg.match.callModels.slice(0, 2).join(", ")
-            : "*";
-          return (
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-              <Badge
-                variant="outline"
-                className="border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0 text-[10px] font-medium text-emerald-700 dark:text-emerald-300"
-              >
-                {hasOnRoute
-                  ? t("catalogExtras.routeConfig.modeHybrid")
-                  : t(`catalogExtras.routeConfig.strategies.${stratKind}` as never)}
-              </Badge>
-              <span className="mono max-w-36 truncate text-[10px] text-muted-foreground">
-                {projectMatch}/{cmMatch}
-              </span>
-              <Badge variant="secondary" className="mono px-1.5 py-0 text-[10px]">
-                {targetCount > 0
-                  ? t("catalogExtras.routeConfig.targetsSummary", { count: targetCount })
-                  : t("catalogExtras.routeConfig.autoPoolShort")}
-              </Badge>
-            </div>
-          );
+          return <ModelTypeBadge type={row.original.modelType ?? null} />;
         },
       },
     );
