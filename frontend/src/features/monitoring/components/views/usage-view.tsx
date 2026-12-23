@@ -1,34 +1,75 @@
 import { useState } from "react";
 import { Activity, Coins, Cpu, Database } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import type { ModelType } from "@/features/catalog/types";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { formatCompactNumber } from "../../api";
+import {
+  fetchTrafficMonitoring,
+  formatCompactNumber,
+  type MonitoringQueryParams,
+} from "../../api";
 import { useMonitoringColors } from "../../palette";
 import type { TrafficMonitoringResponse } from "../../types";
+import { useScopedMonitoringData } from "../../use-scoped-monitoring-data";
 import { ChartCard } from "../chart-card";
 import { ComboChart } from "../charts/combo-chart";
 import { DonutChart } from "../charts/donut-chart";
 import { LineAreaChart } from "../charts/line-area-chart";
 import { StackedBarChart } from "../charts/stacked-bar-chart";
 import { MonitoringEntityCell, MonitoringModelCell, useMonitoringDirectory } from "../entity-link";
+import { ModelTypeFilterSelect } from "../model-type-filter-select";
 import { SectionGroup } from "../section-group";
 import { StatKpiCard } from "../stat-kpi-card";
 
 interface UsageViewProps {
   data: TrafficMonitoringResponse | null;
   loading: boolean;
+  queryParams: MonitoringQueryParams;
+  autoRefresh: boolean;
+  pollIntervalMs: number;
 }
 
 const SYNC_ID = "monitoring-usage";
 
-export function UsageView({ data, loading }: UsageViewProps) {
+export function UsageView({
+  data,
+  loading,
+  queryParams,
+  autoRefresh,
+  pollIntervalMs,
+}: UsageViewProps) {
   const { t } = useTranslation();
   const colors = useMonitoringColors();
   const dir = useMonitoringDirectory(data?.meta);
   const [heroMode, setHeroMode] = useState<"tpm" | "volume">("tpm");
   const [distMetric, setDistMetric] = useState<"totalTokens" | "requestCount">("totalTokens");
+  const [inputModelType, setInputModelType] = useState<ModelType | "">("");
+  const [distModelType, setDistModelType] = useState<ModelType | "">("");
+
+  const inputScoped = useScopedMonitoringData({
+    modelType: inputModelType,
+    baseData: data,
+    baseLoading: loading,
+    queryParams,
+    autoRefresh,
+    pollIntervalMs,
+    fetcher: fetchTrafficMonitoring,
+  });
+  const distScoped = useScopedMonitoringData({
+    modelType: distModelType,
+    baseData: data,
+    baseLoading: loading,
+    queryParams,
+    autoRefresh,
+    pollIntervalMs,
+    fetcher: fetchTrafficMonitoring,
+  });
 
   const buckets = data?.buckets ?? [];
+  const inputBuckets = inputScoped.data?.buckets ?? [];
+  const hasInputTraffic = inputBuckets.some((b) => b.totalRequests > 0);
+  const distData = distScoped.data;
+  const distLoading = distScoped.loading;
   const totals = data?.totals;
   const hasTraffic = buckets.some((b) => b.totalRequests > 0);
   const cacheHitRate = totals?.cacheHitRate ?? 0;
@@ -263,12 +304,15 @@ export function UsageView({ data, loading }: UsageViewProps) {
         <ChartCard
           title={t("monitoring.usage.charts.perReqInput")}
           helpText={t("monitoring.usage.charts.perReqInputHelp")}
-          loading={loading}
-          empty={!hasTraffic}
+          loading={inputScoped.loading}
+          empty={!hasInputTraffic}
+          controls={
+            <ModelTypeFilterSelect value={inputModelType} onChange={setInputModelType} />
+          }
         >
           <LineAreaChart
             syncId={SYNC_ID}
-            data={buckets.map((b) => ({
+            data={inputBuckets.map((b) => ({
               label: b.label,
               values: {
                 p99: b.p99InputTokens,
@@ -397,30 +441,33 @@ export function UsageView({ data, loading }: UsageViewProps) {
         subtitle={t("monitoring.usage.sections.distSub")}
         columns={2}
         controls={
-          <Tabs
-            value={distMetric}
-            onValueChange={(v) => {
-              setDistMetric(v as "totalTokens" | "requestCount");
-            }}
-          >
-            <TabsList className="h-8">
-              <TabsTrigger value="totalTokens" className="text-xs">
-                {t("monitoring.usage.byTokens")}
-              </TabsTrigger>
-              <TabsTrigger value="requestCount" className="text-xs">
-                {t("monitoring.usage.byRequests")}
-              </TabsTrigger>
-            </TabsList>
-          </Tabs>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <ModelTypeFilterSelect value={distModelType} onChange={setDistModelType} />
+            <Tabs
+              value={distMetric}
+              onValueChange={(v) => {
+                setDistMetric(v as "totalTokens" | "requestCount");
+              }}
+            >
+              <TabsList className="h-8">
+                <TabsTrigger value="totalTokens" className="text-xs">
+                  {t("monitoring.usage.byTokens")}
+                </TabsTrigger>
+                <TabsTrigger value="requestCount" className="text-xs">
+                  {t("monitoring.usage.byRequests")}
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+          </div>
         }
       >
         <ChartCard
           title={t("monitoring.usage.charts.byProvider")}
-          loading={loading}
-          empty={(data?.distributionByProvider.length ?? 0) === 0}
+          loading={distLoading}
+          empty={(distData?.distributionByProvider.length ?? 0) === 0}
         >
           <DonutChart
-            slices={(data?.distributionByProvider ?? []).map((s) => {
+            slices={(distData?.distributionByProvider ?? []).map((s) => {
               const entity = s.id === "__other__" ? undefined : dir.resolveProvider(s.id, s.name);
               return {
                 key: s.id,
@@ -443,11 +490,11 @@ export function UsageView({ data, loading }: UsageViewProps) {
 
         <ChartCard
           title={t("monitoring.usage.charts.byModel")}
-          loading={loading}
-          empty={(data?.distributionByModel.length ?? 0) === 0}
+          loading={distLoading}
+          empty={(distData?.distributionByModel.length ?? 0) === 0}
         >
           <DonutChart
-            slices={(data?.distributionByModel ?? []).map((s) => {
+            slices={(distData?.distributionByModel ?? []).map((s) => {
               const entity = s.id === "__other__" ? undefined : dir.resolveModel(s.id, s.name);
               return {
                 key: s.id,
@@ -471,11 +518,11 @@ export function UsageView({ data, loading }: UsageViewProps) {
 
         <ChartCard
           title={t("monitoring.usage.charts.byProject")}
-          loading={loading}
-          empty={(data?.distributionByProject.length ?? 0) === 0}
+          loading={distLoading}
+          empty={(distData?.distributionByProject.length ?? 0) === 0}
         >
           <DonutChart
-            slices={(data?.distributionByProject ?? []).map((s) => {
+            slices={(distData?.distributionByProject ?? []).map((s) => {
               const entity = s.id === "__other__" ? undefined : dir.resolveProject(s.id, s.name);
               return {
                 key: s.id,
@@ -498,11 +545,11 @@ export function UsageView({ data, loading }: UsageViewProps) {
 
         <ChartCard
           title={t("monitoring.usage.charts.byCallModel")}
-          loading={loading}
-          empty={(data?.distributionByCallModel.length ?? 0) === 0}
+          loading={distLoading}
+          empty={(distData?.distributionByCallModel.length ?? 0) === 0}
         >
           <DonutChart
-            slices={(data?.distributionByCallModel ?? []).map((s) => {
+            slices={(distData?.distributionByCallModel ?? []).map((s) => {
               const entity = s.id === "__other__" ? undefined : dir.resolveCallModel(s.id, s.name);
               return {
                 key: s.id,

@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { usePreferences } from "@/context/preferences-provider";
 import { useErrorToast } from "@/hooks/use-error-toast";
 import { useRealtimeSubscription } from "@/hooks/use-realtime-subscription";
+import type { ModelType } from "@/features/catalog/types";
 import { getBillingDashboard, billingError, type BillingDashboard } from "@/features/logs/api";
 import { GithubLink } from "@/components/github-link";
 import { RealtimeStatusBadge } from "@/components/realtime-status-badge";
@@ -37,8 +38,21 @@ export function DashboardPage() {
   const { t } = useTranslation();
   const { preferences } = usePreferences();
 
+  const [leaderboardModelType, setLeaderboardModelType] = useState<ModelType | "">("");
   const [leaderboardSort, setLeaderboardSort] = useState<LeaderboardSort>("p50_decode_tps");
   const leaderboardDays = 30;
+  const leaderboardTypeParam = leaderboardModelType || undefined;
+
+  const handleLeaderboardModelTypeChange = (nextType: ModelType | "") => {
+    setLeaderboardModelType(nextType);
+    const nextNonChat = nextType !== "" && nextType !== "chat";
+    const wasNonChat = leaderboardModelType !== "" && leaderboardModelType !== "chat";
+    if (nextNonChat && !wasNonChat && leaderboardSort !== "success_rate" && leaderboardSort !== "http_success_rate") {
+      setLeaderboardSort("avg_total_duration_ms");
+    } else if (!nextNonChat && wasNonChat && leaderboardSort === "avg_total_duration_ms") {
+      setLeaderboardSort("p50_decode_tps");
+    }
+  };
 
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [leaderboard, setLeaderboard] = useState<LeaderboardItem[] | null>(null);
@@ -77,7 +91,11 @@ export function DashboardPage() {
 
   const overviewSub = useRealtimeSubscription<OverviewResponse>({
     topic: "stats.overview",
-    params: { projectId: "", providerId: "", days: 365 },
+    params: {
+      projectId: "",
+      providerId: "",
+      days: 365,
+    },
     pollIntervalMs: effectivePollMs,
     autoRefresh: true,
     onData: (data) => {
@@ -91,6 +109,7 @@ export function DashboardPage() {
     params: {
       projectId: "",
       providerId: "",
+      ...(leaderboardTypeParam ? { modelType: leaderboardTypeParam } : {}),
       days: leaderboardDays,
       sort: leaderboardSort,
     },
@@ -106,18 +125,24 @@ export function DashboardPage() {
         leaderboardDays,
         leaderboardSort,
         signal,
+        leaderboardTypeParam,
       ),
   });
 
   const dailySub = useRealtimeSubscription<DailyModelDay[]>({
     topic: "stats.dailyModels",
-    params: { projectId: "", providerId: "", days: OVERVIEW_DAILY_DAYS },
+    params: {
+      projectId: "",
+      providerId: "",
+      days: OVERVIEW_DAILY_DAYS,
+    },
     pollIntervalMs: effectivePollMs,
     autoRefresh: true,
     onData: (data) => {
       setDailyModels(data);
     },
-    httpFetcher: (signal) => fetchDailyModels("", "", OVERVIEW_DAILY_DAYS, signal),
+    httpFetcher: (signal) =>
+      fetchDailyModels("", "", OVERVIEW_DAILY_DAYS, signal),
   });
 
   const billingSub = useRealtimeSubscription<BillingDashboard>({
@@ -188,8 +213,10 @@ export function DashboardPage() {
         <ModelLeaderboard
           items={leaderboard ?? []}
           sort={leaderboardSort}
+          modelType={leaderboardModelType}
           loading={!leaderboard && leaderboardSub.isRefreshing}
           onSortChange={setLeaderboardSort}
+          onModelTypeChange={handleLeaderboardModelTypeChange}
         />
 
         <TokenStackedChart

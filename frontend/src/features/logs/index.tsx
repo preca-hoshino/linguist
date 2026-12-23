@@ -5,6 +5,8 @@ import { usePreferences } from "@/context/preferences-provider";
 import { useErrorToast } from "@/hooks/use-error-toast";
 import { useRealtime } from "@/context/realtime-provider";
 import { useRealtimeSubscription } from "@/hooks/use-realtime-subscription";
+import { isModelType } from "@/features/catalog/model-types";
+import type { ModelType } from "@/features/catalog/types";
 import { fetchRecentRequests } from "@/features/dashboard/api";
 import type { FilterEntityItem, RecentRequestItem, RecentRequestsResponse } from "@/features/dashboard/types";
 import { GithubLink } from "@/components/github-link";
@@ -50,6 +52,8 @@ export function RequestLogsPage() {
   const selectedProject = searchParams.get("project") ?? "";
   const selectedProvider = searchParams.get("provider") ?? "";
   const selectedModel = searchParams.get("model") ?? "";
+  const rawModelType = searchParams.get("model_type") ?? "";
+  const selectedModelType: ModelType | "" = isModelType(rawModelType) ? rawModelType : "";
   const selectedStatus = parseRequestPhase(searchParams.get("status"));
   const liveOnly = isActivePhase(selectedStatus);
   const rawFrom = searchParams.get("from") ?? "";
@@ -72,6 +76,7 @@ export function RequestLogsPage() {
     projectId: selectedProject,
     providerId: selectedProvider,
     modelId: selectedModel,
+    ...(selectedModelType ? { modelType: selectedModelType } : {}),
     status: selectedStatus === "completed" ? "success" : selectedStatus === "failed" ? "error" : undefined,
     ...dateBounds,
     page: liveOnly ? 1 : page,
@@ -136,9 +141,10 @@ export function RequestLogsPage() {
       return isWithinDateRange(item.createdAt, dateBounds)
         && (!selectedProject || item.projectId === selectedProject)
         && (!selectedProvider || item.providerId === selectedProvider)
-        && (!selectedModel || item.modelId === selectedModel);
+        && (!selectedModel || item.modelId === selectedModel)
+        && (!selectedModelType || (item.modelType ?? "chat") === selectedModelType);
     }).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  }, [dateBounds, lifecycleRows, liveOnly, page, persistedUids, selectedModel, selectedProject, selectedProvider, selectedStatus]);
+  }, [dateBounds, lifecycleRows, liveOnly, page, persistedUids, selectedModel, selectedModelType, selectedProject, selectedProvider, selectedStatus]);
   const items = useMemo(() => {
     if (liveItems.length === 0) return historyItems;
     // Logs can be persisted before the completion event reaches the browser.
@@ -178,6 +184,7 @@ export function RequestLogsPage() {
           selectedProject={selectedProject}
           selectedProvider={selectedProvider}
           selectedModel={selectedModel}
+          selectedModelType={selectedModelType}
           selectedStatus={selectedStatus}
           dateFrom={dateFrom}
           dateTo={dateTo}
@@ -208,6 +215,13 @@ export function RequestLogsPage() {
               next.delete("page");
             });
           }}
+          onModelTypeChange={(val) => {
+            updateParams((next) => {
+              if (val) next.set("model_type", val);
+              else next.delete("model_type");
+              next.delete("page");
+            });
+          }}
           onStatusChange={(val) => {
             updateParams((next) => {
               if (val) next.set("status", val);
@@ -230,6 +244,7 @@ export function RequestLogsPage() {
               next.delete("project");
               next.delete("provider");
               next.delete("model");
+              next.delete("model_type");
               next.delete("status");
               next.delete("start"); next.delete("end");
               next.delete("from");

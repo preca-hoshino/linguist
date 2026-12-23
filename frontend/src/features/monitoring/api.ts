@@ -13,6 +13,7 @@ import type {
 
 export interface MonitoringQueryParams {
   range: TimeRangeKey;
+  modelType?: string;
   startTime?: string;
   endTime?: string;
 }
@@ -21,6 +22,7 @@ function buildMonitoringQuery(params: MonitoringQueryParams): string {
   const search = new URLSearchParams();
   search.set("range", params.range);
   search.set("granularity", "auto");
+  if (params.modelType) search.set("model_type", params.modelType);
   if (params.startTime) search.set("start_time", params.startTime);
   if (params.endTime) search.set("end_time", params.endTime);
   return `?${search.toString()}`;
@@ -38,6 +40,7 @@ export function toWsMonitoringParams(params: MonitoringQueryParams): Record<stri
   return {
     range: params.range,
     granularity: "auto",
+    ...(params.modelType ? { modelType: params.modelType } : {}),
     ...(params.startTime ? { startTime: params.startTime } : {}),
     ...(params.endTime ? { endTime: params.endTime } : {}),
   };

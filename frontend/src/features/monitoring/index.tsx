@@ -434,19 +434,43 @@ export function DataMonitoringPage() {
           ) : scope === "model" ? (
             <>
               <TabsContent value="usage" className="mt-0">
-                <UsageView data={curUsage} loading={isRefreshing && !curUsage} />
+                <UsageView
+                  data={curUsage}
+                  loading={isRefreshing && !curUsage}
+                  queryParams={queryParams}
+                  autoRefresh={autoRefresh}
+                  pollIntervalMs={effectivePollMs}
+                />
               </TabsContent>
               <TabsContent value="performance" className="mt-0">
-                <PerformanceView data={curPerf} loading={isRefreshing && !curPerf} />
+                <PerformanceView
+                  data={curPerf}
+                  loading={isRefreshing && !curPerf}
+                  queryParams={queryParams}
+                  autoRefresh={autoRefresh}
+                  pollIntervalMs={effectivePollMs}
+                />
               </TabsContent>
               <TabsContent value="routing" className="mt-0">
                 <RoutingView data={curRouting} loading={isRefreshing && !curRouting} />
               </TabsContent>
               <TabsContent value="errors" className="mt-0">
-                <ErrorsView data={curErrors} loading={isRefreshing && !curErrors} />
+                <ErrorsView
+                  data={curErrors}
+                  loading={isRefreshing && !curErrors}
+                  queryParams={queryParams}
+                  autoRefresh={autoRefresh}
+                  pollIntervalMs={effectivePollMs}
+                />
               </TabsContent>
               <TabsContent value="cost" className="mt-0">
-                <CostView data={curCost} loading={isRefreshing && !curCost} />
+                <CostView
+                  data={curCost}
+                  loading={isRefreshing && !curCost}
+                  queryParams={queryParams}
+                  autoRefresh={autoRefresh}
+                  pollIntervalMs={effectivePollMs}
+                />
               </TabsContent>
             </>
           ) : (

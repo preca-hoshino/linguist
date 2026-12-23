@@ -3,6 +3,8 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { LayoutGrid, List } from "lucide-react";
 import { catalogPath } from "@/features/catalog/navigation";
+import type { ModelType } from "@/features/catalog/types";
+import { ModelTypeFilterSelect } from "@/features/monitoring/components/model-type-filter-select";
 import { LobeIcon } from "@/components/lobe-icon";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -16,12 +18,14 @@ import { RankedModelInfo } from "./ranked-model-info";
 interface ModelLeaderboardProps {
   items: LeaderboardItem[];
   sort: LeaderboardSort;
+  modelType: ModelType | "";
   loading?: boolean;
   onSortChange: (sort: LeaderboardSort) => void;
+  onModelTypeChange: (modelType: ModelType | "") => void;
 }
 
 type LeaderboardViewMode = "cards" | "list";
-type LeaderboardMetricGroup = "tps" | "ttft" | "success";
+type LeaderboardMetricGroup = "tps" | "ttft" | "latency" | "success";
 
 interface VariantOption {
   value: LeaderboardSort;
@@ -40,6 +44,9 @@ const METRIC_VARIANTS: Record<LeaderboardMetricGroup, VariantOption[]> = {
     { value: "p90_ttft_ms", label: "P90" },
     { value: "avg_ttft_ms", label: "Avg" },
   ],
+  latency: [
+    { value: "avg_total_duration_ms", label: "Avg" },
+  ],
   success: [
     { value: "success_rate", label: "Delivered" },
     { value: "http_success_rate", label: "HTTP 2xx" },
@@ -52,6 +59,8 @@ function metricGroupForSort(sort: LeaderboardSort): LeaderboardMetricGroup {
     case "p90_ttft_ms":
     case "avg_ttft_ms":
       return "ttft";
+    case "avg_total_duration_ms":
+      return "latency";
     case "success_rate":
     case "http_success_rate":
       return "success";
@@ -103,6 +112,7 @@ function metricScore(item: LeaderboardItem, sort: LeaderboardSort): number {
   const group = metricGroupForSort(sort);
   if (group === "tps") return resolveTps(item, sort).value;
   if (group === "ttft") return resolveTtft(item, sort);
+  if (group === "latency") return item.avgTotalDurationMs ?? 0;
   return resolveSuccess(item, sort);
 }
 
@@ -121,6 +131,12 @@ function primaryMetric(
     if (ms < 1000) return { label: "TTFT", value: String(Math.round(ms)), unit: "ms" };
     return { label: "TTFT", value: (ms / 1000).toFixed(2), unit: "s" };
   }
+  if (group === "latency") {
+    const ms = item.avgTotalDurationMs ?? 0;
+    if (!Number.isFinite(ms) || ms <= 0) return { label: "Avg", value: "—", unit: "" };
+    if (ms < 1000) return { label: "Avg", value: String(Math.round(ms)), unit: "ms" };
+    return { label: "Avg", value: (ms / 1000).toFixed(2), unit: "s" };
+  }
   const pct = resolveSuccess(item, sort);
   return { label: "Success", value: pct.toFixed(1), unit: "%" };
 }
@@ -128,10 +144,13 @@ function primaryMetric(
 export function ModelLeaderboard({
   items,
   sort,
+  modelType,
   loading = false,
   onSortChange,
+  onModelTypeChange,
 }: ModelLeaderboardProps) {
   const { t } = useTranslation();
+  const isNonChat = modelType !== "" && modelType !== "chat";
   const [viewMode, setViewMode] = useState<LeaderboardViewMode>("cards");
   const [displayedSort, setDisplayedSort] = useState<LeaderboardSort>(sort);
   const [lastVariantByGroup, setLastVariantByGroup] = useState<
@@ -139,6 +158,7 @@ export function ModelLeaderboard({
   >({
     tps: "p50_decode_tps",
     ttft: "p50_ttft_ms",
+    latency: "avg_total_duration_ms",
     success: "success_rate",
   });
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -198,40 +218,52 @@ export function ModelLeaderboard({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <ModelTypeFilterSelect value={modelType} onChange={onModelTypeChange} />
+
           <Tabs value={activeGroup} onValueChange={handleGroupChange}>
             <TabsList className="h-8">
-              <TabsTrigger value="tps" className="text-xs">
-                tok/s
-              </TabsTrigger>
-              <TabsTrigger value="ttft" className="text-xs">
-                TTFT
-              </TabsTrigger>
+              {isNonChat ? (
+                <TabsTrigger value="latency" className="text-xs">
+                  {t("monitoring.performance.kpi.duration")}
+                </TabsTrigger>
+              ) : (
+                <>
+                  <TabsTrigger value="tps" className="text-xs">
+                    tok/s
+                  </TabsTrigger>
+                  <TabsTrigger value="ttft" className="text-xs">
+                    TTFT
+                  </TabsTrigger>
+                </>
+              )}
               <TabsTrigger value="success" className="text-xs">
                 {t("dashboard.leaderboard.successTab")}
               </TabsTrigger>
             </TabsList>
           </Tabs>
 
-          <Tabs
-            value={sort}
-            onValueChange={(v) => {
-              onSortChange(v as LeaderboardSort);
-            }}
-          >
-            <TabsList className="h-8">
-              {variants.map((variant) => (
-                <TabsTrigger key={variant.value} value={variant.value} className="text-xs">
-                  {variant.value === "weighted_decode_tps"
-                    ? t("dashboard.leaderboard.weighted")
-                    : variant.value === "success_rate"
-                      ? t("dashboard.leaderboard.delivered")
-                      : variant.value === "avg_ttft_ms"
-                        ? t("dashboard.leaderboard.avg")
-                        : variant.label}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
+          {variants.length > 1 ? (
+            <Tabs
+              value={sort}
+              onValueChange={(v) => {
+                onSortChange(v as LeaderboardSort);
+              }}
+            >
+              <TabsList className="h-8">
+                {variants.map((variant) => (
+                  <TabsTrigger key={variant.value} value={variant.value} className="text-xs">
+                    {variant.value === "weighted_decode_tps"
+                      ? t("dashboard.leaderboard.weighted")
+                      : variant.value === "success_rate"
+                        ? t("dashboard.leaderboard.delivered")
+                        : variant.value === "avg_ttft_ms" || variant.value === "avg_total_duration_ms"
+                          ? t("dashboard.leaderboard.avg")
+                          : variant.label}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
+          ) : null}
 
           <div className="flex items-center rounded-lg border bg-muted/50 p-0.5">
             <Tooltip>
@@ -327,7 +359,7 @@ export function ModelLeaderboard({
                       </span>
                     </Link>
                     <span className="mono shrink-0 text-[11px] text-muted-foreground">
-                      {formatInteger(item.requestCount)} req
+                      {formatInteger(isNonChat ? (item.totalRequests ?? item.requestCount) : item.requestCount)} req
                     </span>
                   </div>
 
@@ -353,18 +385,27 @@ export function ModelLeaderboard({
                       </div>
                     </TooltipTrigger>
                     <TooltipContent side="top" className="mono space-y-1 text-xs">
-                      <div>
-                        {t("dashboard.leaderboard.decode")}: P50 {item.p50DecodeTps.toFixed(1)} /{" "}
-                        {t("dashboard.leaderboard.weighted")}{" "}
-                        {(item.weightedDecodeTps ?? item.avgDecodeTps).toFixed(1)} / P90{" "}
-                        {item.p90DecodeTps.toFixed(1)} tok/s
-                      </div>
-                      <div>E2E: {item.avgE2eTps.toFixed(1)} tok/s</div>
-                      <div>
-                        TTFT: P50 {formatTtftCompact(item.p50TtftMs ?? item.avgTtftMs)} / P90{" "}
-                        {formatTtftCompact(item.p90TtftMs ?? item.avgTtftMs)} /{" "}
-                        {t("dashboard.leaderboard.avg")} {formatTtftCompact(item.avgTtftMs)}
-                      </div>
+                      {isNonChat ? (
+                        <div>
+                          {t("dashboard.leaderboard.avg")}:{" "}
+                          {formatTtftCompact(item.avgTotalDurationMs ?? 0)}
+                        </div>
+                      ) : (
+                        <>
+                          <div>
+                            {t("dashboard.leaderboard.decode")}: P50 {item.p50DecodeTps.toFixed(1)} /{" "}
+                            {t("dashboard.leaderboard.weighted")}{" "}
+                            {(item.weightedDecodeTps ?? item.avgDecodeTps).toFixed(1)} / P90{" "}
+                            {item.p90DecodeTps.toFixed(1)} tok/s
+                          </div>
+                          <div>E2E: {item.avgE2eTps.toFixed(1)} tok/s</div>
+                          <div>
+                            TTFT: P50 {formatTtftCompact(item.p50TtftMs ?? item.avgTtftMs)} / P90{" "}
+                            {formatTtftCompact(item.p90TtftMs ?? item.avgTtftMs)} /{" "}
+                            {t("dashboard.leaderboard.avg")} {formatTtftCompact(item.avgTtftMs)}
+                          </div>
+                        </>
+                      )}
                       <div>
                         {t("dashboard.leaderboard.successTab")}:{" "}
                         {t("dashboard.leaderboard.delivered")} {(item.successRate ?? 0).toFixed(1)}% / HTTP 2xx{" "}
@@ -444,7 +485,7 @@ export function ModelLeaderboard({
 
                   <div className="text-end">
                     <div className="mono text-xs font-semibold">
-                      {formatInteger(item.requestCount)}
+                      {formatInteger(isNonChat ? (item.totalRequests ?? item.requestCount) : item.requestCount)}
                     </div>
                     <div className="text-[11px] text-muted-foreground">req</div>
                   </div>

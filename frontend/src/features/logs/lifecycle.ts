@@ -1,3 +1,4 @@
+import type { ModelType } from "@/features/catalog/types";
 import type { RecentRequestItem } from "@/features/dashboard/types";
 
 export const REQUEST_PHASES = ["received", "sending", "waiting", "transferring", "completed", "failed"] as const;
@@ -44,6 +45,7 @@ export interface LiveRequest {
   attemptIndex: number;
   statusCode: number | null;
   errorCategory: string | null;
+  modelType?: ModelType;
   isStream: boolean;
 }
 

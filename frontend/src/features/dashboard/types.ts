@@ -1,3 +1,5 @@
+import type { ModelType } from "@/features/catalog/types";
+
 export interface FilterEntityItem {
   id: string;
   slug?: string;
@@ -24,6 +26,7 @@ export interface OverviewSummary {
   errorRequests?: number;
   avgTtftMs?: number | null;
   avgDecodeTps?: number | null;
+  avgTotalDurationMs?: number | null;
   avgGatewayOverheadMs?: number | null;
   currentRpm?: number;
   currentTpm?: number;
@@ -67,6 +70,7 @@ export interface LeaderboardItem {
   avgTtftMs: number;
   p50TtftMs?: number;
   p90TtftMs?: number;
+  avgTotalDurationMs?: number;
   successRate?: number;
   httpSuccessRate?: number;
   requestCount: number;
@@ -130,6 +134,8 @@ export interface RecentRequestItem {
   downstreamOutcome: string | null;
   tokenSource: string;
   cacheHitRate: number | null;
+  modelType?: ModelType;
+  routeReason?: string | null;
   isStream: boolean;
   inputTokens: number;
   outputTokens: number;
@@ -172,6 +178,7 @@ export type LeaderboardSort =
   | "p50_ttft_ms"
   | "p90_ttft_ms"
   | "avg_ttft_ms"
+  | "avg_total_duration_ms"
   | "success_rate"
   | "http_success_rate";
 export type DailyMetric = "totalTokens" | "inputTokens" | "outputTokens" | "cacheReadTokens";

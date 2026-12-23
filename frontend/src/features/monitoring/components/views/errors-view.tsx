@@ -1,12 +1,20 @@
+import { useState } from "react";
 import { AlertTriangle, Ban, ServerCrash, ShieldAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
+import type { ModelType } from "@/features/catalog/types";
 import { LobeIcon } from "@/components/lobe-icon";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { formatCompactNumber, formatMs } from "../../api";
+import {
+  fetchErrorsMonitoring,
+  formatCompactNumber,
+  formatMs,
+  type MonitoringQueryParams,
+} from "../../api";
 import { useMonitoringColors } from "../../palette";
 import type { ErrorsMonitoringResponse } from "../../types";
+import { useScopedMonitoringData } from "../../use-scoped-monitoring-data";
 import { ChartCard } from "../chart-card";
 import { ComboChart } from "../charts/combo-chart";
 import { DonutChart } from "../charts/donut-chart";
@@ -14,12 +22,16 @@ import { HorizontalBarChart } from "../charts/horizontal-bar-chart";
 import { LineAreaChart } from "../charts/line-area-chart";
 import { StackedBarChart } from "../charts/stacked-bar-chart";
 import { MonitoringEntityCell, MonitoringModelCell, useMonitoringDirectory } from "../entity-link";
+import { ModelTypeFilterSelect } from "../model-type-filter-select";
 import { SectionGroup } from "../section-group";
 import { StatKpiCard } from "../stat-kpi-card";
 
 interface ErrorsViewProps {
   data: ErrorsMonitoringResponse | null;
   loading: boolean;
+  queryParams: MonitoringQueryParams;
+  autoRefresh: boolean;
+  pollIntervalMs: number;
 }
 
 const SYNC_ID = "monitoring-errors";
@@ -34,13 +46,32 @@ function statusBadgeClass(code: number): string {
   return "border-indigo-500/35 bg-indigo-500/12 text-indigo-600 dark:text-indigo-400";
 }
 
-export function ErrorsView({ data, loading }: ErrorsViewProps) {
+export function ErrorsView({
+  data,
+  loading,
+  queryParams,
+  autoRefresh,
+  pollIntervalMs,
+}: ErrorsViewProps) {
   const { t } = useTranslation();
   const colors = useMonitoringColors();
   const dir = useMonitoringDirectory(data?.meta);
+  const [durModelType, setDurModelType] = useState<ModelType | "">("");
+
+  const durScoped = useScopedMonitoringData({
+    modelType: durModelType,
+    baseData: data,
+    baseLoading: loading,
+    queryParams,
+    autoRefresh,
+    pollIntervalMs,
+    fetcher: fetchErrorsMonitoring,
+  });
 
   const summary = data?.summary;
   const buckets = data?.buckets ?? [];
+  const durBuckets = durScoped.data?.buckets ?? [];
+  const hasDurErrors = (durScoped.data?.summary.totalErrors ?? 0) > 0;
   const byProvider = data?.byProvider ?? [];
   const byModel = data?.byModel ?? [];
   const byProject = data?.byProject ?? [];
@@ -202,12 +233,15 @@ export function ErrorsView({ data, loading }: ErrorsViewProps) {
         <ChartCard
           title={t("monitoring.errors.charts.avgErrorDuration")}
           helpText={t("monitoring.errors.charts.avgErrorDurationHelp")}
-          loading={loading}
-          empty={!hasErrors}
+          loading={durScoped.loading}
+          empty={!hasDurErrors}
+          controls={
+            <ModelTypeFilterSelect value={durModelType} onChange={setDurModelType} />
+          }
         >
           <LineAreaChart
             syncId={SYNC_ID}
-            data={buckets.map((b) => ({
+            data={durBuckets.map((b) => ({
               label: b.label,
               values: { dur: b.avgErrorDurationMs },
             }))}

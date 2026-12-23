@@ -81,15 +81,22 @@ export async function fetchOverview(
   providerId: string,
   days = 365,
   signal?: AbortSignal,
+  modelType?: string,
 ): Promise<OverviewResponse> {
   const qs = buildQuery({
     project_id: projectId,
     provider_id: providerId,
+    model_type: modelType,
     days,
   });
   return transportRpc<OverviewResponse>({
     method: "stats.overview",
-    params: { projectId, providerId, days },
+    params: {
+      projectId,
+      providerId,
+      ...(modelType ? { modelType } : {}),
+      days,
+    },
     signal,
     httpFallback: (sig) => fetchJson<OverviewResponse>(`/api/v1/stats/overview${qs}`, sig),
   });
@@ -101,16 +108,24 @@ export async function fetchLeaderboard(
   days: number | undefined,
   sort: LeaderboardSort,
   signal?: AbortSignal,
+  modelType?: string,
 ): Promise<LeaderboardItem[]> {
   const qs = buildQuery({
     project_id: projectId,
     provider_id: providerId,
+    model_type: modelType,
     days,
     sort,
   });
   return transportRpc<LeaderboardItem[]>({
     method: "stats.leaderboard",
-    params: { projectId, providerId, ...(days !== undefined ? { days } : {}), sort },
+    params: {
+      projectId,
+      providerId,
+      ...(modelType ? { modelType } : {}),
+      ...(days !== undefined ? { days } : {}),
+      sort,
+    },
     signal,
     httpFallback: (sig) => fetchJson<LeaderboardItem[]>(`/api/v1/stats/leaderboard${qs}`, sig),
   });
@@ -121,15 +136,22 @@ export async function fetchDailyModels(
   providerId: string,
   days: number,
   signal?: AbortSignal,
+  modelType?: string,
 ): Promise<DailyModelDay[]> {
   const qs = buildQuery({
     project_id: projectId,
     provider_id: providerId,
+    model_type: modelType,
     days,
   });
   return transportRpc<DailyModelDay[]>({
     method: "stats.dailyModels",
-    params: { projectId, providerId, days },
+    params: {
+      projectId,
+      providerId,
+      ...(modelType ? { modelType } : {}),
+      days,
+    },
     signal,
     httpFallback: (sig) => fetchJson<DailyModelDay[]>(`/api/v1/stats/daily-models${qs}`, sig),
   });
@@ -139,6 +161,7 @@ export interface RecentRequestsParams {
   projectId?: string;
   providerId?: string;
   modelId?: string;
+  modelType?: string;
   status?: string;
   startTime?: string;
   endTime?: string;
@@ -154,6 +177,7 @@ export async function fetchRecentRequests(
     project_id: params.projectId,
     provider_id: params.providerId,
     model_id: params.modelId,
+    model_type: params.modelType,
     status: params.status,
     start_time: params.startTime,
     end_time: params.endTime,
@@ -166,6 +190,7 @@ export async function fetchRecentRequests(
       projectId: params.projectId,
       providerId: params.providerId,
       modelId: params.modelId,
+      ...(params.modelType ? { modelType: params.modelType } : {}),
       status: params.status,
       startTime: params.startTime,
       endTime: params.endTime,

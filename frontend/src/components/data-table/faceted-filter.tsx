@@ -21,6 +21,7 @@ export interface FacetedFilterOption {
   label: string;
   value: string;
   sublabel?: string;
+  count?: number;
   icon?: React.ComponentType<{ className?: string }>;
   renderIcon?: () => React.ReactNode;
 }
@@ -97,7 +98,7 @@ export function DataTableFacetedFilter<TData, TValue>({
               {options.map((opt) => {
                 const isSelected = selectedValues.has(opt.value);
                 const Icon = opt.icon;
-                const facetCount = facets?.get(opt.value);
+                const facetCount = opt.count ?? facets?.get(opt.value);
                 return (
                   <CommandItem
                     key={opt.value}

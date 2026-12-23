@@ -1,38 +1,82 @@
 import { useState } from "react";
 import { Clock, Gauge, Timer, Zap } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import type { ModelType } from "@/features/catalog/types";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { formatCompactNumber, formatMs } from "../../api";
+import {
+  fetchPerformanceMonitoring,
+  formatCompactNumber,
+  formatMs,
+  type MonitoringQueryParams,
+} from "../../api";
 import { useMonitoringColors } from "../../palette";
 import type { PerformanceMonitoringResponse } from "../../types";
+import { useScopedMonitoringData } from "../../use-scoped-monitoring-data";
 import { ChartCard } from "../chart-card";
 import { HorizontalBarChart } from "../charts/horizontal-bar-chart";
 import { LineAreaChart } from "../charts/line-area-chart";
 import { ScatterChart } from "../charts/scatter-chart";
 import { StackedBarChart } from "../charts/stacked-bar-chart";
 import { MonitoringEntityCell, useMonitoringDirectory } from "../entity-link";
+import { ModelTypeFilterSelect } from "../model-type-filter-select";
 import { SectionGroup } from "../section-group";
 import { StatKpiCard } from "../stat-kpi-card";
 
 interface PerformanceViewProps {
   data: PerformanceMonitoringResponse | null;
   loading: boolean;
+  queryParams: MonitoringQueryParams;
+  autoRefresh: boolean;
+  pollIntervalMs: number;
 }
 
 const SYNC_ID = "monitoring-performance";
 
-export function PerformanceView({ data, loading }: PerformanceViewProps) {
+export function PerformanceView({
+  data,
+  loading,
+  queryParams,
+  autoRefresh,
+  pollIntervalMs,
+}: PerformanceViewProps) {
   const { t } = useTranslation();
   const colors = useMonitoringColors();
   const dir = useMonitoringDirectory(data?.meta);
   const [heroScope, setHeroScope] = useState<"all" | "pre_first" | "gateway">("all");
+  const [heroModelType, setHeroModelType] = useState<ModelType | "">("");
+  const [durationModelType, setDurationModelType] = useState<ModelType | "">("");
+
+  const heroScoped = useScopedMonitoringData({
+    modelType: heroModelType,
+    baseData: data,
+    baseLoading: loading,
+    queryParams,
+    autoRefresh,
+    pollIntervalMs,
+    fetcher: fetchPerformanceMonitoring,
+  });
+  const durationScoped = useScopedMonitoringData({
+    modelType: durationModelType,
+    baseData: data,
+    baseLoading: loading,
+    queryParams,
+    autoRefresh,
+    pollIntervalMs,
+    fetcher: fetchPerformanceMonitoring,
+  });
 
   const buckets = data?.buckets ?? [];
+  const heroBuckets = heroScoped.data?.buckets ?? [];
+  const durationBuckets = durationScoped.data?.buckets ?? [];
   const summary = data?.summary;
   const quadrant = data?.modelQuadrant ?? [];
   const histogram = data?.ttftHistogram ?? [];
   const providerBench = data?.providerBenchmarks ?? [];
   const hasPerf = buckets.some((b) => b.ttftP50 > 0 || b.decodeTpsAvg > 0 || b.durationP50 > 0);
+  const hasHeroPerf = heroBuckets.some(
+    (b) => b.ttftP50 > 0 || b.decodeTpsAvg > 0 || b.durationP50 > 0 || b.avgUpstreamHeaderMs > 0,
+  );
+  const hasDurationPerf = durationBuckets.some((b) => b.durationP50 > 0 || b.avgTotalDurationMs > 0);
 
   return (
     <div className="space-y-6">
@@ -79,33 +123,36 @@ export function PerformanceView({ data, loading }: PerformanceViewProps) {
         fullWidth
         title={t("monitoring.performance.heroTitle")}
         helpText={t("monitoring.performance.heroHelp")}
-        loading={loading}
-        empty={!hasPerf}
+        loading={heroScoped.loading}
+        empty={!hasHeroPerf}
         controls={
-          <Tabs
-            value={heroScope}
-            onValueChange={(v) => {
-              setHeroScope(v as "all" | "pre_first" | "gateway");
-            }}
-          >
-            <TabsList className="h-8">
-              <TabsTrigger value="all" className="text-xs">
-                {t("monitoring.performance.scopeAll")}
-              </TabsTrigger>
-              <TabsTrigger value="pre_first" className="text-xs">
-                {t("monitoring.performance.scopePreFirst")}
-              </TabsTrigger>
-              <TabsTrigger value="gateway" className="text-xs">
-                {t("monitoring.performance.scopeGateway")}
-              </TabsTrigger>
-            </TabsList>
-          </Tabs>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <ModelTypeFilterSelect value={heroModelType} onChange={setHeroModelType} />
+            <Tabs
+              value={heroScope}
+              onValueChange={(v) => {
+                setHeroScope(v as "all" | "pre_first" | "gateway");
+              }}
+            >
+              <TabsList className="h-8">
+                <TabsTrigger value="all" className="text-xs">
+                  {t("monitoring.performance.scopeAll")}
+                </TabsTrigger>
+                <TabsTrigger value="pre_first" className="text-xs">
+                  {t("monitoring.performance.scopePreFirst")}
+                </TabsTrigger>
+                <TabsTrigger value="gateway" className="text-xs">
+                  {t("monitoring.performance.scopeGateway")}
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+          </div>
         }
       >
         <StackedBarChart
           height={250}
           syncId={SYNC_ID}
-          data={buckets.map((b) => {
+          data={heroBuckets.map((b) => {
             const ttftWait = Math.max(0, b.avgTtftMs - b.avgUpstreamHeaderMs);
             const values: Record<string, number> =
               heroScope === "gateway"
@@ -155,12 +202,15 @@ export function PerformanceView({ data, loading }: PerformanceViewProps) {
         <ChartCard
           title={t("monitoring.performance.charts.duration")}
           helpText={t("monitoring.performance.charts.durationHelp")}
-          loading={loading}
-          empty={!hasPerf}
+          loading={durationScoped.loading}
+          empty={!hasDurationPerf}
+          controls={
+            <ModelTypeFilterSelect value={durationModelType} onChange={setDurationModelType} />
+          }
         >
           <LineAreaChart
             syncId={SYNC_ID}
-            data={buckets.map((b) => ({
+            data={durationBuckets.map((b) => ({
               label: b.label,
               values: {
                 p99: b.durationP99,

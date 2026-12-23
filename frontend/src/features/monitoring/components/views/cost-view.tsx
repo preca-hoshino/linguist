@@ -1,31 +1,62 @@
+import { useState } from "react";
 import { Calculator, CheckCircle2, Receipt, Wallet } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import type { ModelType } from "@/features/catalog/types";
 import { currencyFlag } from "@/lib/currency";
-import { formatCompactNumber, formatMoney } from "../../api";
+import {
+  fetchCostMonitoring,
+  formatCompactNumber,
+  formatMoney,
+  type MonitoringQueryParams,
+} from "../../api";
 import { useMonitoringColors } from "../../palette";
 import type { CostMonitoringResponse } from "../../types";
+import { useScopedMonitoringData } from "../../use-scoped-monitoring-data";
 import { ChartCard } from "../chart-card";
 import { DonutChart } from "../charts/donut-chart";
 import { HorizontalBarChart } from "../charts/horizontal-bar-chart";
 import { LineAreaChart } from "../charts/line-area-chart";
 import { StackedBarChart } from "../charts/stacked-bar-chart";
 import { MonitoringEntityCell, MonitoringModelCell, useMonitoringDirectory } from "../entity-link";
+import { ModelTypeFilterSelect } from "../model-type-filter-select";
 import { SectionGroup } from "../section-group";
 import { StatKpiCard } from "../stat-kpi-card";
 
 interface CostViewProps {
   data: CostMonitoringResponse | null;
   loading: boolean;
+  queryParams: MonitoringQueryParams;
+  autoRefresh: boolean;
+  pollIntervalMs: number;
 }
 
 const SYNC_ID = "monitoring-cost";
 
-export function CostView({ data, loading }: CostViewProps) {
+export function CostView({
+  data,
+  loading,
+  queryParams,
+  autoRefresh,
+  pollIntervalMs,
+}: CostViewProps) {
   const { t } = useTranslation();
   const colors = useMonitoringColors();
   const dir = useMonitoringDirectory(data?.meta);
+  const [perReqModelType, setPerReqModelType] = useState<ModelType | "">("");
+
+  const perReqScoped = useScopedMonitoringData({
+    modelType: perReqModelType,
+    baseData: data,
+    baseLoading: loading,
+    queryParams,
+    autoRefresh,
+    pollIntervalMs,
+    fetcher: fetchCostMonitoring,
+  });
 
   const buckets = data?.buckets ?? [];
+  const perReqBuckets = perReqScoped.data?.buckets ?? [];
+  const hasPerReqCost = perReqBuckets.some((b) => b.totalAmount > 0);
   const currency = data?.currency ?? null;
   const summary = data?.summary;
   const comp = data?.componentTotals;
@@ -212,12 +243,15 @@ export function CostView({ data, loading }: CostViewProps) {
         <ChartCard
           title={t("monitoring.cost.charts.perReqTrend")}
           helpText={t("monitoring.cost.charts.perReqTrendHelp")}
-          loading={loading}
-          empty={!hasCost}
+          loading={perReqScoped.loading}
+          empty={!hasPerReqCost}
+          controls={
+            <ModelTypeFilterSelect value={perReqModelType} onChange={setPerReqModelType} />
+          }
         >
           <LineAreaChart
             syncId={SYNC_ID}
-            data={buckets.map((b) => ({
+            data={perReqBuckets.map((b) => ({
               label: b.label,
               values: { perReq: b.avgCostPerRequest },
             }))}

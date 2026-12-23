@@ -5,8 +5,10 @@ import { Cpu, MoreVertical, Receipt } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { formatShortDateTime } from "@/lib/utils";
 import { currencyFlag, formatCompactCurrencyAmount } from "@/lib/currency";
+import { ModelTypeBadge } from "@/features/catalog/components/model-type-tabs";
+import { isModelType, MODEL_TYPE_LIST, MODEL_TYPE_META, normalizeModelType } from "@/features/catalog/model-types";
 import { catalogPath } from "@/features/catalog/navigation";
-import type { CatalogResource } from "@/features/catalog/types";
+import type { CatalogResource, ModelType } from "@/features/catalog/types";
 import { formatInteger } from "@/features/dashboard/api";
 import type { FilterEntityItem, RecentRequestItem } from "@/features/dashboard/types";
 import { formatMs } from "@/features/monitoring/api";
@@ -204,6 +206,7 @@ interface RequestsTableProps {
   selectedProject: string;
   selectedProvider: string;
   selectedModel: string;
+  selectedModelType: ModelType | "";
   selectedStatus: RequestPhase | "";
   isLiveWs: boolean;
   dateFrom: string;
@@ -217,6 +220,7 @@ interface RequestsTableProps {
   onProjectChange: (projectId: string) => void;
   onProviderChange: (providerId: string) => void;
   onModelChange: (modelId: string) => void;
+  onModelTypeChange: (modelType: ModelType | "") => void;
   onStatusChange: (status: RequestPhase | "") => void;
   onDateRangeChange: (from: string, to: string) => void;
   onResetFilters: () => void;
@@ -236,6 +240,7 @@ export function RequestsTable({
   selectedProject,
   selectedProvider,
   selectedModel,
+  selectedModelType,
   selectedStatus,
   isLiveWs,
   dateFrom,
@@ -249,6 +254,7 @@ export function RequestsTable({
   onProjectChange,
   onProviderChange,
   onModelChange,
+  onModelTypeChange,
   onStatusChange,
   onDateRangeChange,
   onResetFilters,
@@ -336,6 +342,15 @@ export function RequestsTable({
             ownerAvailable={providers.some((provider) => provider.id === item.providerId)}
             modelAvailable={models.some((model) => model.id === item.modelId)}
           />
+        ),
+      },
+      {
+        id: "modelType",
+        accessorKey: "modelType",
+        meta: { label: t("catalog.columns.modelType") },
+        header: () => t("catalog.columns.modelType"),
+        cell: ({ row: { original: item } }) => (
+          <ModelTypeBadge type={normalizeModelType(item.modelType)} compact />
         ),
       },
       {
@@ -430,11 +445,12 @@ export function RequestsTable({
         cell: ({ row }) => {
           const item = row.original;
           if (item.live) return <span className="block text-end text-muted-foreground">—</span>;
+          const isChat = normalizeModelType(item.modelType) === "chat";
           // Old rows cannot reliably distinguish fallback elapsed time from a real TTFT.
-          const ttftAvailable = item.isStream && item.firstTokenObserved === true && Number.isFinite(item.ttftMs) && item.ttftMs >= 0;
+          const ttftAvailable = isChat && item.isStream && item.firstTokenObserved === true && Number.isFinite(item.ttftMs) && item.ttftMs >= 0;
           return (
             <div className="text-end tabular-nums">
-              <div className={`mono text-xs font-semibold ${ttftAvailable ? ttftColorClass(item.ttftMs) : "text-muted-foreground"}`} title={t(item.isStream ? "logs.firstTokenLatency" : "logs.nonStreaming")}>
+              <div className={`mono text-xs font-semibold ${ttftAvailable ? ttftColorClass(item.ttftMs) : "text-muted-foreground"}`} title={t(isChat && item.isStream ? "logs.firstTokenLatency" : "logs.nonStreaming")}>
                 {ttftAvailable ? formatMs(item.ttftMs) : "—"}
               </div>
               <div className="mono text-[11px] text-muted-foreground" title={t("logs.attemptLatency")}>
@@ -452,6 +468,17 @@ export function RequestsTable({
         cell: ({ row }) => {
           const item = row.original;
           if (item.live) return <span className="block text-end text-muted-foreground">—</span>;
+          const isChat = normalizeModelType(item.modelType) === "chat";
+          if (!isChat) {
+            return (
+              <div className="text-end tabular-nums">
+                <div className="mono text-xs text-muted-foreground">—</div>
+                <div className="mono text-[11px] text-muted-foreground">
+                  {formatMs(item.totalDurationMs)}
+                </div>
+              </div>
+            );
+          }
           return (
             <div
               className="text-end tabular-nums"
@@ -560,6 +587,21 @@ export function RequestsTable({
         })),
       },
       {
+        columnId: "modelType",
+        title: t("catalog.columns.modelType"),
+        singleSelect: true,
+        value: selectedModelType ? [selectedModelType] : [],
+        onChange: (vals) => {
+          const next = vals[0] ?? "";
+          onModelTypeChange(isModelType(next) ? next : "");
+        },
+        options: MODEL_TYPE_LIST.map((mt) => ({
+          label: t(`catalogExtras.modelTypes.labels.${mt}` as never),
+          value: mt,
+          icon: MODEL_TYPE_META[mt].icon,
+        })),
+      },
+      {
         columnId: "status",
         title: t("logs.filters.status"),
         singleSelect: true,
@@ -575,12 +617,14 @@ export function RequestsTable({
     [
       models,
       onModelChange,
+      onModelTypeChange,
       onProjectChange,
       onProviderChange,
       onStatusChange,
       projects,
       providers,
       selectedModel,
+      selectedModelType,
       selectedProject,
       selectedProvider,
       selectedStatus,
@@ -590,7 +634,7 @@ export function RequestsTable({
 
   const liveOnly = isActivePhase(selectedStatus);
   const isFiltered = Boolean(
-    selectedProject || selectedProvider || selectedModel || selectedStatus || dateFrom || dateTo,
+    selectedProject || selectedProvider || selectedModel || selectedModelType || selectedStatus || dateFrom || dateTo,
   );
 
   return (
