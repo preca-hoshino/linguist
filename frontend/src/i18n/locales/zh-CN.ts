@@ -1585,10 +1585,10 @@ export const zhCN = {
       model: "提供商模型",
       project: "项目",
       callModel: "项目模型",
-      route: "路由规则",
+      route: "模型路由",
+      mcpServer: "MCP 服务",
       mcpEndpoint: "MCP 入口",
       mcpRoute: "MCP 路由",
-      mcpServer: "MCP 服务",
       mcpTool: "MCP 工具",
     },
     phases: {

@@ -1585,10 +1585,10 @@ export const zhTW = {
       model: "供應商模型",
       project: "專案",
       callModel: "專案模型",
-      route: "路由規則",
+      route: "模型路由",
+      mcpServer: "MCP 服務",
       mcpEndpoint: "MCP 入口",
       mcpRoute: "MCP 路由",
-      mcpServer: "MCP 服務",
       mcpTool: "MCP 工具",
     },
     phases: {

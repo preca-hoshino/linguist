@@ -1582,13 +1582,13 @@ export const en = {
     loadFailed: "Failed to load",
     owners: {
       provider: "Provider",
-      model: "Provider model",
+      model: "Provider Model",
       project: "Project",
-      callModel: "Project model",
-      route: "Route",
+      callModel: "Project Model",
+      route: "Model Route",
+      mcpServer: "MCP Server",
       mcpEndpoint: "MCP Endpoint",
       mcpRoute: "MCP Route",
-      mcpServer: "MCP Server",
       mcpTool: "MCP Tool",
     },
     phases: {

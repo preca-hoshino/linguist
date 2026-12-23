@@ -1585,10 +1585,10 @@ export const ja = {
       model: "プロバイダーモデル",
       project: "プロジェクト",
       callModel: "プロジェクトモデル",
-      route: "ルート",
+      route: "モデルルート",
+      mcpServer: "MCP サーバー",
       mcpEndpoint: "MCP エンドポイント",
       mcpRoute: "MCP ルート",
-      mcpServer: "MCP サーバー",
       mcpTool: "MCP ツール",
     },
     phases: {
