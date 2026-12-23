@@ -6,6 +6,17 @@ export interface ScriptEntity {
   slug: string;
   icon: string;
 }
+export type ScriptOwnerKind =
+  | "provider"
+  | "model"
+  | "project"
+  | "callModel"
+  | "route"
+  | "mcpServer"
+  | "mcpTool"
+  | "mcpEndpoint"
+  | "mcpRoute";
+
 export interface ScriptLog {
   invocationId: string;
   startedAt: string;
@@ -16,8 +27,9 @@ export interface ScriptLog {
   scriptId: string;
   scriptName: string;
   scriptSlug: string;
-  owner: { kind: "provider" | "model" | "project" | "callModel" | "route"; entity: ScriptEntity; parent: ScriptEntity | null };
+  owner: { kind: ScriptOwnerKind; entity: ScriptEntity; parent: ScriptEntity | null };
   hook: string;
+  domain?: "model" | "mcp";
   decision?: string | null;
   requestUid: string | null;
   errorCategory: string | null;

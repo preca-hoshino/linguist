@@ -151,6 +151,11 @@ impl ScriptLogSink {
         request_uid: Option<Uuid>,
     ) -> Option<Invocation> {
         let owner = unit.owner.as_ref()?.clone();
+        let domain = if owner.kind.starts_with("mcp") || hook.starts_with("onMcp") {
+            "mcp".to_string()
+        } else {
+            "model".to_string()
+        };
         let item = ScriptLog {
             invocation_id: Uuid::new_v4(),
             started_at: Utc::now(),
@@ -163,11 +168,7 @@ impl ScriptLogSink {
             script_slug: unit.slug.clone(),
             owner,
             hook: hook.to_string(),
-            domain: if hook.starts_with("onMcp") {
-                "mcp".to_string()
-            } else {
-                "model".to_string()
-            },
+            domain,
             decision: None,
             request_uid,
             error_category: None,
@@ -427,7 +428,7 @@ async fn persist_batch(pool: &PgPool, batch: &[ScriptLog]) -> Result<(), sqlx::E
     );
     q.push_values(batch, |mut b, v| {
         let parent = v.owner.parent.as_ref();
-        let domain = if v.hook.starts_with("onMcp") {
+        let domain = if v.owner.kind.starts_with("mcp") || v.hook.starts_with("onMcp") {
             "mcp"
         } else {
             v.domain.as_str()

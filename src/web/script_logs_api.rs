@@ -53,6 +53,7 @@ struct Row {
     parent_slug: Option<String>,
     parent_icon: Option<String>,
     hook: String,
+    domain: String,
     decision: Option<String>,
     request_uid: Option<Uuid>,
     error_category: Option<String>,
@@ -67,6 +68,11 @@ impl From<Row> for ScriptLog {
             slug: r.parent_slug.unwrap_or_default(),
             icon: r.parent_icon.unwrap_or_default(),
         });
+        let domain = if r.owner_type.starts_with("mcp") || r.hook.starts_with("onMcp") {
+            "mcp".to_string()
+        } else {
+            r.domain
+        };
         Self {
             invocation_id: r.invocation_id,
             started_at: r.started_at,
@@ -87,12 +93,8 @@ impl From<Row> for ScriptLog {
                 },
                 parent,
             },
-            hook: r.hook.clone(),
-            domain: if r.hook.starts_with("onMcp") {
-                "mcp".to_string()
-            } else {
-                "model".to_string()
-            },
+            hook: r.hook,
+            domain,
             decision: r.decision,
             request_uid: r.request_uid,
             error_detail_suppressed: matches!(
@@ -125,7 +127,15 @@ pub(crate) async fn query_value(state: &AppState, q: &QueryParams) -> Result<Val
         || q.owner.as_ref().is_some_and(|v| {
             !matches!(
                 v.as_str(),
-                "provider" | "model" | "project" | "callModel" | "route"
+                "provider"
+                    | "model"
+                    | "project"
+                    | "callModel"
+                    | "route"
+                    | "mcpServer"
+                    | "mcpTool"
+                    | "mcpEndpoint"
+                    | "mcpRoute"
             )
         })
         || q.status.as_ref().is_some_and(|v| {
@@ -171,9 +181,16 @@ pub(crate) async fn query_value(state: &AppState, q: &QueryParams) -> Result<Val
         "project": directory.projects.values().filter(|v| !v.is_deleted).map(|v| &v.id).collect::<Vec<_>>(),
         "callModel": directory.call_models.values().filter(|v| !v.is_deleted).map(|v| &v.id).collect::<Vec<_>>(),
         "route": directory.routes.values().filter(|v| !v.is_deleted).map(|v| &v.id).collect::<Vec<_>>(),
+        "mcpServer": directory.mcp_servers.values().filter(|v| !v.is_deleted).map(|v| &v.id).collect::<Vec<_>>(),
+        "mcpTool": directory.mcp_tools.values().filter(|v| !v.is_deleted).map(|v| &v.id).collect::<Vec<_>>(),
+        "mcpEndpoint": directory.mcp_endpoints.values().filter(|v| !v.is_deleted).map(|v| &v.id).collect::<Vec<_>>(),
+        "mcpRoute": directory.mcp_routes.values().filter(|v| !v.is_deleted).map(|v| &v.id).collect::<Vec<_>>(),
         "scripts": catalog.providers.iter().flat_map(|p| p.scripts.iter().chain(p.models.iter().flat_map(|m| m.scripts.iter())))
             .chain(catalog.projects.iter().flat_map(|p| p.scripts.iter().chain(p.call_models.iter().flat_map(|m| m.scripts.iter()))))
             .chain(catalog.routes.iter().flat_map(|r| r.scripts.iter()))
+            .chain(catalog.mcp_servers.iter().flat_map(|s| s.scripts.iter().chain(s.tool_overrides.iter().flat_map(|t| t.scripts.iter()))))
+            .chain(catalog.mcp_endpoints.iter().flat_map(|e| e.scripts.iter()))
+            .chain(catalog.mcp_routes.iter().flat_map(|r| r.scripts.iter()))
             .map(|s| &s.id).collect::<Vec<_>>(),
     });
     let live = state
@@ -280,5 +297,101 @@ mod tests {
             && row.duration_ms.is_some()));
         assert!(rows.iter().any(|row| row.hook == "onIngress"));
         assert!(rows.iter().any(|row| row.hook == "onFinalize"));
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    #[ignore = "requires a disposable PostgreSQL server via DATABASE_URL"]
+    async fn script_logs_record_mcp_owners_and_filter(pool: PgPool) {
+        let sink = crate::script_logs::ScriptLogSink::spawn(pool.clone(), RealtimeHub::new());
+        let engine =
+            ScriptEngine::new(ScriptEngineConfig::default()).with_script_logs(sink.clone());
+
+        let cases = [
+            (
+                "mcpServer",
+                "msv_00000001",
+                ScriptScope::McpServer,
+                "onMcpPrepareAttempt",
+                "export async function onMcpPrepareAttempt(ctx) { return {kind:'continue'}; }",
+                None,
+            ),
+            (
+                "mcpEndpoint",
+                "mep_00000001",
+                ScriptScope::McpEndpoint,
+                "onMcpIngress",
+                "export async function onMcpIngress(ctx) { return {kind:'continue'}; }",
+                None,
+            ),
+            (
+                "mcpRoute",
+                "mrt_00000001",
+                ScriptScope::McpRoute,
+                "onMcpRoute",
+                "export async function onMcpRoute(ctx) { return {kind:'continue'}; }",
+                None,
+            ),
+            (
+                "mcpTool",
+                "mtl_00000001",
+                ScriptScope::McpTool,
+                "onMcpPrepareAttempt",
+                "export async function onMcpPrepareAttempt(ctx) { return {kind:'continue'}; }",
+                Some(ScriptOwnerEntity {
+                    id: "msv_00000001".into(),
+                    name: "Server".into(),
+                    slug: "server".into(),
+                    icon: "mcp".into(),
+                }),
+            ),
+        ];
+
+        for (idx, (kind, entity_id, scope, hook, code, parent)) in cases.into_iter().enumerate() {
+            let mut chain = engine
+                .compile_chain(
+                    &[ScriptItem {
+                        id: format!("scr_mcp0000{idx}"),
+                        slug: format!("{kind}.ts"),
+                        name: kind.into(),
+                        enabled: true,
+                        code: code.into(),
+                        ..ScriptItem::default()
+                    }],
+                    scope,
+                )
+                .unwrap();
+            chain.units[0].owner = Some(ScriptOwner {
+                kind: kind.into(),
+                entity: ScriptOwnerEntity {
+                    id: entity_id.into(),
+                    name: kind.into(),
+                    slug: kind.into(),
+                    icon: "mcp".into(),
+                },
+                parent,
+            });
+            engine
+                .execute_lifecycle_hook(
+                    &chain.units[0],
+                    hook,
+                    &json!({"request":{"requestId":Uuid::new_v4()}}),
+                )
+                .await
+                .unwrap();
+        }
+        sink.flush_and_shutdown(std::time::Duration::from_secs(5))
+            .await;
+
+        for kind in ["mcpServer", "mcpEndpoint", "mcpRoute", "mcpTool"] {
+            let q = QueryParams {
+                owner: Some(kind.into()),
+                ..QueryParams::default()
+            };
+            let (rows, total) = history(&pool, &q, 1, 20).await.unwrap();
+            assert_eq!(total, 1, "expected 1 log for {kind}");
+            assert_eq!(rows[0].owner.kind, kind);
+            assert_eq!(rows[0].domain, "mcp");
+            assert_eq!(rows[0].status, "completed");
+        }
     }
 }

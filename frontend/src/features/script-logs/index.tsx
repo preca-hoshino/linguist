@@ -2,14 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useTranslation } from "react-i18next";
-import { Bot, Boxes, FolderKanban, GitBranch, Server } from "lucide-react";
+import { Bot, Boxes, FolderKanban, GitBranch, Plug, Server, Webhook, Wrench } from "lucide-react";
 import { toast } from "sonner";
 import { usePreferences } from "@/context/preferences-provider";
 import { useErrorToast } from "@/hooks/use-error-toast";
 import { useRealtime } from "@/context/realtime-provider";
 import { wsClient } from "@/lib/ws-client";
 import { catalogPath } from "@/features/catalog/navigation";
-import type { CatalogResource } from "@/features/catalog/types";
 import { splitScriptSlug } from "@/features/catalog/script-io";
 import { scriptHookIcon } from "@/features/catalog/script-hook-icon";
 import { REQUEST_PHASES, isActivePhase, parseRequestPhase } from "@/features/logs/lifecycle";
@@ -26,13 +25,14 @@ import { LanguageSwitch } from "@/components/language-switch";
 import { Header } from "@/components/layout/header";
 import { Main } from "@/components/layout/main";
 import { ProfileDropdown } from "@/components/profile-dropdown";
+import { QuickConnectButton } from "@/components/quick-connect/quick-connect-button";
 import { RealtimeStatusBadge } from "@/components/realtime-status-badge";
 import { Search } from "@/components/search";
 import { ThemeSwitch } from "@/components/theme-switch";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { fetchScriptLogs } from "./api";
-import type { ScriptEntity, ScriptLog, ScriptLogsResponse } from "./types";
+import type { ScriptEntity, ScriptLog, ScriptLogsResponse, ScriptOwnerKind } from "./types";
 
 const HOOKS = [
   "onIngress", "onRoute", "onPrepareAttempt", "onResponseHeaders", "onResponse",
@@ -42,45 +42,68 @@ const HOOKS = [
 ];
 const EMPTY: ScriptLog[] = [];
 
-function entityLink(entity: ScriptEntity, resource: CatalogResource, available: boolean, parentId?: string) {
-  const filters: Record<string, string> = { edit: entity.id };
-  if (parentId && resource === "provider-models") filters.provider_id = parentId;
-  if (parentId && resource === "project-models") filters.project_id = parentId;
-  const subtitle = resource === "provider-models" || resource === "project-models" ? entity.slug || entity.id : undefined;
-  if (!available) return <EntityDisplay id={entity.id} slug={entity.slug} name={entity.name} icon={entity.icon} size={16} className="gap-1.5" subtitle={subtitle} />;
+function withQuery(path: string, query: Record<string, string>): string {
+  const qs = new URLSearchParams(query).toString();
+  return qs ? `${path}?${qs}` : path;
+}
+
+function entityUrl(kind: ScriptOwnerKind, entityId: string, parentId?: string, extra?: Record<string, string>): string | undefined {
+  switch (kind) {
+    case "provider":
+      return catalogPath("providers", { edit: entityId, ...extra });
+    case "model":
+      return catalogPath("provider-models", { edit: entityId, ...(parentId ? { provider_id: parentId } : {}), ...extra });
+    case "project":
+      return catalogPath("projects", { edit: entityId, ...extra });
+    case "callModel":
+      return catalogPath("project-models", { edit: entityId, ...(parentId ? { project_id: parentId } : {}), ...extra });
+    case "route":
+      return catalogPath("routes", { edit: entityId, ...extra });
+    case "mcpServer":
+      return withQuery("/mcp-servers", { edit: entityId, ...extra });
+    case "mcpTool":
+      return parentId ? withQuery("/mcp-servers", { edit: parentId, ...extra }) : undefined;
+    case "mcpEndpoint":
+      return withQuery("/mcp-endpoints", { edit: entityId, ...extra });
+    case "mcpRoute":
+      return withQuery("/mcp-routes", { edit: entityId, ...extra });
+  }
+}
+
+function entityLink(entity: ScriptEntity, kind: ScriptOwnerKind, available: boolean, parentId?: string) {
+  const subtitle = kind === "model" || kind === "callModel" || kind === "mcpTool" ? entity.slug || entity.id : undefined;
+  const to = available ? entityUrl(kind, entity.id, parentId) : undefined;
+  if (!to) return <EntityDisplay id={entity.id} slug={entity.slug} name={entity.name} icon={entity.icon} size={16} className="gap-1.5" subtitle={subtitle} />;
   return <Button variant="ghost" size="sm" className="-mx-1 -my-1 h-auto min-w-0 max-w-full justify-start px-1 py-1 text-start font-normal hover:bg-muted/80" asChild>
-    <Link to={catalogPath(resource, filters)} state="catalog-row"><EntityDisplay id={entity.id} slug={entity.slug} name={entity.name} icon={entity.icon} size={16} className="gap-1.5" subtitle={subtitle} /></Link>
+    <Link to={to} state="catalog-row"><EntityDisplay id={entity.id} slug={entity.slug} name={entity.name} icon={entity.icon} size={16} className="gap-1.5" subtitle={subtitle} /></Link>
   </Button>;
 }
 
 function scriptEditorUrl(item: ScriptLog, available: Record<string, string[]>): string | undefined {
   const { kind, entity, parent } = item.owner;
   if (!(available[kind] ?? []).includes(entity.id) || !(available.scripts ?? []).includes(item.scriptId)) return undefined;
-  const resource: CatalogResource = kind === "provider" ? "providers" : kind === "model" ? "provider-models" : kind === "project" ? "projects" : kind === "callModel" ? "project-models" : "routes";
-  const query: Record<string, string> = { edit: entity.id, tab: "scripts", script: item.scriptId };
-  if (parent && kind === "model") query.provider_id = parent.id;
-  if (parent && kind === "callModel") query.project_id = parent.id;
-  return catalogPath(resource, query);
+  if (kind === "mcpTool") return undefined;
+  return entityUrl(kind, entity.id, parent?.id, { tab: "scripts", script: item.scriptId });
 }
 
-const OWNER_ICONS = {
+const OWNER_ICONS: Record<ScriptOwnerKind, typeof Server> = {
   provider: Server,
   model: Bot,
   project: FolderKanban,
   callModel: Boxes,
   route: GitBranch,
-  mcpEndpoint: Server,
-  mcpServer: Server,
-  mcpTool: Boxes,
-} as const;
+  mcpServer: Plug,
+  mcpEndpoint: Webhook,
+  mcpRoute: GitBranch,
+  mcpTool: Wrench,
+};
 
 function ownerCell(item: ScriptLog, available: Record<string, string[]>) {
   const { kind, entity, parent } = item.owner;
-  const resource: CatalogResource = kind === "provider" ? "providers" : kind === "model" ? "provider-models" : kind === "project" ? "projects" : kind === "callModel" ? "project-models" : "routes";
-  const parentResource: CatalogResource = kind === "model" ? "providers" : "projects";
+  const parentKind: ScriptOwnerKind = kind === "model" ? "provider" : kind === "callModel" ? "project" : "mcpServer";
   return <div className="flex min-w-0 items-center gap-2">
-    {parent ? <>{entityLink(parent, parentResource, (available[kind === "model" ? "provider" : "project"] ?? []).includes(parent.id))}<span className="text-muted-foreground" aria-hidden="true">›</span></> : null}
-    {entityLink(entity, resource, (available[kind] ?? []).includes(entity.id), parent?.id)}
+    {parent ? <>{entityLink(parent, parentKind, (available[parentKind] ?? []).includes(parent.id))}<span className="text-muted-foreground" aria-hidden="true">›</span></> : null}
+    {entityLink(entity, kind, kind !== "mcpTool" && (available[kind] ?? []).includes(entity.id), parent?.id)}
   </div>;
 }
 
@@ -210,7 +233,7 @@ export function ScriptLogsPage() {
     lastDroppedRef.current = dropped;
   }, [dropped, t]);
 
-  return <><Header fixed><Search className="me-auto min-w-0" /><div className="flex items-center gap-2"><RealtimeStatusBadge /><GithubLink /><LanguageSwitch /><ThemeSwitch /><ProfileDropdown /></div></Header>
+  return <><Header fixed><Search className="me-auto min-w-0" /><div className="flex items-center gap-2"><QuickConnectButton /><RealtimeStatusBadge /><GithubLink /><LanguageSwitch /><ThemeSwitch /><ProfileDropdown /></div></Header>
     <Main className="flex min-w-0 flex-1 flex-col gap-4 sm:gap-6">
       <div><h1 className="text-2xl font-bold tracking-tight">{t("scriptLogs.title")}</h1><p className="text-sm text-muted-foreground">{t("scriptLogs.subtitle")}</p></div>
       <DataTable columns={columns} data={rows} isLoading={loading && !data && rows.length === 0} searchValue={search} onSearchChange={(q) => { update({ q }); }} searchPlaceholder={t("scriptLogs.search")} filters={filters}
