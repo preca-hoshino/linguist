@@ -2402,7 +2402,17 @@ async fn load_mcp_owner_scripts(
     Ok(rows
         .into_iter()
         .map(
-            |(sid, slug, name, enabled, code, config, config_version, enc_secrets, has_inspector)| {
+            |(
+                sid,
+                slug,
+                name,
+                enabled,
+                code,
+                config,
+                config_version,
+                enc_secrets,
+                has_inspector,
+            )| {
                 let secret_keys = secrets
                     .as_ref()
                     .and_then(|sec| sec.open_script_secrets(&sid, enc_secrets).ok())

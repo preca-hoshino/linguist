@@ -352,20 +352,19 @@ use boa_engine::job::IdleJobQueue;
 use boa_engine::object::ObjectInitializer;
 use boa_engine::property::Attribute;
 use boa_engine::realm::Realm;
-use boa_engine::{Context, JsNativeError, JsResult, JsString, JsValue, NativeFunction, Source, js_string};
+use boa_engine::{
+    Context, JsNativeError, JsResult, JsString, JsValue, NativeFunction, Source, js_string,
+};
 use serde_json::{Map, Value, json};
 
 use crate::models::{
-    CompiledScriptChain, CompiledScriptUnit, InspectorFieldMessage, McpRouteBindingDecl,
-    ScriptItem,
+    CompiledScriptChain, CompiledScriptUnit, InspectorFieldMessage, McpRouteBindingDecl, ScriptItem,
 };
 use crate::script_engine::inspector::builder::{
     InspectorBuildState, build_inspector_ctx_object, build_ui_js_object, clear_inspector_slot_key,
     register_inspector_slot,
 };
-use crate::script_engine::inspector::{
-    parse_validate_result, validate_config_size,
-};
+use crate::script_engine::inspector::{parse_validate_result, validate_config_size};
 
 /// Sandboxed host hooks blocking dynamic `eval`/`Function` compilation and capping buffer sizes.
 #[derive(Debug, Clone, Copy)]
@@ -549,7 +548,10 @@ pub fn compile_script_chain(
 
 /// Registers a minimal offline `linguist` stub inside the compile-time Boa VM so `onInspector`
 /// dry-runs can safely call `linguist.kv.get(...)` (returns `null`) and decimal helpers without network access.
-fn register_compile_time_linguist_stub(boa: &mut Context, initial_config: &Map<String, Value>) -> Result<()> {
+fn register_compile_time_linguist_stub(
+    boa: &mut Context,
+    initial_config: &Map<String, Value>,
+) -> Result<()> {
     let config_val = JsValue::from_json(&Value::Object(initial_config.clone()), boa)
         .map_err(|err| anyhow!("failed serializing compile-time config: {err}"))?;
     let config_obj = config_val
@@ -635,7 +637,10 @@ fn register_compile_time_linguist_stub(boa: &mut Context, initial_config: &Map<S
         .ok()
         .and_then(|s| s.evaluate(boa).ok())
         .and_then(|f| f.as_callable().cloned())
-        .and_then(|f| f.call(&JsValue::undefined(), &[config_obj.into()], boa).ok())
+        .and_then(|f| {
+            f.call(&JsValue::undefined(), &[config_obj.into()], boa)
+                .ok()
+        })
         .unwrap_or_else(JsValue::undefined);
 
     let linguist_obj = ObjectInitializer::new(boa)
@@ -914,8 +919,10 @@ fn compile_single_script(
                 .get(js_string!("onInspector"), &mut boa)
                 .map_err(|e| anyhow!("failed reading onInspector: {e}"))?;
             if let Some(callable) = insp_fn.as_callable() {
-                let cfg_js_val = JsValue::from_json(&Value::Object(working_config.clone()), &mut boa)
-                    .map_err(|e| anyhow!("failed converting config for onInspector probe: {e}"))?;
+                let cfg_js_val =
+                    JsValue::from_json(&Value::Object(working_config.clone()), &mut boa).map_err(
+                        |e| anyhow!("failed converting config for onInspector probe: {e}"),
+                    )?;
                 let cfg_js_obj = cfg_js_val
                     .as_object()
                     .cloned()
@@ -969,8 +976,9 @@ fn compile_single_script(
                 .get(js_string!("onValidate"), &mut boa)
                 .map_err(|e| anyhow!("failed reading onValidate: {e}"))?;
             if let Some(callable) = val_fn.as_callable() {
-                let cfg_js_val = JsValue::from_json(&Value::Object(working_config.clone()), &mut boa)
-                    .map_err(|e| anyhow!("failed converting config for onValidate: {e}"))?;
+                let cfg_js_val =
+                    JsValue::from_json(&Value::Object(working_config.clone()), &mut boa)
+                        .map_err(|e| anyhow!("failed converting config for onValidate: {e}"))?;
                 let cfg_js_obj = cfg_js_val
                     .as_object()
                     .cloned()
@@ -1020,10 +1028,7 @@ fn compile_single_script(
         }
 
         if started.elapsed() > timeout {
-            bail!(
-                "compile-time validation exceeded {}ms",
-                timeout.as_millis()
-            );
+            bail!("compile-time validation exceeded {}ms", timeout.as_millis());
         }
     }
 
@@ -1822,7 +1827,8 @@ mod v2_contract_tests {
         "#;
         let mut s = item(code);
         s.config_version = 1;
-        s.config.insert("legacyMode".into(), serde_json::json!("fast"));
+        s.config
+            .insert("legacyMode".into(), serde_json::json!("fast"));
         let chain = compile_script_chain(&[s], 1_000, 32, ScriptScope::Route)
             .expect("inspector script compiles and migrates");
         assert!(chain.has_inspector);
@@ -1838,19 +1844,22 @@ mod v2_contract_tests {
         // Invalid config must fail compilation via `onValidate`
         let mut bad = item(code);
         bad.config_version = 2;
-        bad.config.insert("timeoutMs".into(), serde_json::json!(100));
+        bad.config
+            .insert("timeoutMs".into(), serde_json::json!(100));
         let err = compile_script_chain(&[bad], 1_000, 32, ScriptScope::Route)
             .expect_err("onValidate must reject timeoutMs < 1000");
         assert!(format!("{err:#}").contains("config_validation_failed"));
 
         // secretInput with publishToMeta must be rejected
-        let secret_leak = item(r#"
+        let secret_leak = item(
+            r#"
             export function onInspector(ui) {
                 ui.group("s", "S", (g) => {
                     g.row((r) => { r.secretInput("tok", { publishToMeta: true }); });
                 });
             }
-        "#);
+        "#,
+        );
         assert!(compile_script_chain(&[secret_leak], 1_000, 32, ScriptScope::Provider).is_err());
     }
 }

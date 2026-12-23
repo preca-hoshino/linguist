@@ -16,8 +16,8 @@ use crate::script_engine::runtime::billing_host::{
     build_draft_js_object, parse_non_negative_decimal,
 };
 
-use super::super::super::{HOST_SLOTS, HttpContext};
 use super::super::super::types::{BillingExecutionOutput, BillingInput, CostItemKind, DraftBuffer};
+use super::super::super::{HOST_SLOTS, HttpContext};
 use super::super::{acquire_warm_vm, release_warm_vm};
 use super::register_slot;
 use super::resolve_js_promise;

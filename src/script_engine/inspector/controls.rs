@@ -3,7 +3,9 @@
 use std::collections::BTreeMap;
 
 use boa_engine::object::ObjectInitializer;
-use boa_engine::{Context, JsArgs, JsNativeError, JsObject, JsResult, JsValue, NativeFunction, js_string};
+use boa_engine::{
+    Context, JsArgs, JsNativeError, JsObject, JsResult, JsValue, NativeFunction, js_string,
+};
 use serde_json::{Map, Value};
 
 use super::builder::{with_inspector_state, with_inspector_state_mut};
@@ -176,7 +178,11 @@ pub(super) fn opt_str(
 }
 
 /// Extracts an optional boolean property from an options JS object.
-pub(super) fn opt_bool(opts: Option<&JsObject>, name: &str, ctx: &mut Context) -> JsResult<Option<bool>> {
+pub(super) fn opt_bool(
+    opts: Option<&JsObject>,
+    name: &str,
+    ctx: &mut Context,
+) -> JsResult<Option<bool>> {
     let Some(obj) = opts else {
         return Ok(None);
     };
@@ -188,7 +194,11 @@ pub(super) fn opt_bool(opts: Option<&JsObject>, name: &str, ctx: &mut Context) -
 }
 
 /// Extracts an optional finite `f64` property from an options JS object.
-pub(super) fn opt_f64(opts: Option<&JsObject>, name: &str, ctx: &mut Context) -> JsResult<Option<f64>> {
+pub(super) fn opt_f64(
+    opts: Option<&JsObject>,
+    name: &str,
+    ctx: &mut Context,
+) -> JsResult<Option<f64>> {
     let Some(obj) = opts else {
         return Ok(None);
     };
@@ -255,7 +265,9 @@ fn parse_common(
         if !on_change.is_null_or_undefined() {
             let Some(cb) = on_change.as_object().filter(|o| o.is_callable()).cloned() else {
                 return Err(JsNativeError::typ()
-                    .with_message(format!("control '{key}' option `onChange` must be a function"))
+                    .with_message(format!(
+                        "control '{key}' option `onChange` must be a function"
+                    ))
                     .into());
             };
             reactive = true;
@@ -338,14 +350,17 @@ pub(super) fn resolve_or_init_config(
     let current = read_js_config_path(&config_obj, full_key, ctx)?;
     if current.is_undefined() {
         let js_default = JsValue::from_json(&default_val, ctx).map_err(|e| {
-            JsNativeError::typ().with_message(format!("invalid default value for '{full_key}': {e}"))
+            JsNativeError::typ()
+                .with_message(format!("invalid default value for '{full_key}': {e}"))
         })?;
         write_js_config_path(&config_obj, full_key, js_default, ctx)?;
         return Ok(default_val);
     }
     current.to_json(ctx).map_err(|e| {
         JsNativeError::typ()
-            .with_message(format!("config value for '{full_key}' is not JSON-serializable: {e}"))
+            .with_message(format!(
+                "config value for '{full_key}' is not JSON-serializable: {e}"
+            ))
             .into()
     })
 }
@@ -367,7 +382,10 @@ fn opt_default_json(opts: Option<&JsObject>, ctx: &mut Context) -> JsResult<Opti
 }
 
 /// Parses an array of select options (`string[]` or `{ value, label, description?, disabled? }[]`).
-fn parse_select_options(opts: Option<&JsObject>, ctx: &mut Context) -> JsResult<Vec<UiSelectOption>> {
+fn parse_select_options(
+    opts: Option<&JsObject>,
+    ctx: &mut Context,
+) -> JsResult<Vec<UiSelectOption>> {
     let Some(obj) = opts else {
         return Err(JsNativeError::typ()
             .with_message("select/radio/multiSelect requires an `options` array")
@@ -411,7 +429,10 @@ fn parse_select_options(opts: Option<&JsObject>, ctx: &mut Context) -> JsResult<
                     .get("description")
                     .and_then(Value::as_str)
                     .map(|s| s.chars().take(MAX_UI_TEXT_CHARS).collect());
-                let disabled = map.get("disabled").and_then(Value::as_bool).unwrap_or(false);
+                let disabled = map
+                    .get("disabled")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
                 out.push(UiSelectOption {
                     value,
                     label,
@@ -511,7 +532,11 @@ fn js_ctrl_progress(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let value = args.get_or_undefined(0).to_number(ctx)?;
     let max = args.get_or_undefined(1).to_number(ctx)?;
     let safe_val = if value.is_finite() { value } else { 0.0 };
-    let safe_max = if max.is_finite() && max > 0.0 { max } else { 100.0 };
+    let safe_max = if max.is_finite() && max > 0.0 {
+        max
+    } else {
+        100.0
+    };
     let opts = arg_opts(args, 2)?;
     let tone = opt_str(opts.as_ref(), "tone", ctx)?
         .and_then(|s| UiTone::parse(&s))
@@ -622,8 +647,7 @@ fn js_ctrl_textarea(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     maybe_publish_meta(opts.as_ref(), &key, &Value::String(value.clone()), ctx)?;
     let common = parse_common(opts.as_ref(), Some(&key), ctx)?;
     let placeholder = opt_str(opts.as_ref(), "placeholder", ctx)?;
-    let rows = opt_usize(opts.as_ref(), "rows", ctx)?
-        .map_or(4, |n| n.clamp(2, 20) as u8);
+    let rows = opt_usize(opts.as_ref(), "rows", ctx)?.map_or(4, |n| n.clamp(2, 20) as u8);
     let mono = opt_bool(opts.as_ref(), "mono", ctx)?.unwrap_or(false);
     let max_length = opt_usize(opts.as_ref(), "maxLength", ctx)?;
     push_control(
@@ -720,8 +744,7 @@ fn f64_to_json_value(value: f64) -> Value {
     if value.is_finite() && value.fract() == 0.0 && value.abs() <= MAX_SAFE_INT {
         return Value::Number((value as i64).into());
     }
-    serde_json::Number::from_f64(value)
-        .map_or_else(|| Value::Number(0.into()), Value::Number)
+    serde_json::Number::from_f64(value).map_or_else(|| Value::Number(0.into()), Value::Number)
 }
 
 /// `r.slider(key, opts) -> number`
@@ -736,7 +759,9 @@ fn js_ctrl_slider(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
             .with_message("slider requires max > min")
             .into());
     }
-    let step = opt_f64(opts.as_ref(), "step", ctx)?.filter(|s| *s > 0.0).unwrap_or(1.0);
+    let step = opt_f64(opts.as_ref(), "step", ctx)?
+        .filter(|s| *s > 0.0)
+        .unwrap_or(1.0);
     let show_input = opt_bool(opts.as_ref(), "showInput", ctx)?.unwrap_or(true);
     let unit = opt_str(opts.as_ref(), "unit", ctx)?;
     let default_num = opt_default_json(opts.as_ref(), ctx)?
@@ -771,13 +796,12 @@ fn js_ctrl_json_input(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> 
     let raw_key = js_string_bounded(args.get_or_undefined(0), ctx, 256)?;
     let key = register_bound_key(&raw_key, ctx)?;
     let opts = arg_opts(args, 1)?;
-    let default_val = opt_default_json(opts.as_ref(), ctx)?
-        .unwrap_or_else(|| Value::Object(Map::new()));
+    let default_val =
+        opt_default_json(opts.as_ref(), ctx)?.unwrap_or_else(|| Value::Object(Map::new()));
     let value = resolve_or_init_config(&key, default_val, ctx)?;
     maybe_publish_meta(opts.as_ref(), &key, &value, ctx)?;
     let common = parse_common(opts.as_ref(), Some(&key), ctx)?;
-    let rows = opt_usize(opts.as_ref(), "rows", ctx)?
-        .map_or(4, |n| n.clamp(2, 20) as u8);
+    let rows = opt_usize(opts.as_ref(), "rows", ctx)?.map_or(4, |n| n.clamp(2, 20) as u8);
     let placeholder = opt_str(opts.as_ref(), "placeholder", ctx)?;
     push_control(
         ctx,
@@ -826,7 +850,11 @@ fn js_ctrl_select(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let options = parse_select_options(opts.as_ref(), ctx)?;
     let default_str = opt_default_json(opts.as_ref(), ctx)?
         .and_then(|v| v.as_str().map(str::to_string))
-        .unwrap_or_else(|| options.first().map_or_else(String::new, |o| o.value.clone()));
+        .unwrap_or_else(|| {
+            options
+                .first()
+                .map_or_else(String::new, |o| o.value.clone())
+        });
     let resolved = resolve_or_init_config(&key, Value::String(default_str), ctx)?;
     let value = resolved.as_str().unwrap_or_default().to_string();
     maybe_publish_meta(opts.as_ref(), &key, &Value::String(value.clone()), ctx)?;
@@ -858,7 +886,11 @@ fn js_ctrl_radio(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let options = parse_select_options(opts.as_ref(), ctx)?;
     let default_str = opt_default_json(opts.as_ref(), ctx)?
         .and_then(|v| v.as_str().map(str::to_string))
-        .unwrap_or_else(|| options.first().map_or_else(String::new, |o| o.value.clone()));
+        .unwrap_or_else(|| {
+            options
+                .first()
+                .map_or_else(String::new, |o| o.value.clone())
+        });
     let resolved = resolve_or_init_config(&key, Value::String(default_str), ctx)?;
     let value = resolved.as_str().unwrap_or_default().to_string();
     maybe_publish_meta(opts.as_ref(), &key, &Value::String(value.clone()), ctx)?;
@@ -891,13 +923,11 @@ fn js_ctrl_multi_select(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue
         .and_then(|v| v.as_array().cloned())
         .unwrap_or_default();
     let resolved = resolve_or_init_config(&key, Value::Array(default_arr), ctx)?;
-    let value: Vec<String> = resolved
-        .as_array()
-        .map_or_else(Vec::new, |arr| {
-            arr.iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
-                .collect()
-        });
+    let value: Vec<String> = resolved.as_array().map_or_else(Vec::new, |arr| {
+        arr.iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect()
+    });
     let json_val = Value::Array(value.iter().cloned().map(Value::String).collect());
     maybe_publish_meta(opts.as_ref(), &key, &json_val, ctx)?;
     let mut common = parse_common(opts.as_ref(), Some(&key), ctx)?;
@@ -925,13 +955,11 @@ fn js_ctrl_tags_input(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> 
         .and_then(|v| v.as_array().cloned())
         .unwrap_or_default();
     let resolved = resolve_or_init_config(&key, Value::Array(default_arr), ctx)?;
-    let value: Vec<String> = resolved
-        .as_array()
-        .map_or_else(Vec::new, |arr| {
-            arr.iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
-                .collect()
-        });
+    let value: Vec<String> = resolved.as_array().map_or_else(Vec::new, |arr| {
+        arr.iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect()
+    });
     let json_val = Value::Array(value.iter().cloned().map(Value::String).collect());
     maybe_publish_meta(opts.as_ref(), &key, &json_val, ctx)?;
     let common = parse_common(opts.as_ref(), Some(&key), ctx)?;
@@ -942,15 +970,12 @@ fn js_ctrl_tags_input(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> 
         if s_val.is_null_or_undefined() {
             Vec::new()
         } else {
-            s_val
-                .to_json(ctx)?
-                .as_array()
-                .map_or_else(Vec::new, |arr| {
-                    arr.iter()
-                        .filter_map(|v| v.as_str().map(str::to_string))
-                        .take(64)
-                        .collect()
-                })
+            s_val.to_json(ctx)?.as_array().map_or_else(Vec::new, |arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .take(64)
+                    .collect()
+            })
         }
     } else {
         Vec::new()
@@ -1042,9 +1067,8 @@ fn js_ctrl_entity_picker(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValu
     let raw_key = js_string_bounded(args.get_or_undefined(0), ctx, 256)?;
     let key = register_bound_key(&raw_key, ctx)?;
     let opts = arg_opts(args, 1)?;
-    let entity_type = opt_str(opts.as_ref(), "entityType", ctx)?.ok_or_else(|| {
-        JsNativeError::typ().with_message("entityPicker requires `entityType`")
-    })?;
+    let entity_type = opt_str(opts.as_ref(), "entityType", ctx)?
+        .ok_or_else(|| JsNativeError::typ().with_message("entityPicker requires `entityType`"))?;
     if !matches!(
         entity_type.as_str(),
         "provider"
@@ -1057,11 +1081,14 @@ fn js_ctrl_entity_picker(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValu
             | "mcpRoute"
     ) {
         return Err(JsNativeError::typ()
-            .with_message(format!("unsupported entityPicker entityType '{entity_type}'"))
+            .with_message(format!(
+                "unsupported entityPicker entityType '{entity_type}'"
+            ))
             .into());
     }
     let multiple = opt_bool(opts.as_ref(), "multiple", ctx)?.unwrap_or(false);
-    let value_field = opt_str(opts.as_ref(), "valueField", ctx)?.unwrap_or_else(|| "id".to_string());
+    let value_field =
+        opt_str(opts.as_ref(), "valueField", ctx)?.unwrap_or_else(|| "id".to_string());
     if !matches!(value_field.as_str(), "id" | "slug") {
         return Err(JsNativeError::typ()
             .with_message("entityPicker `valueField` must be 'id' or 'slug'")
@@ -1084,14 +1111,12 @@ fn js_ctrl_entity_picker(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValu
         if t.is_null_or_undefined() {
             Vec::new()
         } else {
-            t.to_json(ctx)?
-                .as_array()
-                .map_or_else(Vec::new, |arr| {
-                    arr.iter()
-                        .filter_map(|v| v.as_str().map(str::to_string))
-                        .take(32)
-                        .collect()
-                })
+            t.to_json(ctx)?.as_array().map_or_else(Vec::new, |arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .take(32)
+                    .collect()
+            })
         }
     } else {
         Vec::new()
@@ -1137,7 +1162,9 @@ fn js_ctrl_button(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     };
     let Some(cb) = callback else {
         return Err(JsNativeError::typ()
-            .with_message(format!("button '{id}' requires an onClick callback function"))
+            .with_message(format!(
+                "button '{id}' requires an onClick callback function"
+            ))
             .into());
     };
     let variant = opt_str(opts.as_ref(), "variant", ctx)?.unwrap_or_else(|| "outline".to_string());

@@ -465,7 +465,8 @@ mod tests {
 
     #[tokio::test]
     #[allow(clippy::too_many_lines)]
-    async fn inspector_three_pass_handles_inline_onchange_button_kv_repeater_and_secrets_isolation() {
+    async fn inspector_three_pass_handles_inline_onchange_button_kv_repeater_and_secrets_isolation()
+    {
         use crate::models::ScriptSecretMap;
         use crate::script_engine::runtime::{InspectorJobInput, InspectorOp};
 
@@ -659,8 +660,14 @@ mod tests {
             .execute_lifecycle_hook(&runtime_unit, "onIngress", &json!({}))
             .await
             .expect("onIngress reads config and secrets");
-        assert_eq!(ingress_out.as_ref().unwrap()["statePatch"]["cfgInput"], "2.0");
-        assert_eq!(ingress_out.as_ref().unwrap()["statePatch"]["secretVisible"], true);
+        assert_eq!(
+            ingress_out.as_ref().unwrap()["statePatch"]["cfgInput"],
+            "2.0"
+        );
+        assert_eq!(
+            ingress_out.as_ref().unwrap()["statePatch"]["secretVisible"],
+            true
+        );
 
         let response_err = engine
             .execute_lifecycle_hook(&runtime_unit, "onResponse", &json!({}))

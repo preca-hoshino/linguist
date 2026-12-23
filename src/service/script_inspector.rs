@@ -107,16 +107,13 @@ pub(crate) async fn run_inspector_event_value(
 ) -> Result<Value, ApiError> {
     let (op, hook_label) = match input.kind.as_str() {
         "change" => {
-            let key = input
-                .key
-                .filter(|k| !k.trim().is_empty())
-                .ok_or_else(|| {
-                    ApiError::with_message(
-                        StatusCode::BAD_REQUEST,
-                        "invalid_payload",
-                        "change event requires non-empty `key`",
-                    )
-                })?;
+            let key = input.key.filter(|k| !k.trim().is_empty()).ok_or_else(|| {
+                ApiError::with_message(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_payload",
+                    "change event requires non-empty `key`",
+                )
+            })?;
             (
                 InspectorOp::Change {
                     key,
@@ -200,7 +197,8 @@ async fn execute_inspector(
     };
     let scope = input.scope;
     let compiled_unit = tokio::task::spawn_blocking(move || {
-        let js_factory = crate::script_engine::compiler::prepare_module_factory_js(&script_for_compile.code)?;
+        let js_factory =
+            crate::script_engine::compiler::prepare_module_factory_js(&script_for_compile.code)?;
         // Also run full chain compile when possible, or fall back to extracting hooks/configVersion when `onValidate` is rejecting current draft.
         match engine.compile_chain(std::slice::from_ref(&script_for_compile), scope) {
             Ok(chain) => {
@@ -275,7 +273,8 @@ async fn execute_inspector(
     });
 
     // Reuse cached factory only if script ID matches active compiled unit with identical code; otherwise compile_id = 0.
-    let matched_compile_id = find_cached_compile_id(&catalog, &input.script.id, &js_code).unwrap_or(0);
+    let matched_compile_id =
+        find_cached_compile_id(&catalog, &input.script.id, &js_code).unwrap_or(0);
 
     let job = InspectorJobInput {
         compile_id: matched_compile_id,
@@ -295,9 +294,12 @@ async fn execute_inspector(
     };
 
     let unit_for_log = find_compiled_unit(&catalog, &input.script.id);
-    let mut invocation = unit_for_log
-        .as_ref()
-        .and_then(|u| state.engine.script_logs().and_then(|sink| sink.start(u, hook_label, None)));
+    let mut invocation = unit_for_log.as_ref().and_then(|u| {
+        state
+            .engine
+            .script_logs()
+            .and_then(|sink| sink.start(u, hook_label, None))
+    });
     if let Some(item) = &mut invocation {
         item.running();
     }
@@ -306,7 +308,10 @@ async fn execute_inspector(
     if let Some(item) = &mut invocation {
         item.finish(
             result.is_ok(),
-            result.as_ref().err().map(crate::script_logs::classify_error),
+            result
+                .as_ref()
+                .err()
+                .map(crate::script_logs::classify_error),
         );
     }
 
@@ -338,15 +343,12 @@ pub(crate) fn query_entity_picker_options_value(
         .as_deref()
         .map(|s| s.trim().to_ascii_lowercase())
         .filter(|s| !s.is_empty());
-    let required_tags: Vec<String> = query
-        .tags
-        .as_deref()
-        .map_or_default(|raw| {
-            raw.split(',')
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect()
-        });
+    let required_tags: Vec<String> = query.tags.as_deref().map_or_default(|raw| {
+        raw.split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    });
 
     let mut items: Vec<Value> = Vec::new();
     let matches_filters = |id: &str, slug: &str, name: &str, tags: &[String]| -> bool {

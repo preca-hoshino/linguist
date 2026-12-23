@@ -7,7 +7,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Result, anyhow};
 use boa_engine::object::ObjectInitializer;
-use boa_engine::{Context, JsArgs, JsNativeError, JsObject, JsResult, JsValue, NativeFunction, js_string};
+use boa_engine::{
+    Context, JsArgs, JsNativeError, JsObject, JsResult, JsValue, NativeFunction, js_string,
+};
 use serde_json::{Map, Value};
 
 use super::controls::{
@@ -433,7 +435,11 @@ fn js_ui_group(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
         (None, args.get_or_undefined(2).as_object().cloned())
     } else {
         let opts = arg_opts(args, 2)?;
-        let cb = args.get_or_undefined(3).as_object().filter(|o| o.is_callable()).cloned();
+        let cb = args
+            .get_or_undefined(3)
+            .as_object()
+            .filter(|o| o.is_callable())
+            .cloned();
         (opts, cb)
     };
     let Some(cb) = build_cb else {
@@ -850,8 +856,7 @@ fn js_panel_tabs(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     })?;
     call_res?;
 
-    let fallback_tab = if !default_tab.is_empty()
-        && built_tabs.iter().any(|t| t.id == default_tab)
+    let fallback_tab = if !default_tab.is_empty() && built_tabs.iter().any(|t| t.id == default_tab)
     {
         default_tab
     } else {
@@ -1025,7 +1030,9 @@ fn js_panel_repeater(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
         if !on_change.is_null_or_undefined() {
             let Some(handler) = on_change.as_object().filter(|o| o.is_callable()).cloned() else {
                 return Err(JsNativeError::typ()
-                    .with_message(format!("repeater('{key}') option `onChange` must be a function"))
+                    .with_message(format!(
+                        "repeater('{key}') option `onChange` must be a function"
+                    ))
                     .into());
             };
             with_inspector_state_mut(ctx, |st| {
@@ -1146,7 +1153,14 @@ fn js_panel_help_box(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     } else {
         Some(js_string_bounded(args.get_or_undefined(2), ctx, 256)?)
     };
-    push_block(ctx, UiBlockNode::HelpBox { title, message, tone })?;
+    push_block(
+        ctx,
+        UiBlockNode::HelpBox {
+            title,
+            message,
+            tone,
+        },
+    )?;
     Ok(JsValue::undefined())
 }
 

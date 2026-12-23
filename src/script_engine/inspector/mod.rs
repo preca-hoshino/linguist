@@ -1015,7 +1015,9 @@ fn parse_field_messages(
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| anyhow::anyhow!("onValidate.{field_name} entry requires non-empty `message`"))?
+            .ok_or_else(|| {
+                anyhow::anyhow!("onValidate.{field_name} entry requires non-empty `message`")
+            })?
             .chars()
             .take(MAX_UI_TEXT_CHARS)
             .collect();

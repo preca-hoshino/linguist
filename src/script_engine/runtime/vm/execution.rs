@@ -12,10 +12,10 @@ use boa_engine::object::builtins::JsPromise;
 use boa_engine::{Context, JsValue};
 use serde_json::{Map, Value};
 
-use crate::models::ScriptSecretMap;
 use super::super::types::DraftBuffer;
 use super::super::{HOST_SLOTS, HostInvocationSlot, HttpContext};
 use super::{NEXT_SLOT_ID, SlotGuard, TokioJobQueue};
+use crate::models::ScriptSecretMap;
 
 mod billing;
 pub(crate) mod inspector;

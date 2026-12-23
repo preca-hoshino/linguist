@@ -40,9 +40,8 @@ pub(crate) async fn run_lifecycle_hook_local(
         HookPhase::ResponseHeaders | HookPhase::Response | HookPhase::StreamEvent
     );
     let allow_network = !is_response_phase && spec.phase != HookPhase::Config;
-    let allow_secrets = !is_response_phase
-        && spec.phase != HookPhase::Config
-        && hook != "onScriptDisable";
+    let allow_secrets =
+        !is_response_phase && spec.phase != HookPhase::Config && hook != "onScriptDisable";
     let (slot_id, slot_guard) = register_slot(
         http.clone(),
         vec![compile_id],

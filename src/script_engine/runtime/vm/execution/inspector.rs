@@ -23,8 +23,8 @@ use crate::script_engine::inspector::{
     InspectorExecutionResult, UiToast, UiTone, parse_validate_result, validate_config_size,
 };
 
-use super::super::super::{HOST_SLOTS, HttpContext};
 use super::super::super::types::DraftBuffer;
+use super::super::super::{HOST_SLOTS, HttpContext};
 use super::super::{acquire_warm_vm, release_warm_vm};
 use super::{register_slot, resolve_js_promise};
 
@@ -237,14 +237,19 @@ pub(crate) async fn run_inspector_op_local(
                     if let Some(callable) = init_fn.as_callable() {
                         set_slot_capabilities(slot_id, true, true, false);
                         state_rc.borrow_mut().allow_feedback = true;
-                        let ctx_json = context_with_ui_state(&input.base_context, &state_rc.borrow().ui_state);
+                        let ctx_json =
+                            context_with_ui_state(&input.base_context, &state_rc.borrow().ui_state);
                         let ctx_obj = build_inspector_ctx_object(&mut vm.boa, &ctx_json)?;
                         let live_cfg = state_rc.borrow().config_obj.clone();
                         attach_callback_handles(&ctx_obj, &live_cfg, &ui_obj, &mut vm.boa)?;
                         vm.job_queue.reset(async_cpu_limit);
                         let t0 = Instant::now();
                         let ret = callable
-                            .call(&JsValue::undefined(), &[ctx_obj.into(), ui_obj.clone().into()], &mut vm.boa)
+                            .call(
+                                &JsValue::undefined(),
+                                &[ctx_obj.into(), ui_obj.clone().into()],
+                                &mut vm.boa,
+                            )
                             .map_err(|e| anyhow!("onInspectorInit runtime error: {e}"))?;
                         if vm.job_queue.record_cpu(t0.elapsed()) {
                             vm.tainted = true;
@@ -342,7 +347,11 @@ pub(crate) async fn run_inspector_op_local(
                     vm.job_queue.reset(async_cpu_limit);
                     let t0 = Instant::now();
                     let ret = cb
-                        .call(&JsValue::undefined(), &[new_js, old_js, ctx_obj.into()], &mut vm.boa)
+                        .call(
+                            &JsValue::undefined(),
+                            &[new_js, old_js, ctx_obj.into()],
+                            &mut vm.boa,
+                        )
                         .map_err(|e| anyhow!("onChange('{key}') runtime error: {e}"))?;
                     if vm.job_queue.record_cpu(t0.elapsed()) {
                         vm.tainted = true;
@@ -352,7 +361,8 @@ pub(crate) async fn run_inspector_op_local(
                         .as_object()
                         .is_some_and(|o| JsPromise::from_object(o.clone()).is_ok())
                     {
-                        resolve_js_promise(&mut vm.boa, &vm.job_queue, ret, async_cpu_limit).await?;
+                        resolve_js_promise(&mut vm.boa, &vm.job_queue, ret, async_cpu_limit)
+                            .await?;
                     }
                     state_rc.borrow_mut().allow_feedback = false;
                     set_slot_capabilities(slot_id, false, false, false);
@@ -404,7 +414,9 @@ pub(crate) async fn run_inspector_op_local(
                     let t0 = Instant::now();
                     let ret = cb
                         .call(&JsValue::undefined(), &[ctx_obj.into()], &mut vm.boa)
-                        .map_err(|e| anyhow!("button('{control_id}') onClick runtime error: {e}"))?;
+                        .map_err(|e| {
+                            anyhow!("button('{control_id}') onClick runtime error: {e}")
+                        })?;
                     if vm.job_queue.record_cpu(t0.elapsed()) {
                         vm.tainted = true;
                         bail!("button('{control_id}') onClick exceeded CPU budget");
@@ -413,7 +425,8 @@ pub(crate) async fn run_inspector_op_local(
                         .as_object()
                         .is_some_and(|o| JsPromise::from_object(o.clone()).is_ok())
                     {
-                        resolve_js_promise(&mut vm.boa, &vm.job_queue, ret, async_cpu_limit).await?;
+                        resolve_js_promise(&mut vm.boa, &vm.job_queue, ret, async_cpu_limit)
+                            .await?;
                     }
                     state_rc.borrow_mut().allow_feedback = false;
                     set_slot_capabilities(slot_id, false, false, false);
@@ -626,7 +639,10 @@ fn run_render_pass(
 }
 
 /// Converts a `serde_json::Map` into a fresh Boa `JsObject`.
-fn json_map_to_js_object(map: &Map<String, Value>, boa: &mut boa_engine::Context) -> Result<JsObject> {
+fn json_map_to_js_object(
+    map: &Map<String, Value>,
+    boa: &mut boa_engine::Context,
+) -> Result<JsObject> {
     let val = JsValue::from_json(&Value::Object(map.clone()), boa)
         .map_err(|e| anyhow!("failed converting config object to JS: {e}"))?;
     val.as_object()

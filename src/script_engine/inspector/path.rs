@@ -280,8 +280,14 @@ mod tests {
         let mut root = Map::new();
         assert!(set_json_path(&mut root, "tiers[0].inputPrice", json!("2.0")).is_ok());
         assert!(set_json_path(&mut root, "tiers[1].outputPrice", json!("8.0")).is_ok());
-        assert_eq!(get_json_path(&root, "tiers[0].inputPrice"), Some(&json!("2.0")));
-        assert_eq!(get_json_path(&root, "tiers[1].outputPrice"), Some(&json!("8.0")));
+        assert_eq!(
+            get_json_path(&root, "tiers[0].inputPrice"),
+            Some(&json!("2.0"))
+        );
+        assert_eq!(
+            get_json_path(&root, "tiers[1].outputPrice"),
+            Some(&json!("8.0"))
+        );
         assert!(parse_config_path("__proto__.polluted").is_err());
         assert!(parse_config_path("a..b").is_err());
     }

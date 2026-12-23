@@ -120,8 +120,8 @@ impl CatalogSecrets {
         if secrets.is_empty() {
             return Ok(None);
         }
-        let encoded = serde_json::to_string(secrets)
-            .context("failed to serialize script secret config")?;
+        let encoded =
+            serde_json::to_string(secrets).context("failed to serialize script secret config")?;
         seal_with_key(&self.script_secrets, script_id.as_bytes(), &encoded).map(Some)
     }
 

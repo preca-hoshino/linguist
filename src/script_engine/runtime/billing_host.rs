@@ -520,7 +520,11 @@ fn active_kv_slot(ctx: &mut Context) -> JsResult<(super::HttpContext, String, bo
         let slot = map_ref
             .get(&slot_id)
             .ok_or_else(|| JsNativeError::typ().with_message("expired host slot"))?;
-        Ok((slot.http.clone(), slot.kv_scope.clone(), slot.allow_kv_write.get()))
+        Ok((
+            slot.http.clone(),
+            slot.kv_scope.clone(),
+            slot.allow_kv_write.get(),
+        ))
     })
 }
 

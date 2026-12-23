@@ -236,11 +236,7 @@ pub(super) async fn sync_entity_scripts(
                 unit_compiled.has_inspector,
             )
         } else {
-            (
-                &item.config,
-                item.config_version.max(1),
-                item.has_inspector,
-            )
+            (&item.config, item.config_version.max(1), item.has_inspector)
         };
 
         let existing_blob = existing_secrets_by_id.remove(sid).flatten();

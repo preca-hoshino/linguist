@@ -202,12 +202,12 @@ async fn dispatch_read_rpc(
                 Err(err) => Err(err),
             },
         ),
-        "catalog.scripts.inspector.entityOptions" => Some(
-            match parse_params::<EntityOptionsQuery>(params.clone()) {
+        "catalog.scripts.inspector.entityOptions" => {
+            Some(match parse_params::<EntityOptionsQuery>(params.clone()) {
                 Ok(q) => query_entity_picker_options_value(state, &q),
                 Err(err) => Err(err),
-            },
-        ),
+            })
+        }
         "mcp.info" => Some(Ok(crate::mcp::query_mcp_info_value(state))),
         _ => None,
     }
