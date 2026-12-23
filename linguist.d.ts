@@ -1,7 +1,8 @@
 /**
  * Linguist v2 script authoring contract.
  * Scripts are standalone TypeScript/JavaScript modules exporting only named lifecycle hooks,
- * `tags`, and `meta`. Legacy `onRequest`, inline script bodies, and default exports are invalid.
+ * `tags`, `meta`, `bindings`, and `configVersion`. Legacy `onRequest`, inline script bodies,
+ * and default exports are invalid.
  */
 type ScriptScope =
   | "project"
@@ -11,6 +12,7 @@ type ScriptScope =
   | "provider"
   | "mcpEndpoint"
   | "mcpServer"
+  | "mcpRoute"
   | "mcpTool";
 type JsonPrimitive = string | number | boolean | null;
 type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
@@ -542,8 +544,430 @@ type McpRouteDecision =
     }
   | { readonly kind: "reject"; readonly statusCode?: number; readonly rpcErrorCode?: number; readonly message: string };
 
+type UiTone = "neutral" | "info" | "success" | "warning" | "danger";
+
+type UiIconName =
+  | "activity"
+  | "alert-triangle"
+  | "bell"
+  | "boxes"
+  | "check-circle"
+  | "clock"
+  | "code"
+  | "coins"
+  | "cpu"
+  | "database"
+  | "filter"
+  | "flame"
+  | "gauge"
+  | "git-branch"
+  | "globe"
+  | "heart-pulse"
+  | "info"
+  | "key"
+  | "layers"
+  | "lock"
+  | "plug"
+  | "refresh-cw"
+  | "route"
+  | "server"
+  | "settings"
+  | "shield"
+  | "sliders"
+  | "sparkles"
+  | "tag"
+  | "terminal"
+  | "wrench"
+  | "zap";
+
+type UiEntityType =
+  | "provider"
+  | "model"
+  | "project"
+  | "callModel"
+  | "route"
+  | "mcpServer"
+  | "mcpEndpoint"
+  | "mcpRoute";
+
+type UiConfig = Record<string, JsonValue>;
+
+type UiBadgeSpec = string | { readonly text: string; readonly tone?: UiTone };
+
+type UiSelectOption =
+  | string
+  | {
+      readonly value: string;
+      readonly label?: string;
+      readonly description?: string;
+      readonly disabled?: boolean;
+    };
+
+interface UiControlLayoutOptions {
+  readonly label?: string;
+  readonly tooltip?: string;
+  readonly span?: 1 | 2 | 3 | 4;
+  readonly width?: "auto" | "full" | "sm" | "md" | "lg";
+  readonly disabled?: boolean;
+  readonly reactive?: boolean;
+}
+
+interface UiBoundControlOptions<T> extends UiControlLayoutOptions {
+  readonly default?: T;
+  readonly defaultValue?: T;
+  readonly publishToMeta?: boolean | string;
+  readonly onChange?: (next: T, prev: T, ctx: InspectorChangeContext) => void;
+}
+
+interface UiGroupOptions {
+  readonly description?: string;
+  readonly icon?: UiIconName;
+  readonly collapsible?: boolean;
+  readonly defaultCollapsed?: boolean;
+  readonly badge?: UiBadgeSpec;
+  readonly order?: number;
+  readonly placement?: "properties" | "tab";
+}
+
+interface UiToggleGroupOptions extends UiGroupOptions {
+  readonly default?: boolean;
+  readonly onChange?: (next: boolean, prev: boolean, ctx: InspectorChangeContext) => void;
+}
+
+interface UiRowOptions {
+  readonly tooltip?: string;
+  readonly description?: string;
+  readonly layout?: "auto" | "grid" | "split" | "inline";
+  readonly columns?: 1 | 2 | 3 | 4;
+  readonly align?: "start" | "center" | "end" | "stretch";
+  readonly gap?: "sm" | "md" | "lg";
+}
+
+interface UiTabsOptions {
+  readonly bind?: string;
+  readonly default?: string;
+  readonly variant?: "pills" | "underline" | "boxed";
+  readonly onChange?: (nextTab: string, prevTab: string, ctx: InspectorChangeContext) => void;
+}
+
+interface UiTabOptions {
+  readonly icon?: UiIconName;
+  readonly badge?: string;
+  readonly disabled?: boolean;
+}
+
+interface UiRepeaterOptions<T extends Record<string, JsonValue> = Record<string, JsonValue>> {
+  readonly label?: string;
+  readonly description?: string;
+  readonly itemLabel?: string;
+  readonly addLabel?: string;
+  readonly minItems?: number;
+  readonly maxItems?: number;
+  readonly reorderable?: boolean;
+  readonly defaultItem?: T;
+  readonly default?: readonly T[];
+  readonly onChange?: (next: T[], prev: T[], ctx: InspectorChangeContext) => void;
+}
+
+interface UiButtonConfirm {
+  readonly title?: string;
+  readonly description: string;
+  readonly destructive?: boolean;
+}
+
+interface UiButtonOptions extends UiControlLayoutOptions {
+  readonly variant?: "default" | "secondary" | "outline" | "destructive" | "ghost";
+  readonly icon?: UiIconName;
+  readonly loadingLabel?: string;
+  readonly confirm?: UiButtonConfirm;
+}
+
+interface UiRowBuilder {
+  text(
+    content: string,
+    opts?: UiControlLayoutOptions & {
+      readonly variant?: "default" | "muted" | "title" | "mono" | "code";
+      readonly copyable?: boolean;
+      readonly truncate?: boolean;
+    },
+  ): void;
+  badge(text: string, tone?: UiTone, opts?: UiControlLayoutOptions): void;
+  stat(
+    title: string,
+    value: string | number,
+    opts?: UiControlLayoutOptions & { readonly unit?: string; readonly hint?: string },
+  ): void;
+  progress(
+    value: number,
+    max: number,
+    opts?: UiControlLayoutOptions & { readonly tone?: UiTone },
+  ): void;
+  helpBox(message: string, tone?: UiTone, title?: string): void;
+  spacer(opts?: UiControlLayoutOptions): void;
+  textInput(
+    key: string,
+    opts?: UiBoundControlOptions<string> & {
+      readonly placeholder?: string;
+      readonly mono?: boolean;
+      readonly prefix?: string;
+      readonly suffix?: string;
+      readonly maxLength?: number;
+      readonly pattern?: string;
+      readonly clearable?: boolean;
+    },
+  ): string;
+  textarea(
+    key: string,
+    opts?: UiBoundControlOptions<string> & {
+      readonly placeholder?: string;
+      readonly rows?: number;
+      readonly mono?: boolean;
+      readonly maxLength?: number;
+    },
+  ): string;
+  /** Encrypted secret field. Returns `true` when stored; never returns plaintext. */
+  secretInput(
+    key: string,
+    opts?: UiControlLayoutOptions & {
+      readonly placeholder?: string;
+      readonly onChange?: (hasValue: boolean, prevHasValue: boolean, ctx: InspectorChangeContext) => void;
+    },
+  ): boolean;
+  number(
+    key: string,
+    opts?: UiBoundControlOptions<number | string> & {
+      readonly integer?: boolean;
+      readonly decimalString?: boolean;
+      readonly min?: number;
+      readonly max?: number;
+      readonly step?: number;
+      readonly unit?: string;
+      readonly placeholder?: string;
+    },
+  ): number | string;
+  slider(
+    key: string,
+    opts: UiBoundControlOptions<number> & {
+      readonly min: number;
+      readonly max: number;
+      readonly step?: number;
+      readonly showInput?: boolean;
+      readonly unit?: string;
+    },
+  ): number;
+  jsonInput<T extends JsonValue = JsonValue>(
+    key: string,
+    opts?: UiBoundControlOptions<T> & {
+      readonly rows?: number;
+      readonly placeholder?: string;
+    },
+  ): T;
+  toggle(
+    key: string,
+    opts?: UiBoundControlOptions<boolean> & {
+      readonly style?: "switch" | "checkbox";
+    },
+  ): boolean;
+  select(
+    key: string,
+    opts: UiBoundControlOptions<string> & {
+      readonly options: readonly UiSelectOption[];
+      readonly placeholder?: string;
+      readonly searchable?: boolean;
+      readonly clearable?: boolean;
+    },
+  ): string;
+  radio(
+    key: string,
+    opts: UiBoundControlOptions<string> & {
+      readonly options: readonly UiSelectOption[];
+      readonly variant?: "radio" | "segmented";
+      readonly orientation?: "horizontal" | "vertical";
+    },
+  ): string;
+  multiSelect(
+    key: string,
+    opts: UiBoundControlOptions<string[]> & {
+      readonly options: readonly UiSelectOption[];
+      readonly maxSelected?: number;
+    },
+  ): string[];
+  tagsInput(
+    key: string,
+    opts?: UiBoundControlOptions<string[]> & {
+      readonly placeholder?: string;
+      readonly suggestions?: readonly string[];
+      readonly maxItems?: number;
+    },
+  ): string[];
+  kvList(
+    key: string,
+    opts?: UiBoundControlOptions<Record<string, string>> & {
+      readonly keyPlaceholder?: string;
+      readonly valuePlaceholder?: string;
+      readonly addLabel?: string;
+      readonly secretValues?: boolean;
+      readonly maxRows?: number;
+    },
+  ): Record<string, string>;
+  entityPicker(
+    key: string,
+    opts: UiBoundControlOptions<string | string[]> & {
+      readonly entityType: UiEntityType;
+      readonly multiple?: boolean;
+      readonly valueField?: "id" | "slug";
+      readonly filterTags?: readonly string[];
+      readonly placeholder?: string;
+    },
+  ): string | string[];
+  button(
+    id: string,
+    label: string,
+    onClick: (ctx: InspectorClickContext) => Promise<void> | void,
+  ): void;
+  button(
+    id: string,
+    label: string,
+    opts: UiButtonOptions,
+    onClick: (ctx: InspectorClickContext) => Promise<void> | void,
+  ): void;
+}
+
+interface UiTabsBuilder {
+  tab(id: string, label: string, build: (panel: UiPanelBuilder) => void): void;
+  tab(id: string, label: string, opts: UiTabOptions, build: (panel: UiPanelBuilder) => void): void;
+}
+
+interface UiPanelBuilder {
+  row(build: (r: UiRowBuilder) => void): void;
+  row(label: string, build: (r: UiRowBuilder) => void): void;
+  row(label: string, opts: UiRowOptions, build: (r: UiRowBuilder) => void): void;
+  tabs(id: string, build: (t: UiTabsBuilder) => void): string;
+  tabs(id: string, opts: UiTabsOptions, build: (t: UiTabsBuilder) => void): string;
+  repeater<T extends Record<string, JsonValue> = Record<string, JsonValue>>(
+    key: string,
+    buildItem: (item: T, index: number, r: UiPanelBuilder) => void,
+  ): T[];
+  repeater<T extends Record<string, JsonValue> = Record<string, JsonValue>>(
+    key: string,
+    opts: UiRepeaterOptions<T>,
+    buildItem: (item: T, index: number, r: UiPanelBuilder) => void,
+  ): T[];
+  helpBox(message: string, tone?: UiTone, title?: string): void;
+  divider(label?: string): void;
+  spacer(size?: "sm" | "md" | "lg"): void;
+  disabled(isDisabled: boolean, build: (g: UiPanelBuilder) => void): void;
+  indent(level: 1 | 2 | 3, build: (g: UiPanelBuilder) => void): void;
+}
+
+type UiGroupBuilder = UiPanelBuilder;
+
+interface UiBuilder {
+  group(id: string, title: string, build: (g: UiGroupBuilder) => void): void;
+  group(id: string, title: string, opts: UiGroupOptions, build: (g: UiGroupBuilder) => void): void;
+  toggleGroup(
+    id: string,
+    title: string,
+    key: string,
+    build?: (g: UiGroupBuilder) => void,
+  ): boolean;
+  toggleGroup(
+    id: string,
+    title: string,
+    key: string,
+    opts: UiToggleGroupOptions,
+    build?: (g: UiGroupBuilder) => void,
+  ): boolean;
+  /** Allowed only inside callbacks (`onInspectorInit`, `onChange`, `button.onClick`). */
+  toast(message: string, tone?: UiTone): void;
+  /** Allowed only inside callbacks (`onChange`, `button.onClick`). */
+  modal(opts: {
+    readonly title?: string;
+    readonly content: string;
+    readonly format?: "text" | "json" | "code";
+  }): void;
+}
+
+interface InspectorEntityContext extends EntityInfo {
+  readonly enabled: boolean;
+  readonly parent?: {
+    readonly id: string;
+    readonly slug: string;
+    readonly name: string;
+    readonly icon: string;
+  };
+}
+
+interface InspectorContext {
+  readonly scope: ScriptScope;
+  readonly mode: "create" | "edit" | "preview";
+  readonly entity: InspectorEntityContext;
+  readonly script: {
+    readonly id: string;
+    readonly slug: string;
+    readonly name: string;
+    readonly enabled: boolean;
+  };
+  readonly uiState: Readonly<Record<string, JsonValue>>;
+  readonly errors: Readonly<Record<string, string>>;
+  setState(key: string, value: JsonValue | null): void;
+  hasSecret(key: string): boolean;
+}
+
+interface InspectorInitContext extends InspectorContext {
+  readonly config: UiConfig;
+}
+
+interface InspectorChangeContext extends InspectorContext {
+  readonly config: UiConfig;
+  readonly ui: UiBuilder;
+}
+
+interface InspectorClickContext extends InspectorContext {
+  readonly config: UiConfig;
+  readonly ui: UiBuilder;
+}
+
+interface ConfigMigrateContext {
+  readonly fromVersion: number;
+  readonly toVersion: number;
+  readonly config: UiConfig;
+  readonly scope: ScriptScope;
+}
+
+interface ValidateMessage {
+  readonly key?: string;
+  readonly groupId?: string;
+  readonly message: string;
+}
+
+interface ValidateResult {
+  readonly valid?: boolean;
+  readonly errors?: readonly ValidateMessage[];
+  readonly warnings?: readonly ValidateMessage[];
+  readonly normalizedConfig?: UiConfig;
+}
+
+interface ScriptLifecycleContext {
+  readonly transition: "enabled" | "disabled";
+  readonly script: {
+    readonly id: string;
+    readonly slug: string;
+    readonly name: string;
+  };
+  readonly owner: Readonly<Record<string, JsonValue>>;
+  readonly config: Readonly<UiConfig>;
+}
+
 /** The only executable exports accepted by the v2 compiler. */
 interface LifecycleHooks {
+  onConfigMigrate?: (context: ConfigMigrateContext) => UiConfig | undefined;
+  onValidate?: (config: Readonly<UiConfig>, context: InspectorContext) => ValidateResult | undefined;
+  onInspectorInit?: (context: InspectorInitContext, ui: UiBuilder) => Promise<void> | void;
+  onInspector?: (ui: UiBuilder, config: UiConfig, context: InspectorContext) => void;
+  onInspectorReset?: (context: InspectorContext) => UiConfig | undefined;
+  onScriptEnable?: (context: ScriptLifecycleContext) => Promise<void> | void;
+  onScriptDisable?: (context: ScriptLifecycleContext) => Promise<void> | void;
   onHealthCheck?: (context: HealthCheckContext) => Promise<HealthCheckDecision | undefined>;
   onIngress?: (context: IngressContext) => Promise<IngressDecision | undefined>;
   onRoute?: (context: RouteContext) => Promise<RouteDecision | undefined>;
@@ -592,6 +1016,17 @@ declare const linguist: {
     del(key: string): boolean;
     incr(key: string, delta?: number, ttlSecs?: number): number | null;
   };
+  /** Pre-frozen read-only configuration populated by this script's `onInspector` UI. */
+  config: {
+    get<T = JsonValue>(key: string, fallback?: T): T;
+    has(key: string): boolean;
+    all(): Readonly<UiConfig>;
+  };
+  /** Encrypted script-scoped secrets (available in async hooks & button `onClick`, disabled in response/stream hooks). */
+  secrets: {
+    get(key: string): string | null;
+    has(key: string): boolean;
+  };
 };
 
 interface StandardPriceTier {
@@ -613,6 +1048,14 @@ interface StandardPricingSpec {
 const tags: readonly string[];
 const meta: Readonly<Record<string, unknown>>;
 const bindings: readonly McpRouteBindingSpec[];
+const configVersion: number;
+const onConfigMigrate: LifecycleHooks["onConfigMigrate"];
+const onValidate: LifecycleHooks["onValidate"];
+const onInspectorInit: LifecycleHooks["onInspectorInit"];
+const onInspector: LifecycleHooks["onInspector"];
+const onInspectorReset: LifecycleHooks["onInspectorReset"];
+const onScriptEnable: LifecycleHooks["onScriptEnable"];
+const onScriptDisable: LifecycleHooks["onScriptDisable"];
 const onIngress: LifecycleHooks["onIngress"];
 const onRoute: LifecycleHooks["onRoute"];
 const onPrepareAttempt: LifecycleHooks["onPrepareAttempt"];

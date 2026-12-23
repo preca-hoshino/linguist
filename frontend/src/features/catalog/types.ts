@@ -5,9 +5,15 @@ export type CatalogResource =
   | "project-models"
   | "routes";
 
-type JsonValue = null | boolean | number | string | JsonValue[] | JsonObject;
+export type JsonValue = null | boolean | number | string | JsonValue[] | JsonObject;
 export interface JsonObject {
   [key: string]: JsonValue;
+}
+
+export interface InspectorFieldMessage {
+  key?: string | null;
+  groupId?: string | null;
+  message: string;
 }
 
 export interface NamedItem {
@@ -23,6 +29,7 @@ export interface ScriptSummaryItem {
   slug: string;
   name: string;
   enabled: boolean;
+  hasInspector?: boolean;
 }
 
 export interface ScriptItem {
@@ -31,6 +38,11 @@ export interface ScriptItem {
   name: string;
   enabled: boolean;
   code: string;
+  config?: JsonObject;
+  configVersion?: number;
+  secretValues?: Record<string, string | null>;
+  secretKeys?: string[];
+  hasInspector?: boolean;
 }
 
 interface CatalogBaseItem extends NamedItem {
@@ -151,6 +163,11 @@ export interface ValidateScriptsResult {
   meta?: JsonObject;
   hooks?: string[];
   bindings?: McpCompiledBinding[];
+  hasInspector?: boolean;
+  configVersion?: number;
+  normalizedConfig?: JsonObject;
+  secretKeys?: string[];
+  warnings?: InspectorFieldMessage[];
   error?: string;
   message?: string;
 }
