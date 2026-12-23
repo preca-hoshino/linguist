@@ -358,15 +358,20 @@ NON_STREAM_RESP="$(curl -fsS -X POST "http://127.0.0.1:${HOST_PORT}/model/coding
   -H "Authorization: Bearer lin-proj-coding-secret" \
   -H "Content-Type: application/json" \
   -d '{"model":"smart-coder","stream":false,"messages":[{"role":"user","content":"hi"}]}')"
-echo "$NON_STREAM_RESP" | grep -q '"ok-from-tls-mock"'
-echo "$NON_STREAM_RESP" | grep -q '"model":"smart-coder"'
+python3 -c '
+import json, sys
+raw = sys.stdin.read()
+data = json.loads(raw)
+assert data.get("model") == "smart-coder", f"unexpected model in response: {raw}"
+assert data["choices"][0]["message"]["content"] == "ok-from-tls-mock", f"unexpected content in response: {raw}"
+' <<< "$NON_STREAM_RESP"
 
 STREAM_RESP="$(curl -fsSN -X POST "http://127.0.0.1:${HOST_PORT}/model/coding/v1/chat/completions" \
   -H "Authorization: Bearer lin-proj-coding-secret" \
   -H "Content-Type: application/json" \
   -d '{"model":"smart-coder","stream":true,"messages":[{"role":"user","content":"hi"}]}')"
 echo "$STREAM_RESP" | grep -q 'TLS!'
-echo "$STREAM_RESP" | grep -q '"model":"smart-coder"'
+echo "$STREAM_RESP" | grep -qE '"model"[[:space:]]*:[[:space:]]*"smart-coder"'
 
 LOAD_MEM="$(docker stats --no-stream --format '{{.MemUsage}}' "$APP_NAME")"
 echo "==> Light-load memory: ${LOAD_MEM}"
