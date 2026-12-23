@@ -78,12 +78,14 @@ export function McpRouteEditorDialog({
   mode,
   routeId,
   initialTab = "properties",
+  initialScriptId,
   onSaved,
   onClose,
 }: {
   mode: "create" | "edit";
   routeId?: string;
   initialTab?: McpEditorTab;
+  initialScriptId?: string;
   onSaved: () => void;
   onClose: () => void;
 }) {
@@ -170,6 +172,10 @@ export function McpRouteEditorDialog({
           setDerivedTags(it.derivedTags);
           setDerivedBindings(it.derivedBindings);
           setScripts(drafted);
+          if (initialScriptId) {
+            const idx = drafted.findIndex((s) => s.id === initialScriptId);
+            if (idx >= 0) setActiveScriptIdx(idx);
+          }
           setInitialSnapshot(
             JSON.stringify({
               name: it.name,
@@ -542,21 +548,6 @@ export function McpRouteEditorDialog({
                   </section>
                 ) : null}
 
-                <EntityScriptsInspectorSection
-                  scope="mcpRoute"
-                  entityId={routeId}
-                  entityDraft={{ id: routeId, slug, name, icon, enabled }}
-                  scripts={scripts}
-                  mode={mode}
-                  onUpdateScript={(idx, patch) => {
-                    setScripts((prev) => prev.map((s, i) => (i === idx ? { ...s, ...patch } : s)));
-                  }}
-                  onEditScript={(idx) => {
-                    setActiveScriptIdx(idx);
-                    setActiveTab("scripts");
-                  }}
-                />
-
                 {mode === "edit" ? (
                   <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-card/40 p-4">
                     <div className="min-w-0 flex-1 space-y-1.5">
@@ -602,6 +593,21 @@ export function McpRouteEditorDialog({
                     </Button>
                   </section>
                 ) : null}
+
+                <EntityScriptsInspectorSection
+                  scope="mcpRoute"
+                  entityId={routeId}
+                  entityDraft={{ id: routeId, slug, name, icon, enabled }}
+                  scripts={scripts}
+                  mode={mode}
+                  onUpdateScript={(idx, patch) => {
+                    setScripts((prev) => prev.map((s, i) => (i === idx ? { ...s, ...patch } : s)));
+                  }}
+                  onEditScript={(idx) => {
+                    setActiveScriptIdx(idx);
+                    setActiveTab("scripts");
+                  }}
+                />
               </div>
             </div>
           ) : (

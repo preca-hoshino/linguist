@@ -8,7 +8,6 @@ import {
   ChevronDown,
   ChevronRight,
   ClipboardCopy,
-  ClipboardPaste,
   Code2,
   Eye,
   Info,
@@ -25,7 +24,6 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import type {
   InspectorFieldMessage,
-  JsonObject,
   JsonValue,
   ScriptDraftItem,
   ScriptScope,
@@ -55,7 +53,6 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
 import {
   Tooltip,
   TooltipContent,
@@ -890,9 +887,6 @@ export function ScriptInspectorRenderer({
   onEditScript?: () => void;
 }) {
   const { t } = useTranslation();
-  const [pasteOpen, setPasteOpen] = useState(false);
-  const [pasteText, setPasteText] = useState("");
-  const [pasteErr, setPasteErr] = useState("");
 
   const inspector = useScriptInspector({
     scope,
@@ -1003,16 +997,6 @@ export function ScriptInspectorRenderer({
                     <ClipboardCopy className="me-2 size-3.5" />
                     {t("scriptInspector.copyConfigJson")}
                   </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => {
-                      setPasteText(JSON.stringify(script.config ?? {}, null, 2));
-                      setPasteErr("");
-                      setPasteOpen(true);
-                    }}
-                  >
-                    <ClipboardPaste className="me-2 size-3.5" />
-                    {t("scriptInspector.pasteConfigJson")}
-                  </DropdownMenuItem>
                   {onEditScript ? (
                     <>
                       <DropdownMenuSeparator />
@@ -1069,61 +1053,6 @@ export function ScriptInspectorRenderer({
       </div>
 
       <InspectorModalDialog modal={inspector.modal} onClose={inspector.closeModal} />
-
-      <Dialog open={pasteOpen} onOpenChange={setPasteOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="text-sm">{t("scriptInspector.pasteConfigJson")}</DialogTitle>
-            <DialogDescription className="text-xs">
-              {t("scriptInspector.pasteConfigDesc")}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-2">
-            <Textarea
-              rows={8}
-              value={pasteText}
-              onChange={(e) => {
-                setPasteText(e.target.value);
-                setPasteErr("");
-              }}
-              className="mono text-xs"
-            />
-            {pasteErr ? <p className="text-xs text-destructive">{pasteErr}</p> : null}
-          </div>
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setPasteOpen(false);
-              }}
-            >
-              {t("common.cancel")}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => {
-                try {
-                  const parsed = JSON.parse(pasteText.trim() || "{}") as unknown;
-                  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-                    setPasteErr(t("scriptInspector.pasteMustBeObject"));
-                    return;
-                  }
-                  setPasteOpen(false);
-                  void inspector.replaceConfig(parsed as JsonObject);
-                  toast.success(t("scriptInspector.pastedConfig"));
-                } catch {
-                  setPasteErr(t("scriptInspector.invalidJson"));
-                }
-              }}
-            >
-              {t("scriptInspector.applyJson")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </TooltipProvider>
   );
 }

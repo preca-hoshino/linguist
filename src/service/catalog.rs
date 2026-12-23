@@ -600,6 +600,8 @@ fn write_api_error(err: &anyhow::Error) -> ApiError {
         ApiError::with_message(StatusCode::NOT_FOUND, "not_found", msg)
     } else if msg.contains("has_children") {
         ApiError::with_message(StatusCode::CONFLICT, "has_children", msg)
+    } else if msg.contains("invalid_model_type") {
+        ApiError::with_message(StatusCode::BAD_REQUEST, "invalid_model_type", msg)
     } else {
         ApiError::with_message(StatusCode::BAD_REQUEST, "catalog_write_failed", msg)
     }

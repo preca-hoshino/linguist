@@ -113,15 +113,21 @@ impl PgCatalogProvider {
 
         let mut tx = self.pool.begin().await?;
         let rev = self.bump_revision(&mut tx, input.expected_revision).await?;
-        let current_pid: Option<String> = sqlx::query_scalar(
-            "SELECT project_id FROM catalog_project_models WHERE id = $1 AND NOT is_deleted FOR UPDATE",
+        let existing: Option<(String, String)> = sqlx::query_as(
+            "SELECT project_id, model_type FROM catalog_project_models WHERE id = $1 AND NOT is_deleted FOR UPDATE",
         )
         .bind(&id)
         .fetch_optional(&mut *tx)
         .await?;
-        let Some(existing_pid) = current_pid else {
+        let Some((existing_pid, existing_model_type)) = existing else {
             bail!("not_found: active callModel '{id}' does not exist");
         };
+        if existing_model_type != input.model_type.as_str() {
+            bail!(
+                "invalid_model_type: modelType cannot be changed after creation (expected '{existing_model_type}', got '{}')",
+                input.model_type.as_str()
+            );
+        }
         let effective_pid = if pid.is_empty() { existing_pid } else { pid };
         let parent_icon: Option<String> = sqlx::query_scalar(
             "SELECT icon FROM catalog_projects WHERE id = $1 AND NOT is_deleted",
@@ -134,8 +140,8 @@ impl PgCatalogProvider {
 
         sqlx::query(
             "UPDATE catalog_project_models \
-             SET slug = $2, name = $3, icon = $4, enabled = $5, model_type = $6, \
-                 derived_tags = $7, derived_meta = $8, derived_hooks = $9, updated_at = NOW() \
+             SET slug = $2, name = $3, icon = $4, enabled = $5, \
+                 derived_tags = $6, derived_meta = $7, derived_hooks = $8, updated_at = NOW() \
              WHERE id = $1 AND NOT is_deleted",
         )
         .bind(&id)
@@ -143,7 +149,6 @@ impl PgCatalogProvider {
         .bind(&name)
         .bind(&icon)
         .bind(input.enabled)
-        .bind(input.model_type.as_str())
         .bind(&compiled.tags)
         .bind(sqlx::types::Json(&compiled.meta))
         .bind(&compiled.hooks)

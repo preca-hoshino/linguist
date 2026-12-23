@@ -253,7 +253,7 @@ export type UiControlNode =
       key: string;
       value: string[];
       placeholder?: string;
-      suggestions: string[];
+      suggestions?: string[];
       maxItems?: number;
     } & UiControlCommon)
   | ({
@@ -273,7 +273,7 @@ export type UiControlNode =
       entityType: string;
       multiple: boolean;
       valueField: string;
-      filterTags: string[];
+      filterTags?: string[];
       placeholder?: string;
     } & UiControlCommon)
   | ({

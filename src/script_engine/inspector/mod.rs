@@ -721,7 +721,7 @@ pub enum UiControlNode {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         placeholder: Option<String>,
         /// Optional quick-pick suggestions.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[serde(default)]
         suggestions: Vec<String>,
         /// Optional max tags count.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -770,7 +770,7 @@ pub enum UiControlNode {
         #[serde(default = "default_entity_value_field")]
         value_field: String,
         /// Optional tag filter.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[serde(default)]
         filter_tags: Vec<String>,
         /// Optional placeholder.
         #[serde(default, skip_serializing_if = "Option::is_none")]

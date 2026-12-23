@@ -540,6 +540,7 @@ export function McpServerEditorDialog({
   mode,
   serverId,
   initialTab = "properties",
+  initialScriptId,
   initialFocus,
   onSaved,
   onClose,
@@ -547,6 +548,7 @@ export function McpServerEditorDialog({
   mode: "create" | "edit";
   serverId?: string;
   initialTab?: McpEditorTab;
+  initialScriptId?: string;
   initialFocus?: "tools";
   onSaved: () => void;
   onClose: () => void;
@@ -764,6 +766,10 @@ export function McpServerEditorDialog({
           setDerivedHooks(it.derivedHooks);
           setDerivedTags(it.derivedTags);
           setScripts(drafted);
+          if (initialScriptId) {
+            const idx = drafted.findIndex((s) => s.id === initialScriptId);
+            if (idx >= 0) setActiveScriptIdx(idx);
+          }
           setInitialSnapshot(
             JSON.stringify({
               name: it.name,
@@ -1523,25 +1529,6 @@ export function McpServerEditorDialog({
                   </section>
                 ) : null}
 
-                {!isSystem ? (
-                  <EntityScriptsInspectorSection
-                    scope="mcpServer"
-                    entityId={serverId}
-                    entityDraft={{ id: serverId, slug, name, icon, enabled }}
-                    scripts={scripts}
-                    mode={mode}
-                    onUpdateScript={(idx, patch) => {
-                      setScripts((prev) =>
-                        prev.map((s, i) => (i === idx ? { ...s, ...patch } : s)),
-                      );
-                    }}
-                    onEditScript={(idx) => {
-                      setActiveScriptIdx(idx);
-                      setActiveTab("scripts");
-                    }}
-                  />
-                ) : null}
-
                 {mode === "edit" && !isSystem ? (
                   <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-card/40 p-4">
                     <div className="min-w-0 flex-1 space-y-1.5">
@@ -1580,6 +1567,25 @@ export function McpServerEditorDialog({
                       <ArrowRight className="size-3.5" />
                     </Button>
                   </section>
+                ) : null}
+
+                {!isSystem ? (
+                  <EntityScriptsInspectorSection
+                    scope="mcpServer"
+                    entityId={serverId}
+                    entityDraft={{ id: serverId, slug, name, icon, enabled }}
+                    scripts={scripts}
+                    mode={mode}
+                    onUpdateScript={(idx, patch) => {
+                      setScripts((prev) =>
+                        prev.map((s, i) => (i === idx ? { ...s, ...patch } : s)),
+                      );
+                    }}
+                    onEditScript={(idx) => {
+                      setActiveScriptIdx(idx);
+                      setActiveTab("scripts");
+                    }}
+                  />
                 ) : null}
               </div>
             </div>
@@ -1705,12 +1711,14 @@ export function McpEndpointEditorDialog({
   mode,
   endpointId,
   initialTab = "properties",
+  initialScriptId,
   onSaved,
   onClose,
 }: {
   mode: "create" | "edit";
   endpointId?: string;
   initialTab?: McpEditorTab;
+  initialScriptId?: string;
   onSaved: () => void;
   onClose: () => void;
 }) {
@@ -1809,6 +1817,10 @@ export function McpEndpointEditorDialog({
           setDerivedHooks(sys ? [] : it.derivedHooks);
           setDerivedTags(sys ? [] : it.derivedTags);
           setScripts(drafted);
+          if (!sys && initialScriptId) {
+            const idx = drafted.findIndex((s) => s.id === initialScriptId);
+            if (idx >= 0) setActiveScriptIdx(idx);
+          }
           setInitialSnapshot(
             JSON.stringify({
               name: it.name,
@@ -2243,25 +2255,6 @@ export function McpEndpointEditorDialog({
                   </div>
                 </section>
 
-                {!isSystem ? (
-                  <EntityScriptsInspectorSection
-                    scope="mcpEndpoint"
-                    entityId={endpointId}
-                    entityDraft={{ id: endpointId, slug, name, icon, enabled }}
-                    scripts={scripts}
-                    mode={mode}
-                    onUpdateScript={(idx, patch) => {
-                      setScripts((prev) =>
-                        prev.map((s, i) => (i === idx ? { ...s, ...patch } : s)),
-                      );
-                    }}
-                    onEditScript={(idx) => {
-                      setActiveScriptIdx(idx);
-                      setActiveTab("scripts");
-                    }}
-                  />
-                ) : null}
-
                 {mode === "edit" && !isSystem ? (
                   <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-card/40 p-4">
                     <div className="min-w-0 flex-1 space-y-1.5">
@@ -2300,6 +2293,25 @@ export function McpEndpointEditorDialog({
                       <ArrowRight className="size-3.5" />
                     </Button>
                   </section>
+                ) : null}
+
+                {!isSystem ? (
+                  <EntityScriptsInspectorSection
+                    scope="mcpEndpoint"
+                    entityId={endpointId}
+                    entityDraft={{ id: endpointId, slug, name, icon, enabled }}
+                    scripts={scripts}
+                    mode={mode}
+                    onUpdateScript={(idx, patch) => {
+                      setScripts((prev) =>
+                        prev.map((s, i) => (i === idx ? { ...s, ...patch } : s)),
+                      );
+                    }}
+                    onEditScript={(idx) => {
+                      setActiveScriptIdx(idx);
+                      setActiveTab("scripts");
+                    }}
+                  />
                 ) : null}
               </div>
             </div>

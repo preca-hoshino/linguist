@@ -513,8 +513,9 @@ export function CatalogPropertiesPane({
           </Label>
           <ModelTypeHorizontalTabs
             value={form.modelType}
+            disabled={mode === "edit"}
             onChange={(nextType) => {
-              if (nextType) onChange({ modelType: nextType });
+              if (mode !== "edit" && nextType) onChange({ modelType: nextType });
             }}
           />
           {resource === "project-models" ? (
@@ -897,25 +898,6 @@ export function CatalogPropertiesPane({
         </section>
       )}
 
-      {/* Script Inspector Panels (pure-code onInspector UI) */}
-      {scope && scripts && onUpdateScript ? (
-        <EntityScriptsInspectorSection
-          scope={scope}
-          entityId={form.id || undefined}
-          entityDraft={{
-            id: form.id,
-            slug: form.slug,
-            name: form.name,
-            icon: form.icon,
-            enabled: form.enabled,
-          }}
-          scripts={scripts}
-          mode={mode}
-          onUpdateScript={onUpdateScript}
-          onEditScript={onEditScript}
-        />
-      ) : null}
-
       {/* Derived Script Summary Card (edit mode only) */}
       {mode === "edit" ? (
         <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-card/40 p-4">
@@ -992,6 +974,25 @@ export function CatalogPropertiesPane({
           ) : null}
         </section>
       )}
+
+      {/* Script Inspector Panels (pure-code onInspector UI) */}
+      {scope && scripts && onUpdateScript ? (
+        <EntityScriptsInspectorSection
+          scope={scope}
+          entityId={form.id || undefined}
+          entityDraft={{
+            id: form.id,
+            slug: form.slug,
+            name: form.name,
+            icon: form.icon,
+            enabled: form.enabled,
+          }}
+          scripts={scripts}
+          mode={mode}
+          onUpdateScript={onUpdateScript}
+          onEditScript={onEditScript}
+        />
+      ) : null}
     </div>
   );
 }

@@ -33,29 +33,38 @@ export function TagsInputControl({
   const { t } = useTranslation();
   const [input, setInput] = useState("");
 
+  const values = useMemo(
+    () => (Array.isArray(node.value) ? node.value.filter((v): v is string => typeof v === "string") : []),
+    [node.value],
+  );
+  const suggestions = useMemo(
+    () => (Array.isArray(node.suggestions) ? node.suggestions.filter((s): s is string => typeof s === "string") : []),
+    [node.suggestions],
+  );
+
   const addTag = (raw: string) => {
     const trimmed = raw.trim();
     if (!trimmed) return;
-    if (node.value.includes(trimmed)) {
+    if (values.includes(trimmed)) {
       setInput("");
       return;
     }
-    if (node.maxItems !== undefined && node.value.length >= node.maxItems) {
+    if (node.maxItems !== undefined && values.length >= node.maxItems) {
       return;
     }
-    const next = [...node.value, trimmed];
+    const next = [...values, trimmed];
     setInput("");
-    callbacks.onCommitChange(node.key, node.value, next);
+    callbacks.onCommitChange(node.key, values, next);
   };
 
   const removeTag = (tag: string) => {
-    const next = node.value.filter((item) => item !== tag);
-    callbacks.onCommitChange(node.key, node.value, next);
+    const next = values.filter((item) => item !== tag);
+    callbacks.onCommitChange(node.key, values, next);
   };
 
   const availableSuggestions = useMemo(
-    () => node.suggestions.filter((s) => !node.value.includes(s)),
-    [node.suggestions, node.value],
+    () => suggestions.filter((s) => !values.includes(s)),
+    [suggestions, values],
   );
 
   return (
@@ -67,7 +76,7 @@ export function TagsInputControl({
           disabled && "opacity-60",
         )}
       >
-        {node.value.map((tag) => (
+        {values.map((tag) => (
           <Badge key={tag} variant="secondary" className="mono h-5.5 gap-1 px-1.5 text-[11px] font-normal">
             <span>{tag}</span>
             {!disabled ? (
@@ -86,7 +95,7 @@ export function TagsInputControl({
         ))}
         <input
           type="text"
-          disabled={disabled || (node.maxItems !== undefined && node.value.length >= node.maxItems)}
+          disabled={disabled || (node.maxItems !== undefined && values.length >= node.maxItems)}
           value={input}
           placeholder={node.placeholder ?? t("scriptInspector.tagsPlaceholder")}
           onChange={(e) => {
@@ -96,8 +105,8 @@ export function TagsInputControl({
             if (e.key === "Enter" || e.key === ",") {
               e.preventDefault();
               addTag(input);
-            } else if (e.key === "Backspace" && !input && node.value.length > 0) {
-              const last = node.value[node.value.length - 1];
+            } else if (e.key === "Backspace" && !input && values.length > 0) {
+              const last = values[values.length - 1];
               if (last !== undefined) removeTag(last);
             }
           }}
@@ -170,7 +179,10 @@ export function KvListControl({
       }
       return {};
     }
-    return node.value;
+    const rawVal: unknown = node.value;
+    return rawVal && typeof rawVal === "object" && !Array.isArray(rawVal)
+      ? (rawVal as Record<string, string>)
+      : {};
   }, [node.secretValues, node.value, pendingSecretJson]);
 
   const [rows, setRows] = useState<KvRow[]>(() =>
@@ -324,7 +336,11 @@ export function EntityPickerControl({
     return typeof node.value === "string" && node.value ? [node.value] : [];
   }, [node.multiple, node.value]);
 
-  const filterTagsKey = node.filterTags.join(",");
+  const filterTags = useMemo(
+    () => (Array.isArray(node.filterTags) ? node.filterTags.filter((t): t is string => typeof t === "string") : []),
+    [node.filterTags],
+  );
+  const filterTagsKey = filterTags.join(",");
 
   // Fetch initial entity list on mount (for displaying friendly labels) and whenever search query changes while open.
   useEffect(() => {
@@ -334,13 +350,14 @@ export function EntityPickerControl({
       {
         entityType: node.entityType,
         q: open ? query : undefined,
-        tags: node.filterTags.length > 0 ? node.filterTags : undefined,
+        tags: filterTags.length > 0 ? filterTags : undefined,
       },
       controller.signal,
     )
       .then((res) => {
         if (!controller.signal.aborted) {
-          setOptions(res.items);
+          const items: unknown = res.items;
+          setOptions(Array.isArray(items) ? (items as EntityPickerOption[]) : []);
         }
       })
       .catch(() => {})

@@ -78,21 +78,26 @@ export function SelectControl({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
 
+  const options = useMemo(
+    () => (Array.isArray(node.options) ? node.options : []),
+    [node.options],
+  );
+
   const selectedOpt = useMemo(
-    () => node.options.find((o) => o.value === node.value) ?? null,
-    [node.options, node.value],
+    () => options.find((o) => o.value === node.value) ?? null,
+    [options, node.value],
   );
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return node.options;
-    return node.options.filter(
+    if (!q) return options;
+    return options.filter(
       (opt) =>
         opt.label.toLowerCase().includes(q) ||
         opt.value.toLowerCase().includes(q) ||
         (opt.description?.toLowerCase().includes(q) ?? false),
     );
-  }, [node.options, query]);
+  }, [options, query]);
 
   if (node.searchable) {
     return (
@@ -217,7 +222,7 @@ export function SelectControl({
           <SelectValue placeholder={node.placeholder ?? t("scriptInspector.selectPlaceholder")} />
         </SelectTrigger>
         <SelectContent>
-          {node.options.map((opt) => (
+          {options.map((opt) => (
             <SelectItem key={opt.value} value={opt.value} disabled={opt.disabled} className="text-xs">
               <div className="flex flex-col">
                 <span>{opt.label}</span>
@@ -254,6 +259,7 @@ export function RadioControl({
   disabled: boolean;
   callbacks: SelectionControlCallbacks;
 }) {
+  const options = Array.isArray(node.options) ? node.options : [];
   if (node.variant === "segmented") {
     return (
       <div
@@ -263,7 +269,7 @@ export function RadioControl({
           node.orientation === "vertical" && "flex-col items-stretch",
         )}
       >
-        {node.options.map((opt) => {
+        {options.map((opt) => {
           const active = opt.value === node.value;
           return (
             <button
@@ -305,7 +311,7 @@ export function RadioControl({
         node.orientation === "vertical" ? "flex flex-col gap-2" : "flex flex-wrap items-center gap-4",
       )}
     >
-      {node.options.map((opt) => (
+      {options.map((opt) => (
         <label
           key={opt.value}
           className={cn(
@@ -334,19 +340,27 @@ export function MultiSelectControl({
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const selectedSet = useMemo(() => new Set(node.value), [node.value]);
-  const optionByValue = useMemo(
-    () => new Map(node.options.map((o) => [o.value, o])),
+  const values = useMemo(
+    () => (Array.isArray(node.value) ? node.value.filter((v): v is string => typeof v === "string") : []),
+    [node.value],
+  );
+  const options = useMemo(
+    () => (Array.isArray(node.options) ? node.options : []),
     [node.options],
+  );
+  const selectedSet = useMemo(() => new Set(values), [values]);
+  const optionByValue = useMemo(
+    () => new Map(options.map((o) => [o.value, o])),
+    [options],
   );
 
   const toggleVal = (val: string) => {
     const exists = selectedSet.has(val);
-    if (!exists && node.maxSelected !== undefined && node.value.length >= node.maxSelected) {
+    if (!exists && node.maxSelected !== undefined && values.length >= node.maxSelected) {
       return;
     }
-    const next = exists ? node.value.filter((v) => v !== val) : [...node.value, val];
-    callbacks.onCommitChange(node.key, node.value, next);
+    const next = exists ? values.filter((v) => v !== val) : [...values, val];
+    callbacks.onCommitChange(node.key, values, next);
   };
 
   return (
@@ -361,12 +375,12 @@ export function MultiSelectControl({
           )}
         >
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
-            {node.value.length === 0 ? (
+            {values.length === 0 ? (
               <span className="text-muted-foreground">
                 {t("scriptInspector.multiSelectPlaceholder")}
               </span>
             ) : (
-              node.value.map((val) => (
+              values.map((val) => (
                 <Badge key={val} variant="secondary" className="h-5 gap-1 px-1.5 text-[11px] font-normal">
                   <span>{optionByValue.get(val)?.label ?? val}</span>
                 </Badge>
@@ -381,10 +395,10 @@ export function MultiSelectControl({
         className="w-(--radix-popover-trigger-width) min-w-[220px] rounded-xl border border-border/80 bg-popover p-1.5 shadow-xl"
       >
         <div className="max-h-56 space-y-0.5 overflow-y-auto">
-          {node.options.map((opt) => {
+          {options.map((opt) => {
             const checked = selectedSet.has(opt.value);
             const atLimit =
-              !checked && node.maxSelected !== undefined && node.value.length >= node.maxSelected;
+              !checked && node.maxSelected !== undefined && values.length >= node.maxSelected;
             return (
               <button
                 key={opt.value}
