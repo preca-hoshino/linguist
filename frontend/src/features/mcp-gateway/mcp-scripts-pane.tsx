@@ -4,6 +4,7 @@ import {
   ChevronDown,
   Code2,
   Download,
+  Eye,
   GripVertical,
   Play,
   Plus,
@@ -20,6 +21,11 @@ import {
   splitScriptSlug,
   uniqueScriptSlug,
 } from "@/features/catalog/script-io";
+import {
+  ScriptInspectorPreviewDrawer,
+  scriptHasInspectorSource,
+  type InspectorEntityDraft,
+} from "@/features/script-inspector";
 import type { ScriptDraftItem, ValidateScriptsResult } from "@/features/catalog/types";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -77,6 +83,7 @@ export type McpHookTemplateId =
   | "onMcpBilling"
   | "onMcpFinalize"
   | "onMcpHealthCheck"
+  | "onInspector"
   | "blank";
 
 export function createMcpScriptTemplate(
@@ -157,6 +164,29 @@ export async function onMcpPrepareAttempt(ctx: McpPrepareAttemptContext): Promis
       return `export async function onMcpFinalize(ctx: McpFinalizeContext): Promise<McpFinalizeDecision> {\n  return { kind: "continue" };\n}\n`;
     case "onMcpHealthCheck":
       return `export async function onMcpHealthCheck(ctx) {\n  return { kind: "continue" };\n}\n`;
+    case "onInspector":
+      return `export const configVersion = 1;
+
+export function onInspector(ui: UiBuilder, config: UiConfig, ctx: InspectorContext) {
+  ui.group("mcpConfig", "MCP Script Configuration", { icon: "plug", collapsible: true }, (g) => {
+    g.row("Policy", (r) => {
+      r.toggle("readOnlyMode", { label: "Read-Only Guard", default: false, publishToMeta: true });
+      r.number("timeoutMs", { label: "Timeout", default: 15000, min: 1000, unit: "ms" });
+    });
+
+    g.row("Allowed Tools", (r) => {
+      r.tagsInput("allowTools", { placeholder: "tool_name or prefix*", default: [] });
+    });
+  });
+}
+
+export function onValidate(config: Readonly<UiConfig>): ValidateResult {
+  if (Number(config.timeoutMs ?? 0) < 1000) {
+    return { valid: false, errors: [{ key: "timeoutMs", message: "Timeout must be >= 1000ms" }] };
+  }
+  return { valid: true };
+}
+`;
     case "blank":
       return `export const tags = [];\nexport const meta = {};\n`;
     default:
@@ -176,6 +206,7 @@ function detectMcpPrimaryHook(code: string): string | null {
     "onMcpResponse",
     "onMcpUpstreamError",
     "onMcpFinalize",
+    "onInspector",
   ];
   for (const hook of hooks) {
     const pattern = new RegExp(`export\\s+(?:async\\s+)?function\\s+${hook}\\b`);
@@ -227,6 +258,8 @@ export async function readMcpUploadedScripts(
 
 interface McpScriptsPaneProps {
   kind: McpScriptKind;
+  entityId?: string;
+  entityDraft?: InspectorEntityDraft;
   scripts: ScriptDraftItem[];
   activeIdx: number;
   validation: ValidateScriptsResult | null;
@@ -244,6 +277,8 @@ interface McpScriptsPaneProps {
 
 export function McpScriptsPane({
   kind,
+  entityId,
+  entityDraft,
   scripts,
   activeIdx,
   validation,
@@ -263,8 +298,12 @@ export function McpScriptsPane({
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [dropIdx, setDropIdx] = useState<number | null>(null);
   const [fileDragOver, setFileDragOver] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
 
   const activeScript = scripts[activeIdx] ?? null;
+  const activeHasInspector = activeScript
+    ? scriptHasInspectorSource(activeScript.code, activeScript.hasInspector)
+    : false;
   const activeSlugParts = activeScript
     ? splitScriptSlug(activeScript.slug)
     : { base: "", ext: ".ts" as const, hasExplicitExt: false };
@@ -397,6 +436,9 @@ export function McpScriptsPane({
                   </DropdownMenuItem>
                   <DropdownMenuItem onClick={() => { onAddScript("onMcpUpstreamError"); }}>
                     {t("mcpGateway.scriptsPane.tplOnMcpUpstreamError")}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => { onAddScript("onInspector"); }}>
+                    {t("scriptInspector.tplOnInspector")}
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem onClick={() => { onAddScript("blank"); }}>
@@ -617,6 +659,23 @@ export function McpScriptsPane({
 
                 <Button
                   type="button"
+                  variant={previewOpen ? "default" : "outline"}
+                  size="sm"
+                  className="h-8 gap-1.5 px-2.5"
+                  title={t("scriptInspector.previewToggle")}
+                  onClick={() => {
+                    setPreviewOpen((v) => !v);
+                  }}
+                >
+                  <Eye className="size-3.5" />
+                  <span className="hidden sm:inline">{t("scriptInspector.previewBtn")}</span>
+                  {activeHasInspector && !previewOpen ? (
+                    <span className="size-1.5 rounded-full bg-emerald-500" />
+                  ) : null}
+                </Button>
+
+                <Button
+                  type="button"
                   variant="secondary"
                   size="sm"
                   className="h-8 gap-1.5 px-3"
@@ -685,6 +744,21 @@ export function McpScriptsPane({
           </>
         )}
       </section>
+
+      {previewOpen && activeScript ? (
+        <ScriptInspectorPreviewDrawer
+          scope={kind}
+          entityId={entityId}
+          entityDraft={entityDraft}
+          script={activeScript}
+          onUpdateScript={(patch) => {
+            onUpdateScript(activeIdx, patch);
+          }}
+          onClose={() => {
+            setPreviewOpen(false);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

@@ -4,6 +4,7 @@ import {
   ChevronDown,
   Code2,
   Download,
+  Eye,
   GripVertical,
   Play,
   Plus,
@@ -33,7 +34,12 @@ import {
   splitScriptSlug,
   type ScriptHookTemplateId,
 } from "../script-io";
-import type { CatalogResource, ScriptDraftItem, ValidateScriptsResult } from "../types";
+import {
+  ScriptInspectorPreviewDrawer,
+  scriptHasInspectorSource,
+  type InspectorEntityDraft,
+} from "@/features/script-inspector";
+import type { CatalogResource, ScriptDraftItem, ScriptScope, ValidateScriptsResult } from "../types";
 
 function PlainCode({
   label,
@@ -81,6 +87,9 @@ function ScriptSemanticIcon({ code, enabled }: { code: string; enabled: boolean 
 
 interface CatalogScriptsPaneProps {
   resource: CatalogResource;
+  scope?: ScriptScope;
+  entityId?: string;
+  entityDraft?: InspectorEntityDraft;
   scripts: ScriptDraftItem[];
   activeIdx: number;
   validation: ValidateScriptsResult | null;
@@ -99,6 +108,9 @@ interface CatalogScriptsPaneProps {
 
 export function CatalogScriptsPane({
   resource,
+  scope,
+  entityId,
+  entityDraft,
   scripts,
   activeIdx,
   validation,
@@ -119,8 +131,12 @@ export function CatalogScriptsPane({
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [dropIdx, setDropIdx] = useState<number | null>(null);
   const [fileDragOver, setFileDragOver] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
 
   const activeScript = scripts[activeIdx] ?? null;
+  const activeHasInspector = activeScript
+    ? scriptHasInspectorSource(activeScript.code, activeScript.hasInspector)
+    : false;
   const activeError = scriptErrors[activeIdx];
   const activeSlugParts = activeScript
     ? splitScriptSlug(activeScript.slug)
@@ -268,6 +284,13 @@ export function CatalogScriptsPane({
                       {t("catalogExtras.scriptsPane.tplOnHealthCheck")}
                     </DropdownMenuItem>
                   )}
+                  <DropdownMenuItem
+                    onClick={() => {
+                      onAddScript("onInspector");
+                    }}
+                  >
+                    {t("scriptInspector.tplOnInspector")}
+                  </DropdownMenuItem>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
                     onClick={() => {
@@ -544,6 +567,25 @@ export function CatalogScriptsPane({
                   </span>
                 </label>
 
+                {scope ? (
+                  <Button
+                    type="button"
+                    variant={previewOpen ? "default" : "outline"}
+                    size="sm"
+                    className="h-8 gap-1.5 px-2.5"
+                    title={t("scriptInspector.previewToggle")}
+                    onClick={() => {
+                      setPreviewOpen((v) => !v);
+                    }}
+                  >
+                    <Eye className="size-3.5" />
+                    <span className="hidden sm:inline">{t("scriptInspector.previewBtn")}</span>
+                    {activeHasInspector && !previewOpen ? (
+                      <span className="size-1.5 rounded-full bg-emerald-500" />
+                    ) : null}
+                  </Button>
+                ) : null}
+
                 <Button
                   type="button"
                   variant="secondary"
@@ -613,6 +655,21 @@ export function CatalogScriptsPane({
           </>
         )}
       </section>
+
+      {scope && previewOpen && activeScript ? (
+        <ScriptInspectorPreviewDrawer
+          scope={scope}
+          entityId={entityId}
+          entityDraft={entityDraft}
+          script={activeScript}
+          onUpdateScript={(patch) => {
+            onUpdateScript(activeIdx, patch);
+          }}
+          onClose={() => {
+            setPreviewOpen(false);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

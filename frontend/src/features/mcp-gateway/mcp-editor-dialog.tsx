@@ -39,6 +39,7 @@ import type {
   ScriptSummaryItem,
   ValidateScriptsResult,
 } from "@/features/catalog/types";
+import { EntityScriptsInspectorSection } from "@/features/script-inspector";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { LobeIcon } from "@/components/lobe-icon";
 import { Badge } from "@/components/ui/badge";
@@ -442,6 +443,11 @@ function toPayloadScripts(scripts: readonly ScriptDraftItem[]): ScriptItem[] {
     name: s.name,
     enabled: s.enabled,
     code: s.code,
+    config: s.config ?? {},
+    configVersion: s.configVersion ?? 1,
+    ...(s.secretValues && Object.keys(s.secretValues).length > 0
+      ? { secretValues: s.secretValues }
+      : {}),
   }));
 }
 
@@ -1517,6 +1523,25 @@ export function McpServerEditorDialog({
                   </section>
                 ) : null}
 
+                {!isSystem ? (
+                  <EntityScriptsInspectorSection
+                    scope="mcpServer"
+                    entityId={serverId}
+                    entityDraft={{ id: serverId, slug, name, icon, enabled }}
+                    scripts={scripts}
+                    mode={mode}
+                    onUpdateScript={(idx, patch) => {
+                      setScripts((prev) =>
+                        prev.map((s, i) => (i === idx ? { ...s, ...patch } : s)),
+                      );
+                    }}
+                    onEditScript={(idx) => {
+                      setActiveScriptIdx(idx);
+                      setActiveTab("scripts");
+                    }}
+                  />
+                ) : null}
+
                 {mode === "edit" && !isSystem ? (
                   <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-card/40 p-4">
                     <div className="min-w-0 flex-1 space-y-1.5">
@@ -1561,6 +1586,8 @@ export function McpServerEditorDialog({
           ) : (
             <McpScriptsPane
               kind="mcpServer"
+              entityId={serverId}
+              entityDraft={{ id: serverId, slug, name, icon, enabled }}
               scripts={scripts}
               activeIdx={activeScriptIdx}
               validation={validation}
@@ -2216,6 +2243,25 @@ export function McpEndpointEditorDialog({
                   </div>
                 </section>
 
+                {!isSystem ? (
+                  <EntityScriptsInspectorSection
+                    scope="mcpEndpoint"
+                    entityId={endpointId}
+                    entityDraft={{ id: endpointId, slug, name, icon, enabled }}
+                    scripts={scripts}
+                    mode={mode}
+                    onUpdateScript={(idx, patch) => {
+                      setScripts((prev) =>
+                        prev.map((s, i) => (i === idx ? { ...s, ...patch } : s)),
+                      );
+                    }}
+                    onEditScript={(idx) => {
+                      setActiveScriptIdx(idx);
+                      setActiveTab("scripts");
+                    }}
+                  />
+                ) : null}
+
                 {mode === "edit" && !isSystem ? (
                   <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-card/40 p-4">
                     <div className="min-w-0 flex-1 space-y-1.5">
@@ -2260,6 +2306,8 @@ export function McpEndpointEditorDialog({
           ) : (
             <McpScriptsPane
               kind="mcpEndpoint"
+              entityId={endpointId}
+              entityDraft={{ id: endpointId, slug, name, icon, enabled }}
               scripts={scripts}
               activeIdx={activeScriptIdx}
               validation={validation}

@@ -199,6 +199,9 @@ function toEditableSnapshot(form: FullFormState) {
       name: s.name,
       enabled: s.enabled,
       code: s.code,
+      config: s.config ?? {},
+      configVersion: s.configVersion ?? 1,
+      secretValues: s.secretValues ?? {},
     })),
   });
 }
@@ -210,6 +213,11 @@ function toPayloadScripts(scripts: readonly ScriptDraftItem[]): ScriptItem[] {
     name: s.name,
     enabled: s.enabled,
     code: s.code,
+    config: s.config ?? {},
+    configVersion: s.configVersion ?? 1,
+    ...(s.secretValues && Object.keys(s.secretValues).length > 0
+      ? { secretValues: s.secretValues }
+      : {}),
   }));
 }
 
@@ -379,6 +387,9 @@ export function CatalogDialog<K extends CatalogResource>({
       name: t("catalogExtras.scriptsPane.unnamedScript", { index: idx }),
       enabled: true,
       code: createScriptTemplate(resource, template),
+      config: {},
+      configVersion: 1,
+      hasInspector: template === "onInspector",
     };
     const nextIdx = form.scripts.length;
     setForm((prev) => ({ ...prev, scripts: [...prev.scripts, unit] }));
@@ -679,8 +690,13 @@ export function CatalogDialog<K extends CatalogResource>({
       }
       const msg = catalogErrorMessage(err);
       setErrorMsg(msg);
-      if (err instanceof CatalogError && (err.code === "script_compile_failed" || msg.includes("script"))) {
-        setActiveTab("scripts");
+      if (
+        err instanceof CatalogError &&
+        (err.code === "script_compile_failed" || msg.includes("script"))
+      ) {
+        if (!msg.includes("config_validation_failed")) {
+          setActiveTab("scripts");
+        }
         setValidation({ ok: false, message: msg });
       }
     } finally {
@@ -928,6 +944,8 @@ export function CatalogDialog<K extends CatalogResource>({
                 scriptCount={form.scripts.length}
                 derivedHooks={form.derivedHooks}
                 derivedTags={form.derivedTags}
+                scope={scriptScopeByResource[resource]}
+                scripts={form.scripts}
                 nameInputRef={nameInputRef}
                 slugInputRef={slugInputRef}
                 apiKeyInputRef={apiKeyInputRef}
@@ -943,11 +961,25 @@ export function CatalogDialog<K extends CatalogResource>({
                 onOpenScripts={() => {
                   setActiveTab("scripts");
                 }}
+                onUpdateScript={updateScript}
+                onEditScript={(idx) => {
+                  setActiveScriptIdx(idx);
+                  setActiveTab("scripts");
+                }}
               />
             </div>
           ) : (
             <CatalogScriptsPane
               resource={resource}
+              scope={scriptScopeByResource[resource]}
+              entityId={form.id || undefined}
+              entityDraft={{
+                id: form.id,
+                slug: form.slug,
+                name: form.name,
+                icon: form.icon,
+                enabled: form.enabled,
+              }}
               scripts={form.scripts}
               activeIdx={activeScriptIdx}
               validation={validation}

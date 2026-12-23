@@ -24,6 +24,7 @@ import type {
   ScriptSummaryItem,
   ValidateScriptsResult,
 } from "@/features/catalog/types";
+import { EntityScriptsInspectorSection } from "@/features/script-inspector";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -61,12 +62,15 @@ export interface McpRouteListItem {
 }
 
 function toPayloadScripts(drafts: ScriptDraftItem[]): ScriptItem[] {
-  return drafts.map(({ id, slug, name, enabled, code }) => ({
+  return drafts.map(({ id, slug, name, enabled, code, config, configVersion, secretValues }) => ({
     id,
     slug,
     name,
     enabled,
     code,
+    config: config ?? {},
+    configVersion: configVersion ?? 1,
+    ...(secretValues && Object.keys(secretValues).length > 0 ? { secretValues } : {}),
   }));
 }
 
@@ -538,6 +542,21 @@ export function McpRouteEditorDialog({
                   </section>
                 ) : null}
 
+                <EntityScriptsInspectorSection
+                  scope="mcpRoute"
+                  entityId={routeId}
+                  entityDraft={{ id: routeId, slug, name, icon, enabled }}
+                  scripts={scripts}
+                  mode={mode}
+                  onUpdateScript={(idx, patch) => {
+                    setScripts((prev) => prev.map((s, i) => (i === idx ? { ...s, ...patch } : s)));
+                  }}
+                  onEditScript={(idx) => {
+                    setActiveScriptIdx(idx);
+                    setActiveTab("scripts");
+                  }}
+                />
+
                 {mode === "edit" ? (
                   <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-card/40 p-4">
                     <div className="min-w-0 flex-1 space-y-1.5">
@@ -588,6 +607,8 @@ export function McpRouteEditorDialog({
           ) : (
             <McpScriptsPane
               kind="mcpRoute"
+              entityId={routeId}
+              entityDraft={{ id: routeId, slug, name, icon, enabled }}
               scripts={scripts}
               activeIdx={activeScriptIdx}
               validation={validation}

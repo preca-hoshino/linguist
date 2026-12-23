@@ -12,6 +12,7 @@ export type ScriptHookTemplateId =
   | "onStreamEvent"
   | "onHealthCheck"
   | "onBilling"
+  | "onInspector"
   | "blank";
 
 const DEFAULT_HOOK_BY_RESOURCE: Record<CatalogResource, string> = {
@@ -50,6 +51,43 @@ export function createScriptTemplate(
 }`;
     case "onBilling":
       return `export async function onBilling(ctx) {\n  return {\n    status: "unpriced",\n  };\n}\n`;
+    case "onInspector":
+      return `export const configVersion = 1;
+
+export function onInspector(ui: UiBuilder, config: UiConfig, ctx: InspectorContext) {
+  ui.group("settings", "Script Configuration", { icon: "sliders", collapsible: true }, (g) => {
+    g.row("Mode", (r) => {
+      const mode = r.select("mode", {
+        default: "standard",
+        options: [
+          { value: "standard", label: "Standard" },
+          { value: "strict", label: "Strict" },
+        ],
+        publishToMeta: "scriptMode",
+      });
+      r.badge(mode === "strict" ? "Strict" : "Standard", mode === "strict" ? "warning" : "info");
+    });
+
+    g.row("Limits", { columns: 2 }, (r) => {
+      r.number("timeoutMs", { label: "Timeout", default: 15000, min: 1000, max: 120000, unit: "ms" });
+      r.slider("maxRetries", { label: "Max Retries", min: 0, max: 5, step: 1, default: 2 });
+    });
+
+    g.row("Action", (r) => {
+      r.button("ping", "Test Action", { icon: "zap" }, async (c) => {
+        c.ui.toast(\`Current mode: \${String(c.config.mode ?? "standard")}\`, "success");
+      });
+    });
+  });
+}
+
+export function onValidate(config: Readonly<UiConfig>): ValidateResult {
+  if (Number(config.timeoutMs ?? 0) < 1000) {
+    return { valid: false, errors: [{ key: "timeoutMs", message: "Timeout must be at least 1000ms" }] };
+  }
+  return { valid: true };
+}
+`;
     case "blank":
       return `export const tags = [];\nexport const meta = {};\n`;
     default:
@@ -69,6 +107,7 @@ export function detectPrimaryScriptHook(code: string): string | null {
     "onResponseHeaders",
     "onUpstreamError",
     "onFinalize",
+    "onInspector",
   ];
   for (const hook of hooks) {
     const pattern = new RegExp(`export\\s+(?:async\\s+)?function\\s+${hook}\\b`);

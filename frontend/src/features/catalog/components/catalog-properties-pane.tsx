@@ -24,7 +24,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { inferPreviewIcon } from "../icon-utils";
-import { catalogPath, type CatalogResource, type NamedItem, type ParentItem } from "../types";
+import { catalogPath, type CatalogResource, type NamedItem, type ParentItem, type ScriptDraftItem, type ScriptScope } from "../types";
+import { EntityScriptsInspectorSection } from "@/features/script-inspector";
 import { IconPickerPopover } from "./icon-picker-popover";
 
 export interface CatalogFormState {
@@ -67,12 +68,16 @@ interface CatalogPropertiesPaneProps {
   scriptCount: number;
   derivedHooks: string[];
   derivedTags: string[];
+  scope?: ScriptScope;
+  scripts?: ScriptDraftItem[];
   nameInputRef: RefObject<HTMLInputElement | null>;
   slugInputRef: RefObject<HTMLInputElement | null>;
   apiKeyInputRef: RefObject<HTMLInputElement | null>;
   onChange: (patch: Partial<CatalogFormState>) => void;
   onGenerateProjectKey: () => void;
   onOpenScripts: () => void;
+  onUpdateScript?: (idx: number, patch: Partial<ScriptDraftItem>) => void;
+  onEditScript?: (idx: number) => void;
 }
 
 function slugPlaceholderKey(resource: CatalogResource) {
@@ -316,12 +321,16 @@ export function CatalogPropertiesPane({
   scriptCount,
   derivedHooks,
   derivedTags,
+  scope,
+  scripts,
   nameInputRef,
   slugInputRef,
   apiKeyInputRef,
   onChange,
   onGenerateProjectKey,
   onOpenScripts,
+  onUpdateScript,
+  onEditScript,
 }: CatalogPropertiesPaneProps) {
   const { t } = useTranslation();
   const [copiedKey, setCopiedKey] = useState(false);
@@ -700,6 +709,25 @@ export function CatalogPropertiesPane({
           )}
         </section>
       )}
+
+      {/* Script Inspector Panels (pure-code onInspector UI) */}
+      {scope && scripts && onUpdateScript ? (
+        <EntityScriptsInspectorSection
+          scope={scope}
+          entityId={form.id || undefined}
+          entityDraft={{
+            id: form.id,
+            slug: form.slug,
+            name: form.name,
+            icon: form.icon,
+            enabled: form.enabled,
+          }}
+          scripts={scripts}
+          mode={mode}
+          onUpdateScript={onUpdateScript}
+          onEditScript={onEditScript}
+        />
+      ) : null}
 
       {/* Derived Script Summary Card (edit mode only) */}
       {mode === "edit" ? (

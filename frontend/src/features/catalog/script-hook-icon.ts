@@ -1,4 +1,4 @@
-import { HeartPulse, CircleAlert, CircleCheck, Coins, FileCode2, GitBranch, ListFilter, Radio, ShieldCheck, Waves, Wrench } from "lucide-react";
+import { HeartPulse, CircleAlert, CircleCheck, Coins, FileCode2, GitBranch, ListFilter, Radio, ShieldCheck, SlidersHorizontal, Waves, Wrench } from "lucide-react";
 
 /** Shared hook icon vocabulary for the editor and script logs. */
 export function scriptHookIcon(hook: string | null) {
@@ -33,6 +33,8 @@ export function scriptHookIcon(hook: string | null) {
     case "onFinalize":
     case "onMcpFinalize":
       return CircleCheck;
+    case "onInspector":
+      return SlidersHorizontal;
     default: return FileCode2;
   }
 }
