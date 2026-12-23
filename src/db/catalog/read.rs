@@ -403,7 +403,6 @@ async fn fetch_routes(
             'enabled', r.enabled,
             'position', r.position,
             'modelType', r.model_type,
-            'routeConfig', r.route_config,
             'scriptCount', scr.count,
             'scriptsSummary', scr.summary,
             'derivedTags', to_jsonb(r.derived_tags),

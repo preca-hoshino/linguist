@@ -6,7 +6,6 @@ use super::PgCatalogProvider;
 use super::shared::{allocate_short_id, require_existing_id, resolve_icon, sync_entity_scripts};
 use super::types::RouteWriteInput;
 use crate::catalog::short_id::EntityKind;
-use crate::models::validate_declarative_route_config;
 use crate::script_engine::compiler::ScriptScope;
 
 impl PgCatalogProvider {
@@ -19,14 +18,6 @@ impl PgCatalogProvider {
         ensure!(!slug.is_empty(), "route slug must not be blank");
         let name = input.name.trim().to_string();
         ensure!(!name.is_empty(), "route name must not be blank");
-        if let Some(cfg) = &input.route_config {
-            validate_declarative_route_config(cfg)?;
-        }
-        let route_config_json = input
-            .route_config
-            .as_ref()
-            .map(serde_json::to_value)
-            .transpose()?;
         let model_type_str = input.model_type.map(crate::models::ModelType::as_str);
         let icon = resolve_icon(&input.icon, || "openrouter".to_string());
         let (compiled, per_unit) = self
@@ -48,8 +39,8 @@ impl PgCatalogProvider {
 
         sqlx::query(
             "INSERT INTO catalog_route_rules \
-             (id, slug, position, name, icon, enabled, model_type, route_config, derived_tags, derived_meta, derived_hooks, updated_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())",
+             (id, slug, position, name, icon, enabled, model_type, derived_tags, derived_meta, derived_hooks, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())",
         )
         .bind(&id)
         .bind(&slug)
@@ -58,7 +49,6 @@ impl PgCatalogProvider {
         .bind(&icon)
         .bind(input.enabled)
         .bind(model_type_str)
-        .bind(&route_config_json)
         .bind(&compiled.tags)
         .bind(sqlx::types::Json(&compiled.meta))
         .bind(&compiled.hooks)
@@ -90,14 +80,6 @@ impl PgCatalogProvider {
         ensure!(!slug.is_empty(), "route slug must not be blank");
         let name = input.name.trim().to_string();
         ensure!(!name.is_empty(), "route name must not be blank");
-        if let Some(cfg) = &input.route_config {
-            validate_declarative_route_config(cfg)?;
-        }
-        let route_config_json = input
-            .route_config
-            .as_ref()
-            .map(serde_json::to_value)
-            .transpose()?;
         let model_type_str = input.model_type.map(crate::models::ModelType::as_str);
         let icon = resolve_icon(&input.icon, || "openrouter".to_string());
         let (compiled, per_unit) = self
@@ -114,8 +96,8 @@ impl PgCatalogProvider {
         let res = sqlx::query(
             "UPDATE catalog_route_rules \
              SET slug = $2, name = $3, icon = $4, enabled = $5, \
-                 model_type = $6, route_config = $7, \
-                 derived_tags = $8, derived_meta = $9, derived_hooks = $10, updated_at = NOW() \
+                 model_type = $6, \
+                 derived_tags = $7, derived_meta = $8, derived_hooks = $9, updated_at = NOW() \
              WHERE id = $1 AND NOT is_deleted",
         )
         .bind(&id)
@@ -124,7 +106,6 @@ impl PgCatalogProvider {
         .bind(&icon)
         .bind(input.enabled)
         .bind(model_type_str)
-        .bind(&route_config_json)
         .bind(&compiled.tags)
         .bind(sqlx::types::Json(&compiled.meta))
         .bind(&compiled.hooks)

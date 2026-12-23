@@ -1,6 +1,6 @@
 //! PostgreSQL catalog write payloads.
 
-use crate::models::{DeclarativeRouteConfig, ModelType, ScriptItem};
+use crate::models::{ModelType, ScriptItem};
 use serde::Deserialize;
 
 /// Payload for creating or updating a Provider.
@@ -150,9 +150,6 @@ pub struct RouteWriteInput {
     /// Optional model type scope (`None` = global route matching all types).
     #[serde(default)]
     pub model_type: Option<ModelType>,
-    /// Optional declarative zero-VM routing rule specification.
-    #[serde(default)]
-    pub route_config: Option<DeclarativeRouteConfig>,
     /// Ordered script chain.
     #[serde(default)]
     pub scripts: Vec<ScriptItem>,

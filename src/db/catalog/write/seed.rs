@@ -145,7 +145,6 @@ export async function onIngress(ctx: IngressContext) {
             name: "编码助手智能极速路由".to_string(),
             icon: "openrouter".to_string(),
             model_type: Some(crate::models::ModelType::Chat),
-            route_config: None,
             enabled: true,
             scripts: vec![ScriptItem {
                 id: String::new(),

@@ -454,7 +454,7 @@ async fn read_routes(
     directory: &mut EntityDirectory,
 ) -> Result<Vec<RawRoute>> {
     let rows = sqlx::query_as::<_, rows::ModelRuleRow>(
-        "SELECT id, slug, name, icon, enabled, position, model_type, route_config, is_deleted, deleted_at \
+        "SELECT id, slug, name, icon, enabled, position, model_type, is_deleted, deleted_at \
          FROM catalog_route_rules \
          ORDER BY is_deleted ASC, position ASC NULLS LAST, id ASC",
     )
@@ -487,7 +487,6 @@ async fn read_routes(
             enabled: row.enabled,
             position: row.position.unwrap_or(0),
             model_type: row.model_type,
-            route_config: row.route_config,
             scripts: unit_scripts,
         });
     }
@@ -709,7 +708,6 @@ pub(super) struct RawRoute {
     pub(super) enabled: bool,
     pub(super) position: i64,
     pub(super) model_type: Option<String>,
-    pub(super) route_config: Option<serde_json::Value>,
     pub(super) scripts: Vec<ScriptItem>,
 }
 
@@ -857,7 +855,6 @@ mod rows {
         pub(super) enabled: bool,
         pub(super) position: Option<i64>,
         pub(super) model_type: Option<String>,
-        pub(super) route_config: Option<serde_json::Value>,
         pub(super) is_deleted: bool,
         pub(super) deleted_at: Option<DateTime<Utc>>,
     }

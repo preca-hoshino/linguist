@@ -1,9 +1,8 @@
-//! First-class multi-model classification (`1 ModelType = 1 canonical OpenAI-format URL path`),
-//! declarative zero-VM route rules, and `OpenAI` endpoint URL normalization.
+//! First-class multi-model classification (`1 ModelType = 1 canonical OpenAI-format URL path`)
+//! and `OpenAI` endpoint URL normalization.
 
 use std::fmt;
 
-use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -153,138 +152,6 @@ impl fmt::Display for ModelType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
     }
-}
-
-/// Declarative route matching criteria evaluated without entering Boa.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DeclarativeRouteMatch {
-    /// Project IDs, slugs, or `"*"` for any project (empty also matches any project).
-    #[serde(default)]
-    pub projects: Vec<String>,
-    /// Call-model IDs, slugs, trailing-`*` prefixes, or `"*"` (empty matches any call model).
-    #[serde(default)]
-    pub call_models: Vec<String>,
-    /// Optional required tags on candidate supply models.
-    #[serde(default)]
-    pub require_model_tags: Vec<String>,
-    /// Optional streaming filter (`Some(true)` = stream only, `Some(false)` = non-stream only).
-    #[serde(default)]
-    pub only_when_stream: Option<bool>,
-}
-
-/// Zero-VM native candidate selection strategy for declarative routes.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(
-    tag = "kind",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum DeclarativeRouteStrategy {
-    /// Follow the explicit `targets` list order (`primary -> fallback1 -> ...`).
-    #[default]
-    Priority,
-    /// Prefer lowest sliding-window end-to-end latency (`avg` or `p95`).
-    LowestLatency {
-        /// Latency statistic (`"avg"` default or `"p95"`).
-        #[serde(default)]
-        metric: Option<String>,
-    },
-    /// Prefer highest sliding-window decode tokens per second (ideal for Chat).
-    FastestTps,
-    /// Prefer lowest sliding-window error rate.
-    LowestErrorRate,
-    /// Weighted selection across targets, using remaining targets as ordered fallbacks.
-    Weighted,
-}
-
-/// One candidate endpoint configured inside a declarative route rule.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DeclarativeRouteTarget {
-    /// Upstream provider short-hash ID (`prv_...`).
-    pub provider_id: String,
-    /// Upstream model short-hash ID (`mdl_...`).
-    pub model_id: String,
-    /// Maximum attempts for this endpoint (`1..=5`, default `1`).
-    #[serde(default = "default_one_u8")]
-    pub max_attempts: u8,
-    /// Optional per-endpoint upstream timeout override in milliseconds.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub timeout_ms: Option<u64>,
-    /// Optional per-endpoint HTTP status codes triggering fallback.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub retry_status_codes: Option<Vec<u16>>,
-    /// Relative traffic weight when using `Weighted` strategy (default `100`).
-    #[serde(default = "default_weight")]
-    pub weight: u32,
-}
-
-/// Structured declarative route specification persisted on `catalog_route_rules.route_config`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DeclarativeRouteConfig {
-    /// Match predicates (all specified criteria must hold).
-    #[serde(default, rename = "match")]
-    pub match_rule: DeclarativeRouteMatch,
-    /// Native routing strategy.
-    #[serde(default)]
-    pub strategy: DeclarativeRouteStrategy,
-    /// Optional explicit candidate targets; when empty, draws from all matching pool candidates.
-    #[serde(default)]
-    pub targets: Vec<DeclarativeRouteTarget>,
-    /// Maximum number of fallback candidates attached after primary (default `3`).
-    #[serde(default)]
-    pub max_fallbacks: Option<u8>,
-    /// Whether response `model` field is rewritten back to `callModel.slug` (default `true`).
-    #[serde(default = "default_true")]
-    pub rewrite_response_model: bool,
-}
-
-/// Helper default returning `1`.
-const fn default_one_u8() -> u8 {
-    1
-}
-
-/// Helper default returning `100`.
-const fn default_weight() -> u32 {
-    100
-}
-
-/// Helper default returning `true`.
-const fn default_true() -> bool {
-    true
-}
-
-/// Validates a `DeclarativeRouteConfig` payload before persisting to PostgreSQL.
-///
-/// # Errors
-/// Returns an error if target retry counts, timeouts, or weights are out of range.
-pub fn validate_declarative_route_config(cfg: &DeclarativeRouteConfig) -> Result<()> {
-    for (idx, target) in cfg.targets.iter().enumerate() {
-        ensure!(
-            !target.provider_id.trim().is_empty() && !target.model_id.trim().is_empty(),
-            "routeConfig.targets[{idx}] requires non-empty providerId and modelId"
-        );
-        ensure!(
-            (1..=5).contains(&target.max_attempts),
-            "routeConfig.targets[{idx}].maxAttempts must be between 1 and 5"
-        );
-        if let Some(ms) = target.timeout_ms {
-            ensure!(
-                (100..=600_000).contains(&ms),
-                "routeConfig.targets[{idx}].timeoutMs must be between 100 and 600000"
-            );
-        }
-        ensure!(
-            target.weight <= 10_000,
-            "routeConfig.targets[{idx}].weight must be <= 10000"
-        );
-    }
-    if let Some(max_fb) = cfg.max_fallbacks {
-        ensure!(max_fb <= 10, "routeConfig.maxFallbacks must be <= 10");
-    }
-    Ok(())
 }
 
 /// Checks if a URL ends with `/v<digits>` (e.g., `/v1`, `/api/v3`, `/api/paas/v4`).

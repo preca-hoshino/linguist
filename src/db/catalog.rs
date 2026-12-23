@@ -13,9 +13,9 @@ use sqlx::{FromRow, PgPool, Postgres, Transaction};
 use crate::catalog::secrets::CatalogSecrets;
 use crate::catalog::{CatalogProvider, RuntimeCatalog, validation};
 use crate::models::{
-    CallModelConfig, DeclarativeRouteConfig, McpEndpointBindingConfig, McpEndpointConfig,
-    McpRouteConfig, McpServerConfig, McpToolOverrideConfig, McpTransportType, ModelConfig,
-    ModelType, ProjectConfig, ProviderConfig, RouteRuleConfig,
+    CallModelConfig, McpEndpointBindingConfig, McpEndpointConfig, McpRouteConfig, McpServerConfig,
+    McpToolOverrideConfig, McpTransportType, ModelConfig, ModelType, ProjectConfig, ProviderConfig,
+    RouteRuleConfig,
 };
 use crate::script_engine::ScriptEngine;
 use crate::script_engine::compiler::ScriptScope;
@@ -207,9 +207,6 @@ impl CatalogProvider for PgCatalogProvider {
                     &script_entity(&r.id, &r.name, &r.slug, &r.icon),
                     None,
                 );
-                let route_config = r
-                    .route_config
-                    .and_then(|val| serde_json::from_value::<DeclarativeRouteConfig>(val).ok());
                 routes.push(RouteRuleConfig {
                     id: r.id,
                     slug: r.slug,
@@ -218,7 +215,6 @@ impl CatalogProvider for PgCatalogProvider {
                     enabled: r.enabled,
                     position: r.position,
                     model_type: r.model_type.as_deref().and_then(ModelType::parse),
-                    route_config,
                     scripts: r.scripts,
                     compiled,
                 });

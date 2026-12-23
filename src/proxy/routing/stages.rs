@@ -14,9 +14,8 @@ use uuid::Uuid;
 use crate::catalog::RuntimeCatalog;
 use crate::metrics_cache::MetricsCache;
 use crate::models::{
-    CallModelConfig, CandidateItem, DeclarativeRouteConfig, DeclarativeRouteStrategy, ModelType,
-    ProjectConfig, RejectDirective, RequestState, RouteEndpoint, RouteRuleConfig, RouteState,
-    ScriptContext, ScriptStage, extract_request_signals_for_type,
+    CallModelConfig, CandidateItem, ModelType, ProjectConfig, RejectDirective, RequestState,
+    RouteEndpoint, RouteState, ScriptContext, ScriptStage, extract_request_signals_for_type,
 };
 use crate::script_engine::ScriptEngine;
 
@@ -331,7 +330,6 @@ pub async fn run_routing_stages(
         project,
         call_model,
         model_type,
-        request_uid,
         &ingress_headers,
         ctx,
         &constraints,
@@ -655,7 +653,7 @@ enum RouteHookError {
     Failed(anyhow::Error),
 }
 
-/// Selected route output produced by either declarative or script routing.
+/// Selected route output produced by an `onRoute` script rule.
 struct RouteSelection {
     /// Winning route rule ID.
     rule_id: String,
@@ -669,266 +667,7 @@ struct RouteSelection {
     rewrite_response_model: bool,
 }
 
-/// Evaluates whether a call model identifier/slug matches a declarative pattern (`*` or trailing `*`).
-fn matches_pattern(pattern: &str, id: &str, slug: &str) -> bool {
-    let p = pattern.trim();
-    if p.is_empty() || p == "*" {
-        return true;
-    }
-    if let Some(prefix) = p.strip_suffix('*') {
-        id.starts_with(prefix) || slug.starts_with(prefix)
-    } else {
-        id == p || slug == p
-    }
-}
-
-/// Evaluates whether a declarative route's `match` block matches the incoming request.
-fn matches_declarative_predicate(
-    cfg: &DeclarativeRouteConfig,
-    project: &ProjectConfig,
-    call_model: &CallModelConfig,
-    is_stream: bool,
-) -> bool {
-    let m = &cfg.match_rule;
-    if !m.projects.is_empty()
-        && !m
-            .projects
-            .iter()
-            .any(|p| matches_pattern(p, &project.id, &project.slug))
-    {
-        return false;
-    }
-    if !m.call_models.is_empty()
-        && !m
-            .call_models
-            .iter()
-            .any(|p| matches_pattern(p, &call_model.id, &call_model.slug))
-    {
-        return false;
-    }
-    if let Some(want_stream) = m.only_when_stream
-        && is_stream != want_stream
-    {
-        return false;
-    }
-    true
-}
-
-/// Evaluates a zero-VM declarative route rule against the filtered candidate pool.
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-fn evaluate_declarative_route(
-    rule: &RouteRuleConfig,
-    cfg: &DeclarativeRouteConfig,
-    project: &ProjectConfig,
-    call_model: &CallModelConfig,
-    is_stream: bool,
-    request_uid: Uuid,
-    candidates: &[&CandidateItem],
-    constraints: &IngressConstraints,
-    health: &crate::health::Directory,
-) -> DeclarativeEvalOutcome {
-    if !matches_declarative_predicate(cfg, project, call_model, is_stream) {
-        return DeclarativeEvalOutcome::SkippedByMatch;
-    }
-
-    let required_tags = &cfg.match_rule.require_model_tags;
-    let has_required_tags = |c: &CandidateItem| {
-        required_tags
-            .iter()
-            .all(|tag| c.model.tags.iter().any(|t| t == tag))
-    };
-
-    let mut ranked: Vec<(&CandidateItem, RouteEndpoint, u32)> = Vec::new();
-    let mut had_suspended_explicit = false;
-
-    if cfg.targets.is_empty() {
-        for &cand in candidates {
-            if !has_required_tags(cand) {
-                continue;
-            }
-            ranked.push((
-                cand,
-                RouteEndpoint {
-                    provider_id: cand.provider.id.clone(),
-                    model_id: cand.model.id.clone(),
-                    max_attempts: 1,
-                    timeout_ms: None,
-                    retry_status_codes: None,
-                },
-                100,
-            ));
-        }
-    } else {
-        for target in &cfg.targets {
-            if health.get(&target.provider_id).is_some_and(|h| h.suspended) {
-                had_suspended_explicit = true;
-                continue;
-            }
-            let Some(&cand) = candidates
-                .iter()
-                .find(|c| c.provider.id == target.provider_id && c.model.id == target.model_id)
-            else {
-                continue;
-            };
-            if !has_required_tags(cand) {
-                continue;
-            }
-            ranked.push((
-                cand,
-                RouteEndpoint {
-                    provider_id: target.provider_id.clone(),
-                    model_id: target.model_id.clone(),
-                    max_attempts: target.max_attempts.clamp(1, 5),
-                    timeout_ms: target.timeout_ms,
-                    retry_status_codes: target.retry_status_codes.clone(),
-                },
-                target.weight,
-            ));
-        }
-    }
-
-    if ranked.is_empty() {
-        return if had_suspended_explicit {
-            DeclarativeEvalOutcome::AllSuspended
-        } else {
-            DeclarativeEvalOutcome::NoEligibleCandidates
-        };
-    }
-
-    let strategy_label = match &cfg.strategy {
-        DeclarativeRouteStrategy::Priority => "priority",
-        DeclarativeRouteStrategy::LowestLatency { metric } => {
-            let use_p95 = metric.as_deref() == Some("p95");
-            ranked.sort_by(|(a, _, _), (b, _, _)| {
-                let lat = |c: &CandidateItem| {
-                    let primary = if use_p95 {
-                        c.metrics.p95_latency_ms
-                    } else {
-                        c.metrics.avg_latency_ms
-                    };
-                    let val = primary.or(c.metrics.avg_ttft_ms);
-                    match val {
-                        Some(v) if c.metrics.sample_count > 0 && v > 0.0 => v,
-                        _ => f64::INFINITY,
-                    }
-                };
-                lat(a).total_cmp(&lat(b)).then_with(|| {
-                    a.metrics
-                        .error_rate
-                        .unwrap_or(0.0)
-                        .total_cmp(&b.metrics.error_rate.unwrap_or(0.0))
-                })
-            });
-            if use_p95 {
-                "lowest_latency_p95"
-            } else {
-                "lowest_latency_avg"
-            }
-        }
-        DeclarativeRouteStrategy::FastestTps => {
-            ranked.sort_by(|(a, _, _), (b, _, _)| {
-                let tps = |c: &CandidateItem| {
-                    c.metrics
-                        .avg_decode_tps
-                        .filter(|v| *v > 0.0)
-                        .unwrap_or(-1.0)
-                };
-                tps(b).total_cmp(&tps(a)).then_with(|| {
-                    a.metrics
-                        .error_rate
-                        .unwrap_or(0.0)
-                        .total_cmp(&b.metrics.error_rate.unwrap_or(0.0))
-                })
-            });
-            "fastest_tps"
-        }
-        DeclarativeRouteStrategy::LowestErrorRate => {
-            ranked.sort_by(|(a, _, _), (b, _, _)| {
-                a.metrics
-                    .error_rate
-                    .unwrap_or(0.0)
-                    .total_cmp(&b.metrics.error_rate.unwrap_or(0.0))
-                    .then_with(|| {
-                        a.metrics
-                            .avg_latency_ms
-                            .unwrap_or(f64::INFINITY)
-                            .total_cmp(&b.metrics.avg_latency_ms.unwrap_or(f64::INFINITY))
-                    })
-            });
-            "lowest_error_rate"
-        }
-        DeclarativeRouteStrategy::Weighted => {
-            let total_weight: u64 = ranked.iter().map(|(_, _, w)| u64::from(*w)).sum();
-            if total_weight > 0 {
-                let seed = u128::from_be_bytes(*request_uid.as_bytes());
-                let ticket = u64::try_from(seed % u128::from(total_weight)).unwrap_or(0);
-                let mut acc = 0u64;
-                let mut winner_idx = 0usize;
-                for (i, (_, _, w)) in ranked.iter().enumerate() {
-                    acc = acc.saturating_add(u64::from(*w));
-                    if ticket < acc {
-                        winner_idx = i;
-                        break;
-                    }
-                }
-                let primary = ranked.remove(winner_idx);
-                ranked.sort_by(|(_, _, wa), (_, _, wb)| wb.cmp(wa));
-                ranked.insert(0, primary);
-            }
-            "weighted"
-        }
-    };
-
-    let max_fallbacks = usize::from(cfg.max_fallbacks.unwrap_or(3));
-    let mut endpoints: Vec<RouteEndpoint> = ranked
-        .into_iter()
-        .take(1 + max_fallbacks)
-        .map(|(_, ep, _)| ep)
-        .collect();
-
-    // Respect ingress max_attempts budget cleanly without throwing errors for declarative routes.
-    if let Some(budget) = constraints.max_attempts {
-        let mut remaining = budget;
-        let mut budgeted = Vec::new();
-        for mut ep in endpoints {
-            if remaining == 0 {
-                break;
-            }
-            ep.max_attempts = ep.max_attempts.min(remaining).max(1);
-            remaining = remaining.saturating_sub(ep.max_attempts);
-            budgeted.push(ep);
-        }
-        endpoints = budgeted;
-    }
-
-    let mut iter = endpoints.into_iter();
-    let Some(target) = iter.next() else {
-        return DeclarativeEvalOutcome::NoEligibleCandidates;
-    };
-    let fallbacks: Vec<RouteEndpoint> = iter.collect();
-    DeclarativeEvalOutcome::Selected(RouteSelection {
-        rule_id: rule.id.clone(),
-        target,
-        fallbacks,
-        reason: Some(format!("declarative:{}:{strategy_label}", rule.slug)),
-        rewrite_response_model: cfg.rewrite_response_model,
-    })
-}
-
-/// Result of evaluating a single declarative route rule.
-enum DeclarativeEvalOutcome {
-    /// Request did not match `routeConfig.match`.
-    SkippedByMatch,
-    /// Rule matched, but no enabled/eligible candidates exist in the pool.
-    NoEligibleCandidates,
-    /// All explicit targets in this rule are currently suspended.
-    AllSuspended,
-    /// Rule selected a valid primary + fallback route.
-    Selected(RouteSelection),
-}
-
-/// Executes enabled routes (declarative zero-VM or `onRoute` scripts) in position order until
-/// one selects a route or rejects.
+/// Executes enabled `onRoute` script rules in position order until one selects a route or rejects.
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 async fn run_route_hooks(
     catalog: &RuntimeCatalog,
@@ -936,7 +675,6 @@ async fn run_route_hooks(
     project: &ProjectConfig,
     call_model: &CallModelConfig,
     model_type: ModelType,
-    request_uid: Uuid,
     ingress_headers: &BTreeMap<String, String>,
     mut ctx: ScriptContext,
     constraints: &IngressConstraints,
@@ -968,7 +706,7 @@ async fn run_route_hooks(
                     "slug": rule.slug,
                     "name": rule.name,
                     "modelType": rule_mt.as_str(),
-                    "mode": if rule.route_config.is_some() { "declarative" } else { "script" },
+                    "mode": "script",
                     "outcome": "skipped_by_type",
                     "detail": format!("Route scoped to '{}', request is '{}'", rule_mt.as_str(), model_type.as_str()),
                 }));
@@ -983,117 +721,7 @@ async fn run_route_hooks(
             .filter(|unit| unit.hooks.iter().any(|hook| hook == "onRoute"))
             .collect();
 
-        // Pure declarative route (zero VM entry!).
         if route_units.is_empty() {
-            if let Some(cfg) = rule.route_config.as_ref() {
-                match evaluate_declarative_route(
-                    rule,
-                    cfg,
-                    project,
-                    call_model,
-                    ctx.request.signals.is_stream,
-                    request_uid,
-                    &candidates,
-                    constraints,
-                    health,
-                ) {
-                    DeclarativeEvalOutcome::SkippedByMatch => {
-                        if let Some(t) = trace.as_deref_mut() {
-                            t.push(json!({
-                                "ruleId": rule.id,
-                                "slug": rule.slug,
-                                "name": rule.name,
-                                "modelType": rule.model_type.map(ModelType::as_str),
-                                "mode": "declarative",
-                                "outcome": "skipped_by_match",
-                                "detail": "Request did not match declarative project/callModel/stream filters",
-                            }));
-                        }
-                    }
-                    DeclarativeEvalOutcome::NoEligibleCandidates => {
-                        if let Some(t) = trace.as_deref_mut() {
-                            t.push(json!({
-                                "ruleId": rule.id,
-                                "slug": rule.slug,
-                                "name": rule.name,
-                                "modelType": rule.model_type.map(ModelType::as_str),
-                                "mode": "declarative",
-                                "outcome": "skipped_by_no_candidates",
-                                "detail": "No eligible upstream candidates matched configured targets/tags",
-                            }));
-                        }
-                    }
-                    DeclarativeEvalOutcome::AllSuspended => {
-                        blocked = true;
-                        if let Some(t) = trace.as_deref_mut() {
-                            t.push(json!({
-                                "ruleId": rule.id,
-                                "slug": rule.slug,
-                                "name": rule.name,
-                                "modelType": rule.model_type.map(ModelType::as_str),
-                                "mode": "declarative",
-                                "outcome": "all_suspended",
-                                "detail": "All configured target providers are suspended",
-                            }));
-                        }
-                    }
-                    DeclarativeEvalOutcome::Selected(sel) => {
-                        validate_route_selection(
-                            catalog,
-                            model_type,
-                            &candidates,
-                            &sel.target,
-                            &sel.fallbacks,
-                            constraints,
-                        )
-                        .with_context(|| {
-                            format!(
-                                "declarative route '{}' ('{}') selected an invalid route",
-                                rule.name, rule.id
-                            )
-                        })
-                        .map_err(RouteHookError::Failed)?;
-                        if let Some(t) = trace.as_deref_mut() {
-                            t.push(json!({
-                                "ruleId": rule.id,
-                                "slug": rule.slug,
-                                "name": rule.name,
-                                "modelType": rule.model_type.map(ModelType::as_str),
-                                "mode": "declarative",
-                                "outcome": "selected",
-                                "detail": sel.reason.as_deref().unwrap_or("declarative"),
-                                "target": &sel.target,
-                                "fallbacks": &sel.fallbacks,
-                            }));
-                        }
-                        selected = Some(sel);
-                        break;
-                    }
-                }
-            }
-            continue;
-        }
-
-        // Optional declarative match pre-filter even when script hooks exist.
-        if let Some(cfg) = rule.route_config.as_ref()
-            && !matches_declarative_predicate(
-                cfg,
-                project,
-                call_model,
-                ctx.request.signals.is_stream,
-            )
-        {
-            if let Some(t) = trace.as_deref_mut() {
-                t.push(json!({
-                    "ruleId": rule.id,
-                    "slug": rule.slug,
-                    "name": rule.name,
-                    "modelType": rule.model_type.map(ModelType::as_str),
-                    "mode": "hybrid",
-                    "outcome": "skipped_by_match",
-                    "detail": "Skipped script execution via declarative match pre-filter",
-                }));
-            }
             continue;
         }
 
@@ -1631,7 +1259,6 @@ pub async fn simulate_routing(
         project,
         call_model,
         model_type,
-        request_uid,
         &ingress_headers,
         ctx,
         &constraints,
@@ -1970,7 +1597,6 @@ mod tests {
                     name: "Guard".to_string(),
                     icon: "route".to_string(),
                     model_type: None,
-                    route_config: None,
                     enabled: true,
                     position: 0,
                     scripts: r1_scripts,
@@ -1982,7 +1608,6 @@ mod tests {
                     name: "Smart Route".to_string(),
                     icon: "route".to_string(),
                     model_type: None,
-                    route_config: None,
                     enabled: true,
                     position: 1,
                     scripts: r2_scripts,

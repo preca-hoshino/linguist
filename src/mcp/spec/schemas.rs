@@ -101,7 +101,6 @@ pub(super) fn build_schemas() -> Value {
                 "icon": { "type": "string" },
                 "enabled": { "type": "boolean", "default": true },
                 "modelType": { "type": ["string", "null"], "enum": ["chat", "rerank", "embedding", "decision", "image", null], "description": "Optional model type scope (null = global)" },
-                "routeConfig": { "type": ["object", "null"], "description": "Optional declarative zero-VM route config" },
                 "scripts": { "type": "array", "items": { "$ref": "#/components/schemas/ScriptItem" } },
                 "expectedRevision": { "type": "integer" }
             }
