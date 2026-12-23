@@ -2,29 +2,45 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   AlertTriangle,
+  Braces,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Copy,
   FlaskConical,
   Loader2,
   Play,
+  RotateCcw,
   SkipForward,
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/auth-provider";
 import { cn } from "@/lib/utils";
+import { LobeIcon } from "@/components/lobe-icon";
+import {
+  SearchableSelect,
+  type SearchableSelectOption,
+} from "@/components/searchable-select";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { catalogErrorMessage, listCatalog, simulateRoute } from "../api";
-import { buildProjectEndpointPath, MODEL_TYPE_META, normalizeModelType } from "../model-types";
+import {
+  buildProjectEndpointPath,
+  buildProjectEndpointUrl,
+  MODEL_TYPE_META,
+  normalizeModelType,
+} from "../model-types";
 import type {
   ModelType,
   ParentItem,
@@ -39,6 +55,114 @@ interface RouteSimulatorDialogProps {
   defaultModelType?: ModelType;
 }
 
+function AttemptPreviewCard({
+  preview,
+  index,
+  onCopyUrl,
+  copiedUrl,
+}: {
+  preview: RouteSimulationResult["attemptPreviews"][number];
+  index: number;
+  onCopyUrl: () => void;
+  copiedUrl: boolean;
+}) {
+  const { t } = useTranslation();
+  const [bodyExpanded, setBodyExpanded] = useState(index === 0);
+  const isPrimary = preview.role === "primary";
+
+  return (
+    <div
+      className={cn(
+        "overflow-hidden rounded-xl border bg-card/60 shadow-xs",
+        isPrimary ? "border-primary/35" : "border-border/80",
+      )}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-muted/20 px-3.5 py-2.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <Badge
+            variant={isPrimary ? "default" : "secondary"}
+            className="shrink-0 px-2 py-0 text-[10px]"
+          >
+            {isPrimary
+              ? t("catalogExtras.simulator.primary")
+              : t("catalogExtras.simulator.fallbackN", { index })}
+          </Badge>
+          <span className="truncate text-xs font-semibold text-foreground">
+            {preview.providerName}
+            <span className="mx-1 text-muted-foreground">/</span>
+            <span className="mono font-medium">{preview.modelName}</span>
+          </span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {preview.maxAttempts ? (
+            <Badge variant="outline" className="mono h-5 px-1.5 text-[10px] font-normal">
+              ×{preview.maxAttempts}
+            </Badge>
+          ) : null}
+          {preview.timeoutMs ? (
+            <Badge variant="outline" className="mono h-5 px-1.5 text-[10px] font-normal">
+              {preview.timeoutMs}ms
+            </Badge>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="space-y-2.5 p-3.5">
+        {preview.url ? (
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-background/80 px-2.5 py-1.5">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="mono shrink-0 text-[10px] font-semibold text-primary">POST</span>
+              <code className="mono truncate text-[11px] text-foreground">{preview.url}</code>
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
+              onClick={onCopyUrl}
+            >
+              {copiedUrl ? <Check className="size-3 text-emerald-500" /> : <Copy className="size-3" />}
+            </Button>
+          </div>
+        ) : null}
+
+        {preview.error ? (
+          <div className="rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            {preview.error}
+          </div>
+        ) : preview.rejected ? (
+          <div className="rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            <span className="mono font-semibold">HTTP {preview.rejected.statusCode}</span>
+            <span className="mx-1.5">·</span>
+            <span>{preview.rejected.message}</span>
+          </div>
+        ) : preview.body ? (
+          <div className="overflow-hidden rounded-lg border border-border/70 bg-zinc-950/95 text-zinc-100 dark:bg-zinc-900/90">
+            <button
+              type="button"
+              onClick={() => {
+                setBodyExpanded((v) => !v);
+              }}
+              className="flex w-full items-center justify-between px-3 py-1.5 text-[11px] font-medium text-zinc-300 transition-colors hover:bg-white/5 hover:text-white"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                {bodyExpanded ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+                <span>{t("catalogExtras.simulator.requestBody")}</span>
+              </span>
+              <span className="mono text-[10px] text-zinc-400">JSON</span>
+            </button>
+            {bodyExpanded ? (
+              <pre className="mono max-h-48 overflow-auto border-t border-white/10 p-3 text-[11px] leading-relaxed">
+                {JSON.stringify(preview.body, null, 2)}
+              </pre>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 export function RouteSimulatorDialog({
   open,
   onOpenChange,
@@ -48,15 +172,19 @@ export function RouteSimulatorDialog({
   const { csrfToken } = useAuth();
   const [projects, setProjects] = useState<ParentItem[]>([]);
   const [callModels, setCallModels] = useState<ProjectModel[]>([]);
+  const [loadingCatalog, setLoadingCatalog] = useState(false);
   const [projectId, setProjectId] = useState("");
   const [callModelId, setCallModelId] = useState("");
   const [bodyText, setBodyText] = useState("");
+  const [jsonError, setJsonError] = useState("");
   const [running, setRunning] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [result, setResult] = useState<RouteSimulationResult | null>(null);
 
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
+    setLoadingCatalog(true);
     void Promise.all([
       listCatalog("projects", "page_size=100", controller.signal),
       listCatalog("project-models", "page_size=100", controller.signal),
@@ -75,10 +203,14 @@ export function RouteSimulatorDialog({
             setCallModelId(preferredCm.id);
             const mt = normalizeModelType(preferredCm.modelType);
             setBodyText(JSON.stringify(MODEL_TYPE_META[mt].sampleBody(preferredCm.slug), null, 2));
+            setJsonError("");
           }
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingCatalog(false);
+      });
     return () => {
       controller.abort();
     };
@@ -98,6 +230,45 @@ export function RouteSimulatorDialog({
     [projectCallModels, callModelId],
   );
 
+  const projectOptions = useMemo<SearchableSelectOption[]>(
+    () =>
+      projects.map((p) => ({
+        value: p.id,
+        label: p.name || p.slug,
+        sublabel: p.slug,
+        icon: <LobeIcon slug={p.icon} label={p.name || p.slug} size={18} />,
+        badge: !p.enabled ? (
+          <Badge variant="outline" className="px-1.5 py-0 text-[10px] text-muted-foreground">
+            {t("common.disabled")}
+          </Badge>
+        ) : undefined,
+      })),
+    [projects, t],
+  );
+
+  const modelOptions = useMemo<SearchableSelectOption[]>(
+    () =>
+      projectCallModels.map((cm) => ({
+        value: cm.id,
+        label: cm.name || cm.slug,
+        sublabel: cm.slug,
+        searchText: cm.modelType,
+        icon: <LobeIcon slug={cm.icon} label={cm.name || cm.slug} size={18} />,
+        badge: <ModelTypeBadge type={cm.modelType} compact />,
+      })),
+    [projectCallModels],
+  );
+
+  function applySample(cm: ProjectModel | null) {
+    if (!cm) {
+      setBodyText("{}");
+    } else {
+      const mt = normalizeModelType(cm.modelType);
+      setBodyText(JSON.stringify(MODEL_TYPE_META[mt].sampleBody(cm.slug), null, 2));
+    }
+    setJsonError("");
+  }
+
   function selectProject(nextProjectId: string) {
     setProjectId(nextProjectId);
     setResult(null);
@@ -106,24 +277,34 @@ export function RouteSimulatorDialog({
       (defaultModelType ? matching.find((c) => c.modelType === defaultModelType) : null) ??
       matching[0] ??
       null;
-    if (preferred) {
-      setCallModelId(preferred.id);
-      const mt = normalizeModelType(preferred.modelType);
-      setBodyText(JSON.stringify(MODEL_TYPE_META[mt].sampleBody(preferred.slug), null, 2));
-    } else {
-      setCallModelId("");
-      setBodyText("{}");
-    }
+    setCallModelId(preferred?.id ?? "");
+    applySample(preferred);
   }
 
   function selectCallModel(nextCmId: string) {
     setCallModelId(nextCmId);
     setResult(null);
-    const cm = projectCallModels.find((c) => c.id === nextCmId);
-    if (cm) {
-      const mt = normalizeModelType(cm.modelType);
-      setBodyText(JSON.stringify(MODEL_TYPE_META[mt].sampleBody(cm.slug), null, 2));
+    const cm = projectCallModels.find((c) => c.id === nextCmId) ?? null;
+    applySample(cm);
+  }
+
+  function formatBodyJson() {
+    try {
+      const parsed: unknown = JSON.parse(bodyText || "{}");
+      setBodyText(JSON.stringify(parsed, null, 2));
+      setJsonError("");
+    } catch {
+      setJsonError(t("catalogExtras.simulator.errInvalidJson"));
     }
+  }
+
+  function copyValue(id: string, value: string) {
+    void navigator.clipboard.writeText(value);
+    setCopiedId(id);
+    toast.success(t("common.copied"));
+    window.setTimeout(() => {
+      setCopiedId((cur) => (cur === id ? null : cur));
+    }, 1500);
   }
 
   async function runSimulation() {
@@ -138,7 +319,9 @@ export function RouteSimulatorDialog({
         throw new Error("Body must be a JSON object");
       }
       parsedBody = parsed as Record<string, unknown>;
+      setJsonError("");
     } catch {
+      setJsonError(t("catalogExtras.simulator.errInvalidJson"));
       toast.error(t("catalogExtras.simulator.errInvalidJson"));
       return;
     }
@@ -166,117 +349,171 @@ export function RouteSimulatorDialog({
   const endpointPath = selectedProject
     ? buildProjectEndpointPath(selectedProject.slug, effectiveType)
     : "/model/{project}/v1/...";
+  const endpointUrl = selectedProject
+    ? buildProjectEndpointUrl(selectedProject.slug, effectiveType)
+    : "";
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[88vh] w-[94vw] max-w-4xl flex-col gap-0 overflow-hidden p-0">
-        <DialogHeader className="border-b border-border/80 px-5 py-4 text-start">
-          <div className="flex items-center gap-2.5">
-            <div className="flex size-9 items-center justify-center rounded-xl border border-primary/30 bg-primary/10 text-primary">
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent
+        side="right"
+        className="flex h-full w-full flex-col gap-0 p-0 sm:max-w-xl md:max-w-[640px]"
+      >
+        <SheetHeader className="border-b border-border/75 px-5 py-4 text-start">
+          <div className="flex items-center gap-3 pe-8">
+            <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-primary/25 bg-primary/10 text-primary">
               <FlaskConical className="size-4.5" />
             </div>
-            <div>
-              <DialogTitle className="text-base font-semibold">
+            <div className="min-w-0 flex-1">
+              <SheetTitle className="text-base font-semibold tracking-tight">
                 {t("catalogExtras.simulator.title")}
-              </DialogTitle>
-              <DialogDescription className="text-xs">
+              </SheetTitle>
+              <SheetDescription className="text-xs">
                 {t("catalogExtras.simulator.desc")}
-              </DialogDescription>
+              </SheetDescription>
             </div>
           </div>
-        </DialogHeader>
+        </SheetHeader>
 
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
-          {/* Input Controls */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-5">
+          {/* Request Configuration Section */}
+          <section className="space-y-3.5 rounded-xl border border-border/80 bg-card/50 p-4 shadow-xs">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="sim-project" className="text-xs font-medium text-muted-foreground">
+                  {t("catalogExtras.simulator.project")}
+                </Label>
+                <SearchableSelect
+                  id="sim-project"
+                  ariaLabel={t("catalogExtras.simulator.project")}
+                  value={projectId}
+                  options={projectOptions}
+                  onSelect={selectProject}
+                  placeholder={t("catalogExtras.simulator.selectProject")}
+                  searchPlaceholder={t("quickConnect.searchPlaceholder")}
+                  emptyText={t("quickConnect.emptyOptions")}
+                  loading={loadingCatalog}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="sim-model" className="text-xs font-medium text-muted-foreground">
+                  {t("catalogExtras.simulator.callModel")}
+                </Label>
+                <SearchableSelect
+                  id="sim-model"
+                  ariaLabel={t("catalogExtras.simulator.callModel")}
+                  value={callModelId}
+                  options={modelOptions}
+                  onSelect={selectCallModel}
+                  placeholder={t("catalogExtras.simulator.selectCallModel")}
+                  searchPlaceholder={t("quickConnect.searchPlaceholder")}
+                  emptyText={t("quickConnect.model.noModels")}
+                  loading={loadingCatalog}
+                  disabled={!projectId}
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/75 bg-background/75 px-3 py-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <Badge variant="outline" className="mono shrink-0 px-1.5 py-0 text-[10px] font-semibold text-primary">
+                  POST
+                </Badge>
+                <code className="mono truncate text-xs text-foreground">{endpointPath}</code>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {selectedCallModel ? <ModelTypeBadge type={selectedCallModel.modelType} compact /> : null}
+                {endpointUrl ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-6.5 text-muted-foreground hover:text-foreground"
+                    onClick={() => {
+                      copyValue("sim-url", endpointUrl);
+                    }}
+                  >
+                    {copiedId === "sim-url" ? (
+                      <Check className="size-3 text-emerald-500" />
+                    ) : (
+                      <Copy className="size-3" />
+                    )}
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+
             <div className="space-y-1.5">
-              <Label className="text-xs font-medium text-muted-foreground">
-                {t("catalogExtras.simulator.project")}
-              </Label>
-              <select
-                value={projectId}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Label htmlFor="sim-body" className="text-xs font-medium text-muted-foreground">
+                  {t("catalogExtras.simulator.requestBody")}
+                </Label>
+                <div className="flex items-center gap-1">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 gap-1 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+                    onClick={formatBodyJson}
+                  >
+                    <Braces className="size-3" />
+                    <span>JSON</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 gap-1 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+                    disabled={!selectedCallModel}
+                    onClick={() => {
+                      applySample(selectedCallModel);
+                    }}
+                  >
+                    <RotateCcw className="size-3" />
+                    <span>{t("common.reset")}</span>
+                  </Button>
+                </div>
+              </div>
+              <Textarea
+                id="sim-body"
+                value={bodyText}
                 onChange={(e) => {
-                  selectProject(e.target.value);
+                  setBodyText(e.target.value);
+                  if (jsonError) setJsonError("");
                 }}
-                className="h-9 w-full rounded-lg border border-input bg-background px-2.5 text-xs text-foreground"
-              >
-                <option value="">{t("catalogExtras.simulator.selectProject")}</option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name || p.slug} ({p.slug})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label className="text-xs font-medium text-muted-foreground">
-                {t("catalogExtras.simulator.callModel")}
-              </Label>
-              <select
-                value={callModelId}
-                onChange={(e) => {
-                  selectCallModel(e.target.value);
+                onKeyDown={(e) => {
+                  if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !running && projectId && callModelId) {
+                    e.preventDefault();
+                    void runSimulation();
+                  }
                 }}
-                className="h-9 w-full rounded-lg border border-input bg-background px-2.5 text-xs text-foreground"
-              >
-                <option value="">{t("catalogExtras.simulator.selectCallModel")}</option>
-                {projectCallModels.map((cm) => (
-                  <option key={cm.id} value={cm.id}>
-                    [{cm.modelType.toUpperCase()}] {cm.name || cm.slug} ({cm.slug})
-                  </option>
-                ))}
-              </select>
+                rows={7}
+                className={cn(
+                  "mono rounded-lg bg-background/85 text-xs leading-relaxed",
+                  jsonError && "border-destructive focus-visible:ring-destructive/30",
+                )}
+              />
+              {jsonError ? <p className="text-[11px] text-destructive">{jsonError}</p> : null}
             </div>
-          </div>
+          </section>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/75 bg-muted/30 px-3 py-2">
-            <div className="flex items-center gap-2">
-              <Badge variant="outline" className="mono text-[10px] font-semibold">
-                POST
-              </Badge>
-              <code className="mono text-xs text-foreground">{endpointPath}</code>
+          {/* Simulation Output */}
+          {!result ? (
+            <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border/80 bg-muted/15 px-6 py-10 text-center">
+              <FlaskConical className="size-6 text-muted-foreground/60" />
+              <p className="text-xs font-medium text-muted-foreground">
+                {t("catalogExtras.simulator.desc")}
+              </p>
             </div>
-            {selectedCallModel ? <ModelTypeBadge type={selectedCallModel.modelType} /> : null}
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <Label className="text-xs font-medium text-muted-foreground">
-                {t("catalogExtras.simulator.requestBody")}
-              </Label>
-              <Button
-                type="button"
-                size="sm"
-                className="h-7.5 gap-1.5 px-3 text-xs"
-                disabled={running || !projectId || !callModelId}
-                onClick={() => {
-                  void runSimulation();
-                }}
-              >
-                {running ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
-                <span>{running ? t("catalogExtras.simulator.running") : t("catalogExtras.simulator.run")}</span>
-              </Button>
-            </div>
-            <Textarea
-              value={bodyText}
-              onChange={(e) => {
-                setBodyText(e.target.value);
-              }}
-              rows={5}
-              className="mono text-xs"
-            />
-          </div>
-
-          {/* Simulation Result */}
-          {result ? (
-            <div className="space-y-4 border-t border-border/80 pt-4">
+          ) : (
+            <div className="space-y-4">
               {/* Outcome Banner */}
               <div
                 className={cn(
                   "flex items-start gap-2.5 rounded-xl border p-3.5",
                   result.ok
-                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200"
+                    ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200"
                     : "border-destructive/40 bg-destructive/10 text-destructive",
                 )}
               >
@@ -299,7 +536,7 @@ export function RouteSimulatorDialog({
                           })}
                     </span>
                     {result.selectedRule?.reason ? (
-                      <Badge variant="outline" className="mono text-[10px]">
+                      <Badge variant="outline" className="mono h-5 px-1.5 text-[10px]">
                         {result.selectedRule.reason}
                       </Badge>
                     ) : null}
@@ -316,160 +553,173 @@ export function RouteSimulatorDialog({
 
               {/* Candidate Pool Isolation Stats */}
               {result.candidateStats ? (
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  <div className="rounded-lg border border-border/75 bg-card/50 px-3 py-2">
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                  <div className="rounded-xl border border-border/80 bg-card/55 px-3 py-2.5">
                     <div className="text-[11px] text-muted-foreground">
                       {t("catalogExtras.simulator.statMatching")}
                     </div>
-                    <div className="mono text-base font-semibold text-foreground">
+                    <div className="mono mt-0.5 text-lg font-semibold tabular-nums text-foreground">
                       {result.candidateStats.matchingType}
                     </div>
                   </div>
-                  <div className="rounded-lg border border-border/75 bg-card/50 px-3 py-2">
+                  <div className="rounded-xl border border-border/80 bg-card/55 px-3 py-2.5">
                     <div className="text-[11px] text-muted-foreground">
                       {t("catalogExtras.simulator.statIsolated")}
                     </div>
-                    <div className="mono text-base font-semibold text-muted-foreground">
+                    <div className="mono mt-0.5 text-lg font-semibold tabular-nums text-muted-foreground">
                       {result.candidateStats.excludedByType}
                     </div>
                   </div>
-                  <div className="rounded-lg border border-border/75 bg-card/50 px-3 py-2">
+                  <div className="rounded-xl border border-border/80 bg-card/55 px-3 py-2.5">
                     <div className="text-[11px] text-muted-foreground">
                       {t("catalogExtras.simulator.statSuspended")}
                     </div>
-                    <div className="mono text-base font-semibold text-amber-600 dark:text-amber-400">
+                    <div className="mono mt-0.5 text-lg font-semibold tabular-nums text-amber-600 dark:text-amber-400">
                       {result.candidateStats.excludedSuspended}
                     </div>
                   </div>
-                  <div className="rounded-lg border border-border/75 bg-card/50 px-3 py-2">
+                  <div className="rounded-xl border border-border/80 bg-card/55 px-3 py-2.5">
                     <div className="text-[11px] text-muted-foreground">
                       {t("catalogExtras.simulator.statRulesChecked")}
                     </div>
-                    <div className="mono text-base font-semibold text-foreground">
+                    <div className="mono mt-0.5 text-lg font-semibold tabular-nums text-foreground">
                       {result.trace.length}
                     </div>
                   </div>
                 </div>
               ) : null}
 
-              {/* Rule Execution Trace */}
+              {/* Rule Execution Trace Timeline */}
               {result.trace.length > 0 ? (
-                <div className="space-y-2">
-                  <div className="text-xs font-semibold text-foreground">
-                    {t("catalogExtras.simulator.traceTitle")}
+                <section className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-semibold text-foreground">
+                      {t("catalogExtras.simulator.traceTitle")}
+                    </h3>
+                    <Badge variant="secondary" className="mono h-5 px-1.5 text-[10px]">
+                      {result.trace.length}
+                    </Badge>
                   </div>
-                  <div className="space-y-1.5">
+                  <div className="rounded-xl border border-border/80 bg-card/45 p-3.5">
                     {result.trace.map((step, idx) => {
                       const isSelected = step.outcome === "selected";
                       const isRejected = step.outcome === "rejected";
+                      const isLast = idx === result.trace.length - 1;
                       return (
-                        <div
-                          key={`${step.ruleId}:${idx}`}
-                          className={cn(
-                            "flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs",
-                            isSelected
-                              ? "border-emerald-500/40 bg-emerald-500/5"
-                              : isRejected
-                                ? "border-destructive/40 bg-destructive/5"
-                                : "border-border/70 bg-background/60",
-                          )}
-                        >
-                          <div className="flex min-w-0 items-center gap-2">
-                            <span className="mono text-[10px] text-muted-foreground">#{idx + 1}</span>
-                            {isSelected ? (
-                              <CheckCircle2 className="size-3.5 shrink-0 text-emerald-500" />
-                            ) : isRejected ? (
-                              <XCircle className="size-3.5 shrink-0 text-destructive" />
-                            ) : (
-                              <SkipForward className="size-3.5 shrink-0 text-muted-foreground" />
-                            )}
-                            <span className="truncate font-medium">{step.name || step.slug}</span>
-                            <ModelTypeBadge type={step.modelType} compact />
-                          </div>
-                          <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
-                            <span className="truncate">{step.detail}</span>
-                            <Badge
-                              variant={isSelected ? "default" : isRejected ? "destructive" : "secondary"}
-                              className="px-1.5 py-0 text-[10px]"
+                        <div key={`${step.ruleId}:${idx}`} className="relative flex gap-3">
+                          <div className="flex flex-col items-center">
+                            <span
+                              className={cn(
+                                "flex size-6 shrink-0 items-center justify-center rounded-full border",
+                                isSelected
+                                  ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                                  : isRejected
+                                    ? "border-destructive/40 bg-destructive/15 text-destructive"
+                                    : "border-border bg-muted/50 text-muted-foreground",
+                              )}
                             >
-                              {t(`catalogExtras.simulator.outcomes.${step.outcome}` as never, {
-                                defaultValue: step.outcome,
-                              })}
-                            </Badge>
+                              {isSelected ? (
+                                <CheckCircle2 className="size-3.5" />
+                              ) : isRejected ? (
+                                <XCircle className="size-3.5" />
+                              ) : (
+                                <SkipForward className="size-3.5" />
+                              )}
+                            </span>
+                            {!isLast ? <span aria-hidden="true" className="my-1 w-px flex-1 bg-border/80" /> : null}
+                          </div>
+                          <div className={cn("min-w-0 flex-1", !isLast && "pb-3.5")}>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex min-w-0 items-center gap-2">
+                                <span className="mono text-[10px] text-muted-foreground">#{idx + 1}</span>
+                                <span className="truncate text-xs font-medium text-foreground">
+                                  {step.name || step.slug}
+                                </span>
+                                <ModelTypeBadge type={step.modelType} compact />
+                              </div>
+                              <Badge
+                                variant={isSelected ? "default" : isRejected ? "destructive" : "secondary"}
+                                className="px-1.5 py-0 text-[10px]"
+                              >
+                                {t(`catalogExtras.simulator.outcomes.${step.outcome}` as never, {
+                                  defaultValue: step.outcome,
+                                })}
+                              </Badge>
+                            </div>
+                            {step.detail ? (
+                              <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+                                {step.detail}
+                              </p>
+                            ) : null}
                           </div>
                         </div>
                       );
                     })}
                   </div>
-                </div>
+                </section>
               ) : null}
 
               {/* Attempt Previews */}
               {result.attemptPreviews.length > 0 ? (
-                <div className="space-y-2">
-                  <div className="text-xs font-semibold text-foreground">
-                    {t("catalogExtras.simulator.previewsTitle")}
+                <section className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-semibold text-foreground">
+                      {t("catalogExtras.simulator.previewsTitle")}
+                    </h3>
+                    <Badge variant="secondary" className="mono h-5 px-1.5 text-[10px]">
+                      {result.attemptPreviews.length}
+                    </Badge>
                   </div>
-                  <div className="space-y-2">
-                    {result.attemptPreviews.map((prev, idx) => (
-                      <div
-                        key={`${prev.providerId}:${prev.modelId}:${idx}`}
-                        className="space-y-2 rounded-xl border border-border/80 bg-card/50 p-3"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <Badge variant={prev.role === "primary" ? "default" : "secondary"} className="text-[10px]">
-                              {prev.role === "primary"
-                                ? t("catalogExtras.simulator.primary")
-                                : t("catalogExtras.simulator.fallbackN", { index: idx })}
-                            </Badge>
-                            <span className="text-xs font-semibold">
-                              {prev.providerName} / {prev.modelName}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                            {prev.maxAttempts ? (
-                              <Badge variant="outline" className="mono text-[10px]">
-                                maxAttempts: {prev.maxAttempts}
-                              </Badge>
-                            ) : null}
-                            {prev.timeoutMs ? (
-                              <Badge variant="outline" className="mono text-[10px]">
-                                {prev.timeoutMs}ms
-                              </Badge>
-                            ) : null}
-                          </div>
-                        </div>
-
-                        {prev.url ? (
-                          <div className="flex items-center gap-2 rounded-md border border-border/60 bg-background/70 px-2.5 py-1.5">
-                            <Badge variant="outline" className="mono text-[10px]">
-                              POST
-                            </Badge>
-                            <code className="mono truncate text-[11px] text-foreground">{prev.url}</code>
-                          </div>
-                        ) : null}
-
-                        {prev.error ? (
-                          <p className="text-xs text-destructive">{prev.error}</p>
-                        ) : prev.rejected ? (
-                          <p className="text-xs text-destructive">
-                            HTTP {prev.rejected.statusCode}: {prev.rejected.message}
-                          </p>
-                        ) : prev.body ? (
-                          <pre className="mono max-h-40 overflow-auto rounded-md border border-border/60 bg-muted/40 p-2 text-[11px] leading-relaxed">
-                            {JSON.stringify(prev.body, null, 2)}
-                          </pre>
-                        ) : null}
-                      </div>
-                    ))}
+                  <div className="space-y-2.5">
+                    {result.attemptPreviews.map((prev, idx) => {
+                      const key = `${prev.providerId}:${prev.modelId}:${idx}`;
+                      return (
+                        <AttemptPreviewCard
+                          key={key}
+                          preview={prev}
+                          index={idx}
+                          copiedUrl={copiedId === `prev:${key}`}
+                          onCopyUrl={() => {
+                            if (prev.url) copyValue(`prev:${key}`, prev.url);
+                          }}
+                        />
+                      );
+                    })}
                   </div>
-                </div>
+                </section>
               ) : null}
             </div>
-          ) : null}
+          )}
         </div>
-      </DialogContent>
-    </Dialog>
+
+        {/* Sticky Action Footer */}
+        <div className="flex items-center justify-between gap-2 border-t border-border/75 bg-muted/15 px-5 py-3">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              onOpenChange(false);
+            }}
+          >
+            {t("common.close")}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            className="gap-1.5 px-4"
+            disabled={running || !projectId || !callModelId}
+            onClick={() => {
+              void runSimulation();
+            }}
+          >
+            {running ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
+            <span>
+              {running ? t("catalogExtras.simulator.running") : t("catalogExtras.simulator.run")}
+            </span>
+          </Button>
+        </div>
+      </SheetContent>
+    </Sheet>
   );
 }

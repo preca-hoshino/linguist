@@ -5,6 +5,7 @@ import { Separator } from "@/components/ui/separator";
 import { Header } from "@/components/layout/header";
 import { Main } from "@/components/layout/main";
 import { ProfileDropdown } from "@/components/profile-dropdown";
+import { QuickConnectButton } from "@/components/quick-connect/quick-connect-button";
 import { Search } from "@/components/search";
 import { GithubLink } from "@/components/github-link";
 import { RealtimeStatusBadge } from "@/components/realtime-status-badge";
@@ -22,6 +23,7 @@ export function SettingsPage() {
       <Header fixed>
         <Search className="me-auto" />
         <div className="flex items-center gap-2">
+          <QuickConnectButton />
           <RealtimeStatusBadge />
           <GithubLink />
           <LanguageSwitch />

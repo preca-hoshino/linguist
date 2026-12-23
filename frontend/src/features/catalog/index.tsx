@@ -15,6 +15,7 @@ import { Header } from "@/components/layout/header";
 import { Main } from "@/components/layout/main";
 import { LobeIcon } from "@/components/lobe-icon";
 import { ProfileDropdown } from "@/components/profile-dropdown";
+import { QuickConnectButton } from "@/components/quick-connect/quick-connect-button";
 import { RealtimeStatusBadge } from "@/components/realtime-status-badge";
 import { Search } from "@/components/search";
 import { ThemeSwitch } from "@/components/theme-switch";
@@ -561,6 +562,7 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
       <Header fixed>
         <Search className="me-auto" />
         <div className="flex items-center gap-2">
+          <QuickConnectButton />
           <RealtimeStatusBadge />
           <GithubLink />
           <LanguageSwitch />

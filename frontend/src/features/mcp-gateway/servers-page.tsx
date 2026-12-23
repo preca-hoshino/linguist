@@ -41,6 +41,7 @@ import { LanguageSwitch } from "@/components/language-switch";
 import { Header } from "@/components/layout/header";
 import { Main } from "@/components/layout/main";
 import { ProfileDropdown } from "@/components/profile-dropdown";
+import { QuickConnectButton } from "@/components/quick-connect/quick-connect-button";
 import { RealtimeStatusBadge } from "@/components/realtime-status-badge";
 import { Search } from "@/components/search";
 import { ThemeSwitch } from "@/components/theme-switch";
@@ -94,6 +95,7 @@ export function McpServersPage() {
 
   const urlEditId = searchParams.get("edit");
   const urlTab: McpEditorTab = searchParams.get("tab") === "scripts" ? "scripts" : "properties";
+  const urlScriptId = searchParams.get("script") ?? undefined;
   const activeEditor =
     editorState ??
     (urlEditId
@@ -539,6 +541,7 @@ export function McpServersPage() {
       <Header fixed>
         <Search className="me-auto min-w-0" />
         <div className="flex items-center gap-2">
+          <QuickConnectButton />
           <RealtimeStatusBadge />
           <GithubLink />
           <LanguageSwitch />
@@ -597,6 +600,7 @@ export function McpServersPage() {
           mode={activeEditor.mode}
           serverId={activeEditor.mode === "edit" ? activeEditor.serverId : undefined}
           initialTab={activeEditor.mode === "edit" ? activeEditor.initialTab : "properties"}
+          initialScriptId={activeEditor.mode === "edit" && !editorState ? urlScriptId : undefined}
           initialFocus={activeEditor.mode === "edit" ? activeEditor.initialFocus : undefined}
           onSaved={() => void load()}
           onClose={() => {
@@ -605,6 +609,7 @@ export function McpServersPage() {
               const next = new URLSearchParams(searchParams);
               next.delete("edit");
               next.delete("tab");
+              next.delete("script");
               setSearchParams(next, { replace: true });
             }
           }}

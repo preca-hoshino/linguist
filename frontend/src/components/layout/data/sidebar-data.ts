@@ -4,6 +4,7 @@ import {
   Activity,
   Bot,
   Boxes,
+  Cpu,
   FileCode2,
   FolderKanban,
   GitBranch,
@@ -29,8 +30,24 @@ export function getSidebarData(t: TFunction): { navGroups: NavGroupData[] } {
           },
           {
             title: t("nav.items.monitoring"),
-            url: "/data",
             icon: Activity,
+            items: [
+              {
+                title: t("monitoring.scopes.core"),
+                url: "/data?scope=core",
+                icon: Cpu,
+              },
+              {
+                title: t("monitoring.scopes.model"),
+                url: "/data?scope=model",
+                icon: Bot,
+              },
+              {
+                title: t("monitoring.scopes.mcp"),
+                url: "/data?scope=mcp",
+                icon: Plug,
+              },
+            ],
           },
         ],
       },

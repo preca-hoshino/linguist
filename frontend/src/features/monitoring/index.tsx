@@ -5,12 +5,12 @@ import { usePreferences } from "@/context/preferences-provider";
 import { useErrorToast } from "@/hooks/use-error-toast";
 import { useRealtimeSubscription } from "@/hooks/use-realtime-subscription";
 import { dateRangeBounds, isDateRangeLive, parseLocalDate } from "@/lib/date-range";
-import { cn } from "@/lib/utils";
 import { GithubLink } from "@/components/github-link";
 import { LanguageSwitch } from "@/components/language-switch";
 import { Header } from "@/components/layout/header";
 import { Main } from "@/components/layout/main";
 import { ProfileDropdown } from "@/components/profile-dropdown";
+import { QuickConnectButton } from "@/components/quick-connect/quick-connect-button";
 import { RealtimeStatusBadge } from "@/components/realtime-status-badge";
 import { Search } from "@/components/search";
 import { ThemeSwitch } from "@/components/theme-switch";
@@ -56,12 +56,6 @@ import type {
 } from "./types";
 
 type DataScope = "core" | "model" | "mcp";
-
-const SCOPES: { key: DataScope; labelKey: string }[] = [
-  { key: "core", labelKey: "monitoring.scopes.core" },
-  { key: "model", labelKey: "monitoring.scopes.model" },
-  { key: "mcp", labelKey: "monitoring.scopes.mcp" },
-];
 
 const CORE_TABS: { key: "scripts" | "runtime" | "storage" | "fx"; labelKey: string }[] = [
   { key: "scripts", labelKey: "monitoring.coreTabs.scripts" },
@@ -121,39 +115,14 @@ function parseRangeKey(raw: string | null, fallback: TimeRangeKey): TimeRangeKey
   return fallback;
 }
 
-const MonitoringHeader = memo(function MonitoringHeader({
-  scope,
-  onScopeChange,
-}: {
-  scope: DataScope;
-  onScopeChange: (next: DataScope) => void;
-}) {
-  const { t } = useTranslation();
+const MonitoringHeader = memo(function MonitoringHeader() {
   return (
     <Header fixed>
-      <nav aria-label={t("monitoring.scopes.ariaLabel")} className="flex items-center gap-4 lg:gap-6">
-        {SCOPES.map((item) => {
-          const active = scope === item.key;
-          return (
-            <button
-              key={item.key}
-              type="button"
-              aria-current={active ? "page" : undefined}
-              onClick={() => { onScopeChange(item.key); }}
-              className={cn(
-                "cursor-pointer whitespace-nowrap text-sm font-medium transition-colors hover:text-primary",
-                active ? "text-foreground" : "text-muted-foreground",
-              )}
-            >
-              {t(item.labelKey as never)}
-            </button>
-          );
-        })}
-      </nav>
-      <div className="ms-auto flex items-center gap-1 sm:gap-2">
-        <Search className="hidden min-w-0 sm:flex" />
+      <Search className="me-auto" />
+      <div className="flex items-center gap-2">
+        <QuickConnectButton />
         <RealtimeStatusBadge />
-        <span className="hidden sm:inline-flex"><GithubLink /></span>
+        <GithubLink />
         <LanguageSwitch />
         <ThemeSwitch />
         <ProfileDropdown />
@@ -167,7 +136,20 @@ export function DataMonitoringPage() {
   const { preferences } = usePreferences();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const scope = parseScope(searchParams.get("scope"));
+  const rawScope = searchParams.get("scope");
+  const scope = parseScope(rawScope);
+  useEffect(() => {
+    if (rawScope !== "core" && rawScope !== "model" && rawScope !== "mcp") {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.set("scope", "model");
+          return next;
+        },
+        { replace: true },
+      );
+    }
+  }, [rawScope, setSearchParams]);
   const activeTabs = scope === "core" ? CORE_TABS : scope === "model" ? MODEL_TABS : MCP_TABS;
   const rawTab = searchParams.get("tab");
   const activeTab = activeTabs.some((item) => item.key === rawTab)
@@ -330,15 +312,7 @@ export function DataMonitoringPage() {
 
   return (
     <>
-      <MonitoringHeader
-        scope={scope}
-        onScopeChange={(nextScope) => {
-          updateParams((next) => {
-            next.set("scope", nextScope);
-            next.delete("tab");
-          });
-        }}
-      />
+      <MonitoringHeader />
 
       <Main className="flex min-w-0 flex-1 flex-col gap-5">
         <div className="flex flex-wrap items-end justify-between gap-3">

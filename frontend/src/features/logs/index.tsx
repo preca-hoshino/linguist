@@ -14,6 +14,7 @@ import { LanguageSwitch } from "@/components/language-switch";
 import { Header } from "@/components/layout/header";
 import { Main } from "@/components/layout/main";
 import { ProfileDropdown } from "@/components/profile-dropdown";
+import { QuickConnectButton } from "@/components/quick-connect/quick-connect-button";
 import { RealtimeStatusBadge } from "@/components/realtime-status-badge";
 import { Search } from "@/components/search";
 import { ThemeSwitch } from "@/components/theme-switch";
@@ -33,6 +34,7 @@ const LogsHeader = memo(function LogsHeader() {
     <Header fixed>
       <Search className="me-auto min-w-0" />
       <div className="flex items-center gap-2">
+        <QuickConnectButton />
         <RealtimeStatusBadge />
         <GithubLink />
         <LanguageSwitch />
