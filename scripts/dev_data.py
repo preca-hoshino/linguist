@@ -1484,14 +1484,14 @@ def emit_live_pg_tick(psql_bin: str, db_url: str, rng: random.Random, model_pool
                     {'\'CNY\'' if amt > 0 else 'NULL'}, '{'priced' if amt > 0 else 'unpriced'}', true, true
                 );
                 INSERT INTO daily_model_stats (
-                    stat_date, project_id, provider_id, model_id, request_count, success_count,
+                    stat_date, model_type, project_id, provider_id, model_id, request_count, success_count,
                     input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
-                    reasoning_tokens, total_tokens, sum_ttft_ms, sum_generation_duration_ms, updated_at
+                    reasoning_tokens, total_tokens, sum_ttft_ms, sum_generation_duration_ms, sum_total_duration_ms, updated_at
                 ) VALUES (
-                    '{stat_date}', '{m['project_id']}', '{m['provider_id']}', '{m['model_id']}',
-                    1, {0 if is_err else 1}, {inp}, {out}, {cr}, 0, 0, {tot}, {ttft}, {gen_ms}, now()
+                    '{stat_date}', 'chat', '{m['project_id']}', '{m['provider_id']}', '{m['model_id']}',
+                    1, {0 if is_err else 1}, {inp}, {out}, {cr}, 0, 0, {tot}, {ttft}, {gen_ms}, {tot_ms}, now()
                 )
-                ON CONFLICT (stat_date, project_id, provider_id, model_id) DO UPDATE SET
+                ON CONFLICT (stat_date, model_type, project_id, provider_id, model_id) DO UPDATE SET
                     request_count = daily_model_stats.request_count + 1,
                     success_count = daily_model_stats.success_count + EXCLUDED.success_count,
                     input_tokens = daily_model_stats.input_tokens + EXCLUDED.input_tokens,
@@ -1500,6 +1500,7 @@ def emit_live_pg_tick(psql_bin: str, db_url: str, rng: random.Random, model_pool
                     total_tokens = daily_model_stats.total_tokens + EXCLUDED.total_tokens,
                     sum_ttft_ms = daily_model_stats.sum_ttft_ms + EXCLUDED.sum_ttft_ms,
                     sum_generation_duration_ms = daily_model_stats.sum_generation_duration_ms + EXCLUDED.sum_generation_duration_ms,
+                    sum_total_duration_ms = daily_model_stats.sum_total_duration_ms + EXCLUDED.sum_total_duration_ms,
                     updated_at = now();
                 INSERT INTO daily_model_cost_stats (stat_date, project_id, currency, total_amount, priced_count, unpriced_count, updated_at)
                 VALUES ('{stat_date}', '{m['project_id']}', 'CNY', {amt}, {1 if amt > 0 else 0}, {0 if amt > 0 else 1}, now())
@@ -1609,6 +1610,426 @@ def cmd_live_runtime(args: argparse.Namespace) -> None:
         print("\n[live-runtime] Stopped by user.")
 
 
+def cmd_seed_multimodel(args: argparse.Namespace) -> None:
+    """Idempotently augment the local PostgreSQL catalog & logs with all 6 multi-model types."""
+    psql_bin = find_psql()
+    db_url = read_local_db_url(args.db_url)
+    days = max(1, int(args.days))
+    rng = random.Random(20261225)
+
+    # Resolve existing active providers by slug (fallback to first available provider)
+    prov_out = run_local_psql(
+        psql_bin,
+        db_url,
+        "SELECT id || '|' || slug FROM catalog_providers WHERE NOT is_deleted ORDER BY position ASC;",
+        capture=True,
+    )
+    providers_by_slug: dict[str, str] = {}
+    first_provider_id = ""
+    for line in prov_out.splitlines():
+        parts = line.strip().split("|")
+        if len(parts) == 2 and parts[0]:
+            providers_by_slug[parts[1]] = parts[0]
+            if not first_provider_id:
+                first_provider_id = parts[0]
+
+    if not first_provider_id:
+        raise SystemExit("[seed-multimodel] No active providers found in catalog_providers.")
+
+    def pick_provider(*preferred_slugs: str) -> str:
+        for slug in preferred_slugs:
+            if slug in providers_by_slug:
+                return providers_by_slug[slug]
+        return first_provider_id
+
+    p_sf = pick_provider("siliconflow", "deepseek")
+    p_volc = pick_provider("volcengine", "siliconflow")
+    p_gcp = pick_provider("gcp", "antigravity-proxy")
+    p_moyuzi = pick_provider("moyuzi", "nijika", "lonnets")
+
+    proj_out = run_local_psql(
+        psql_bin,
+        db_url,
+        "SELECT id || '|' || slug FROM catalog_projects WHERE NOT is_deleted ORDER BY position ASC;",
+        capture=True,
+    )
+    projects_by_slug: dict[str, str] = {}
+    for line in proj_out.splitlines():
+        parts = line.strip().split("|")
+        if len(parts) == 2 and parts[0]:
+            projects_by_slug[parts[1]] = parts[0]
+
+    # Pick an existing chat provider model for rag-studio chat route demo
+    chat_pm_out = run_local_psql(
+        psql_bin,
+        db_url,
+        "SELECT provider_id || '|' || id FROM catalog_provider_models WHERE NOT is_deleted AND enabled AND model_type = 'chat' ORDER BY id LIMIT 3;",
+        capture=True,
+    )
+    chat_targets = [
+        {"providerId": line.split("|")[0], "modelId": line.split("|")[1], "maxAttempts": 1, "weight": 100}
+        for line in chat_pm_out.splitlines()
+        if "|" in line
+    ]
+
+    provider_models = [
+        # Rerank
+        ("mdl_aa100001", p_sf, "bge-reranker-v2-m3", "BGE Reranker v2 M3", "baai", "rerank", ["rerank", "multilingual", "fast"], {"url": "https://api.siliconflow.cn/v1/rerank", "upstreamModel": "BAAI/bge-reranker-v2-m3"}),
+        ("mdl_aa100002", p_volc, "qwen3-rerank-8b", "Qwen3 Rerank 8B", "qwen-color", "rerank", ["rerank", "qwen"], {"url": "https://ark.cn-beijing.volces.com/api/v3/rerank", "upstreamModel": "qwen3-rerank-8b"}),
+        ("mdl_aa100003", p_moyuzi, "bce-reranker-base-v1", "BCE Reranker Base v1", "netease", "rerank", ["rerank", "cn"], {"url": "https://api.example.test/v1/rerank", "upstreamModel": "bce-reranker-base_v1"}),
+        # Embedding
+        ("mdl_aa200001", p_sf, "bge-m3", "BGE-M3 1024d", "baai", "embedding", ["embedding", "multilingual", "1024d"], {"url": "https://api.siliconflow.cn/v1/embeddings", "upstreamModel": "BAAI/bge-m3"}),
+        ("mdl_aa200002", p_volc, "doubao-embedding-large", "豆包 Embedding Large", "doubao-color", "embedding", ["embedding", "cn", "2048d"], {"url": "https://ark.cn-beijing.volces.com/api/v3/embeddings", "upstreamModel": "doubao-embedding-large-text-250515"}),
+        ("mdl_aa200003", p_gcp, "text-embedding-3-large", "Text Embedding 3 Large", "openai", "embedding", ["embedding", "3072d"], {"url": "https://api.openai.com/v1/embeddings", "upstreamModel": "text-embedding-3-large"}),
+        # Decision
+        ("mdl_aa300001", p_sf, "intent-router-guard-v2", "意图分类与风控决策 v2", "qwen-color", "decision", ["decision", "guardrail", "low-latency"], {"url": "https://api.siliconflow.cn/v1/decisions", "upstreamModel": "linguist-decision-v2"}),
+        ("mdl_aa300002", p_volc, "doubao-risk-scorer", "豆包业务风控评分模型", "doubao-color", "decision", ["decision", "risk-score"], {"url": "https://ark.cn-beijing.volces.com/api/v3/decisions", "upstreamModel": "doubao-risk-scorer-v1"}),
+        # Image Generation (demo placeholder URLs)
+        ("mdl_aa400001", p_sf, "flux-1-pro", "FLUX.1 Pro 文生图", "flux", "image", ["image-gen", "photorealistic", "hd"], {"url": "https://api.siliconflow.cn/v1/images/generations", "upstreamModel": "black-forest-labs/FLUX.1-pro"}),
+        ("mdl_aa400002", p_volc, "seedream-3-0", "即梦 Seedream 3.0 文生图", "doubao-color", "image", ["image-gen", "cn-typography"], {"url": "https://ark.cn-beijing.volces.com/api/v3/images/generations", "upstreamModel": "doubao-seedream-3-0-t2i-250415"}),
+        ("mdl_aa400003", p_gcp, "imagen-3-demo", "Imagen 3 图片生成 (演示占位)", "gemini-color", "image", ["image-gen", "studio"], {"url": "https://generativelanguage.googleapis.com/v1beta/openai/images/generations", "upstreamModel": "imagen-3.0-generate-002"}),
+    ]
+
+    stmts: list[str] = ["BEGIN;"]
+
+    # Upsert showcase provider models (pure OpenAI format) with declaration scripts
+    for idx, (mid, pid, slug, name, icon, mtype, tags, meta) in enumerate(provider_models):
+        pos = 200 + idx
+        tags_sql = "ARRAY[" + ",".join(sql_literal(t) for t in tags) + "]::text[]"
+        stmts.append(
+            f"""
+            INSERT INTO catalog_provider_models (
+                id, provider_id, slug, position, name, icon, enabled,
+                model_type, derived_tags, derived_meta, derived_hooks, is_deleted, deleted_at, updated_at
+            ) VALUES (
+                {sql_literal(mid)}, {sql_literal(pid)}, {sql_literal(slug)}, {pos}, {sql_literal(name)},
+                {sql_literal(icon)}, true, {sql_literal(mtype)},
+                {tags_sql}, {sql_literal(meta)}, '{{}}'::text[], false, NULL, now()
+            )
+            ON CONFLICT (id) DO UPDATE SET
+                provider_id = EXCLUDED.provider_id,
+                slug = EXCLUDED.slug,
+                name = EXCLUDED.name,
+                icon = EXCLUDED.icon,
+                enabled = true,
+                model_type = EXCLUDED.model_type,
+                derived_tags = EXCLUDED.derived_tags,
+                derived_meta = EXCLUDED.derived_meta,
+                derived_hooks = '{{}}'::text[],
+                is_deleted = false,
+                deleted_at = NULL,
+                updated_at = now();
+            """.strip()
+        )
+        decl_sid = "scr_" + mid[4:]
+        decl_code = (
+            f"export const tags = {json.dumps(tags, ensure_ascii=False)};\n"
+            f"export const meta = {json.dumps(meta, ensure_ascii=False)};\n"
+        )
+        stmts.append(
+            f"""
+            INSERT INTO catalog_scripts (
+                id, owner_type, provider_model_id, slug, position, name, enabled, code,
+                derived_tags, derived_meta, derived_hooks, is_deleted, deleted_at, updated_at
+            ) VALUES (
+                {sql_literal(decl_sid)}, 'provider_model', {sql_literal(mid)}, 'endpoint-meta', 0,
+                '端点与标签声明', true, {sql_literal(decl_code)},
+                {tags_sql}, {sql_literal(meta)}, '{{}}'::text[], false, NULL, now()
+            )
+            ON CONFLICT (id) DO UPDATE SET
+                slug = EXCLUDED.slug,
+                name = EXCLUDED.name,
+                code = EXCLUDED.code,
+                derived_tags = EXCLUDED.derived_tags,
+                derived_meta = EXCLUDED.derived_meta,
+                derived_hooks = '{{}}'::text[],
+                is_deleted = false,
+                deleted_at = NULL,
+                updated_at = now();
+            """.strip()
+        )
+
+    # Upsert showcase 5-type project `rag-studio`
+    stmts.append(
+        """
+        INSERT INTO catalog_projects (
+            id, slug, position, name, icon, enabled, api_key, allowed_model_types,
+            derived_tags, derived_meta, derived_hooks, is_deleted, deleted_at, updated_at
+        ) VALUES (
+            'prj_aa000001', 'rag-studio', 200, '全模态 RAG & 创意工坊', 'dify-color', true,
+            'lin-proj-rag-studio-multimodel-demo-key', '{}'::text[],
+            ARRAY['rag','multimodal']::text[], '{}'::jsonb, '{}'::text[], false, NULL, now()
+        )
+        ON CONFLICT (id) DO UPDATE SET
+            slug = EXCLUDED.slug,
+            name = EXCLUDED.name,
+            icon = EXCLUDED.icon,
+            enabled = true,
+            allowed_model_types = EXCLUDED.allowed_model_types,
+            is_deleted = false,
+            deleted_at = NULL,
+            updated_at = now();
+        """.strip()
+    )
+
+    project_models = [
+        ("cml_aa000001", "prj_aa000001", "rag-chat", "RAG 主对话模型", "deepseek-color", "chat"),
+        ("cml_aa000002", "prj_aa000001", "rag-rerank", "文档相关性重排", "baai", "rerank"),
+        ("cml_aa000003", "prj_aa000001", "rag-embed", "知识库语义向量", "baai", "embedding"),
+        ("cml_aa000004", "prj_aa000001", "intent-gate", "意图分流与风控决策", "qwen-color", "decision"),
+        ("cml_aa000005", "prj_aa000001", "studio-painter", "创意海报文生图", "flux", "image"),
+    ]
+    coding_pid = projects_by_slug.get("coding")
+    if coding_pid:
+        project_models.extend(
+            [
+                ("cml_aa000011", coding_pid, "code-embed", "代码库语义索引向量", "baai", "embedding"),
+                ("cml_aa000012", coding_pid, "code-rerank", "代码片段检索重排", "baai", "rerank"),
+            ]
+        )
+
+    for idx, (cmid, prid, slug, name, icon, mtype) in enumerate(project_models):
+        pos = 200 + idx
+        stmts.append(
+            f"""
+            INSERT INTO catalog_project_models (
+                id, project_id, slug, position, name, icon, enabled, model_type,
+                derived_tags, derived_meta, derived_hooks, is_deleted, deleted_at, updated_at
+            ) VALUES (
+                {sql_literal(cmid)}, {sql_literal(prid)}, {sql_literal(slug)}, {pos},
+                {sql_literal(name)}, {sql_literal(icon)}, true, {sql_literal(mtype)},
+                '{{}}'::text[], '{{}}'::jsonb, '{{}}'::text[], false, NULL, now()
+            )
+            ON CONFLICT (id) DO UPDATE SET
+                project_id = EXCLUDED.project_id,
+                slug = EXCLUDED.slug,
+                name = EXCLUDED.name,
+                icon = EXCLUDED.icon,
+                enabled = true,
+                model_type = EXCLUDED.model_type,
+                is_deleted = false,
+                deleted_at = NULL,
+                updated_at = now();
+            """.strip()
+        )
+
+    # Upsert zero-VM declarative multi-model routes across all 5 types
+    routes = [
+        (
+            "rte_aa000001",
+            "rerank-low-latency",
+            "重排最低延迟容灾路由",
+            "baai",
+            "rerank",
+            {
+                "match": {"projects": [], "callModels": ["rag-rerank", "code-rerank", "rerank-*"]},
+                "strategy": {"kind": "lowestLatency", "metric": "p95"},
+                "targets": [
+                    {"providerId": p_sf, "modelId": "mdl_aa100001", "maxAttempts": 2, "timeoutMs": 6000, "weight": 100},
+                    {"providerId": p_volc, "modelId": "mdl_aa100002", "maxAttempts": 1, "timeoutMs": 8000, "weight": 80},
+                    {"providerId": p_moyuzi, "modelId": "mdl_aa100003", "maxAttempts": 1, "timeoutMs": 8000, "weight": 50},
+                ],
+                "maxFallbacks": 2,
+                "rewriteResponseModel": True,
+            },
+        ),
+        (
+            "rte_aa000002",
+            "embedding-priority",
+            "向量主备优先路由",
+            "doubao-color",
+            "embedding",
+            {
+                "match": {"projects": [], "callModels": ["rag-embed", "code-embed", "embed-*"]},
+                "strategy": {"kind": "priority"},
+                "targets": [
+                    {"providerId": p_sf, "modelId": "mdl_aa200001", "maxAttempts": 2, "timeoutMs": 8000, "weight": 100},
+                    {"providerId": p_volc, "modelId": "mdl_aa200002", "maxAttempts": 1, "timeoutMs": 10000, "weight": 100},
+                    {"providerId": p_gcp, "modelId": "mdl_aa200003", "maxAttempts": 1, "timeoutMs": 10000, "weight": 100},
+                ],
+                "maxFallbacks": 2,
+                "rewriteResponseModel": True,
+            },
+        ),
+        (
+            "rte_aa000003",
+            "decision-reliable",
+            "决策最低错误率路由",
+            "qwen-color",
+            "decision",
+            {
+                "match": {"projects": ["rag-studio"], "callModels": ["intent-gate"]},
+                "strategy": {"kind": "lowestErrorRate"},
+                "targets": [
+                    {"providerId": p_sf, "modelId": "mdl_aa300001", "maxAttempts": 2, "timeoutMs": 4000, "weight": 100},
+                    {"providerId": p_volc, "modelId": "mdl_aa300002", "maxAttempts": 1, "timeoutMs": 5000, "weight": 100},
+                ],
+                "maxFallbacks": 1,
+                "rewriteResponseModel": True,
+            },
+        ),
+        (
+            "rte_aa000004",
+            "image-weighted-ab",
+            "图片生成加权分流路由",
+            "flux",
+            "image",
+            {
+                "match": {"projects": ["rag-studio"], "callModels": ["studio-painter"]},
+                "strategy": {"kind": "weighted"},
+                "targets": [
+                    {"providerId": p_sf, "modelId": "mdl_aa400001", "maxAttempts": 1, "timeoutMs": 60000, "weight": 60},
+                    {"providerId": p_volc, "modelId": "mdl_aa400002", "maxAttempts": 1, "timeoutMs": 60000, "weight": 30},
+                    {"providerId": p_gcp, "modelId": "mdl_aa400003", "maxAttempts": 1, "timeoutMs": 60000, "weight": 10},
+                ],
+                "maxFallbacks": 2,
+                "rewriteResponseModel": True,
+            },
+        ),
+    ]
+    if chat_targets:
+        routes.append(
+            (
+                "rte_aa000006",
+                "rag-chat-fastest-tps",
+                "RAG 对话最高吞吐 TPS 路由",
+                "deepseek-color",
+                "chat",
+                {
+                    "match": {"projects": ["rag-studio"], "callModels": ["rag-chat"]},
+                    "strategy": {"kind": "fastestTps"},
+                    "targets": chat_targets,
+                    "maxFallbacks": 2,
+                    "rewriteResponseModel": True,
+                },
+            )
+        )
+
+    for idx, (rid, rslug, rname, ricon, mtype, rcfg) in enumerate(routes):
+        pos = 200 + idx
+        stmts.append(
+            f"""
+            INSERT INTO catalog_route_rules (
+                id, slug, position, name, icon, enabled, model_type, route_config,
+                derived_tags, derived_meta, derived_hooks, is_deleted, deleted_at, updated_at
+            ) VALUES (
+                {sql_literal(rid)}, {sql_literal(rslug)}, {pos}, {sql_literal(rname)},
+                {sql_literal(ricon)}, true, {sql_literal(mtype)}, {sql_literal(rcfg)},
+                ARRAY[{sql_literal(mtype)}, 'declarative']::text[], '{{}}'::jsonb, '{{}}'::text[],
+                false, NULL, now()
+            )
+            ON CONFLICT (id) DO UPDATE SET
+                slug = EXCLUDED.slug,
+                name = EXCLUDED.name,
+                icon = EXCLUDED.icon,
+                enabled = true,
+                model_type = EXCLUDED.model_type,
+                route_config = EXCLUDED.route_config,
+                derived_tags = EXCLUDED.derived_tags,
+                is_deleted = false,
+                deleted_at = NULL,
+                updated_at = now();
+            """.strip()
+        )
+
+    # Seed realistic multi-model logs (or refresh when --refresh-logs is passed)
+    refresh_logs = bool(getattr(args, "refresh_logs", False))
+    if refresh_logs:
+        stmts.append("DELETE FROM request_logs WHERE project_id = 'prj_aa000001';")
+        stmts.append("DELETE FROM daily_model_stats WHERE project_id = 'prj_aa000001';")
+    existing_mm_logs = (
+        0
+        if refresh_logs
+        else int(
+            run_local_psql(
+                psql_bin,
+                db_url,
+                "SELECT COUNT(*) FROM request_logs WHERE project_id = 'prj_aa000001';",
+                capture=True,
+            ).strip()
+            or "0"
+        )
+    )
+    seeded_logs = 0
+    if existing_mm_logs == 0:
+        now_utc = dt.datetime.now(dt.timezone.utc)
+        scenarios = [
+            ("rerank", "prj_aa000001", "cml_aa000002", p_sf, "mdl_aa100001", "rte_aa000001", "declarative:rerank-low-latency:lowest_latency_p95", (45, 180), (400, 3200), 0, "results", (3, 12), 0.0008),
+            ("embedding", "prj_aa000001", "cml_aa000003", p_sf, "mdl_aa200001", "rte_aa000002", "declarative:embedding-priority:priority", (35, 140), (150, 2400), 0, "embeddings", (1, 16), 0.0004),
+            ("decision", "prj_aa000001", "cml_aa000004", p_sf, "mdl_aa300001", "rte_aa000003", "declarative:decision-reliable:lowest_error_rate", (25, 95), (120, 600), 0, "decisions", (1, 3), 0.0005),
+            ("image", "prj_aa000001", "cml_aa000005", p_sf, "mdl_aa400001", "rte_aa000004", "declarative:image-weighted-ab:weighted", (3200, 8800), (40, 220), 0, "images", (1, 2), 0.25),
+        ]
+        for sc in scenarios:
+            mtype, prid, cmid, pid, mid, rid, reason, dur_range, inp_range, out_tok, extra_key, extra_range, base_cost = sc
+            for _ in range(90):
+                offset_secs = rng.randint(60, days * 86400)
+                ts = now_utc - dt.timedelta(seconds=offset_secs)
+                stat_date = ts.astimezone(SHANGHAI_TZ).date().isoformat()
+                dur_ms = round(rng.uniform(*dur_range), 2)
+                ttft_ms = 0.0
+                inp_tok = rng.randint(*inp_range)
+                extra_val = rng.randint(*extra_range)
+                is_err = rng.random() < 0.03
+                status_code = 502 if is_err else 200
+                amt = round(base_cost * rng.uniform(0.7, 1.5), 6) if not is_err else 0.0
+                ruid = str(uuid.uuid4())
+                extra_json = json.dumps({extra_key: extra_val})
+                stmts.append(
+                    f"""
+                    INSERT INTO request_logs (
+                        request_uid, attempt_index, created_at, project_id, call_model_id, provider_id, model_id,
+                        route_rule_id, model_type, route_reason,
+                        is_stream, status_code, upstream_status_code, upstream_outcome, downstream_status_code, downstream_outcome,
+                        input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, reasoning_tokens, extra_tokens, total_tokens,
+                        ttft_ms, total_duration_ms, generation_duration_ms, decode_tps, e2e_tps,
+                        gateway_overhead_ms, routing_ms, attempt_prep_ms, upstream_header_ms,
+                        finish_reason, token_source, billing_amount, billing_currency, billing_status,
+                        cache_read_reported, first_token_observed
+                    ) VALUES (
+                        '{ruid}', 1, '{ts.isoformat()}', '{prid}', '{cmid}', '{pid}', '{mid}',
+                        '{rid}', '{mtype}', {sql_literal(reason)},
+                        false, {status_code}, {status_code},
+                        '{'error' if is_err else 'success'}', {status_code}, '{'error' if is_err else 'delivered'}',
+                        {inp_tok}, {out_tok}, 0, 0, 0, '{extra_json}'::jsonb, {inp_tok + out_tok},
+                        {ttft_ms}, {dur_ms}, 0.0, 0.0, 0.0,
+                        2.1, 0.4, 0.8, {round(dur_ms * 0.7, 2)},
+                        '{'error' if is_err else 'stop'}', 'upstream_usage',
+                        {amt if amt > 0 else 'NULL'}, {'\'CNY\'' if amt > 0 else 'NULL'}, '{'priced' if amt > 0 else 'unpriced'}',
+                        false, false
+                    );
+                    INSERT INTO daily_model_stats (
+                        stat_date, model_type, project_id, provider_id, model_id, request_count, success_count,
+                        input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                        reasoning_tokens, total_tokens, sum_ttft_ms, ttft_count, sum_generation_duration_ms, sum_total_duration_ms, updated_at
+                    ) VALUES (
+                        '{stat_date}', '{mtype}', '{prid}', '{pid}', '{mid}',
+                        1, {0 if is_err else 1}, {inp_tok}, {out_tok}, 0, 0, 0, {inp_tok + out_tok}, {ttft_ms}, 0, 0.0, {dur_ms}, now()
+                    )
+                    ON CONFLICT (stat_date, model_type, project_id, provider_id, model_id) DO UPDATE SET
+                        request_count = daily_model_stats.request_count + 1,
+                        success_count = daily_model_stats.success_count + EXCLUDED.success_count,
+                        input_tokens = daily_model_stats.input_tokens + EXCLUDED.input_tokens,
+                        output_tokens = daily_model_stats.output_tokens + EXCLUDED.output_tokens,
+                        total_tokens = daily_model_stats.total_tokens + EXCLUDED.total_tokens,
+                        sum_ttft_ms = daily_model_stats.sum_ttft_ms + EXCLUDED.sum_ttft_ms,
+                        ttft_count = daily_model_stats.ttft_count + EXCLUDED.ttft_count,
+                        sum_total_duration_ms = daily_model_stats.sum_total_duration_ms + EXCLUDED.sum_total_duration_ms,
+                        updated_at = now();
+                    """.strip()
+                )
+                seeded_logs += 1
+
+    stmts.append("UPDATE catalog_state SET revision = revision + 1, updated_at = now() WHERE singleton = true;")
+    stmts.append("SELECT pg_notify('linguist_catalog_changed', (SELECT revision::text FROM catalog_state WHERE singleton = true));")
+    stmts.append("COMMIT;")
+    run_local_psql_file(psql_bin, db_url, "\n".join(stmts))
+    print(
+        f"[seed-multimodel] Seeded multi-model catalog cleanly: "
+        f"provider_models={len(provider_models)}, "
+        f"project_models={len(project_models)}, routes={len(routes)}, logs={seeded_logs}."
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Linguist local dev telemetry seeding & live simulation CLI.")
     parser.add_argument("--db-url", help="Override local PostgreSQL URL (defaults to config.toml [database].url).")
@@ -1635,14 +2056,21 @@ def main() -> None:
     p_live.add_argument("--interval", type=float, default=2.0, help="Seconds between ticks (default: 2.0)")
     p_live.add_argument("--duration", type=float, default=0.0, help="Run for N seconds (0 = forever until Ctrl+C)")
 
+    p_mm = sub.add_parser("seed-multimodel", help="Idempotently augment local PG with all 5 multi-model types, declarative routes, and sample telemetry.")
+    p_mm.add_argument("--days", type=int, default=7, help="Trailing days for synthetic multi-model logs (default: 7)")
+    p_mm.add_argument("--refresh-logs", action="store_true", help="Delete and regenerate synthetic non-chat logs for prj_aa000001 with ttft_ms=0.")
+
     args = parser.parse_args()
     if args.command == "sync-prod":
         cmd_sync_prod(args)
     elif args.command == "seed-mcp":
         cmd_seed_mcp(args)
+    elif args.command == "seed-multimodel":
+        cmd_seed_multimodel(args)
     elif args.command == "all":
         cmd_sync_prod(argparse.Namespace(db_url=args.db_url, host=args.host, days=args.model_days, full_payloads=args.full_payloads))
         cmd_seed_mcp(argparse.Namespace(db_url=args.db_url, days=args.mcp_days, calls=args.mcp_calls))
+        cmd_seed_multimodel(argparse.Namespace(db_url=args.db_url, days=args.model_days))
     elif args.command == "live-runtime":
         cmd_live_runtime(args)
 

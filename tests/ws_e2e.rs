@@ -378,6 +378,7 @@ async fn ws_full_realtime_lifecycle_and_parallel_http(pool: PgPool) {
             attempt_index: 0,
             status_code: None,
             error_category: None,
+            model_type: "chat".into(),
             is_stream: true,
         });
     let delta: Value =

@@ -31,6 +31,8 @@ use linguist::script_engine::compiler::ScriptScope;
 use linguist::state::AppState;
 use linguist::web;
 
+#[path = "gateway/multi_model_e2e.rs"]
+mod multi_model_e2e;
 #[path = "gateway/sse_timing.rs"]
 mod sse_timing;
 
@@ -277,6 +279,7 @@ fn e2e_providers(engine: &ScriptEngine, mock_base_url: &str) -> Vec<ProviderConf
                 slug: "m-primary".to_string(),
                 name: "Primary Model".to_string(),
                 icon: "openai".to_string(),
+                model_type: linguist::models::ModelType::Chat,
                 enabled: true,
                 scripts: m1_s,
                 compiled: m1_c,
@@ -297,6 +300,7 @@ fn e2e_providers(engine: &ScriptEngine, mock_base_url: &str) -> Vec<ProviderConf
                 slug: "m-fallback".to_string(),
                 name: "Fallback Model".to_string(),
                 icon: "qwen-color".to_string(),
+                model_type: linguist::models::ModelType::Chat,
                 enabled: true,
                 scripts: m2_s,
                 compiled: m2_c,
@@ -323,6 +327,7 @@ fn e2e_projects(engine: &ScriptEngine) -> Vec<ProjectConfig> {
             previous_api_key: None,
             previous_api_key_expires_at: None,
             icon: "copilot-color".to_string(),
+            allowed_model_types: Vec::new(),
             enabled: true,
             scripts: vec![],
             compiled: CompiledScriptChain::default(),
@@ -332,6 +337,7 @@ fn e2e_projects(engine: &ScriptEngine) -> Vec<ProjectConfig> {
                 slug: "m-fallback".to_string(),
                 name: "Fallback Passthrough".to_string(),
                 icon: "codex-color".to_string(),
+                model_type: linguist::models::ModelType::Chat,
                 enabled: true,
                 scripts: vec![],
                 compiled: CompiledScriptChain::default(),
@@ -345,6 +351,7 @@ fn e2e_projects(engine: &ScriptEngine) -> Vec<ProjectConfig> {
             previous_api_key: None,
             previous_api_key_expires_at: None,
             icon: "githubcopilot".to_string(),
+            allowed_model_types: Vec::new(),
             enabled: true,
             scripts: vec![],
             compiled: CompiledScriptChain::default(),
@@ -354,6 +361,7 @@ fn e2e_projects(engine: &ScriptEngine) -> Vec<ProjectConfig> {
                 slug: "smart-coder".to_string(),
                 name: "Smart Coder".to_string(),
                 icon: "cursor".to_string(),
+                model_type: linguist::models::ModelType::Chat,
                 enabled: true,
                 scripts: cm1_s,
                 compiled: cm1_c,
@@ -382,6 +390,8 @@ fn e2e_routes(engine: &ScriptEngine) -> Vec<RouteRuleConfig> {
             slug: "coding-smart".to_string(),
             name: "Coding Smart".to_string(),
             icon: "route".to_string(),
+            model_type: None,
+            route_config: None,
             enabled: true,
             position: 1,
             scripts: r1_s,
@@ -392,6 +402,8 @@ fn e2e_routes(engine: &ScriptEngine) -> Vec<RouteRuleConfig> {
             slug: "default-pass".to_string(),
             name: "Default Pass".to_string(),
             icon: "route".to_string(),
+            model_type: None,
+            route_config: None,
             enabled: true,
             position: 2,
             scripts: r2_s,
@@ -904,6 +916,8 @@ async fn gateway_prices_each_attempt_from_its_captured_price(pool: sqlx::PgPool)
         slug: "coding-smart".to_string(),
         name: "Coding Smart".to_string(),
         icon: "route".to_string(),
+        model_type: None,
+        route_config: None,
         enabled: true,
         position: 0,
         scripts: route_scripts,

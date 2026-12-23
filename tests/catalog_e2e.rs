@@ -67,6 +67,7 @@ fn compile_single(
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn catalog_endpoints_require_auth_and_db() {
     let engine = ScriptEngine::new(ScriptEngineConfig::default());
     let (m_scripts, m_compiled) = compile_single(
@@ -97,6 +98,7 @@ async fn catalog_endpoints_require_auth_and_db() {
                 slug: "gpt-4o".to_string(),
                 name: "GPT-4o".to_string(),
                 icon: "openai".to_string(),
+                model_type: linguist::models::ModelType::Chat,
                 enabled: true,
                 scripts: m_scripts,
                 compiled: m_compiled,
@@ -107,6 +109,7 @@ async fn catalog_endpoints_require_auth_and_db() {
             slug: "app".to_string(),
             name: "App".to_string(),
             icon: "openai".to_string(),
+            allowed_model_types: Vec::new(),
             enabled: true,
             api_key: "proj-key".to_string(),
             previous_api_key: None,
@@ -119,6 +122,7 @@ async fn catalog_endpoints_require_auth_and_db() {
                 slug: "smart".to_string(),
                 name: "Smart".to_string(),
                 icon: "openai".to_string(),
+                model_type: linguist::models::ModelType::Chat,
                 enabled: true,
                 scripts: vec![],
                 compiled: CompiledScriptChain::default(),
@@ -129,6 +133,8 @@ async fn catalog_endpoints_require_auth_and_db() {
             slug: "r1".to_string(),
             name: "R1".to_string(),
             icon: "route".to_string(),
+            model_type: None,
+            route_config: None,
             enabled: true,
             position: 1,
             scripts: r_scripts,
@@ -199,6 +205,7 @@ async fn pg_catalog_crud_reorder_and_runtime_reload(pool: PgPool) {
             slug: "m1".into(),
             name: "Model One".into(),
             icon: String::new(),
+            model_type: linguist::models::ModelType::Chat,
             enabled: true,
             scripts: vec![ScriptItem {
                 id: String::new(),
@@ -221,6 +228,7 @@ async fn pg_catalog_crud_reorder_and_runtime_reload(pool: PgPool) {
             slug: "proj".into(),
             name: "Proj".into(),
             icon: String::new(),
+            allowed_model_types: Vec::new(),
             enabled: true,
             api_key: "plain-key".into(),
             scripts: vec![],
@@ -236,6 +244,7 @@ async fn pg_catalog_crud_reorder_and_runtime_reload(pool: PgPool) {
             slug: "proj".into(),
             name: "Proj".into(),
             icon: String::new(),
+            allowed_model_types: Vec::new(),
             enabled: true,
             api_key: "plain-key".into(),
             scripts: vec![],
@@ -252,6 +261,7 @@ async fn pg_catalog_crud_reorder_and_runtime_reload(pool: PgPool) {
             slug: "cm1".into(),
             name: "CM1".into(),
             icon: String::new(),
+            model_type: linguist::models::ModelType::Chat,
             enabled: true,
             scripts: vec![],
             expected_revision: Some(rev3),
@@ -265,6 +275,8 @@ async fn pg_catalog_crud_reorder_and_runtime_reload(pool: PgPool) {
             slug: "r1".into(),
             name: "Route 1".into(),
             icon: String::new(),
+            model_type: None,
+            route_config: None,
             enabled: true,
             scripts: vec![ScriptItem {
                 id: String::new(),
@@ -285,6 +297,8 @@ async fn pg_catalog_crud_reorder_and_runtime_reload(pool: PgPool) {
             slug: "r2".into(),
             name: "Route 2".into(),
             icon: String::new(),
+            model_type: None,
+            route_config: None,
             enabled: true,
             scripts: vec![],
             expected_revision: None,
