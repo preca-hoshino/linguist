@@ -79,6 +79,11 @@ pub async fn evaluate_record_billing(
                 request_started_at_utc: rec.started_at.to_rfc3339(),
                 completed_at_utc: rec.created_at.to_rfc3339(),
                 attempt: rec.attempt_index,
+                model_type: if rec.model_type.is_empty() {
+                    "chat".to_string()
+                } else {
+                    rec.model_type.clone()
+                },
                 status_code: rec.status_code,
                 is_stream: rec.is_stream,
                 interrupted: rec.interrupted,
@@ -237,6 +242,7 @@ fn fallback_entity(id: &str) -> crate::models::EntityInfo {
         slug: id.to_string(),
         name: id.to_string(),
         icon: String::new(),
+        model_type: None,
         tags: Vec::new(),
         meta: serde_json::Map::new(),
     }

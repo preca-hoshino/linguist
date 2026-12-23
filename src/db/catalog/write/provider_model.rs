@@ -62,8 +62,8 @@ impl PgCatalogProvider {
 
         sqlx::query(
             "INSERT INTO catalog_provider_models \
-             (id, provider_id, slug, position, name, icon, enabled, derived_tags, derived_meta, derived_hooks, updated_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())",
+             (id, provider_id, slug, position, name, icon, enabled, model_type, derived_tags, derived_meta, derived_hooks, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())",
         )
         .bind(&id)
         .bind(&pid)
@@ -72,6 +72,7 @@ impl PgCatalogProvider {
         .bind(&name)
         .bind(&icon)
         .bind(input.enabled)
+        .bind(input.model_type.as_str())
         .bind(&compiled.tags)
         .bind(sqlx::types::Json(&compiled.meta))
         .bind(&compiled.hooks)
@@ -136,7 +137,7 @@ impl PgCatalogProvider {
         sqlx::query(
             "UPDATE catalog_provider_models \
              SET slug = $2, name = $3, icon = $4, enabled = $5, \
-                 derived_tags = $6, derived_meta = $7, derived_hooks = $8, updated_at = NOW() \
+                 model_type = $6, derived_tags = $7, derived_meta = $8, derived_hooks = $9, updated_at = NOW() \
              WHERE id = $1 AND NOT is_deleted",
         )
         .bind(&id)
@@ -144,6 +145,7 @@ impl PgCatalogProvider {
         .bind(&name)
         .bind(&icon)
         .bind(input.enabled)
+        .bind(input.model_type.as_str())
         .bind(&compiled.tags)
         .bind(sqlx::types::Json(&compiled.meta))
         .bind(&compiled.hooks)

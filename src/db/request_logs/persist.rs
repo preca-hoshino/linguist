@@ -30,10 +30,14 @@ struct DailyStatAgg {
     reasoning_tokens: i64,
     /// Sum of total tokens.
     total_tokens: i64,
-    /// Sum of TTFT (ms).
+    /// Sum of TTFT (ms) over observations where first-token timing was recorded.
     sum_ttft_ms: f64,
+    /// Count of requests contributing to `sum_ttft_ms`.
+    ttft_count: i64,
     /// Sum of generation duration (ms).
     sum_generation_duration_ms: f64,
+    /// Sum of total request duration (ms).
+    sum_total_duration_ms: f64,
 }
 
 /// Persists a single request log record (convenience wrapper used by tests).
@@ -94,6 +98,7 @@ pub(in crate::db) async fn insert_request_log_rows_batch(
         "INSERT INTO request_logs ( \
             request_uid, parent_request_uid, attempt_index, created_at, \
             project_id, call_model_id, provider_id, model_id, route_rule_id, \
+            model_type, route_reason, \
             is_stream, status_code, input_tokens, output_tokens, \
             cache_read_tokens, cache_read_reported, cache_creation_tokens, reasoning_tokens, total_tokens, \
             ttft_ms, first_token_observed, total_duration_ms, generation_duration_ms, decode_tps, e2e_tps, \
@@ -119,6 +124,12 @@ pub(in crate::db) async fn insert_request_log_rows_batch(
                 .push_bind(&rec.provider_id)
                 .push_bind(&rec.model_id)
                 .push_bind(&rec.route_rule_id)
+                .push_bind(if rec.model_type.is_empty() {
+                    "chat"
+                } else {
+                    rec.model_type.as_str()
+                })
+                .push_bind(&rec.route_reason)
                 .push_bind(rec.is_stream)
                 .push_bind(rec.status_code)
                 .push_bind(rec.input_tokens)
@@ -165,6 +176,15 @@ pub(in crate::db) async fn insert_request_log_rows_batch(
     Ok(inserted)
 }
 
+/// Returns whether an error payload row should be persisted for `rec`.
+fn should_persist_error_payload(config: &DatabaseConfig, rec: &RequestLogRecord) -> bool {
+    let is_error = rec.status_code >= 400
+        || rec.interrupted
+        || rec.downstream_status_code.is_some_and(|code| code >= 400);
+    rec.error_message.is_some()
+        && (config.log_full_payload || (config.log_error_payload && is_error))
+}
+
 /// Bulk-inserts eligible `request_payloads` rows for newly inserted `request_logs` records.
 async fn insert_request_payload_rows_batch(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -176,9 +196,7 @@ async fn insert_request_payload_rows_batch(
         .iter()
         .filter_map(|rec| {
             let log_id = inserted_ids.get(&rec.request_uid).copied()?;
-            let should_log =
-                config.log_full_payload || (config.log_error_payload && rec.status_code >= 400);
-            (should_log && rec.error_message.is_some()).then_some((log_id, rec))
+            should_persist_error_payload(config, rec).then_some((log_id, rec))
         })
         .collect();
 
@@ -201,13 +219,14 @@ async fn insert_request_payload_rows_batch(
 }
 
 /// Pre-aggregates and bulk-upserts `daily_model_stats` in deterministic key order.
+#[allow(clippy::too_many_lines)]
 pub(in crate::db) async fn upsert_daily_stats_batch(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     tz_offset_secs: i32,
     batch: &[RequestLogRecord],
     inserted_ids: &HashMap<Uuid, i64>,
 ) -> Result<()> {
-    let mut aggs: BTreeMap<(NaiveDate, &str, &str, &str), DailyStatAgg> =
+    let mut aggs: BTreeMap<(NaiveDate, &str, &str, &str, &str), DailyStatAgg> =
         std::collections::BTreeMap::new();
 
     for rec in batch {
@@ -215,13 +234,23 @@ pub(in crate::db) async fn upsert_daily_stats_batch(
             continue;
         }
         let stat_date = local_stat_date(rec.created_at, tz_offset_secs);
+        let model_type = if rec.model_type.is_empty() {
+            "chat"
+        } else {
+            rec.model_type.as_str()
+        };
         let key = (
             stat_date,
+            model_type,
             rec.project_id.as_str(),
             rec.provider_id.as_str(),
             rec.model_id.as_str(),
         );
         let is_success = i64::from((200..300).contains(&rec.status_code));
+        let has_ttft =
+            rec.first_token_observed == Some(true) || (model_type == "chat" && rec.ttft_ms > 0.0);
+        let ttft_add = if has_ttft { rec.ttft_ms } else { 0.0 };
+        let ttft_cnt_add = i64::from(has_ttft);
         aggs.entry(key)
             .and_modify(|agg| {
                 agg.request_count += 1;
@@ -232,8 +261,10 @@ pub(in crate::db) async fn upsert_daily_stats_batch(
                 agg.cache_creation_tokens += rec.cache_creation_tokens;
                 agg.reasoning_tokens += rec.reasoning_tokens;
                 agg.total_tokens += rec.total_tokens;
-                agg.sum_ttft_ms += rec.ttft_ms;
+                agg.sum_ttft_ms += ttft_add;
+                agg.ttft_count += ttft_cnt_add;
                 agg.sum_generation_duration_ms += rec.generation_duration_ms;
+                agg.sum_total_duration_ms += rec.total_duration_ms;
             })
             .or_insert_with(|| DailyStatAgg {
                 request_count: 1,
@@ -244,8 +275,10 @@ pub(in crate::db) async fn upsert_daily_stats_batch(
                 cache_creation_tokens: rec.cache_creation_tokens,
                 reasoning_tokens: rec.reasoning_tokens,
                 total_tokens: rec.total_tokens,
-                sum_ttft_ms: rec.ttft_ms,
+                sum_ttft_ms: ttft_add,
+                ttft_count: ttft_cnt_add,
                 sum_generation_duration_ms: rec.generation_duration_ms,
+                sum_total_duration_ms: rec.total_duration_ms,
             });
     }
 
@@ -255,14 +288,15 @@ pub(in crate::db) async fn upsert_daily_stats_batch(
 
     let mut qb: sqlx::QueryBuilder<'_, sqlx::Postgres> = sqlx::QueryBuilder::new(
         "INSERT INTO daily_model_stats ( \
-            stat_date, project_id, provider_id, model_id, \
+            stat_date, model_type, project_id, provider_id, model_id, \
             request_count, success_count, input_tokens, output_tokens, \
             cache_read_tokens, cache_creation_tokens, reasoning_tokens, total_tokens, \
-            sum_ttft_ms, sum_generation_duration_ms, updated_at \
+            sum_ttft_ms, ttft_count, sum_generation_duration_ms, sum_total_duration_ms, updated_at \
         ) ",
     );
-    qb.push_values(aggs, |mut b, ((stat_date, pid, provid, mid), agg)| {
+    qb.push_values(aggs, |mut b, ((stat_date, mt, pid, provid, mid), agg)| {
         b.push_bind(stat_date)
+            .push_bind(mt)
             .push_bind(pid)
             .push_bind(provid)
             .push_bind(mid)
@@ -275,11 +309,13 @@ pub(in crate::db) async fn upsert_daily_stats_batch(
             .push_bind(agg.reasoning_tokens)
             .push_bind(agg.total_tokens)
             .push_bind(agg.sum_ttft_ms)
+            .push_bind(agg.ttft_count)
             .push_bind(agg.sum_generation_duration_ms)
+            .push_bind(agg.sum_total_duration_ms)
             .push("NOW()");
     });
     qb.push(
-        " ON CONFLICT (stat_date, project_id, provider_id, model_id) \
+        " ON CONFLICT (stat_date, model_type, project_id, provider_id, model_id) \
         DO UPDATE SET \
             request_count = daily_model_stats.request_count + EXCLUDED.request_count, \
             success_count = daily_model_stats.success_count + EXCLUDED.success_count, \
@@ -290,9 +326,101 @@ pub(in crate::db) async fn upsert_daily_stats_batch(
             reasoning_tokens = daily_model_stats.reasoning_tokens + EXCLUDED.reasoning_tokens, \
             total_tokens = daily_model_stats.total_tokens + EXCLUDED.total_tokens, \
             sum_ttft_ms = daily_model_stats.sum_ttft_ms + EXCLUDED.sum_ttft_ms, \
+            ttft_count = daily_model_stats.ttft_count + EXCLUDED.ttft_count, \
             sum_generation_duration_ms = daily_model_stats.sum_generation_duration_ms + EXCLUDED.sum_generation_duration_ms, \
+            sum_total_duration_ms = daily_model_stats.sum_total_duration_ms + EXCLUDED.sum_total_duration_ms, \
             updated_at = NOW()",
     );
     qb.build().execute(&mut **tx).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::Utc;
+
+    use super::*;
+
+    fn sample_record(
+        status_code: i32,
+        downstream_status_code: Option<i32>,
+        interrupted: bool,
+        error_message: Option<&str>,
+    ) -> RequestLogRecord {
+        let now = Utc::now();
+        RequestLogRecord {
+            request_uid: Uuid::new_v4(),
+            parent_request_uid: None,
+            attempt_index: 1,
+            created_at: now,
+            started_at: now,
+            interrupted,
+            raw_usage: None,
+            catalog_snapshot: None,
+            project_id: "prj_1".into(),
+            call_model_id: "cml_1".into(),
+            provider_id: "prv_1".into(),
+            model_id: "mdl_1".into(),
+            route_rule_id: None,
+            model_type: "chat".into(),
+            route_reason: None,
+            is_stream: true,
+            status_code,
+            upstream_status_code: Some(status_code),
+            upstream_outcome: Some("stream_error".into()),
+            downstream_status_code,
+            downstream_outcome: Some("error".into()),
+            input_tokens: 0,
+            output_tokens: 0,
+            cache_read_tokens: 0,
+            cache_read_reported: None,
+            cache_creation_tokens: 0,
+            reasoning_tokens: 0,
+            extra_tokens: BTreeMap::new(),
+            total_tokens: 0,
+            ttft_ms: 0.0,
+            first_token_observed: Some(false),
+            total_duration_ms: 1.0,
+            generation_duration_ms: 0.0,
+            decode_tps: 0.0,
+            e2e_tps: 0.0,
+            gateway_overhead_ms: 0.0,
+            routing_ms: 0.0,
+            attempt_prep_ms: 0.0,
+            upstream_header_ms: 0.0,
+            finish_reason: None,
+            reasoning_effort: None,
+            token_source: "upstream_usage".into(),
+            script_state: serde_json::json!({}),
+            error_message: error_message.map(str::to_string),
+            request_headers: None,
+            request_body: None,
+            response_body: None,
+        }
+    }
+
+    #[test]
+    fn error_payload_persists_for_interrupted_or_error_downstream_200_rows() {
+        let cfg = DatabaseConfig {
+            log_error_payload: true,
+            log_full_payload: false,
+            ..DatabaseConfig::default()
+        };
+        assert!(should_persist_error_payload(
+            &cfg,
+            &sample_record(200, Some(502), true, Some("upstream reset"))
+        ));
+        assert!(should_persist_error_payload(
+            &cfg,
+            &sample_record(200, Some(200), true, Some("client closed SSE stream early"))
+        ));
+        assert!(!should_persist_error_payload(
+            &cfg,
+            &sample_record(200, Some(200), false, Some("ignored"))
+        ));
+        assert!(!should_persist_error_payload(
+            &cfg,
+            &sample_record(200, Some(502), true, None)
+        ));
+    }
 }

@@ -1,6 +1,6 @@
 //! PostgreSQL catalog write payloads.
 
-use crate::models::ScriptItem;
+use crate::models::{DeclarativeRouteConfig, ModelType, ScriptItem};
 use serde::Deserialize;
 
 /// Payload for creating or updating a Provider.
@@ -59,6 +59,9 @@ pub struct ProviderModelWriteInput {
     /// Enabled flag.
     #[serde(default = "default_true")]
     pub enabled: bool,
+    /// Canonical model type (`chat`, `rerank`, `embedding`, `decision`, `image`).
+    #[serde(default)]
+    pub model_type: ModelType,
     /// Ordered script chain.
     #[serde(default)]
     pub scripts: Vec<ScriptItem>,
@@ -86,6 +89,9 @@ pub struct ProjectWriteInput {
     pub enabled: bool,
     /// Plaintext project Bearer API key.
     pub api_key: String,
+    /// Optional model type whitelist (empty = auto-follow enabled call models).
+    #[serde(default)]
+    pub allowed_model_types: Vec<ModelType>,
     /// Ordered script chain.
     #[serde(default)]
     pub scripts: Vec<ScriptItem>,
@@ -113,6 +119,9 @@ pub struct ProjectModelWriteInput {
     /// Enabled flag.
     #[serde(default = "default_true")]
     pub enabled: bool,
+    /// Canonical model type (`chat`, `rerank`, `embedding`, `decision`, `image`).
+    #[serde(default)]
+    pub model_type: ModelType,
     /// Ordered script chain.
     #[serde(default)]
     pub scripts: Vec<ScriptItem>,
@@ -138,6 +147,12 @@ pub struct RouteWriteInput {
     /// Enabled flag.
     #[serde(default = "default_true")]
     pub enabled: bool,
+    /// Optional model type scope (`None` = global route matching all types).
+    #[serde(default)]
+    pub model_type: Option<ModelType>,
+    /// Optional declarative zero-VM routing rule specification.
+    #[serde(default)]
+    pub route_config: Option<DeclarativeRouteConfig>,
     /// Ordered script chain.
     #[serde(default)]
     pub scripts: Vec<ScriptItem>,

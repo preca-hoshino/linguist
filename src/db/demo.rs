@@ -131,6 +131,8 @@ pub(super) fn build_demo_record(
         provider_id: entry.provider_id.to_string(),
         model_id: entry.model_id.to_string(),
         route_rule_id: entry.route_rule_id.map(str::to_string),
+        model_type: "chat".to_string(),
+        route_reason: None,
         is_stream: true,
         status_code: 200,
         upstream_status_code: Some(200),

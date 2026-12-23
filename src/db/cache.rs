@@ -20,7 +20,7 @@ pub async fn warmup_metrics_cache(
 
     let rows = sqlx::query(
         r"
-        SELECT provider_id, model_id, created_at, decode_tps, ttft_ms, status_code
+        SELECT provider_id, model_id, created_at, decode_tps, ttft_ms, total_duration_ms, status_code
         FROM business_request_logs
         WHERE created_at >= $1
         ORDER BY created_at DESC
@@ -38,6 +38,7 @@ pub async fn warmup_metrics_cache(
         let created_at: DateTime<Utc> = row.try_get("created_at")?;
         let decode_tps: f64 = row.try_get("decode_tps")?;
         let ttft_ms: f64 = row.try_get("ttft_ms")?;
+        let total_duration_ms: f64 = row.try_get("total_duration_ms")?;
         let status_code: i32 = row.try_get("status_code")?;
         samples.push((
             provider_id,
@@ -46,6 +47,7 @@ pub async fn warmup_metrics_cache(
                 timestamp: created_at,
                 decode_tps,
                 ttft_ms,
+                total_duration_ms,
                 is_error: status_code >= 400 || status_code == 0,
             },
         ));

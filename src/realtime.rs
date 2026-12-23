@@ -17,6 +17,11 @@ use crate::redis_store::RedisStore;
 /// Broadcast channel capacity for internal real-time signals.
 const BROADCAST_CAPACITY: usize = 256;
 
+/// Default model type string for backward-compatible deserialization.
+fn default_chat_model_type() -> String {
+    "chat".to_string()
+}
+
 /// A compact, non-sensitive snapshot of one in-flight client request.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -80,6 +85,9 @@ pub struct LiveRequest {
     pub status_code: Option<u16>,
     /// Safe failure category, without upstream error bodies or secrets.
     pub error_category: Option<String>,
+    /// Canonical model type (`chat`, `rerank`, `embedding`, `decision`, `image`).
+    #[serde(default = "default_chat_model_type")]
+    pub model_type: String,
     /// Whether the client requested streaming.
     pub is_stream: bool,
 }

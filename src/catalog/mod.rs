@@ -22,7 +22,7 @@ use crate::catalog::secrets::tokens_equal;
 use crate::models::{
     CallModelConfig, CandidateItem, CandidateMetrics, EntityDirectory, McpEndpointConfig,
     McpRouteBindingDecl, McpRouteConfig, McpServerConfig, McpToolOverrideConfig, ModelConfig,
-    ProjectConfig, ProviderConfig, RouteRuleConfig,
+    ModelType, ProjectConfig, ProviderConfig, RouteRuleConfig,
 };
 
 /// Loads a complete runtime snapshot, independent of the storage backend.
@@ -444,10 +444,50 @@ impl RuntimeCatalog {
         out
     }
 
+    /// Builds the enabled `(provider, model)` candidate pool strictly isolated to `model_type`.
+    pub fn build_candidates_for_type<F>(
+        &self,
+        model_type: ModelType,
+        metrics_lookup: F,
+    ) -> Vec<CandidateItem>
+    where
+        F: Fn(&str, &str) -> CandidateMetrics,
+    {
+        let mut out = Vec::new();
+        for provider in &self.providers {
+            if !provider.enabled {
+                continue;
+            }
+            for model in &provider.models {
+                if !model.enabled || model.model_type != model_type {
+                    continue;
+                }
+                out.push(CandidateItem {
+                    health: crate::health::unknown(),
+                    provider: provider.to_entity_info(),
+                    model: model.to_entity_info(),
+                    metrics: metrics_lookup(&provider.id, &model.id),
+                });
+            }
+        }
+        out
+    }
+
     /// Builds the OpenAI-compatible model list for `/model/{project_slug}/v1/models`:
-    /// all enabled `callModels` declared under the project, exposing `slug` as `OpenAI` `id`.
+    /// all enabled `callModels` declared under the project, exposing `slug` as `OpenAI` `id`,
+    /// along with `model_type` and unique downstream `endpoint`.
     #[must_use]
     pub fn list_openai_models(&self, project_slug: &str) -> Vec<Value> {
+        self.list_openai_models_filtered(project_slug, None)
+    }
+
+    /// Builds `/model/{project_slug}/v1/models` optionally filtered by [`ModelType`].
+    #[must_use]
+    pub fn list_openai_models_filtered(
+        &self,
+        project_slug: &str,
+        filter_type: Option<ModelType>,
+    ) -> Vec<Value> {
         let Some(project) = self
             .find_project_by_slug(project_slug)
             .filter(|p| p.enabled)
@@ -457,13 +497,20 @@ impl RuntimeCatalog {
         project
             .call_models
             .iter()
-            .filter(|cm| cm.enabled)
+            .filter(|cm| {
+                cm.enabled
+                    && filter_type.is_none_or(|mt| cm.model_type == mt)
+                    && (project.allowed_model_types.is_empty()
+                        || project.allowed_model_types.contains(&cm.model_type))
+            })
             .map(|cm| {
                 json!({
                     "id": cm.slug,
                     "object": "model",
                     "owned_by": project.slug,
-                    "display_name": cm.name
+                    "display_name": cm.name,
+                    "model_type": cm.model_type.as_str(),
+                    "endpoint": format!("/model/{}{}", project.slug, cm.model_type.endpoint_suffix())
                 })
             })
             .collect()
@@ -512,6 +559,7 @@ mod tests {
                 api_key: api_key.to_string(),
                 previous_api_key: previous_api_key.map(str::to_string),
                 previous_api_key_expires_at,
+                allowed_model_types: vec![],
                 scripts: vec![],
                 compiled: CompiledScriptChain::default(),
                 call_models: vec![],

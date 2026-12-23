@@ -13,9 +13,9 @@ use sqlx::{FromRow, PgPool, Postgres, Transaction};
 use crate::catalog::secrets::CatalogSecrets;
 use crate::catalog::{CatalogProvider, RuntimeCatalog, validation};
 use crate::models::{
-    CallModelConfig, McpEndpointBindingConfig, McpEndpointConfig, McpRouteConfig, McpServerConfig,
-    McpToolOverrideConfig, McpTransportType, ModelConfig, ProjectConfig, ProviderConfig,
-    RouteRuleConfig,
+    CallModelConfig, DeclarativeRouteConfig, McpEndpointBindingConfig, McpEndpointConfig,
+    McpRouteConfig, McpServerConfig, McpToolOverrideConfig, McpTransportType, ModelConfig,
+    ModelType, ProjectConfig, ProviderConfig, RouteRuleConfig,
 };
 use crate::script_engine::ScriptEngine;
 use crate::script_engine::compiler::ScriptScope;
@@ -120,6 +120,7 @@ impl CatalogProvider for PgCatalogProvider {
                         name: m.name,
                         icon: m.icon,
                         enabled: m.enabled,
+                        model_type: ModelType::parse(&m.model_type).unwrap_or_default(),
                         scripts: m.scripts,
                         compiled: m_comp,
                     });
@@ -169,10 +170,16 @@ impl CatalogProvider for PgCatalogProvider {
                         name: cm.name,
                         icon: cm.icon,
                         enabled: cm.enabled,
+                        model_type: ModelType::parse(&cm.model_type).unwrap_or_default(),
                         scripts: cm.scripts,
                         compiled: cm_comp,
                     });
                 }
+                let allowed_model_types = proj
+                    .allowed_model_types
+                    .iter()
+                    .filter_map(|raw| ModelType::parse(raw))
+                    .collect();
                 projects.push(ProjectConfig {
                     id: proj.id,
                     slug: proj.slug,
@@ -182,6 +189,7 @@ impl CatalogProvider for PgCatalogProvider {
                     api_key: proj.api_key,
                     previous_api_key: proj.previous_api_key,
                     previous_api_key_expires_at: proj.previous_api_key_expires_at,
+                    allowed_model_types,
                     scripts: proj.scripts,
                     compiled,
                     call_models,
@@ -199,6 +207,9 @@ impl CatalogProvider for PgCatalogProvider {
                     &script_entity(&r.id, &r.name, &r.slug, &r.icon),
                     None,
                 );
+                let route_config = r
+                    .route_config
+                    .and_then(|val| serde_json::from_value::<DeclarativeRouteConfig>(val).ok());
                 routes.push(RouteRuleConfig {
                     id: r.id,
                     slug: r.slug,
@@ -206,6 +217,8 @@ impl CatalogProvider for PgCatalogProvider {
                     icon: r.icon,
                     enabled: r.enabled,
                     position: r.position,
+                    model_type: r.model_type.as_deref().and_then(ModelType::parse),
+                    route_config,
                     scripts: r.scripts,
                     compiled,
                 });

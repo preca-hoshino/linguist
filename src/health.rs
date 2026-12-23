@@ -165,7 +165,7 @@ async fn claim_provider_job(pool: &PgPool, revision: i64) -> Result<Option<Job>,
             JOIN catalog_provider_models m ON m.id=p.health_model_id AND m.provider_id=p.id
             CROSS JOIN health_settings s CROSS JOIN catalog_state c
             WHERE c.revision=$1 AND s.enabled AND p.enabled AND p.health_enabled AND NOT p.is_deleted
-              AND m.enabled AND NOT m.is_deleted AND h.next_at<=now() AND (h.lease_until IS NULL OR h.lease_until<now())
+              AND m.enabled AND NOT m.is_deleted AND m.model_type='chat' AND h.next_at<=now() AND (h.lease_until IS NULL OR h.lease_until<now())
             ORDER BY h.next_at LIMIT 1 FOR UPDATE OF h SKIP LOCKED)
         UPDATE provider_health h SET lease=$2,lease_until=now()+((due.timeout_ms/1000)+60)*interval '1 second',
         next_at=now()+due.interval_secs*interval '1 second' FROM due WHERE h.provider_id=due.provider_id

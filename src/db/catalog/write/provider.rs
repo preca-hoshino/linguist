@@ -113,12 +113,21 @@ impl PgCatalogProvider {
         if let Some(enabled) = input.health_check_enabled {
             ensure!(
                 !enabled || input.health_check_model_id.is_some(),
-                "select a health check model"
+                "select an enabled chat model for health checks"
             );
             if let Some(model) = &input.health_check_model_id {
-                let valid: bool = sqlx::query_scalar("SELECT EXISTS(SELECT FROM catalog_provider_models WHERE id=$1 AND provider_id=$2 AND NOT is_deleted AND (enabled OR NOT $3))")
-                    .bind(model).bind(&id).bind(enabled).fetch_one(&mut *tx).await?;
-                ensure!(valid, "invalid or disabled health check model");
+                let valid: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM catalog_provider_models WHERE id=$1 AND provider_id=$2 AND NOT is_deleted AND model_type='chat' AND (enabled OR NOT $3))",
+                )
+                .bind(model)
+                .bind(&id)
+                .bind(enabled)
+                .fetch_one(&mut *tx)
+                .await?;
+                ensure!(
+                    valid,
+                    "invalid health check model: must be an enabled chat model belonging to this provider"
+                );
             }
             sqlx::query(
                 "UPDATE catalog_providers SET health_enabled=$2,health_model_id=$3 WHERE id=$1",

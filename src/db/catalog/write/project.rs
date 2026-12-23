@@ -38,10 +38,21 @@ impl PgCatalogProvider {
         .fetch_one(&mut *tx)
         .await?;
 
+        let allowed_types: Vec<String> = {
+            let mut out = Vec::new();
+            for mt in &input.allowed_model_types {
+                let s = mt.as_str().to_string();
+                if !out.contains(&s) {
+                    out.push(s);
+                }
+            }
+            out
+        };
+
         sqlx::query(
             "INSERT INTO catalog_projects \
-             (id, slug, position, name, icon, enabled, api_key, derived_tags, derived_meta, derived_hooks, updated_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())",
+             (id, slug, position, name, icon, enabled, api_key, allowed_model_types, derived_tags, derived_meta, derived_hooks, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())",
         )
         .bind(&id)
         .bind(&slug)
@@ -50,6 +61,7 @@ impl PgCatalogProvider {
         .bind(&icon)
         .bind(input.enabled)
         .bind(&api_key)
+        .bind(&allowed_types)
         .bind(&compiled.tags)
         .bind(sqlx::types::Json(&compiled.meta))
         .bind(&compiled.hooks)
@@ -108,10 +120,22 @@ impl PgCatalogProvider {
             .map(|k| k.trim().to_string())
             .filter(|k| !k.is_empty() && k != &api_key);
 
+        let allowed_types: Vec<String> = {
+            let mut out = Vec::new();
+            for mt in &input.allowed_model_types {
+                let s = mt.as_str().to_string();
+                if !out.contains(&s) {
+                    out.push(s);
+                }
+            }
+            out
+        };
+
         if let Some(prev_key) = rotated_from {
             sqlx::query(
                 "UPDATE catalog_projects \
                  SET slug = $2, name = $3, icon = $4, enabled = $5, api_key = $6, \
+                     allowed_model_types = $11, \
                      previous_api_key = $10, previous_api_key_expires_at = NOW() + INTERVAL '10 minutes', \
                      derived_tags = $7, derived_meta = $8, derived_hooks = $9, updated_at = NOW() \
                  WHERE id = $1 AND NOT is_deleted",
@@ -126,12 +150,14 @@ impl PgCatalogProvider {
             .bind(sqlx::types::Json(&compiled.meta))
             .bind(&compiled.hooks)
             .bind(&prev_key)
+            .bind(&allowed_types)
             .execute(&mut *tx)
             .await?;
         } else {
             sqlx::query(
                 "UPDATE catalog_projects \
                  SET slug = $2, name = $3, icon = $4, enabled = $5, api_key = $6, \
+                     allowed_model_types = $10, \
                      derived_tags = $7, derived_meta = $8, derived_hooks = $9, updated_at = NOW() \
                  WHERE id = $1 AND NOT is_deleted",
             )
@@ -144,6 +170,7 @@ impl PgCatalogProvider {
             .bind(&compiled.tags)
             .bind(sqlx::types::Json(&compiled.meta))
             .bind(&compiled.hooks)
+            .bind(&allowed_types)
             .execute(&mut *tx)
             .await?;
         }

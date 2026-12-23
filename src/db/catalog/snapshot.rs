@@ -62,7 +62,7 @@ impl PgCatalogProvider {
     ) -> Result<Vec<RawProvider>> {
         let mut models_by_provider: HashMap<String, Vec<RawModel>> = HashMap::new();
         for row in sqlx::query_as::<_, ModelRow>(
-            "SELECT id, provider_id, slug, name, icon, enabled, is_deleted, deleted_at \
+            "SELECT id, provider_id, slug, name, icon, enabled, model_type, is_deleted, deleted_at \
              FROM catalog_provider_models \
              ORDER BY provider_id, is_deleted ASC, position ASC NULLS LAST, id ASC",
         )
@@ -95,6 +95,7 @@ impl PgCatalogProvider {
                     name: row.name,
                     icon: row.icon,
                     enabled: row.enabled,
+                    model_type: row.model_type,
                     scripts: unit_scripts,
                 });
         }
@@ -360,7 +361,7 @@ async fn read_projects(
 ) -> Result<Vec<RawProject>> {
     let mut by_project: HashMap<String, Vec<RawCallModel>> = HashMap::new();
     for row in sqlx::query_as::<_, ProjectModelRow>(
-        "SELECT id, project_id, slug, name, icon, enabled, is_deleted, deleted_at \
+        "SELECT id, project_id, slug, name, icon, enabled, model_type, is_deleted, deleted_at \
          FROM catalog_project_models \
          ORDER BY project_id, is_deleted ASC, position ASC NULLS LAST, id ASC",
     )
@@ -397,12 +398,13 @@ async fn read_projects(
                 name: row.name,
                 icon: row.icon,
                 enabled: row.enabled,
+                model_type: row.model_type,
                 scripts: unit_scripts,
             });
     }
 
     let rows = sqlx::query_as::<_, ProjectRow>(
-        "SELECT id, slug, name, icon, enabled, api_key, previous_api_key, previous_api_key_expires_at, is_deleted, deleted_at \
+        "SELECT id, slug, name, icon, enabled, api_key, previous_api_key, previous_api_key_expires_at, allowed_model_types, is_deleted, deleted_at \
          FROM catalog_projects \
          ORDER BY is_deleted ASC, position ASC NULLS LAST, id ASC",
     )
@@ -437,6 +439,7 @@ async fn read_projects(
             api_key: row.api_key.unwrap_or_default(),
             previous_api_key: row.previous_api_key,
             previous_api_key_expires_at: row.previous_api_key_expires_at,
+            allowed_model_types: row.allowed_model_types,
             scripts: unit_scripts,
             call_models,
         });
@@ -450,8 +453,8 @@ async fn read_routes(
     scripts: &ScriptsByOwner,
     directory: &mut EntityDirectory,
 ) -> Result<Vec<RawRoute>> {
-    let rows = sqlx::query_as::<_, RuleRow>(
-        "SELECT id, slug, name, icon, enabled, position, is_deleted, deleted_at \
+    let rows = sqlx::query_as::<_, rows::ModelRuleRow>(
+        "SELECT id, slug, name, icon, enabled, position, model_type, route_config, is_deleted, deleted_at \
          FROM catalog_route_rules \
          ORDER BY is_deleted ASC, position ASC NULLS LAST, id ASC",
     )
@@ -483,6 +486,8 @@ async fn read_routes(
             icon: row.icon,
             enabled: row.enabled,
             position: row.position.unwrap_or(0),
+            model_type: row.model_type,
+            route_config: row.route_config,
             scripts: unit_scripts,
         });
     }
@@ -661,6 +666,7 @@ pub(super) struct RawModel {
     pub(super) name: String,
     pub(super) icon: String,
     pub(super) enabled: bool,
+    pub(super) model_type: String,
     pub(super) scripts: Vec<ScriptItem>,
 }
 
@@ -675,6 +681,7 @@ pub(super) struct RawProject {
     pub(super) api_key: String,
     pub(super) previous_api_key: Option<String>,
     pub(super) previous_api_key_expires_at: Option<DateTime<Utc>>,
+    pub(super) allowed_model_types: Vec<String>,
     pub(super) scripts: Vec<ScriptItem>,
     pub(super) call_models: Vec<RawCallModel>,
 }
@@ -688,6 +695,7 @@ pub(super) struct RawCallModel {
     pub(super) name: String,
     pub(super) icon: String,
     pub(super) enabled: bool,
+    pub(super) model_type: String,
     pub(super) scripts: Vec<ScriptItem>,
 }
 
@@ -700,6 +708,8 @@ pub(super) struct RawRoute {
     pub(super) icon: String,
     pub(super) enabled: bool,
     pub(super) position: i64,
+    pub(super) model_type: Option<String>,
+    pub(super) route_config: Option<serde_json::Value>,
     pub(super) scripts: Vec<ScriptItem>,
 }
 
@@ -805,6 +815,7 @@ mod rows {
         pub(super) name: String,
         pub(super) icon: String,
         pub(super) enabled: bool,
+        pub(super) model_type: String,
         pub(super) is_deleted: bool,
         pub(super) deleted_at: Option<DateTime<Utc>>,
     }
@@ -819,6 +830,7 @@ mod rows {
         pub(super) api_key: Option<String>,
         pub(super) previous_api_key: Option<String>,
         pub(super) previous_api_key_expires_at: Option<DateTime<Utc>>,
+        pub(super) allowed_model_types: Vec<String>,
         pub(super) is_deleted: bool,
         pub(super) deleted_at: Option<DateTime<Utc>>,
     }
@@ -831,6 +843,21 @@ mod rows {
         pub(super) name: String,
         pub(super) icon: String,
         pub(super) enabled: bool,
+        pub(super) model_type: String,
+        pub(super) is_deleted: bool,
+        pub(super) deleted_at: Option<DateTime<Utc>>,
+    }
+
+    #[derive(FromRow)]
+    pub(super) struct ModelRuleRow {
+        pub(super) id: String,
+        pub(super) slug: String,
+        pub(super) name: String,
+        pub(super) icon: String,
+        pub(super) enabled: bool,
+        pub(super) position: Option<i64>,
+        pub(super) model_type: Option<String>,
+        pub(super) route_config: Option<serde_json::Value>,
         pub(super) is_deleted: bool,
         pub(super) deleted_at: Option<DateTime<Utc>>,
     }

@@ -65,6 +65,7 @@ export async function onBilling(b: BillingContext): Promise<void> {
             slug: "deepseek-v4-pro".to_string(),
             name: "DeepSeek V4 Pro".to_string(),
             icon: "deepseek-color".to_string(),
+            model_type: crate::models::ModelType::Chat,
             enabled: true,
             scripts: vec![ScriptItem {
                 id: String::new(),
@@ -90,6 +91,7 @@ export const meta = {
                 slug: "coding".to_string(),
                 name: "VS Code Coding".to_string(),
                 icon: "githubcopilot".to_string(),
+                allowed_model_types: Vec::new(),
                 enabled: true,
                 api_key: "lin-proj-coding-demo".to_string(),
                 scripts: vec![ScriptItem {
@@ -117,6 +119,7 @@ export async function onIngress(ctx: IngressContext) {
             slug: "smart-coder".to_string(),
             name: "Smart Coder".to_string(),
             icon: "cursor".to_string(),
+            model_type: crate::models::ModelType::Chat,
             enabled: true,
             scripts: vec![ScriptItem {
                 id: String::new(),
@@ -141,6 +144,8 @@ export async function onIngress(ctx: IngressContext) {
             slug: "coding-smart-coder".to_string(),
             name: "编码助手智能极速路由".to_string(),
             icon: "openrouter".to_string(),
+            model_type: Some(crate::models::ModelType::Chat),
+            route_config: None,
             enabled: true,
             scripts: vec![ScriptItem {
                 id: String::new(),
