@@ -39,6 +39,9 @@ pub(crate) struct Parameters {
     /// Optional enabled status filter (`true` or `false`).
     #[serde(default)]
     pub enabled: Option<bool>,
+    /// Optional model type filter (`chat`, `rerank`, `embedding`, `decision`, `image`, or `global` on routes).
+    #[serde(default, alias = "modelType")]
+    pub model_type: Option<String>,
     /// Optional expected revision for optimistic concurrency on delete.
     #[serde(default, alias = "expectedRevision")]
     pub expected_revision: Option<i64>,
@@ -46,11 +49,23 @@ pub(crate) struct Parameters {
 
 impl Parameters {
     /// Rejects malformed ranges, missing detail scope, and NUL strings before touching PostgreSQL.
-    fn validate(&self, _resource: Resource, is_detail: bool) -> bool {
-        let text = [&self.id, &self.q, &self.provider_id, &self.project_id];
+    fn validate(&self, resource: Resource, is_detail: bool) -> bool {
+        let text = [
+            &self.id,
+            &self.q,
+            &self.provider_id,
+            &self.project_id,
+            &self.model_type,
+        ];
+        let valid_model_type = self.model_type.as_deref().map(str::trim).is_none_or(|raw| {
+            raw.is_empty()
+                || crate::models::ModelType::parse(raw).is_some()
+                || (matches!(resource, Resource::Routes) && raw.eq_ignore_ascii_case("global"))
+        });
         text.into_iter()
             .flatten()
             .all(|value| !value.contains('\0'))
+            && valid_model_type
             && self.q.as_ref().is_none_or(|q| q.chars().count() <= 200)
             && self.page.is_none_or(|p| (1..=100_000).contains(&p))
             && self.page_size.is_none_or(|n| (1..=100).contains(&n))
@@ -69,6 +84,14 @@ impl Parameters {
             provider: self.provider_id.as_deref().filter(|s| !s.is_empty()),
             project: self.project_id.as_deref().filter(|s| !s.is_empty()),
             enabled: self.enabled,
+            model_type: if is_detail {
+                None
+            } else {
+                self.model_type
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            },
             limit: if is_detail { 1 } else { size + 1 },
             offset: if is_detail { 0 } else { (page - 1) * size },
         }
@@ -85,6 +108,25 @@ pub(crate) struct ReorderInput {
     pub ordered_ids: Vec<String>,
     /// Optional optimistic concurrency revision.
     pub expected_revision: Option<i64>,
+}
+
+/// Request payload for `POST /api/v1/catalog/routes/simulate`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SimulateRouteInput {
+    /// Target project ID or slug.
+    pub project_id: String,
+    /// Target project call-model ID or slug.
+    pub call_model_id: String,
+    /// Optional explicit model type override (defaults to the call model's type).
+    #[serde(default)]
+    pub model_type: Option<String>,
+    /// Sample JSON request body to feed through `onIngress`, `onRoute`, and `onPrepareAttempt`.
+    #[serde(default)]
+    pub body: serde_json::Map<String, Value>,
+    /// Optional sample inbound HTTP headers.
+    #[serde(default)]
+    pub headers: std::collections::BTreeMap<String, String>,
 }
 
 /// Request payload for `POST /api/v1/catalog/{resource}/batch`.
@@ -477,21 +519,66 @@ async fn fetch_value(
     let page = parameters.page.unwrap_or(1);
     let size = parameters.page_size.unwrap_or(25);
     match read::fetch(pool, resource, &parameters.filters(is_detail, page, size)).await {
-        Ok((revision, mut items, _total)) if is_detail => items.pop().map_or_else(
+        Ok(mut fetched) if is_detail => fetched.items.pop().map_or_else(
             || Err(ApiError::new(StatusCode::NOT_FOUND, "not_found")),
-            |item| Ok(json!({ "revision": revision, "item": item })),
+            |item| Ok(json!({ "revision": fetched.revision, "item": item })),
         ),
-        Ok((revision, mut items, total)) => {
-            let has_next = i64::try_from(items.len()).is_ok_and(|n| n > size);
+        Ok(mut fetched) => {
+            let has_next = i64::try_from(fetched.items.len()).is_ok_and(|n| n > size);
             if has_next {
-                items.pop();
+                fetched.items.pop();
             }
-            Ok(
-                json!({ "revision": revision, "items": items, "page": page, "pageSize": size, "total": total, "hasNext": has_next }),
-            )
+            let mut body = json!({
+                "revision": fetched.revision,
+                "items": fetched.items,
+                "page": page,
+                "pageSize": size,
+                "total": fetched.total,
+                "hasNext": has_next,
+            });
+            if let Some(counts) = fetched.type_counts {
+                body["typeCounts"] = Value::Object(counts);
+            }
+            Ok(body)
         }
         Err(err) => Err(database_api_error(&err)),
     }
+}
+
+/// Dry-runs routing and attempt preparation for a simulated request without contacting upstreams.
+pub(crate) async fn simulate_route_value(
+    state: &AppState,
+    input: &SimulateRouteInput,
+) -> Result<Value, ApiError> {
+    let model_type = match input.model_type.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(raw) => Some(crate::models::ModelType::parse(raw).ok_or_else(|| {
+            ApiError::with_message(
+                StatusCode::BAD_REQUEST,
+                "invalid_model_type",
+                format!("unsupported modelType '{raw}'"),
+            )
+        })?),
+    };
+    let catalog = state.catalog.load_full();
+    crate::proxy::routing::stages::simulate_routing(
+        &catalog,
+        &state.metrics,
+        &state.engine,
+        input.project_id.trim(),
+        input.call_model_id.trim(),
+        model_type,
+        input.body.clone(),
+        input.headers.clone(),
+    )
+    .await
+    .map_err(|err| {
+        ApiError::with_message(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "route_simulation_failed",
+            err.to_string(),
+        )
+    })
 }
 
 /// Tests whether a required ID was provided.

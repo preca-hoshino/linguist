@@ -16,7 +16,8 @@ use crate::service::api_error::ApiError;
 use crate::state::AppState;
 
 use super::common::{
-    cached_stats_value, clean_opt, db_api_error, monitoring_cache_ttl, parse_log_time, to_api_value,
+    cached_stats_value, clean_opt, db_api_error, monitoring_cache_ttl, parse_log_time,
+    parse_model_type_filter, to_api_value,
 };
 
 /// Maximum supported custom monitoring query span in days.
@@ -46,6 +47,9 @@ pub(crate) struct MonitoringQuery {
     /// Optional model filter.
     #[serde(default, alias = "modelId")]
     pub model_id: Option<String>,
+    /// Optional model type filter (`all`, `chat`, `rerank`, `embedding`, `decision`, `image`).
+    #[serde(default, alias = "modelType")]
+    pub model_type: Option<String>,
     /// Optional stream filter (`all`, `stream`, `non_stream`) for performance queries.
     #[serde(default, alias = "streamMode")]
     pub stream_mode: Option<String>,
@@ -65,12 +69,13 @@ fn monitoring_cache_key(
         .end_time
         .map_or_else(String::new, |dt| dt.to_rfc3339());
     format!(
-        "mon:{kind}:{}:{}:{st}:{et}:{}:{}:{}:{}:{timezone}:{extra}",
+        "mon:{kind}:{}:{}:{st}:{et}:{}:{}:{}:{}:{}:{timezone}:{extra}",
         filter.range,
         filter.granularity,
         filter.project_id.unwrap_or(""),
         filter.provider_id.unwrap_or(""),
         filter.model_id.unwrap_or(""),
+        filter.model_type.unwrap_or(""),
         filter.stream_mode.unwrap_or("")
     )
 }
@@ -104,6 +109,7 @@ fn parse_monitoring_filter(query: &MonitoringQuery) -> Result<MonitoringFilter<'
             ));
         }
     }
+    let model_type = parse_model_type_filter(query.model_type.as_deref())?;
     Ok(MonitoringFilter {
         range: clean_opt(query.range.as_deref()).unwrap_or("24h"),
         granularity: clean_opt(query.granularity.as_deref()).unwrap_or("auto"),
@@ -112,6 +118,7 @@ fn parse_monitoring_filter(query: &MonitoringQuery) -> Result<MonitoringFilter<'
         project_id: clean_opt(query.project_id.as_deref()),
         provider_id: clean_opt(query.provider_id.as_deref()),
         model_id: clean_opt(query.model_id.as_deref()),
+        model_type,
         stream_mode: clean_opt(query.stream_mode.as_deref()),
     })
 }
@@ -445,6 +452,7 @@ pub(crate) async fn compute_monitoring_runtime(
         project_id: None,
         provider_id: None,
         model_id: None,
+        model_type: None,
         stream_mode: None,
     };
     if let Some(pool) = &state.db_pool {

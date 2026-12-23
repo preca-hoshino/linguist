@@ -6,12 +6,36 @@ use serde::Serialize;
 use serde_json::Value;
 use tracing::warn;
 
+use crate::models::ModelType;
 use crate::service::api_error::ApiError;
 use crate::state::AppState;
 
 /// Normalizes empty strings to `None`.
 pub(super) fn clean_opt(val: Option<&str>) -> Option<&str> {
     val.map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// Validates and normalizes an optional `model_type` query parameter.
+///
+/// Accepts `None`, empty strings, `"all"`, or one of the 5 canonical [`ModelType`] values.
+pub(super) fn parse_model_type_filter(raw: Option<&str>) -> Result<Option<&'static str>, ApiError> {
+    let Some(value) = clean_opt(raw) else {
+        return Ok(None);
+    };
+    if value.eq_ignore_ascii_case("all") {
+        return Ok(None);
+    }
+    ModelType::parse(value)
+        .map(|mt| Some(mt.as_str()))
+        .ok_or_else(|| {
+            ApiError::with_message(
+                StatusCode::BAD_REQUEST,
+                "invalid_query",
+                format!(
+                    "unsupported model_type '{value}'; expected one of: all, chat, rerank, embedding, decision, image"
+                ),
+            )
+        })
 }
 
 /// Parses a user-supplied log boundary without assuming a server timezone.

@@ -11,10 +11,10 @@ use serde_json::Value;
 use crate::auth::session::AdminSession;
 use crate::service::api_error::ApiError;
 pub(crate) use crate::service::catalog::{
-    BatchInput, Parameters, ReorderInput, ValidateScriptsInput, batch_catalog_value,
-    create_catalog_value, delete_catalog_value, query_catalog_detail_value,
+    BatchInput, Parameters, ReorderInput, SimulateRouteInput, ValidateScriptsInput,
+    batch_catalog_value, create_catalog_value, delete_catalog_value, query_catalog_detail_value,
     query_catalog_list_value, query_catalog_status_value, reorder_catalog_value,
-    update_catalog_value, validate_scripts_value,
+    simulate_route_value, update_catalog_value, validate_scripts_value,
 };
 use crate::service::script_inspector::{
     EntityOptionsQuery, InspectorEventInput, InspectorRequestInput,
@@ -33,6 +33,7 @@ pub(super) fn router() -> Router<AppState> {
             post(upload_custom_icon).layer(axum::extract::DefaultBodyLimit::max(65_536)),
         )
         .route("/api/v1/catalog/scripts/validate", post(validate_scripts))
+        .route("/api/v1/catalog/routes/simulate", post(simulate_route))
         .route(
             "/api/v1/catalog/scripts/inspector/init",
             post(inspector_init),
@@ -204,6 +205,19 @@ async fn batch(
         return ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch").into_response();
     }
     value_or_error_response(batch_catalog_value(&state, &resource, &input).await)
+}
+
+/// Dry-runs routing for a sample request without sending upstream traffic.
+async fn simulate_route(
+    State(state): State<AppState>,
+    Extension(session): Extension<AdminSession>,
+    headers: HeaderMap,
+    Json(input): Json<SimulateRouteInput>,
+) -> Response {
+    if !crate::service::auth::verify_csrf(&session, &headers) {
+        return ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch").into_response();
+    }
+    value_or_error_response(simulate_route_value(&state, &input).await)
 }
 
 /// Compiles and validates a candidate `scripts[]` chain without saving it.

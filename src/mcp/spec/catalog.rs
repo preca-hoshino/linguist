@@ -121,11 +121,28 @@ pub(super) fn add_paths(paths: &mut Map<String, Value>) {
                 "Filter by parent provider ID (prv_...)",
                 "string",
             ));
+            list_params.push(param_query(
+                "modelType",
+                "Filter by model type (chat, rerank, embedding, decision, image)",
+                "string",
+            ));
         }
         if has_project_scope {
             list_params.push(param_query(
                 "projectId",
                 "Filter by parent project ID (prj_...)",
+                "string",
+            ));
+            list_params.push(param_query(
+                "modelType",
+                "Filter by model type (chat, rerank, embedding, decision, image)",
+                "string",
+            ));
+        }
+        if slug == "routes" {
+            list_params.push(param_query(
+                "modelType",
+                "Filter by route scope (chat, rerank, embedding, decision, image, global)",
                 "string",
             ));
         }

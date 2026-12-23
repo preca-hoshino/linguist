@@ -20,6 +20,7 @@ pub(super) async fn execute_recent_logs(
         "startTime",
         "endTime",
         "status",
+        "modelType",
         "projectId",
         "providerId",
         "modelId",
@@ -33,6 +34,7 @@ pub(super) async fn execute_recent_logs(
             "startTime",
             "endTime",
             "status",
+            "modelType",
             "projectId",
             "providerId",
             "modelId",
@@ -42,7 +44,14 @@ pub(super) async fn execute_recent_logs(
     validate_recent_status(args)?;
     validate_nonempty_filters(
         args,
-        &["startTime", "endTime", "projectId", "providerId", "modelId"],
+        &[
+            "startTime",
+            "endTime",
+            "modelType",
+            "projectId",
+            "providerId",
+            "modelId",
+        ],
     )?;
     let limit = positive_integer(args.get("limit"), 5, 20, "limit")?;
     let page = positive_integer(args.get("page"), 1, 100_000, "page")?;
@@ -50,6 +59,7 @@ pub(super) async fn execute_recent_logs(
         "startTime": args.get("startTime"),
         "endTime": args.get("endTime"),
         "status": args.get("status"),
+        "modelType": args.get("modelType"),
         "projectId": args.get("projectId"),
         "providerId": args.get("providerId"),
         "modelId": args.get("modelId"),
@@ -161,6 +171,7 @@ pub(super) fn compact_recent_logs(mut body: Value, limit: usize) -> Value {
         "downstreamStatusCode",
         "upstreamOutcome",
         "downstreamOutcome",
+        "modelType",
         "isStream",
         "inputTokens",
         "outputTokens",

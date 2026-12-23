@@ -11,7 +11,9 @@ use crate::models::RecentRequestsResponse;
 use crate::service::api_error::ApiError;
 use crate::state::AppState;
 
-use super::common::{clean_opt, db_api_error, parse_log_time, to_api_value};
+use super::common::{
+    clean_opt, db_api_error, parse_log_time, parse_model_type_filter, to_api_value,
+};
 
 /// Query parameters for `/api/v1/stats/recent-requests`.
 #[derive(Debug, Default, Deserialize)]
@@ -28,6 +30,9 @@ pub(crate) struct RecentRequestsQuery {
     /// Optional status filter (`all`, `success`, `error`).
     #[serde(default)]
     pub status: Option<String>,
+    /// Optional model type filter (`all`, `chat`, `rerank`, `embedding`, `decision`, `image`).
+    #[serde(default, alias = "modelType")]
+    pub model_type: Option<String>,
     /// Inclusive start timestamp (RFC 3339).
     #[serde(default, alias = "startTime")]
     pub start_time: Option<String>,
@@ -50,6 +55,7 @@ pub(crate) async fn query_recent_requests_value(
     state: &AppState,
     query: &RecentRequestsQuery,
 ) -> Result<Value, ApiError> {
+    let model_type = parse_model_type_filter(query.model_type.as_deref())?;
     let start_time = parse_log_time(query.start_time.as_deref(), "start_time")?;
     let end_time = parse_log_time(query.end_time.as_deref(), "end_time")?;
     if matches!((start_time, end_time), (Some(start), Some(end)) if start >= end) {
@@ -88,6 +94,7 @@ pub(crate) async fn query_recent_requests_value(
         clean_opt(query.provider_id.as_deref()),
         clean_opt(query.model_id.as_deref()),
         clean_opt(query.status.as_deref()),
+        model_type,
         start_time,
         end_time,
         page,

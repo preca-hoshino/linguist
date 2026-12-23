@@ -7,7 +7,7 @@ use crate::db;
 use crate::service::api_error::ApiError;
 use crate::state::AppState;
 
-use super::common::{cached_stats_value, clean_opt};
+use super::common::{cached_stats_value, clean_opt, parse_model_type_filter};
 
 /// Query parameters for `/api/v1/stats/daily-models`.
 #[derive(Debug, Default, Deserialize)]
@@ -18,6 +18,9 @@ pub(crate) struct DailyModelsQuery {
     /// Optional provider filter.
     #[serde(default, alias = "providerId")]
     pub provider_id: Option<String>,
+    /// Optional model type filter (`all`, `chat`, `rerank`, `embedding`, `decision`, `image`).
+    #[serde(default, alias = "modelType")]
+    pub model_type: Option<String>,
     /// Number of days to return (7, 14, 30, 90).
     #[serde(default)]
     pub days: Option<u32>,
@@ -29,6 +32,7 @@ pub(crate) async fn query_daily_models_value(
     query: &DailyModelsQuery,
     bypass_cache: bool,
 ) -> Result<Value, ApiError> {
+    let model_type = parse_model_type_filter(query.model_type.as_deref())?;
     let Some(pool) = &state.db_pool else {
         return Ok(json!([]));
     };
@@ -36,10 +40,11 @@ pub(crate) async fn query_daily_models_value(
     let project_id = clean_opt(query.project_id.as_deref());
     let provider_id = clean_opt(query.provider_id.as_deref());
     let cache_key = format!(
-        "daily_models:{}:{}:{}:{}",
+        "daily_models:{}:{}:{}:{}:{}",
         days,
         project_id.unwrap_or(""),
         provider_id.unwrap_or(""),
+        model_type.unwrap_or(""),
         state.config.ui.timezone
     );
 
@@ -51,6 +56,7 @@ pub(crate) async fn query_daily_models_value(
             &state.config.ui,
             project_id,
             provider_id,
+            model_type,
             days,
         )
     })

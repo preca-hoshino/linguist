@@ -35,8 +35,8 @@ pub(super) fn build_schemas() -> Value {
                 "icon": { "type": "string" },
                 "enabled": { "type": "boolean", "default": true },
                 "apiKey": { "type": "string", "description": "Omit or leave empty on update to preserve existing sealed key" },
-                "healthCheckEnabled": { "type": "boolean", "description": "Enable scheduled probes. Provider-only onHealthCheck may return continue, suspend or resume." },
-                "healthCheckModelId": { "type": ["string","null"], "description": "This provider's model; send together with healthCheckEnabled" },
+                "healthCheckEnabled": { "type": "boolean", "description": "Enable scheduled chat-only probes (requires at least one enabled chat model). Provider-only onHealthCheck may return continue, suspend or resume." },
+                "healthCheckModelId": { "type": ["string","null"], "description": "This provider's enabled chat model ID; send together with healthCheckEnabled" },
                 "clearApiKey": { "type": "boolean", "default": false },
                 "scripts": { "type": "array", "items": { "$ref": "#/components/schemas/ScriptItem" } },
                 "expectedRevision": { "type": "integer" }
@@ -52,6 +52,7 @@ pub(super) fn build_schemas() -> Value {
                 "name": { "type": "string" },
                 "icon": { "type": "string" },
                 "enabled": { "type": "boolean", "default": true },
+                "modelType": { "type": "string", "enum": ["chat", "rerank", "embedding", "decision", "image"], "default": "chat" },
                 "scripts": { "type": "array", "items": { "$ref": "#/components/schemas/ScriptItem" } },
                 "expectedRevision": { "type": "integer" }
             }
@@ -66,6 +67,11 @@ pub(super) fn build_schemas() -> Value {
                 "icon": { "type": "string" },
                 "enabled": { "type": "boolean", "default": true },
                 "apiKey": { "type": "string" },
+                "allowedModelTypes": {
+                    "type": "array",
+                    "items": { "type": "string", "enum": ["chat", "rerank", "embedding", "decision", "image"] },
+                    "description": "Optional allowed model types whitelist (empty = auto-follow enabled call models)"
+                },
                 "scripts": { "type": "array", "items": { "$ref": "#/components/schemas/ScriptItem" } },
                 "expectedRevision": { "type": "integer" }
             }
@@ -80,6 +86,7 @@ pub(super) fn build_schemas() -> Value {
                 "name": { "type": "string" },
                 "icon": { "type": "string" },
                 "enabled": { "type": "boolean", "default": true },
+                "modelType": { "type": "string", "enum": ["chat", "rerank", "embedding", "decision", "image"], "default": "chat" },
                 "scripts": { "type": "array", "items": { "$ref": "#/components/schemas/ScriptItem" } },
                 "expectedRevision": { "type": "integer" }
             }
@@ -93,6 +100,8 @@ pub(super) fn build_schemas() -> Value {
                 "name": { "type": "string" },
                 "icon": { "type": "string" },
                 "enabled": { "type": "boolean", "default": true },
+                "modelType": { "type": ["string", "null"], "enum": ["chat", "rerank", "embedding", "decision", "image", null], "description": "Optional model type scope (null = global)" },
+                "routeConfig": { "type": ["object", "null"], "description": "Optional declarative zero-VM route config" },
                 "scripts": { "type": "array", "items": { "$ref": "#/components/schemas/ScriptItem" } },
                 "expectedRevision": { "type": "integer" }
             }

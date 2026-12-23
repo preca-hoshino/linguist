@@ -12,10 +12,10 @@ use crate::service::billing::{
     query_billing_dashboard_value, query_billing_report_value, query_fx_value,
 };
 use crate::service::catalog::{
-    BatchInput, Parameters as CatalogParameters, ReorderInput, ValidateScriptsInput,
-    batch_catalog_value, create_catalog_value, delete_catalog_value, query_catalog_detail_value,
-    query_catalog_list_value, query_catalog_status_value, reorder_catalog_value,
-    update_catalog_value, validate_scripts_value,
+    BatchInput, Parameters as CatalogParameters, ReorderInput, SimulateRouteInput,
+    ValidateScriptsInput, batch_catalog_value, create_catalog_value, delete_catalog_value,
+    query_catalog_detail_value, query_catalog_list_value, query_catalog_status_value,
+    reorder_catalog_value, simulate_route_value, update_catalog_value, validate_scripts_value,
 };
 use crate::service::script_inspector::{
     EntityOptionsQuery, InspectorEventInput, InspectorRequestInput,
@@ -256,6 +256,13 @@ async fn dispatch_write_rpc(
             }
             let p: CatalogBatchParams = parse_params(params)?;
             batch_catalog_value(state, &p.resource, &p.input).await
+        }
+        "catalog.routes.simulate" => {
+            if !crate::service::auth::verify_csrf_token(session, csrf_token) {
+                return Err(ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch"));
+            }
+            let input: SimulateRouteInput = parse_params(params)?;
+            simulate_route_value(state, &input).await
         }
         "catalog.scripts.validate" => {
             if !crate::service::auth::verify_csrf_token(session, csrf_token) {

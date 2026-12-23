@@ -8,7 +8,7 @@ use crate::models::{FilterEntityItem, OverviewResponse, OverviewSummary};
 use crate::service::api_error::ApiError;
 use crate::state::AppState;
 
-use super::common::{cached_stats_value, clean_opt, to_api_value};
+use super::common::{cached_stats_value, clean_opt, parse_model_type_filter, to_api_value};
 
 /// Query parameters for `/api/v1/stats/overview`.
 #[derive(Debug, Default, Deserialize)]
@@ -19,6 +19,9 @@ pub(crate) struct OverviewQuery {
     /// Optional provider filter.
     #[serde(default, alias = "providerId")]
     pub provider_id: Option<String>,
+    /// Optional model type filter (`all`, `chat`, `rerank`, `embedding`, `decision`, `image`).
+    #[serde(default, alias = "modelType")]
+    pub model_type: Option<String>,
     /// Number of calendar days to include (default 365 for 53-week wall).
     #[serde(default)]
     pub days: Option<u32>,
@@ -30,6 +33,7 @@ pub(crate) async fn query_overview_value(
     query: &OverviewQuery,
     bypass_cache: bool,
 ) -> Result<Value, ApiError> {
+    let model_type = parse_model_type_filter(query.model_type.as_deref())?;
     let catalog = state.catalog.load();
     let Some(pool) = &state.db_pool else {
         return to_api_value(OverviewResponse {
@@ -68,6 +72,7 @@ pub(crate) async fn query_overview_value(
                 error_requests: 0,
                 avg_ttft_ms: None,
                 avg_decode_tps: None,
+                avg_total_duration_ms: None,
                 avg_gateway_overhead_ms: None,
                 current_rpm: 0.0,
                 current_tpm: 0.0,
@@ -82,10 +87,11 @@ pub(crate) async fn query_overview_value(
     let project_id = clean_opt(query.project_id.as_deref());
     let provider_id = clean_opt(query.provider_id.as_deref());
     let cache_key = format!(
-        "overview:{}:{}:{}:{}",
+        "overview:{}:{}:{}:{}:{}",
         days,
         project_id.unwrap_or(""),
         provider_id.unwrap_or(""),
+        model_type.unwrap_or(""),
         state.config.ui.timezone
     );
     cached_stats_value(state, &cache_key, 30, bypass_cache, || {
@@ -95,6 +101,7 @@ pub(crate) async fn query_overview_value(
             &state.config.ui,
             project_id,
             provider_id,
+            model_type,
             days,
         )
     })
