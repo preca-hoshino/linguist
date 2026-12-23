@@ -5,6 +5,118 @@ export type CatalogResource =
   | "project-models"
   | "routes";
 
+export type ModelType = "chat" | "rerank" | "embedding" | "decision" | "image";
+
+export interface DeclarativeRouteMatch {
+  projects?: string[];
+  callModels?: string[];
+  requireModelTags?: string[];
+  onlyWhenStream?: boolean | null;
+}
+
+export type DeclarativeRouteStrategy =
+  | { kind: "priority" }
+  | { kind: "lowestLatency"; metric?: "avg" | "p95" }
+  | { kind: "fastestTps" }
+  | { kind: "lowestErrorRate" }
+  | { kind: "weighted" };
+
+export interface DeclarativeRouteTarget {
+  providerId: string;
+  modelId: string;
+  maxAttempts?: number;
+  timeoutMs?: number | null;
+  retryStatusCodes?: number[] | null;
+  weight?: number;
+}
+
+export interface DeclarativeRouteConfig {
+  match?: DeclarativeRouteMatch;
+  strategy?: DeclarativeRouteStrategy;
+  targets?: DeclarativeRouteTarget[];
+  maxFallbacks?: number | null;
+  rewriteResponseModel?: boolean;
+}
+
+export interface RouteSimulationTraceEntry {
+  ruleId: string;
+  slug: string;
+  name: string;
+  modelType: ModelType | null;
+  mode: "declarative" | "script" | "hybrid";
+  outcome:
+    | "skipped_by_type"
+    | "skipped_by_match"
+    | "skipped_by_no_candidates"
+    | "all_suspended"
+    | "script_skip"
+    | "script_continue"
+    | "selected"
+    | "rejected";
+  detail: string;
+  target?: { providerId: string; modelId: string; maxAttempts?: number };
+  fallbacks?: Array<{ providerId: string; modelId: string; maxAttempts?: number }>;
+}
+
+export interface RouteSimulationAttemptPreview {
+  role: "primary" | "fallback";
+  providerId: string;
+  providerName: string;
+  modelId: string;
+  modelName: string;
+  modelType?: ModelType;
+  maxAttempts?: number;
+  timeoutMs?: number | null;
+  retryStatusCodes?: number[] | null;
+  url?: string;
+  headers?: Record<string, string>;
+  body?: JsonObject;
+  rejected?: { statusCode: number; message: string };
+  error?: string;
+}
+
+export interface RouteSimulationResult {
+  ok: boolean;
+  stage: string;
+  modelType?: ModelType;
+  endpointPath?: string;
+  statusCode?: number;
+  error?: string;
+  validationWarning?: string | null;
+  selectedRule?: {
+    id: string;
+    name?: string | null;
+    reason?: string | null;
+    rewriteResponseModel: boolean;
+    target: { providerId: string; modelId: string; maxAttempts: number };
+    fallbacks: Array<{ providerId: string; modelId: string; maxAttempts: number }>;
+  };
+  localResponse?: {
+    statusCode: number;
+    headers: Record<string, string>;
+    body: JsonValue;
+  };
+  candidateStats?: {
+    totalEnabled: number;
+    matchingType: number;
+    excludedByType: number;
+    excludedSuspended: number;
+  };
+  candidates: Array<{
+    providerId: string;
+    providerSlug: string;
+    providerName: string;
+    modelId: string;
+    modelSlug: string;
+    modelName: string;
+    modelType?: ModelType;
+    tags: string[];
+    metrics: Record<string, unknown>;
+  }>;
+  trace: RouteSimulationTraceEntry[];
+  attemptPreviews: RouteSimulationAttemptPreview[];
+}
+
 export type JsonValue = null | boolean | number | string | JsonValue[] | JsonObject;
 export interface JsonObject {
   [key: string]: JsonValue;
@@ -22,6 +134,7 @@ export interface NamedItem {
   slug: string;
   name: string;
   icon?: string;
+  modelType?: ModelType | null;
 }
 
 export interface ScriptSummaryItem {
@@ -58,6 +171,8 @@ interface CatalogBaseItem extends NamedItem {
 
 export interface ParentItem extends CatalogBaseItem {
   modelCount: number;
+  modelTypes?: Partial<Record<ModelType, number>>;
+  allowedModelTypes?: ModelType[];
 }
 
 export interface ProviderModel extends CatalogBaseItem {
@@ -65,6 +180,7 @@ export interface ProviderModel extends CatalogBaseItem {
   providerSlug: string;
   providerName: string;
   providerIcon: string;
+  modelType: ModelType;
 }
 
 export interface ProjectModel extends CatalogBaseItem {
@@ -72,9 +188,13 @@ export interface ProjectModel extends CatalogBaseItem {
   projectSlug: string;
   projectName: string;
   projectIcon: string;
+  modelType: ModelType;
 }
 
-export type CatalogRoute = CatalogBaseItem;
+export interface CatalogRoute extends CatalogBaseItem {
+  modelType?: ModelType | null;
+  routeConfig?: DeclarativeRouteConfig | null;
+}
 
 export interface ListItems {
   providers: ParentItem;
@@ -122,6 +242,7 @@ export interface CatalogPageData<T extends CatalogResource> {
   total: number;
   hasNext: boolean;
   revision: number;
+  typeCounts?: Record<string, number>;
 }
 
 export type CatalogBatchAction = "enable" | "disable" | "delete";

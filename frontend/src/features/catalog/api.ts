@@ -8,6 +8,7 @@ import type {
   CatalogResource,
   CatalogStatus,
   IconCatalogResponse,
+  RouteSimulationResult,
   ScriptItem,
   ScriptScope,
   ValidateScriptsResult,
@@ -312,6 +313,33 @@ export function batchCatalogItems(
     isMutation: true,
     httpFallback: () =>
       requestJson<{ ok: boolean; revision: number; affectedCount?: number }>(`${resource}/batch`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrfToken,
+        },
+        body: JSON.stringify(payload),
+      }),
+  });
+}
+
+export function simulateRoute(
+  payload: {
+    projectId: string;
+    callModelId: string;
+    modelType?: string;
+    body: Record<string, unknown>;
+    headers?: Record<string, string>;
+  },
+  csrfToken: string,
+) {
+  return catalogTransport<RouteSimulationResult>({
+    method: "catalog.routes.simulate",
+    params: payload,
+    csrfToken,
+    isMutation: true,
+    httpFallback: () =>
+      requestJson<RouteSimulationResult>("routes/simulate", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

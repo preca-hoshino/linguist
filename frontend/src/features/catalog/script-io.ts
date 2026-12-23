@@ -30,13 +30,13 @@ export function createScriptTemplate(
   const hook = template === "default" ? DEFAULT_HOOK_BY_RESOURCE[resource] : template;
   switch (hook) {
     case "onIngress":
-      return `export const tags = [];\n\nexport async function onIngress(ctx) {\n  return { action: "continue" };\n}\n`;
+      return `export const tags = [];\n\nexport async function onIngress(ctx: IngressContext): Promise<IngressDecision> {\n  return { kind: "continue" };\n}\n`;
     case "onRoute":
-      return `export const tags = [];\n\nexport async function onRoute(ctx) {\n  return { action: "continue" };\n}\n`;
+      return `export const tags = [];\n\nexport async function onRoute(ctx: RouteContext): Promise<RouteDecision | undefined> {\n  const first = ctx.candidates[0];\n  if (!first) return undefined;\n  return {\n    kind: "selectRoute",\n    target: { providerId: first.provider.id, modelId: first.model.id, maxAttempts: 2 },\n    fallbacks: ctx.candidates.slice(1, 3).map((c) => ({ providerId: c.provider.id, modelId: c.model.id })),\n    reason: "custom_script_route",\n  };\n}\n`;
     case "onPrepareAttempt":
-      return `export const tags = [];\n\nexport async function onPrepareAttempt(ctx) {\n  return { action: "continue" };\n}\n`;
+      return `export const tags = [];\n\nexport async function onPrepareAttempt(ctx: PrepareAttemptContext): Promise<PrepareAttemptDecision> {\n  return { kind: "continue" };\n}\n`;
     case "onResponse":
-      return `export function onResponse(ctx) {\n  return { action: "continue" };\n}\n`;
+      return `export function onResponse(ctx: ResponseContext): ResponseDecision {\n  return { kind: "continue" };\n}\n`;
     case "onStreamEvent":
       return `export function onStreamEvent(ctx) {\n  return { action: "continue" };\n}\n`;
     case "onHealthCheck":

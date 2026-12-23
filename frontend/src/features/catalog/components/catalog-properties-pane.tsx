@@ -12,6 +12,7 @@ import {
   RefreshCw,
   Route as RouteIcon,
   Search,
+  Terminal,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -24,9 +25,29 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { inferPreviewIcon } from "../icon-utils";
-import { catalogPath, type CatalogResource, type NamedItem, type ParentItem, type ScriptDraftItem, type ScriptScope } from "../types";
+import {
+  buildCurlExample,
+  buildProjectEndpointPath,
+  buildProjectEndpointUrl,
+  MODEL_TYPE_LIST,
+  MODEL_TYPE_META,
+  normalizeModelType,
+} from "../model-types";
+import {
+  catalogPath,
+  type CatalogResource,
+  type DeclarativeRouteConfig,
+  type ModelType,
+  type NamedItem,
+  type ParentItem,
+  type ScriptDraftItem,
+  type ScriptScope,
+} from "../types";
 import { EntityScriptsInspectorSection } from "@/features/script-inspector";
 import { IconPickerPopover } from "./icon-picker-popover";
+import { ModelTypeBadge, ModelTypeHorizontalTabs } from "./model-type-tabs";
+import { ProjectEndpointsCard } from "./project-endpoints-card";
+import { RouteConfigEditor } from "./route-config-editor";
 
 export interface CatalogFormState {
   id: string;
@@ -35,6 +56,10 @@ export interface CatalogFormState {
   icon: string;
   enabled: boolean;
   parentId: string;
+  modelType: ModelType;
+  routeModelType: ModelType | null;
+  allowedModelTypes: ModelType[];
+  routeConfig: DeclarativeRouteConfig | null;
   apiKey: string;
   clearApiKey: boolean;
   hasApiKey: boolean;
@@ -76,6 +101,7 @@ interface CatalogPropertiesPaneProps {
   onChange: (patch: Partial<CatalogFormState>) => void;
   onGenerateProjectKey: () => void;
   onOpenScripts: () => void;
+  onExportRouteScript?: (tsCode: string) => void;
   onUpdateScript?: (idx: number, patch: Partial<ScriptDraftItem>) => void;
   onEditScript?: (idx: number) => void;
 }
@@ -104,6 +130,7 @@ function ParentSearchCombobox({
   value,
   options,
   error,
+  disabled = false,
   onSelect,
 }: {
   label: string;
@@ -111,6 +138,7 @@ function ParentSearchCombobox({
   value: string;
   options: NamedItem[];
   error?: string;
+  disabled?: boolean;
   onSelect: (id: string) => void;
 }) {
   const { t } = useTranslation();
@@ -178,7 +206,9 @@ function ParentSearchCombobox({
               aria-autocomplete="list"
               value={inputDisplayValue}
               placeholder={placeholder}
+              disabled={disabled}
               onFocus={() => {
+                if (disabled) return;
                 setOpen(true);
                 setQuery("");
                 setHighlightIndex(0);
@@ -221,6 +251,7 @@ function ParentSearchCombobox({
             {value || query ? (
               <button
                 type="button"
+                disabled={disabled}
                 aria-label={t("catalogExtras.properties.clearSelection")}
                 onMouseDown={(e) => {
                   e.preventDefault();
@@ -329,12 +360,14 @@ export function CatalogPropertiesPane({
   onChange,
   onGenerateProjectKey,
   onOpenScripts,
+  onExportRouteScript,
   onUpdateScript,
   onEditScript,
 }: CatalogPropertiesPaneProps) {
   const { t } = useTranslation();
   const [copiedKey, setCopiedKey] = useState(false);
-  const [copiedGateway, setCopiedGateway] = useState(false);
+  const [copiedModelEndpoint, setCopiedModelEndpoint] = useState<"url" | "curl" | null>(null);
+  const [childTypeFilter, setChildTypeFilter] = useState<string>("");
 
   const selectedParent =
     parentChoices.find((item) => item.id === form.parentId) ?? null;
@@ -342,8 +375,36 @@ export function CatalogPropertiesPane({
   const previewIcon = inferPreviewIcon(resource, form.slug, form.name, parentIcon);
   const effectiveIcon = form.icon.trim() || previewIcon;
 
-  const gatewayEndpoint = `/model/${form.slug.trim() || "{slug}"}/v1/chat/completions`;
+  const parentSlugForModel = parentSummary?.slug || selectedParent?.slug || "{project}";
+  const callModelEndpointPath = buildProjectEndpointPath(parentSlugForModel, form.modelType);
+  const callModelEndpointUrl = buildProjectEndpointUrl(parentSlugForModel, form.modelType);
   const graceExpiryLabel = formatExpiryTime(form.previousApiKeyExpiresAt);
+
+  const childModelTypesPresent = useMemo(() => {
+    const counts = new Map<ModelType, number>();
+    for (const child of childItems) {
+      const mt = normalizeModelType(child.modelType);
+      counts.set(mt, (counts.get(mt) ?? 0) + 1);
+    }
+    return MODEL_TYPE_LIST.filter((mt) => (counts.get(mt) ?? 0) > 0).map((mt) => ({
+      type: mt,
+      count: counts.get(mt) ?? 0,
+    }));
+  }, [childItems]);
+
+  const filteredChildItems = useMemo(() => {
+    if (!childTypeFilter) return childItems;
+    return childItems.filter((child) => normalizeModelType(child.modelType) === childTypeFilter);
+  }, [childItems, childTypeFilter]);
+
+  const chatProbeModels = useMemo(
+    () => childItems.filter((c) => normalizeModelType(c.modelType) === "chat"),
+    [childItems],
+  );
+  const hasEnabledChatModel = useMemo(
+    () => chatProbeModels.some((c) => c.enabled !== false),
+    [chatProbeModels],
+  );
 
   return (
     <div className="mx-auto w-full max-w-3xl space-y-4">
@@ -449,6 +510,92 @@ export function CatalogPropertiesPane({
         </div>
       </section>
 
+      {/* Model Type Horizontal Tabs (provider-models / project-models) */}
+      {(resource === "provider-models" || resource === "project-models") && (
+        <section className="space-y-2.5 rounded-xl border border-border/80 bg-card/40 p-4">
+          <Label className="text-xs font-medium text-muted-foreground">
+            {t("catalog.columns.modelType")}
+          </Label>
+          <ModelTypeHorizontalTabs
+            value={form.modelType}
+            onChange={(nextType) => {
+              if (nextType) onChange({ modelType: nextType });
+            }}
+          />
+          {resource === "project-models" ? (
+            <div className="rounded-lg border border-border/70 bg-background/75 p-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <Badge variant="outline" className="mono px-1.5 py-0 text-[10px] font-semibold">
+                    POST
+                  </Badge>
+                  <code className="mono truncate text-xs text-foreground">
+                    {callModelEndpointPath}
+                  </code>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-6.5 gap-1 px-2 text-[11px]"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(callModelEndpointUrl);
+                      setCopiedModelEndpoint("url");
+                      toast.success(
+                        t("catalogExtras.endpoints.copiedEndpointUrl", {
+                          path: callModelEndpointPath,
+                        }),
+                      );
+                      window.setTimeout(() => {
+                        setCopiedModelEndpoint(null);
+                      }, 1500);
+                    }}
+                  >
+                    {copiedModelEndpoint === "url" ? (
+                      <Check className="size-3 text-emerald-500" />
+                    ) : (
+                      <Copy className="size-3" />
+                    )}
+                    <span>URL</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-6.5 gap-1 px-2 text-[11px]"
+                    onClick={() => {
+                      const snippet = buildCurlExample(
+                        parentSlugForModel,
+                        form.modelType,
+                        form.slug.trim() || "my-model",
+                      );
+                      void navigator.clipboard.writeText(snippet);
+                      setCopiedModelEndpoint("curl");
+                      toast.success(
+                        t("catalogExtras.endpoints.copiedCurl", {
+                          type: t(`catalogExtras.modelTypes.labels.${form.modelType}` as never),
+                        }),
+                      );
+                      window.setTimeout(() => {
+                        setCopiedModelEndpoint(null);
+                      }, 1500);
+                    }}
+                  >
+                    {copiedModelEndpoint === "curl" ? (
+                      <Check className="size-3 text-emerald-500" />
+                    ) : (
+                      <Terminal className="size-3" />
+                    )}
+                    <span>cURL</span>
+                  </Button>
+                </div>
+              </div>
+            </div>
+          ) : null}
+        </section>
+      )}
+
       {/* Parent Selection Card (provider-models / project-models) */}
       {(resource === "provider-models" || resource === "project-models") && (
         <section className="space-y-2 rounded-xl border border-border/80 bg-card/40 p-4">
@@ -530,36 +677,22 @@ export function CatalogPropertiesPane({
         </section>
       )}
 
-      {/* Project Gateway Path & API Key Card (Unified row styling) */}
+      {/* Project Multi-Model Gateway Endpoints & API Key Card */}
       {resource === "projects" && (
-        <section className="space-y-3.5 rounded-xl border border-border/80 bg-card/40 p-4">
-          <div className="space-y-1.5">
-            <Label className="text-xs font-medium text-muted-foreground">{t("catalogExtras.properties.gatewayPath")}</Label>
-            <div className="flex items-center gap-2">
-              <div className="flex h-9 min-w-0 flex-1 items-center rounded-lg border border-input bg-background/70 px-3">
-                <code className="mono truncate text-xs text-foreground">{gatewayEndpoint}</code>
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-9 shrink-0 gap-1.5 rounded-lg px-3"
-                onClick={() => {
-                  void navigator.clipboard.writeText(gatewayEndpoint);
-                  setCopiedGateway(true);
-                  toast.success(t("catalogExtras.properties.copiedGatewayPath"));
-                  setTimeout(() => {
-                    setCopiedGateway(false);
-                  }, 1500);
-                }}
-              >
-                {copiedGateway ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-                <span>{copiedGateway ? t("common.copied") : t("common.copy")}</span>
-              </Button>
-            </div>
-          </div>
+        <section className="space-y-4 rounded-xl border border-border/80 bg-card/40 p-4">
+          <ProjectEndpointsCard
+            mode={mode}
+            projectId={form.id}
+            projectSlug={form.slug}
+            apiKey={form.apiKey}
+            callModels={childItems}
+            allowedModelTypes={form.allowedModelTypes}
+            onChangeAllowedTypes={(nextTypes) => {
+              onChange({ allowedModelTypes: nextTypes });
+            }}
+          />
 
-          <div className="space-y-1.5">
+          <div className="space-y-1.5 border-t border-border/70 pt-3.5">
             <div className="flex items-center justify-between">
               <Label htmlFor="catalog-project-key" className="text-xs font-medium text-muted-foreground">
                 API Key
@@ -622,6 +755,37 @@ export function CatalogPropertiesPane({
         </section>
       )}
 
+      {/* Route Model Type Scope & Visual Declarative Editor */}
+      {resource === "routes" && (
+        <>
+          <section className="space-y-2.5 rounded-xl border border-border/80 bg-card/40 p-4">
+            <Label className="text-xs font-medium text-muted-foreground">
+              {t("catalogExtras.routeConfig.scopeLabel")}
+            </Label>
+            <ModelTypeHorizontalTabs
+              value={form.routeModelType}
+              includeGlobal
+              onChange={(nextType) => {
+                onChange({ routeModelType: nextType });
+              }}
+            />
+            <p className="text-[11px] text-muted-foreground">
+              {t("catalogExtras.routeConfig.scopeHint")}
+            </p>
+          </section>
+
+          <RouteConfigEditor
+            modelType={form.routeModelType}
+            value={form.routeConfig}
+            hasRouteScript={derivedHooks.includes("onRoute")}
+            onChange={(nextCfg) => {
+              onChange({ routeConfig: nextCfg });
+            }}
+            onExportScript={onExportRouteScript}
+          />
+        </>
+      )}
+
       {/* Route Order Info Card */}
       {resource === "routes" && mode === "edit" && position !== null && (
         <section className="flex items-center justify-between gap-3 rounded-xl border border-border/80 bg-card/40 px-4 py-3">
@@ -638,22 +802,57 @@ export function CatalogPropertiesPane({
       {/* Child Models Overview (edit mode for providers / projects) */}
       {mode === "edit" && (resource === "providers" || resource === "projects") && (
         <section className="rounded-xl border border-border/80 bg-card/40 p-4">
-          <div className="mb-2.5 flex items-center justify-between gap-2">
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Boxes className="size-4 text-muted-foreground" />
               <span className="text-xs font-medium text-muted-foreground">
                 {resource === "providers" ? t("catalogExtras.properties.associatedModels") : t("catalogExtras.properties.callModels")}
               </span>
+              <Badge variant="secondary" className="mono text-[11px]">
+                {childItems.length}
+              </Badge>
             </div>
-            <Badge variant="secondary" className="mono text-[11px]">
-              {childItems.length}
-            </Badge>
+            {childModelTypesPresent.length > 1 ? (
+              <div className="flex flex-wrap items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChildTypeFilter("");
+                  }}
+                  className={cn(
+                    "rounded-md border px-2 py-0.5 text-[10px] font-medium transition-colors",
+                    childTypeFilter === ""
+                      ? "border-primary/40 bg-primary/10 text-primary"
+                      : "border-border/70 bg-background/60 text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {t("catalogExtras.modelTypes.all")} ({childItems.length})
+                </button>
+                {childModelTypesPresent.map(({ type, count }) => (
+                  <button
+                    key={type}
+                    type="button"
+                    onClick={() => {
+                      setChildTypeFilter((cur) => (cur === type ? "" : type));
+                    }}
+                    className={cn(
+                      "rounded-md border px-2 py-0.5 text-[10px] font-medium transition-colors",
+                      childTypeFilter === type
+                        ? MODEL_TYPE_META[type].activeTabClass
+                        : "border-border/70 bg-background/60 text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {t(`catalogExtras.modelTypes.short.${type}` as never)} ({count})
+                  </button>
+                ))}
+              </div>
+            ) : null}
           </div>
-          {childItems.length === 0 ? (
+          {filteredChildItems.length === 0 ? (
             <p className="text-xs text-muted-foreground">{t("catalogExtras.properties.noChildModels")}</p>
           ) : (
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {childItems.slice(0, 18).map((child) => {
+              {filteredChildItems.slice(0, 18).map((child) => {
                 const displayName = child.name || child.slug || child.id;
                 const childIcon =
                   child.icon?.trim() ||
@@ -682,8 +881,13 @@ export function CatalogPropertiesPane({
                       size={24}
                     />
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-medium text-foreground">
-                        {displayName}
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-sm font-medium text-foreground">
+                          {displayName}
+                        </span>
+                        {child.modelType ? (
+                          <ModelTypeBadge type={child.modelType} compact className="shrink-0" />
+                        ) : null}
                       </div>
                       <div className="mono truncate text-xs text-muted-foreground">
                         {child.slug || child.id}
@@ -692,17 +896,17 @@ export function CatalogPropertiesPane({
                   </Link>
                 );
               })}
-              {childItems.length > 18 ? (
+              {filteredChildItems.length > 18 ? (
                 <Link
                   to={catalogPath(
                     resource === "providers" ? "provider-models" : "project-models",
                     resource === "providers"
-                      ? { provider_id: form.id }
-                      : { project_id: form.id },
+                      ? { provider_id: form.id, ...(childTypeFilter ? { model_type: childTypeFilter } : {}) }
+                      : { project_id: form.id, ...(childTypeFilter ? { model_type: childTypeFilter } : {}) },
                   )}
                   className="flex items-center justify-center rounded-lg border border-dashed border-border/70 px-3 py-2 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
                 >
-                  {t("catalogExtras.properties.viewAllModels", { count: childItems.length })}
+                  {t("catalogExtras.properties.viewAllModels", { count: filteredChildItems.length })}
                 </Link>
               ) : null}
             </div>
@@ -773,17 +977,36 @@ export function CatalogPropertiesPane({
         <section className="space-y-3 rounded-xl border border-border/80 bg-card/40 p-4">
           <div className="flex items-center justify-between">
             <Label htmlFor="provider-probe" className="text-xs text-muted-foreground"><HeartPulse className="size-4" />{t("catalogExtras.properties.healthCheck")}</Label>
-            <Switch id="provider-probe" checked={form.healthCheckEnabled} onCheckedChange={healthCheckEnabled => { onChange({ healthCheckEnabled }); }} />
+            <Switch
+              id="provider-probe"
+              checked={form.healthCheckEnabled}
+              disabled={!hasEnabledChatModel && !form.healthCheckEnabled}
+              onCheckedChange={(healthCheckEnabled) => {
+                const isSelectedChat = chatProbeModels.some((m) => m.id === form.healthCheckModelId);
+                onChange({
+                  healthCheckEnabled,
+                  ...(!healthCheckEnabled && form.healthCheckModelId && !isSelectedChat
+                    ? { healthCheckModelId: "" }
+                    : {}),
+                });
+              }}
+            />
           </div>
           <ParentSearchCombobox
             label={t("catalogExtras.properties.healthModel")}
             placeholder={t("catalogExtras.properties.healthModelPlaceholder")}
-            options={childItems}
+            options={chatProbeModels.filter((c) => c.enabled !== false || c.id === form.healthCheckModelId)}
             value={form.healthCheckModelId}
             error={errors.healthCheckModelId}
+            disabled={!hasEnabledChatModel && !form.healthCheckModelId}
             onSelect={healthCheckModelId => { onChange({ healthCheckModelId }); }}
           />
           <p className="text-xs text-muted-foreground">{t("catalogExtras.properties.healthDesc")}</p>
+          {!hasEnabledChatModel ? (
+            <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-700 dark:text-amber-300">
+              {t("catalogExtras.properties.healthRequiresChatModel")}
+            </p>
+          ) : null}
         </section>
       )}
     </div>

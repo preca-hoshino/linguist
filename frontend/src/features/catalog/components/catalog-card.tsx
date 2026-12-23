@@ -20,6 +20,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { catalogPath, type CatalogResource, type ListItems } from "../types";
+import { MODEL_TYPE_LIST } from "../model-types";
+import { ModelTypeBadge } from "./model-type-tabs";
 import {
   CatalogEntityCell,
   ParentEntityLinkCell,
@@ -141,12 +143,35 @@ export function CatalogCard<K extends CatalogResource>({
         {(resource === "providers" || resource === "projects") && <HealthBar id={item.id} />}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <ShortHashBadge id={item.id} />
-          {resource === "routes" && item.position !== null ? (
-            <Badge variant="outline" className="mono text-[11px] font-normal">
-              #{item.position}
-            </Badge>
-          ) : null}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {resource === "provider-models" && "modelType" in item ? (
+              <ModelTypeBadge type={item.modelType} compact />
+            ) : null}
+            {resource === "project-models" && "modelType" in item ? (
+              <ModelTypeBadge type={item.modelType} compact showEndpoint />
+            ) : null}
+            {resource === "routes" && "modelType" in item ? (
+              <>
+                <ModelTypeBadge type={item.modelType ?? null} compact />
+                {item.position !== null ? (
+                  <Badge variant="outline" className="mono text-[11px] font-normal">
+                    #{item.position}
+                  </Badge>
+                ) : null}
+              </>
+            ) : null}
+          </div>
         </div>
+
+        {resource === "projects" &&
+        "modelTypes" in item &&
+        item.modelTypes ? (
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            {MODEL_TYPE_LIST.filter((mt) => (item.modelTypes?.[mt] ?? 0) > 0).map((mt) => (
+              <ModelTypeBadge key={mt} type={mt} compact />
+            ))}
+          </div>
+        ) : null}
 
         <div className="grid grid-cols-1 gap-2.5 rounded-lg border bg-muted/30 px-3 py-2.5 sm:grid-cols-2">
           {parentInfo ? (

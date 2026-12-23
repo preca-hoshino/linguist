@@ -53,6 +53,7 @@ import {
   type CatalogDialogTab,
   type CatalogResource,
   type DetailItems,
+  type ModelType,
   type NamedItem,
   type ParentItem,
   type ScriptDraftItem,
@@ -60,6 +61,7 @@ import {
   type ScriptScope,
   type ValidateScriptsResult,
 } from "../types";
+import { normalizeModelType } from "../model-types";
 import {
   CatalogPropertiesPane,
   type CatalogFormState,
@@ -101,6 +103,7 @@ interface FullFormState extends CatalogFormState {
 function defaultForm(
   resource: CatalogResource,
   defaultParentId?: string,
+  defaultModelType?: ModelType,
   rev?: number,
 ): FullFormState {
   return {
@@ -110,6 +113,10 @@ function defaultForm(
     icon: "",
     enabled: true,
     parentId: defaultParentId ?? "",
+    modelType: defaultModelType ?? "chat",
+    routeModelType: defaultModelType ?? null,
+    allowedModelTypes: [],
+    routeConfig: null,
     apiKey: resource === "projects" ? generateProjectKey() : "",
     clearApiKey: false,
     hasApiKey: false,
@@ -158,6 +165,21 @@ function detailToForm<K extends CatalogResource>(
       ? (item.previousApiKeyExpiresAt ?? null)
       : null;
 
+  const modelType: ModelType =
+    (resource === "provider-models" || resource === "project-models") && "modelType" in item
+      ? normalizeModelType(item.modelType)
+      : "chat";
+  const routeModelType: ModelType | null =
+    resource === "routes" && "modelType" in item && item.modelType
+      ? normalizeModelType(item.modelType)
+      : null;
+  const allowedModelTypes: ModelType[] =
+    resource === "projects" && "allowedModelTypes" in item && Array.isArray(item.allowedModelTypes)
+      ? item.allowedModelTypes
+      : [];
+  const routeConfig =
+    resource === "routes" && "routeConfig" in item ? (item.routeConfig ?? null) : null;
+
   return {
     id: item.id,
     slug: item.slug,
@@ -165,6 +187,10 @@ function detailToForm<K extends CatalogResource>(
     icon: item.icon,
     enabled: item.enabled,
     parentId,
+    modelType,
+    routeModelType,
+    allowedModelTypes,
+    routeConfig,
     apiKey,
     clearApiKey: false,
     hasApiKey,
@@ -189,6 +215,10 @@ function toEditableSnapshot(form: FullFormState) {
     icon: form.icon,
     enabled: form.enabled,
     parentId: form.parentId,
+    modelType: form.modelType,
+    routeModelType: form.routeModelType,
+    allowedModelTypes: form.allowedModelTypes,
+    routeConfig: form.routeConfig,
     apiKey: form.apiKey,
     clearApiKey: form.clearApiKey,
     healthCheckEnabled: form.healthCheckEnabled,
@@ -226,6 +256,7 @@ interface CatalogDialogProps<K extends CatalogResource> {
   mode: "create" | "edit";
   query: string;
   defaultParentId?: string;
+  defaultModelType?: ModelType;
   initialTab?: CatalogDialogTab;
   initialScriptId?: string;
   currentRevision: number;
@@ -238,6 +269,7 @@ export function CatalogDialog<K extends CatalogResource>({
   mode,
   query,
   defaultParentId,
+  defaultModelType,
   initialTab = "properties",
   initialScriptId,
   currentRevision,
@@ -251,10 +283,10 @@ export function CatalogDialog<K extends CatalogResource>({
   const [attempt, setAttempt] = useState(0);
   const [remoteConflict, setRemoteConflict] = useState(false);
   const [initialForm, setInitialForm] = useState<FullFormState>(() =>
-    defaultForm(resource, defaultParentId, currentRevision),
+    defaultForm(resource, defaultParentId, defaultModelType, currentRevision),
   );
   const [form, setForm] = useState<FullFormState>(() =>
-    defaultForm(resource, defaultParentId, currentRevision),
+    defaultForm(resource, defaultParentId, defaultModelType, currentRevision),
   );
   const [activeTab, setActiveTab] = useState<CatalogDialogTab>(
     mode === "create" ? "properties" : initialTab,
@@ -602,7 +634,15 @@ export function CatalogDialog<K extends CatalogResource>({
       nextPropErrors.apiKey = t("catalogExtras.dialog.errProjectKeyRequired");
     }
 
-    if (form.healthCheckEnabled && !form.childItems.some(m => m.id === form.healthCheckModelId && m.enabled !== false)) {
+    if (
+      form.healthCheckEnabled &&
+      !form.childItems.some(
+        (m) =>
+          m.id === form.healthCheckModelId &&
+          m.enabled !== false &&
+          (m.modelType ?? "chat") === "chat",
+      )
+    ) {
       nextPropErrors.healthCheckModelId = t("catalogExtras.dialog.errHealthModel");
     }
     if (Object.keys(nextPropErrors).length > 0) {
@@ -661,15 +701,24 @@ export function CatalogDialog<K extends CatalogResource>({
     }
     if (resource === "provider-models") {
       payload.providerId = form.parentId.trim();
+      payload.modelType = form.modelType;
     } else if (resource === "project-models") {
       payload.projectId = form.parentId.trim();
+      payload.modelType = form.modelType;
     } else if (resource === "providers") {
       payload.healthCheckEnabled = form.healthCheckEnabled;
-      payload.healthCheckModelId = form.healthCheckModelId || null;
+      const isChatProbe = form.childItems.some(
+        (m) => m.id === form.healthCheckModelId && (m.modelType ?? "chat") === "chat",
+      );
+      payload.healthCheckModelId = form.healthCheckModelId && isChatProbe ? form.healthCheckModelId : null;
       payload.apiKey = form.apiKey.trim();
       if (!form.apiKey.trim()) payload.clearApiKey = true;
     } else if (resource === "projects") {
       payload.apiKey = form.apiKey;
+      payload.allowedModelTypes = form.allowedModelTypes;
+    } else if (resource === "routes") {
+      payload.modelType = form.routeModelType;
+      payload.routeConfig = form.routeConfig;
     }
 
     const titleLabel = getCatalogTitle(resource);
@@ -960,6 +1009,29 @@ export function CatalogDialog<K extends CatalogResource>({
                 }}
                 onOpenScripts={() => {
                   setActiveTab("scripts");
+                }}
+                onExportRouteScript={(tsCode) => {
+                  const existingSlugs = new Set(form.scripts.map((s) => s.slug.trim().toLowerCase()));
+                  const slug = uniqueScriptSlug("declarative-route", existingSlugs);
+                  const unit: ScriptDraftItem = {
+                    id: "",
+                    clientKey: createClientKey(),
+                    slug,
+                    name: t("catalogExtras.routeConfig.exportedScriptName"),
+                    enabled: true,
+                    code: tsCode,
+                    config: {},
+                    configVersion: 1,
+                  };
+                  const nextIdx = form.scripts.length;
+                  setForm((prev) => ({
+                    ...prev,
+                    routeConfig: null,
+                    scripts: [...prev.scripts, unit],
+                  }));
+                  setActiveScriptIdx(nextIdx);
+                  setActiveTab("scripts");
+                  setValidation(null);
                 }}
                 onUpdateScript={updateScript}
                 onEditScript={(idx) => {

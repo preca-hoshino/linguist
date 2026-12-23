@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
-import { Plus } from "lucide-react";
+import { FlaskConical, Globe, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import type { TFunction } from "i18next";
@@ -30,13 +30,17 @@ import {
 } from "./api";
 import { CatalogDialog } from "./components/catalog-dialog";
 import { HistoryContext, RangeSelect, useHealthHistory } from "./components/health-history";
+import { RouteSimulatorDialog } from "./components/route-simulator-dialog";
 import { CatalogTable } from "./components/catalog-table";
+import { isModelType, MODEL_TYPE_LIST, MODEL_TYPE_META } from "./model-types";
+import { cn } from "@/lib/utils";
 import {
   catalogPath,
   useCatalogQuery,
   type CatalogBatchAction,
   type CatalogResource,
   type ListItems,
+  type ModelType,
   type NamedItem,
   type ParentItem,
 } from "./types";
@@ -102,8 +106,13 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
     resetSelection: () => void;
   } | null>(null);
   const [parentChoices, setParentChoices] = useState<ParentItem[]>([]);
+  const [simulatorOpen, setSimulatorOpen] = useState(false);
 
   const path = catalogPath(resource);
+  const supportsModelTypeTabs =
+    resource === "provider-models" ||
+    resource === "project-models" ||
+    resource === "routes";
   const parentFilterKey =
     resource === "provider-models"
       ? "provider_id"
@@ -111,13 +120,12 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
         ? "project_id"
         : null;
 
-  const filterKeys = useMemo(
-    () =>
-      parentFilterKey
-        ? (["q", "enabled", parentFilterKey] as const)
-        : (["q", "enabled"] as const),
-    [parentFilterKey],
-  );
+  const filterKeys = useMemo(() => {
+    const keys: string[] = ["q", "enabled"];
+    if (parentFilterKey) keys.push(parentFilterKey);
+    if (supportsModelTypeTabs) keys.push("model_type");
+    return keys;
+  }, [parentFilterKey, supportsModelTypeTabs]);
 
   const filterParameters = copyParameters(parameters, filterKeys);
   const listParameters = copyParameters(parameters, [...filterKeys, "page", "page_size"]);
@@ -126,6 +134,10 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
   const urlQ = parameters.get("q") ?? "";
   const urlEnabled = parameters.get("enabled") ?? "";
   const urlParentId = parentFilterKey ? (parameters.get(parentFilterKey) ?? "") : "";
+  const urlModelType = supportsModelTypeTabs ? (parameters.get("model_type") ?? "") : "";
+  const defaultCreateModelType: ModelType | undefined = isModelType(urlModelType)
+    ? urlModelType
+    : undefined;
   const page = Math.max(1, Number(parameters.get("page") ?? "1") || 1);
   const pageSize = Math.max(1, Math.min(100, Number(parameters.get("page_size") ?? "25") || 25));
 
@@ -242,6 +254,7 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
     Boolean(pageData) &&
     !urlQ &&
     !urlEnabled &&
+    !urlModelType &&
     pageData?.page === 1 &&
     !pageData.hasNext;
 
@@ -449,6 +462,49 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
       });
     }
 
+    if (supportsModelTypeTabs) {
+      const counts = pageData?.typeCounts;
+      list.push({
+        columnId: "model_type",
+        title: t("catalog.columns.modelType"),
+        singleSelect: true,
+        value: urlModelType ? [urlModelType] : [],
+        onChange: (values) => {
+          const next = new URLSearchParams(filterParameters);
+          const selected = values[0];
+          if (selected) {
+            next.set("model_type", selected);
+          } else {
+            next.delete("model_type");
+          }
+          if (pageSize !== 25) next.set("page_size", String(pageSize));
+          setParameters(next);
+        },
+        options: [
+          ...(resource === "routes"
+            ? [
+                {
+                  label: t("catalogExtras.modelTypes.globalShort"),
+                  value: "global",
+                  count: typeof counts?.global === "number" ? counts.global : undefined,
+                  renderIcon: () => <Globe className="size-3.5 shrink-0 text-muted-foreground" />,
+                },
+              ]
+            : []),
+          ...MODEL_TYPE_LIST.map((mt) => {
+            const meta = MODEL_TYPE_META[mt];
+            const Icon = meta.icon;
+            return {
+              label: t(`catalogExtras.modelTypes.labels.${mt}` as never),
+              value: mt,
+              count: typeof counts?.[mt] === "number" ? counts[mt] : undefined,
+              renderIcon: () => <Icon className={cn("size-3.5 shrink-0", meta.textClass)} />,
+            };
+          }),
+        ],
+      });
+    }
+
     list.push({
       columnId: "enabled",
       title: t("catalog.filters.status"),
@@ -474,13 +530,16 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
     return list;
   }, [
     filterParameters,
+    pageData?.typeCounts,
     pageSize,
     parentChoices,
     parentFilterKey,
     resource,
     setParameters,
+    supportsModelTypeTabs,
     t,
     urlEnabled,
+    urlModelType,
     urlParentId,
   ]);
 
@@ -488,7 +547,9 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
   const detailParameters = new URLSearchParams();
   if (editId) detailParameters.set("id", editId);
   const detailQuery = detailParameters.toString();
-  const isFiltered = Boolean(searchInput.trim() || urlQ || urlEnabled || urlParentId);
+  const isFiltered = Boolean(
+    searchInput.trim() || urlQ || urlEnabled || urlParentId || urlModelType,
+  );
 
   useErrorToast(
     t("catalog.loadFailed"),
@@ -516,6 +577,20 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
           </div>
           <div className="flex items-center gap-2">
             <RangeSelect history={history} />
+            {resource === "routes" ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="gap-1.5"
+                onClick={() => {
+                  setSimulatorOpen(true);
+                }}
+              >
+                <FlaskConical className="size-4" />
+                <span>{t("catalogExtras.simulator.openBtn")}</span>
+              </Button>
+            ) : null}
             <Button size="sm" className="gap-1.5" asChild>
             <Link to={createPath()}>
               <Plus className="size-4" />
@@ -573,11 +648,12 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
 
       {(editId || isNew) && pageData ? (
         <CatalogDialog
-          key={isNew ? `new:${resource}` : `${detailQuery}:${initialDialogTab}:${initialScriptId ?? ""}`}
+          key={isNew ? `new:${resource}:${urlModelType}` : `${detailQuery}:${initialDialogTab}:${initialScriptId ?? ""}`}
           resource={resource}
           mode={isNew ? "create" : "edit"}
           query={detailQuery}
           defaultParentId={scopedParentId}
+          defaultModelType={defaultCreateModelType}
           initialTab={initialDialogTab}
           initialScriptId={initialScriptId}
           currentRevision={pageData.revision}
@@ -589,6 +665,14 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
               void navigate(withSearch(path, listParameters), { replace: true });
             }
           }}
+        />
+      ) : null}
+
+      {resource === "routes" ? (
+        <RouteSimulatorDialog
+          open={simulatorOpen}
+          onOpenChange={setSimulatorOpen}
+          defaultModelType={defaultCreateModelType}
         />
       ) : null}
 

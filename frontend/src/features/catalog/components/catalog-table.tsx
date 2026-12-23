@@ -39,10 +39,14 @@ import {
   catalogPath,
   type CatalogBatchAction,
   type CatalogResource,
+  type CatalogRoute,
   type ListItems,
 } from "../types";
+import { MODEL_TYPE_LIST, MODEL_TYPE_META, normalizeModelType } from "../model-types";
 import { AvailabilityAction, CircuitBadge, HealthBar } from "./health-history";
 import { CatalogCard } from "./catalog-card";
+import { ModelTypeBadge } from "./model-type-tabs";
+import { Badge } from "@/components/ui/badge";
 import {
   CatalogEntityCell,
   ParentEntityLinkCell,
@@ -130,75 +134,173 @@ function buildColumns<K extends CatalogResource>({
   ];
 
   if (resource === "provider-models") {
-    cols.push({
-      id: "parent",
-      accessorFn: (row) =>
-        "providerName" in row ? `${row.providerName} ${row.providerSlug} ${row.providerId}` : "",
-      meta: { label: t("catalog.columns.parentProvider") },
-      header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={t("catalog.columns.parentProvider")} />
-      ),
-      cell: ({ row }) => {
-        const item = row.original as ListItems["provider-models"];
-        return (
-          <ParentEntityLinkCell
-            id={item.providerId}
-            slug={item.providerSlug}
-            name={item.providerName}
-            icon={item.providerIcon}
-            to={catalogPath("providers", { edit: item.providerId })}
-          />
-        );
+    cols.push(
+      {
+        id: "modelType",
+        accessorFn: (row) => ("modelType" in row ? (row.modelType ?? "chat") : "chat"),
+        meta: { label: t("catalog.columns.modelType") },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title={t("catalog.columns.modelType")} />
+        ),
+        cell: ({ row }) => {
+          const item = row.original as ListItems["provider-models"];
+          return <ModelTypeBadge type={item.modelType} />;
+        },
       },
-    });
+      {
+        id: "parent",
+        accessorFn: (row) =>
+          "providerName" in row ? `${row.providerName} ${row.providerSlug} ${row.providerId}` : "",
+        meta: { label: t("catalog.columns.parentProvider") },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title={t("catalog.columns.parentProvider")} />
+        ),
+        cell: ({ row }) => {
+          const item = row.original as ListItems["provider-models"];
+          return (
+            <ParentEntityLinkCell
+              id={item.providerId}
+              slug={item.providerSlug}
+              name={item.providerName}
+              icon={item.providerIcon}
+              to={catalogPath("providers", { edit: item.providerId })}
+            />
+          );
+        },
+      },
+    );
   }
 
   if (resource === "project-models") {
-    cols.push({
-      id: "parent",
-      accessorFn: (row) =>
-        "projectName" in row ? `${row.projectName} ${row.projectSlug} ${row.projectId}` : "",
-      meta: { label: t("catalog.columns.parentProject") },
-      header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={t("catalog.columns.parentProject")} />
-      ),
-      cell: ({ row }) => {
-        const item = row.original as ListItems["project-models"];
-        return (
-          <ParentEntityLinkCell
-            id={item.projectId}
-            slug={item.projectSlug}
-            name={item.projectName}
-            icon={item.projectIcon}
-            to={catalogPath("projects", { edit: item.projectId })}
-          />
-        );
+    cols.push(
+      {
+        id: "modelType",
+        accessorFn: (row) => ("modelType" in row ? (row.modelType ?? "chat") : "chat"),
+        meta: { label: t("catalog.columns.modelType") },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title={t("catalog.columns.modelType")} />
+        ),
+        cell: ({ row }) => {
+          const item = row.original as ListItems["project-models"];
+          const mt = normalizeModelType(item.modelType);
+          return (
+            <div className="flex flex-col items-start gap-1">
+              <ModelTypeBadge type={mt} />
+              <code className="mono text-[10px] text-muted-foreground">
+                {MODEL_TYPE_META[mt].endpointSuffix}
+              </code>
+            </div>
+          );
+        },
       },
-    });
+      {
+        id: "parent",
+        accessorFn: (row) =>
+          "projectName" in row ? `${row.projectName} ${row.projectSlug} ${row.projectId}` : "",
+        meta: { label: t("catalog.columns.parentProject") },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title={t("catalog.columns.parentProject")} />
+        ),
+        cell: ({ row }) => {
+          const item = row.original as ListItems["project-models"];
+          return (
+            <ParentEntityLinkCell
+              id={item.projectId}
+              slug={item.projectSlug}
+              name={item.projectName}
+              icon={item.projectIcon}
+              to={catalogPath("projects", { edit: item.projectId })}
+            />
+          );
+        },
+      },
+    );
   }
 
   if (resource === "routes") {
-    cols.push({
-      id: "position",
-      accessorKey: "position",
-      meta: { label: t("catalog.columns.position") },
-      header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={t("catalog.columns.position")} />
-      ),
-      cell: ({ row }) => (
-        <div className="flex items-center gap-1.5">
-          {canReorder ? (
-            <span
-              className="cursor-grab text-muted-foreground active:cursor-grabbing"
-              title={t("catalog.dragToReorder")}
-            >
-              <GripVertical className="size-3.5" />
-            </span>
-          ) : null}
-          <span className="mono text-xs">{row.original.position ?? "—"}</span>
-        </div>
-      ),
-    });
+    cols.push(
+      {
+        id: "position",
+        accessorKey: "position",
+        meta: { label: t("catalog.columns.position") },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title={t("catalog.columns.position")} />
+        ),
+        cell: ({ row }) => (
+          <div className="flex items-center gap-1.5">
+            {canReorder ? (
+              <span
+                className="cursor-grab text-muted-foreground active:cursor-grabbing"
+                title={t("catalog.dragToReorder")}
+              >
+                <GripVertical className="size-3.5" />
+              </span>
+            ) : null}
+            <span className="mono text-xs">{row.original.position ?? "—"}</span>
+          </div>
+        ),
+      },
+      {
+        id: "routeScope",
+        accessorFn: (row) => ("modelType" in row ? (row.modelType ?? "global") : "global"),
+        meta: { label: t("catalog.columns.routeScope") },
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title={t("catalog.columns.routeScope")} />
+        ),
+        cell: ({ row }) => {
+          const item = row.original as CatalogRoute;
+          return <ModelTypeBadge type={item.modelType ?? null} />;
+        },
+      },
+      {
+        id: "routeTopology",
+        enableSorting: false,
+        meta: { label: t("catalog.columns.routeTopology") },
+        header: () => t("catalog.columns.routeTopology"),
+        cell: ({ row }) => {
+          const item = row.original as CatalogRoute;
+          const cfg = item.routeConfig;
+          const hasOnRoute = item.derivedHooks.includes("onRoute");
+          if (!cfg) {
+            return (
+              <Badge variant="outline" className="px-1.5 py-0 text-[10px] font-normal text-muted-foreground">
+                {hasOnRoute
+                  ? t("catalogExtras.routeConfig.modeScript")
+                  : t("catalogExtras.routeConfig.modeEmpty")}
+              </Badge>
+            );
+          }
+          const stratKind = cfg.strategy?.kind ?? "priority";
+          const targetCount = cfg.targets?.length ?? 0;
+          const projectMatch = cfg.match?.projects?.length
+            ? cfg.match.projects.slice(0, 2).join(", ")
+            : "*";
+          const cmMatch = cfg.match?.callModels?.length
+            ? cfg.match.callModels.slice(0, 2).join(", ")
+            : "*";
+          return (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <Badge
+                variant="outline"
+                className="border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0 text-[10px] font-medium text-emerald-700 dark:text-emerald-300"
+              >
+                {hasOnRoute
+                  ? t("catalogExtras.routeConfig.modeHybrid")
+                  : t(`catalogExtras.routeConfig.strategies.${stratKind}` as never)}
+              </Badge>
+              <span className="mono max-w-36 truncate text-[10px] text-muted-foreground">
+                {projectMatch}/{cmMatch}
+              </span>
+              <Badge variant="secondary" className="mono px-1.5 py-0 text-[10px]">
+                {targetCount > 0
+                  ? t("catalogExtras.routeConfig.targetsSummary", { count: targetCount })
+                  : t("catalogExtras.routeConfig.autoPoolShort")}
+              </Badge>
+            </div>
+          );
+        },
+      },
+    );
   }
 
   cols.push({
@@ -239,18 +341,31 @@ function buildColumns<K extends CatalogResource>({
           resource === "providers"
             ? catalogPath("provider-models", { provider_id: item.id })
             : catalogPath("project-models", { project_id: item.id });
+        const coveredTypes =
+          resource === "projects"
+            ? MODEL_TYPE_LIST.filter((mt) => (item.modelTypes?.[mt] ?? 0) > 0)
+            : [];
         return (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="-ms-2 h-7 gap-1.5 px-2 text-xs font-medium text-primary hover:bg-muted/80"
-            asChild
-          >
-            <Link to={target}>
-              <Boxes className="size-3.5" />
-              <span>{t("catalog.modelCount", { count: item.modelCount })}</span>
-            </Link>
-          </Button>
+          <div className="flex flex-col items-start gap-1">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="-ms-2 h-7 gap-1.5 px-2 text-xs font-medium text-primary hover:bg-muted/80"
+              asChild
+            >
+              <Link to={target}>
+                <Boxes className="size-3.5" />
+                <span>{t("catalog.modelCount", { count: item.modelCount })}</span>
+              </Link>
+            </Button>
+            {coveredTypes.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                {coveredTypes.map((mt) => (
+                  <ModelTypeBadge key={mt} type={mt} compact />
+                ))}
+              </div>
+            ) : null}
+          </div>
         );
       },
     });

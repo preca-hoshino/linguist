@@ -81,6 +81,7 @@ export default defineConfig({
         ws: true,
       },
       "/auth": "http://127.0.0.1:9527",
+      "/model": "http://127.0.0.1:9527",
       "/icons": "http://127.0.0.1:9527",
       "/healthz": "http://127.0.0.1:9527",
     },
