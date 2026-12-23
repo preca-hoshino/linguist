@@ -133,6 +133,7 @@ pub async fn query_cost_monitoring(
           AND ($5::TEXT IS NULL OR project_id = $5)
           AND ($6::TEXT IS NULL OR provider_id = $6)
           AND ($7::TEXT IS NULL OR model_id = $7)
+          AND ($8::TEXT IS NULL OR model_type = $8)
         GROUP BY bucket, billing_day, project_id, provider_id, model_id, billing_currency, COALESCE(billing_status, 'unpriced')
         ",
     )
@@ -143,6 +144,7 @@ pub async fn query_cost_monitoring(
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)
+    .bind(filter.model_type)
     .fetch_all(pool)
     .await?;
 
@@ -524,6 +526,7 @@ mod tests {
             project_id: None,
             provider_id: None,
             model_id: None,
+            model_type: None,
             stream_mode: None,
         };
         let report = query_cost_monitoring(&pool, &catalog, &ui, &billing, &filter).await?;

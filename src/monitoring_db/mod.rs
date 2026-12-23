@@ -58,6 +58,8 @@ pub struct MonitoringFilter<'a> {
     pub provider_id: Option<&'a str>,
     /// Optional model filter.
     pub model_id: Option<&'a str>,
+    /// Optional canonical model type filter (`chat`, `rerank`, `embedding`, `decision`, `image`).
+    pub model_type: Option<&'a str>,
     /// Optional stream mode filter (`all`, `stream`, `non_stream`).
     pub stream_mode: Option<&'a str>,
 }

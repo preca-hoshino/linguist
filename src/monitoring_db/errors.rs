@@ -46,6 +46,7 @@ pub async fn query_errors_monitoring(
           AND ($5::TEXT IS NULL OR project_id = $5)
           AND ($6::TEXT IS NULL OR provider_id = $6)
           AND ($7::TEXT IS NULL OR model_id = $7)
+          AND ($8::TEXT IS NULL OR model_type = $8)
         GROUP BY bucket
         ORDER BY bucket ASC
         ",
@@ -57,6 +58,7 @@ pub async fn query_errors_monitoring(
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)
+    .bind(filter.model_type)
     .fetch_all(pool)
     .await?;
 
@@ -180,6 +182,7 @@ pub async fn query_errors_monitoring(
           AND ($3::TEXT IS NULL OR r.project_id = $3)
           AND ($4::TEXT IS NULL OR r.provider_id = $4)
           AND ($5::TEXT IS NULL OR r.model_id = $5)
+          AND ($6::TEXT IS NULL OR r.model_type = $6)
         GROUP BY r.provider_id, r.model_id, r.route_rule_id, r.status_code, error_snippet
         ORDER BY cnt DESC
         LIMIT 30
@@ -190,6 +193,7 @@ pub async fn query_errors_monitoring(
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)
+    .bind(filter.model_type)
     .fetch_all(pool)
     .await?;
 
@@ -305,6 +309,7 @@ async fn query_error_entity_stats(
           AND ($3::TEXT IS NULL OR project_id = $3)
           AND ($4::TEXT IS NULL OR provider_id = $4)
           AND ($5::TEXT IS NULL OR model_id = $5)
+          AND ($6::TEXT IS NULL OR model_type = $6)
         GROUP BY {id_col}
         HAVING COUNT(*) FILTER (WHERE status_code >= 400 OR status_code < 200) > 0
         ORDER BY error_count DESC
@@ -317,6 +322,7 @@ async fn query_error_entity_stats(
         .bind(filter.project_id)
         .bind(filter.provider_id)
         .bind(filter.model_id)
+        .bind(filter.model_type)
         .fetch_all(pool)
         .await?;
 

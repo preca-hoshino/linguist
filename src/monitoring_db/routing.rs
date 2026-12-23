@@ -41,6 +41,7 @@ pub async fn query_routing_monitoring(
           AND ($5::TEXT IS NULL OR project_id = $5)
           AND ($6::TEXT IS NULL OR provider_id = $6)
           AND ($7::TEXT IS NULL OR model_id = $7)
+          AND ($8::TEXT IS NULL OR model_type = $8)
         GROUP BY bucket, route_rule_id
         ",
     )
@@ -51,6 +52,7 @@ pub async fn query_routing_monitoring(
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)
+    .bind(filter.model_type)
     .fetch_all(pool)
     .await?;
 
@@ -102,6 +104,7 @@ pub async fn query_routing_monitoring(
           AND ($5::TEXT IS NULL OR project_id = $5)
           AND ($6::TEXT IS NULL OR provider_id = $6)
           AND ($7::TEXT IS NULL OR model_id = $7)
+          AND ($8::TEXT IS NULL OR model_type = $8)
         GROUP BY bucket
         ORDER BY bucket ASC
         ",
@@ -113,6 +116,7 @@ pub async fn query_routing_monitoring(
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)
+    .bind(filter.model_type)
     .fetch_all(pool)
     .await?;
 
@@ -177,6 +181,7 @@ pub async fn query_routing_monitoring(
           AND ($3::TEXT IS NULL OR project_id = $3)
           AND ($4::TEXT IS NULL OR provider_id = $4)
           AND ($5::TEXT IS NULL OR model_id = $5)
+          AND ($6::TEXT IS NULL OR model_type = $6)
         GROUP BY provider_id
         ORDER BY request_count DESC
         LIMIT 12
@@ -187,6 +192,7 @@ pub async fn query_routing_monitoring(
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)
+    .bind(filter.model_type)
     .fetch_all(pool)
     .await?;
 
@@ -222,6 +228,7 @@ pub async fn query_routing_monitoring(
           AND ($3::TEXT IS NULL OR project_id = $3)
           AND ($4::TEXT IS NULL OR provider_id = $4)
           AND ($5::TEXT IS NULL OR model_id = $5)
+          AND ($6::TEXT IS NULL OR model_type = $6)
         GROUP BY reason
         ORDER BY cnt DESC
         ",
@@ -231,6 +238,7 @@ pub async fn query_routing_monitoring(
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)
+    .bind(filter.model_type)
     .fetch_all(pool)
     .await?;
 
@@ -260,6 +268,7 @@ pub async fn query_routing_monitoring(
           AND ($3::TEXT IS NULL OR project_id = $3)
           AND ($4::TEXT IS NULL OR provider_id = $4)
           AND ($5::TEXT IS NULL OR model_id = $5)
+          AND ($6::TEXT IS NULL OR model_type = $6)
         ",
     )
     .bind(win.start_utc)
@@ -267,6 +276,7 @@ pub async fn query_routing_monitoring(
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)
+    .bind(filter.model_type)
     .fetch_one(pool)
     .await?;
 
@@ -291,6 +301,7 @@ pub async fn query_routing_monitoring(
           AND ($3::TEXT IS NULL OR project_id = $3)
           AND ($4::TEXT IS NULL OR provider_id = $4)
           AND ($5::TEXT IS NULL OR model_id = $5)
+          AND ($6::TEXT IS NULL OR model_type = $6)
         GROUP BY route_rule_id
         ORDER BY request_count DESC
         LIMIT 25
@@ -301,6 +312,7 @@ pub async fn query_routing_monitoring(
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)
+    .bind(filter.model_type)
     .fetch_all(pool)
     .await?;
 
@@ -317,6 +329,7 @@ pub async fn query_routing_monitoring(
           AND ($3::TEXT IS NULL OR project_id = $3)
           AND ($4::TEXT IS NULL OR provider_id = $4)
           AND ($5::TEXT IS NULL OR model_id = $5)
+          AND ($6::TEXT IS NULL OR model_type = $6)
         ",
     )
     .bind(win.start_utc)
@@ -324,6 +337,7 @@ pub async fn query_routing_monitoring(
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)
+    .bind(filter.model_type)
     .fetch_one(pool)
     .await?;
 
@@ -401,6 +415,7 @@ pub async fn query_routing_monitoring(
           AND ($3::TEXT IS NULL OR project_id = $3)
           AND ($4::TEXT IS NULL OR provider_id = $4)
           AND ($5::TEXT IS NULL OR model_id = $5)
+          AND ($6::TEXT IS NULL OR model_type = $6)
         ",
     )
     .bind(win.start_utc)
@@ -408,6 +423,7 @@ pub async fn query_routing_monitoring(
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)
+    .bind(filter.model_type)
     .fetch_one(pool)
     .await?;
 
@@ -439,6 +455,7 @@ pub async fn query_routing_monitoring(
           AND ($3::TEXT IS NULL OR project_id = $3)
           AND ($4::TEXT IS NULL OR provider_id = $4)
           AND ($5::TEXT IS NULL OR model_id = $5)
+          AND ($6::TEXT IS NULL OR model_type = $6)
         GROUP BY call_model_id, provider_id, model_id
         ORDER BY request_count DESC
         LIMIT 10
@@ -449,6 +466,7 @@ pub async fn query_routing_monitoring(
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)
+    .bind(filter.model_type)
     .fetch_all(pool)
     .await?;
 
@@ -477,6 +495,7 @@ pub async fn query_routing_monitoring(
           AND ($3::TEXT IS NULL OR project_id = $3)
           AND ($4::TEXT IS NULL OR provider_id = $4)
           AND ($5::TEXT IS NULL OR model_id = $5)
+          AND ($6::TEXT IS NULL OR model_type = $6)
         GROUP BY token_source
         ORDER BY count DESC
         ",
@@ -486,6 +505,7 @@ pub async fn query_routing_monitoring(
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)
+    .bind(filter.model_type)
     .fetch_all(pool)
     .await?;
 

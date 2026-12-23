@@ -13,10 +13,12 @@ use crate::models::CandidateMetrics;
 pub struct MetricSample {
     /// Observation timestamp.
     pub timestamp: DateTime<Utc>,
-    /// Measured decode tokens per second (`0.0` on error).
+    /// Measured decode tokens per second (`0.0` on error or non-streaming).
     pub decode_tps: f64,
-    /// Measured time-to-first-token in milliseconds.
+    /// Measured time-to-first-token in milliseconds (`0.0` on non-streaming).
     pub ttft_ms: f64,
+    /// Total end-to-end duration in milliseconds (core metric for non-chat models).
+    pub total_duration_ms: f64,
     /// Whether the upstream call failed.
     pub is_error: bool,
 }
@@ -62,7 +64,10 @@ fn compute_candidate_metrics(
     let mut tps_count = 0usize;
     let mut sum_ttft = 0.0f64;
     let mut ttft_count = 0usize;
+    let mut sum_latency = 0.0f64;
+    let mut latency_samples = Vec::new();
     let mut success_tps = Vec::new();
+    let mut consecutive_errors = 0usize;
 
     for s in queue {
         if has_recent && s.timestamp < cutoff {
@@ -71,7 +76,9 @@ fn compute_candidate_metrics(
         total += 1;
         if s.is_error {
             error_count += 1;
+            consecutive_errors += 1;
         } else {
+            consecutive_errors = 0;
             if s.decode_tps > 0.0 {
                 sum_tps += s.decode_tps;
                 tps_count += 1;
@@ -80,6 +87,15 @@ fn compute_candidate_metrics(
             if s.ttft_ms > 0.0 {
                 sum_ttft += s.ttft_ms;
                 ttft_count += 1;
+            }
+            let effective_latency = if s.total_duration_ms > 0.0 {
+                s.total_duration_ms
+            } else {
+                s.ttft_ms
+            };
+            if effective_latency > 0.0 {
+                sum_latency += effective_latency;
+                latency_samples.push(effective_latency);
             }
         }
     }
@@ -101,12 +117,27 @@ fn compute_candidate_metrics(
     };
     #[allow(clippy::cast_precision_loss)]
     let avg_ttft_ms = (ttft_count > 0).then(|| sum_ttft / ttft_count as f64);
+    #[allow(clippy::cast_precision_loss)]
+    let avg_latency_ms =
+        (!latency_samples.is_empty()).then(|| sum_latency / latency_samples.len() as f64);
+    let p95_latency_ms = if latency_samples.is_empty() {
+        None
+    } else {
+        let idx = ((latency_samples.len() * 95).saturating_sub(1)) / 100;
+        let clamped = idx.min(latency_samples.len() - 1);
+        let (_, p95, _) = latency_samples.select_nth_unstable_by(clamped, f64::total_cmp);
+        Some(*p95)
+    };
 
     CandidateMetrics {
         avg_decode_tps,
         p50_decode_tps,
         avg_ttft_ms,
         error_rate: Some(error_rate),
+        avg_latency_ms,
+        p95_latency_ms,
+        sample_count: total,
+        consecutive_errors,
     }
 }
 
@@ -231,6 +262,7 @@ mod tests {
                 timestamp: now,
                 decode_tps: 60.0,
                 ttft_ms: 400.0,
+                total_duration_ms: 800.0,
                 is_error: false,
             },
         );
@@ -241,6 +273,7 @@ mod tests {
                 timestamp: now,
                 decode_tps: 100.0,
                 ttft_ms: 200.0,
+                total_duration_ms: 450.0,
                 is_error: false,
             },
         );
@@ -251,6 +284,7 @@ mod tests {
                 timestamp: now,
                 decode_tps: 80.0,
                 ttft_ms: 300.0,
+                total_duration_ms: 600.0,
                 is_error: false,
             },
         );
@@ -261,6 +295,7 @@ mod tests {
                 timestamp: now,
                 decode_tps: 0.0,
                 ttft_ms: 0.0,
+                total_duration_ms: 0.0,
                 is_error: true,
             },
         );

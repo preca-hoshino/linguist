@@ -28,6 +28,7 @@ pub async fn query_recent_requests(
     provider_id: Option<&str>,
     model_id: Option<&str>,
     status: Option<&str>,
+    model_type: Option<&str>,
     start_time: Option<DateTime<Utc>>,
     end_time: Option<DateTime<Utc>>,
     page: u32,
@@ -60,6 +61,7 @@ pub async fn query_recent_requests(
           )
           AND ($5::TIMESTAMPTZ IS NULL OR created_at >= $5)
           AND ($6::TIMESTAMPTZ IS NULL OR created_at < $6)
+          AND ($7::TEXT IS NULL OR model_type = $7)
         ",
     )
     .bind(project_id)
@@ -68,6 +70,7 @@ pub async fn query_recent_requests(
     .bind(status_filter)
     .bind(start_time)
     .bind(end_time)
+    .bind(model_type)
     .fetch_one(&mut *tx)
     .await?;
 
@@ -78,7 +81,7 @@ pub async fn query_recent_requests(
             COALESCE(project_id,'system') AS project_id, COALESCE(call_model_id,'health_probe') AS call_model_id,
             CASE WHEN project_id IS NULL THEN script_state->'healthProbe' END AS probe,
             provider_id, model_id,
-            route_rule_id, attempt_index, status_code, is_stream,
+            route_rule_id, model_type, route_reason, attempt_index, status_code, is_stream,
             (attempt_index > 1 OR EXISTS (
                 SELECT 1 FROM request_logs AS retry
                 WHERE retry.parent_request_uid = COALESCE(log.parent_request_uid, log.request_uid)
@@ -100,8 +103,9 @@ pub async fn query_recent_requests(
           )
           AND ($5::TIMESTAMPTZ IS NULL OR created_at >= $5)
           AND ($6::TIMESTAMPTZ IS NULL OR created_at < $6)
+          AND ($7::TEXT IS NULL OR model_type = $7)
         ORDER BY created_at DESC, id DESC
-        LIMIT $7 OFFSET $8
+        LIMIT $8 OFFSET $9
         ",
     )
     .bind(project_id)
@@ -110,6 +114,7 @@ pub async fn query_recent_requests(
     .bind(status_filter)
     .bind(start_time)
     .bind(end_time)
+    .bind(model_type)
     .bind(i64::from(clamped_size))
     .bind(offset)
     .fetch_all(&mut *tx)
@@ -252,6 +257,10 @@ fn map_recent_request_row(
         downstream_outcome: row.try_get("downstream_outcome")?,
         token_source: row.try_get("token_source")?,
         cache_hit_rate,
+        model_type: row
+            .try_get::<String, _>("model_type")
+            .unwrap_or_else(|_| "chat".to_string()),
+        route_reason: row.try_get("route_reason")?,
         is_stream: row.try_get("is_stream")?,
         input_tokens,
         output_tokens: row.try_get("output_tokens")?,

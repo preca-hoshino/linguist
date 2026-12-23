@@ -35,14 +35,14 @@ pub async fn query_performance_monitoring(
         r"
         SELECT
             date_trunc($1, created_at AT TIME ZONE 'UTC' + make_interval(secs => $2::int)) AS bucket,
-            COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ttft_ms), 0)::DOUBLE PRECISION AS ttft_p50,
-            COALESCE(PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY ttft_ms), 0)::DOUBLE PRECISION AS ttft_p90,
-            COALESCE(PERCENTILE_CONT(0.99) WITHIN GROUP (ORDER BY ttft_ms), 0)::DOUBLE PRECISION AS ttft_p99,
+            COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ttft_ms) FILTER (WHERE first_token_observed IS TRUE OR (model_type = 'chat' AND ttft_ms > 0)), 0)::DOUBLE PRECISION AS ttft_p50,
+            COALESCE(PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY ttft_ms) FILTER (WHERE first_token_observed IS TRUE OR (model_type = 'chat' AND ttft_ms > 0)), 0)::DOUBLE PRECISION AS ttft_p90,
+            COALESCE(PERCENTILE_CONT(0.99) WITHIN GROUP (ORDER BY ttft_ms) FILTER (WHERE first_token_observed IS TRUE OR (model_type = 'chat' AND ttft_ms > 0)), 0)::DOUBLE PRECISION AS ttft_p99,
             COALESCE(AVG(decode_tps) FILTER (WHERE is_stream AND decode_tps > 0 AND decode_tps <= 1500 AND generation_duration_ms >= 300), 0)::DOUBLE PRECISION AS decode_tps_avg,
             COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY decode_tps) FILTER (WHERE is_stream AND decode_tps > 0 AND decode_tps <= 1500 AND generation_duration_ms >= 300), 0)::DOUBLE PRECISION AS decode_tps_p50,
             COALESCE(PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY decode_tps) FILTER (WHERE decode_tps > 0), 0)::DOUBLE PRECISION AS decode_tps_p90,
             COALESCE(PERCENTILE_CONT(0.99) WITHIN GROUP (ORDER BY decode_tps) FILTER (WHERE is_stream AND decode_tps > 0 AND decode_tps <= 1500 AND generation_duration_ms >= 300), 0)::DOUBLE PRECISION AS decode_tps_p99,
-            COALESCE(AVG(ttft_ms), 0)::DOUBLE PRECISION AS avg_ttft_ms,
+            COALESCE(AVG(ttft_ms) FILTER (WHERE first_token_observed IS TRUE OR (model_type = 'chat' AND ttft_ms > 0)), 0)::DOUBLE PRECISION AS avg_ttft_ms,
             COALESCE(AVG(generation_duration_ms), 0)::DOUBLE PRECISION AS avg_generation_ms,
             COALESCE(AVG(total_duration_ms), 0)::DOUBLE PRECISION AS avg_total_duration_ms,
             COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY total_duration_ms), 0)::DOUBLE PRECISION AS duration_p50,
@@ -71,6 +71,7 @@ pub async fn query_performance_monitoring(
           AND ($6::TEXT IS NULL OR provider_id = $6)
           AND ($7::TEXT IS NULL OR model_id = $7)
           AND ($8::BOOLEAN IS NULL OR is_stream = $8)
+          AND ($9::TEXT IS NULL OR model_type = $9)
         GROUP BY bucket
         ORDER BY bucket ASC
         ",
@@ -83,6 +84,7 @@ pub async fn query_performance_monitoring(
     .bind(filter.provider_id)
     .bind(filter.model_id)
     .bind(stream_flag)
+    .bind(filter.model_type)
     .fetch_all(pool)
     .await?;
 
@@ -171,8 +173,8 @@ pub async fn query_performance_monitoring(
         r"
         SELECT
             COALESCE(AVG(gateway_overhead_ms) FILTER (WHERE gateway_overhead_ms > 0), 0)::DOUBLE PRECISION AS avg_gateway_overhead_ms,
-            COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ttft_ms), 0)::DOUBLE PRECISION AS ttft_p50,
-            COALESCE(PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY ttft_ms), 0)::DOUBLE PRECISION AS ttft_p90,
+            COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ttft_ms) FILTER (WHERE first_token_observed IS TRUE OR (model_type = 'chat' AND ttft_ms > 0)), 0)::DOUBLE PRECISION AS ttft_p50,
+            COALESCE(PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY ttft_ms) FILTER (WHERE first_token_observed IS TRUE OR (model_type = 'chat' AND ttft_ms > 0)), 0)::DOUBLE PRECISION AS ttft_p90,
             COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY generation_duration_ms / output_tokens) FILTER (WHERE is_stream AND output_tokens > 0 AND generation_duration_ms > 0), 0)::DOUBLE PRECISION AS tpot_p50,
             COALESCE(AVG(decode_tps) FILTER (WHERE is_stream AND decode_tps > 0 AND decode_tps <= 1500 AND generation_duration_ms >= 300), 0)::DOUBLE PRECISION AS decode_tps_avg,
             COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY decode_tps) FILTER (WHERE is_stream AND decode_tps > 0 AND decode_tps <= 1500 AND generation_duration_ms >= 300), 0)::DOUBLE PRECISION AS decode_tps_p50,
@@ -186,6 +188,7 @@ pub async fn query_performance_monitoring(
           AND ($4::TEXT IS NULL OR provider_id = $4)
           AND ($5::TEXT IS NULL OR model_id = $5)
           AND ($6::BOOLEAN IS NULL OR is_stream = $6)
+          AND ($7::TEXT IS NULL OR model_type = $7)
         ",
     )
     .bind(win.start_utc)
@@ -194,6 +197,7 @@ pub async fn query_performance_monitoring(
     .bind(filter.provider_id)
     .bind(filter.model_id)
     .bind(stream_flag)
+    .bind(filter.model_type)
     .fetch_one(pool)
     .await?;
 
@@ -213,7 +217,7 @@ pub async fn query_performance_monitoring(
         SELECT
             provider_id,
             model_id,
-            COALESCE(AVG(ttft_ms), 0)::DOUBLE PRECISION AS avg_ttft_ms,
+            COALESCE(AVG(ttft_ms) FILTER (WHERE first_token_observed IS TRUE OR (model_type = 'chat' AND ttft_ms > 0)), 0)::DOUBLE PRECISION AS avg_ttft_ms,
             COALESCE(AVG(decode_tps) FILTER (WHERE is_stream AND decode_tps > 0 AND decode_tps <= 1500 AND generation_duration_ms >= 300), 0)::DOUBLE PRECISION AS avg_decode_tps,
             COUNT(*)::BIGINT AS request_count,
             COALESCE(SUM(total_tokens), 0)::BIGINT AS total_tokens
@@ -225,6 +229,7 @@ pub async fn query_performance_monitoring(
           AND ($4::TEXT IS NULL OR provider_id = $4)
           AND ($5::TEXT IS NULL OR model_id = $5)
           AND ($6::BOOLEAN IS NULL OR is_stream = $6)
+          AND ($7::TEXT IS NULL OR model_type = $7)
         GROUP BY provider_id, model_id
         ORDER BY request_count DESC
         LIMIT 10
@@ -236,6 +241,7 @@ pub async fn query_performance_monitoring(
     .bind(filter.provider_id)
     .bind(filter.model_id)
     .bind(stream_flag)
+    .bind(filter.model_type)
     .fetch_all(pool)
     .await?;
 
@@ -270,10 +276,12 @@ pub async fn query_performance_monitoring(
         WHERE created_at >= $1
           AND ($2::TIMESTAMPTZ IS NULL OR created_at < $2)
           AND status_code >= 200 AND status_code < 400
+          AND (first_token_observed IS TRUE OR (model_type = 'chat' AND ttft_ms > 0))
           AND ($3::TEXT IS NULL OR project_id = $3)
           AND ($4::TEXT IS NULL OR provider_id = $4)
           AND ($5::TEXT IS NULL OR model_id = $5)
           AND ($6::BOOLEAN IS NULL OR is_stream = $6)
+          AND ($7::TEXT IS NULL OR model_type = $7)
         ",
     )
     .bind(win.start_utc)
@@ -282,6 +290,7 @@ pub async fn query_performance_monitoring(
     .bind(filter.provider_id)
     .bind(filter.model_id)
     .bind(stream_flag)
+    .bind(filter.model_type)
     .fetch_one(pool)
     .await?;
 
@@ -316,7 +325,7 @@ pub async fn query_performance_monitoring(
         r"
         SELECT
             provider_id,
-            COALESCE(AVG(ttft_ms), 0)::DOUBLE PRECISION AS avg_ttft_ms,
+            COALESCE(AVG(ttft_ms) FILTER (WHERE first_token_observed IS TRUE OR (model_type = 'chat' AND ttft_ms > 0)), 0)::DOUBLE PRECISION AS avg_ttft_ms,
             COALESCE(AVG(decode_tps) FILTER (WHERE is_stream AND decode_tps > 0 AND decode_tps <= 1500 AND generation_duration_ms >= 300), 0)::DOUBLE PRECISION AS avg_decode_tps,
             COALESCE(AVG(generation_duration_ms / output_tokens) FILTER (WHERE is_stream AND output_tokens > 0 AND generation_duration_ms >= 300 AND decode_tps <= 1500), 0)::DOUBLE PRECISION AS avg_tpot_ms,
             COUNT(*)::BIGINT AS request_count
@@ -328,6 +337,7 @@ pub async fn query_performance_monitoring(
           AND ($4::TEXT IS NULL OR provider_id = $4)
           AND ($5::TEXT IS NULL OR model_id = $5)
           AND ($6::BOOLEAN IS NULL OR is_stream = $6)
+          AND ($7::TEXT IS NULL OR model_type = $7)
         GROUP BY provider_id
         ORDER BY request_count DESC
         LIMIT 10
@@ -339,6 +349,7 @@ pub async fn query_performance_monitoring(
     .bind(filter.provider_id)
     .bind(filter.model_id)
     .bind(stream_flag)
+    .bind(filter.model_type)
     .fetch_all(pool)
     .await?;
 
@@ -361,7 +372,7 @@ pub async fn query_performance_monitoring(
         SELECT
             is_stream,
             COUNT(*)::BIGINT AS request_count,
-            COALESCE(AVG(ttft_ms), 0)::DOUBLE PRECISION AS avg_ttft_ms,
+            COALESCE(AVG(ttft_ms) FILTER (WHERE first_token_observed IS TRUE OR (model_type = 'chat' AND ttft_ms > 0)), 0)::DOUBLE PRECISION AS avg_ttft_ms,
             COALESCE(AVG(total_duration_ms), 0)::DOUBLE PRECISION AS avg_total_duration_ms,
             COALESCE(AVG(decode_tps) FILTER (WHERE decode_tps > 0), 0)::DOUBLE PRECISION AS avg_decode_tps
         FROM business_request_logs
@@ -371,6 +382,7 @@ pub async fn query_performance_monitoring(
           AND ($3::TEXT IS NULL OR project_id = $3)
           AND ($4::TEXT IS NULL OR provider_id = $4)
           AND ($5::TEXT IS NULL OR model_id = $5)
+          AND ($6::TEXT IS NULL OR model_type = $6)
         GROUP BY is_stream
         ORDER BY is_stream DESC
         ",
@@ -380,6 +392,7 @@ pub async fn query_performance_monitoring(
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)
+    .bind(filter.model_type)
     .fetch_all(pool)
     .await?;
 

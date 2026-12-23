@@ -21,6 +21,7 @@ pub async fn query_daily_models(
     ui_cfg: &UiConfig,
     project_id: Option<&str>,
     provider_id: Option<&str>,
+    model_type: Option<&str>,
     days: u32,
 ) -> Result<Vec<DailyModelDay>> {
     let offset_secs = timezone_offset_secs(&ui_cfg.timezone);
@@ -42,6 +43,7 @@ pub async fn query_daily_models(
         WHERE stat_date >= $1
           AND ($2::TEXT IS NULL OR project_id = $2)
           AND ($3::TEXT IS NULL OR provider_id = $3)
+          AND ($4::TEXT IS NULL OR model_type = $4)
         GROUP BY stat_date, provider_id, model_id
         ORDER BY stat_date ASC, total_tokens DESC
         ",
@@ -49,6 +51,7 @@ pub async fn query_daily_models(
     .bind(start_date)
     .bind(project_id)
     .bind(provider_id)
+    .bind(model_type)
     .fetch_all(pool)
     .await?;
 

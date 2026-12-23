@@ -59,7 +59,7 @@ pub async fn query_traffic_monitoring(
             COALESCE(SUM(cache_read_tokens), 0)::BIGINT AS cache_read_tokens,
             COALESCE(SUM(cache_creation_tokens), 0)::BIGINT AS cache_creation_tokens,
             COALESCE(SUM(reasoning_tokens), 0)::BIGINT AS reasoning_tokens,
-            COALESCE(SUM((SELECT COALESCE(SUM(val::BIGINT), 0) FROM jsonb_each_text(extra_tokens) AS kv(k, val))), 0)::BIGINT AS extra_tokens_total,
+            COALESCE(SUM((SELECT COALESCE(SUM(val::BIGINT), 0) FROM jsonb_each_text(extra_tokens) AS kv(k, val) WHERE k NOT IN ('images', 'results', 'embeddings', 'decisions', 'search_units'))), 0)::BIGINT AS extra_tokens_total,
             COALESCE(AVG(input_tokens), 0)::DOUBLE PRECISION AS avg_input_tokens,
             COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY input_tokens), 0)::DOUBLE PRECISION AS p50_input_tokens,
             COALESCE(PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY input_tokens), 0)::DOUBLE PRECISION AS p90_input_tokens,
@@ -80,6 +80,7 @@ pub async fn query_traffic_monitoring(
           AND ($5::TEXT IS NULL OR project_id = $5)
           AND ($6::TEXT IS NULL OR provider_id = $6)
           AND ($7::TEXT IS NULL OR model_id = $7)
+          AND ($8::TEXT IS NULL OR model_type = $8)
         GROUP BY bucket
         ORDER BY bucket ASC
         ",
@@ -91,6 +92,7 @@ pub async fn query_traffic_monitoring(
     .bind(filter.project_id)
     .bind(filter.provider_id)
     .bind(filter.model_id)
+    .bind(filter.model_type)
     .fetch_all(pool)
     .await?;
 
@@ -300,6 +302,7 @@ async fn query_usage_slices(
           AND ($3::TEXT IS NULL OR project_id = $3)
           AND ($4::TEXT IS NULL OR provider_id = $4)
           AND ($5::TEXT IS NULL OR model_id = $5)
+          AND ($6::TEXT IS NULL OR model_type = $6)
         GROUP BY {id_col}
         "
     );
@@ -309,6 +312,7 @@ async fn query_usage_slices(
         .bind(filter.project_id)
         .bind(filter.provider_id)
         .bind(filter.model_id)
+        .bind(filter.model_type)
         .fetch_all(pool)
         .await?;
 
