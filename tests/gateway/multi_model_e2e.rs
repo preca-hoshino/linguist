@@ -16,9 +16,8 @@ use tokio::net::TcpListener;
 use linguist::catalog::RuntimeCatalog;
 use linguist::config::ScriptEngineConfig;
 use linguist::models::{
-    CallModelConfig, CompiledScriptChain, DeclarativeRouteConfig, DeclarativeRouteMatch,
-    DeclarativeRouteStrategy, DeclarativeRouteTarget, ModelConfig, ModelType, ProjectConfig,
-    ProviderConfig, RouteRuleConfig,
+    CallModelConfig, CompiledScriptChain, ModelConfig, ModelType, ProjectConfig, ProviderConfig,
+    RouteRuleConfig,
 };
 use linguist::script_engine::ScriptEngine;
 use linguist::script_engine::compiler::ScriptScope;
@@ -209,31 +208,39 @@ fn mm_call_model(id: &str, project_id: &str, model_type: ModelType) -> CallModel
 }
 
 fn mm_route(
+    engine: &ScriptEngine,
     id: &str,
     position: i64,
     model_type: ModelType,
-    targets: Vec<DeclarativeRouteTarget>,
+    targets: Vec<(&str, &str)>,
 ) -> RouteRuleConfig {
+    let mut target_iter = targets.into_iter().map(|(provider_id, model_id)| {
+        json!({
+            "providerId": provider_id,
+            "modelId": model_id,
+            "maxAttempts": 1,
+        })
+    });
+    let primary = target_iter.next().expect("primary route target");
+    let fallbacks: Vec<Value> = target_iter.collect();
+    let code = format!(
+        "export async function onRoute(ctx) {{ \
+            if (ctx.request.project.slug !== 'mm') return {{ kind: 'skip' }}; \
+            return {{ kind: 'selectRoute', target: {primary}, fallbacks: {}, rewriteResponseModel: true }}; \
+        }}",
+        serde_json::to_string(&fallbacks).unwrap(),
+    );
+    let (scripts, compiled) = compile_code(engine, &format!("scr-{id}"), &code, ScriptScope::Route);
     RouteRuleConfig {
         id: id.into(),
         slug: id.into(),
         name: id.into(),
         icon: "route".into(),
         model_type: Some(model_type),
-        route_config: Some(DeclarativeRouteConfig {
-            match_rule: DeclarativeRouteMatch {
-                projects: vec!["mm".into()],
-                ..DeclarativeRouteMatch::default()
-            },
-            strategy: DeclarativeRouteStrategy::Priority,
-            targets,
-            max_fallbacks: Some(2),
-            rewrite_response_model: true,
-        }),
         enabled: true,
         position,
-        scripts: vec![],
-        compiled: CompiledScriptChain::default(),
+        scripts,
+        compiled,
     }
 }
 
@@ -348,42 +355,34 @@ fn build_mm_catalog(mock_url: &str) -> RuntimeCatalog {
         },
     ];
 
-    let target = |provider: &str, model: &str| DeclarativeRouteTarget {
-        provider_id: provider.into(),
-        model_id: model.into(),
-        max_attempts: 1,
-        timeout_ms: None,
-        retry_status_codes: None,
-        weight: 100,
-    };
-
     let routes = vec![
         mm_route(
+            &engine,
             "rte-rerank",
             1,
             ModelType::Rerank,
-            vec![
-                target("prv-mm-1", "mdl-rerank-1"),
-                target("prv-mm-2", "mdl-rerank-2"),
-            ],
+            vec![("prv-mm-1", "mdl-rerank-1"), ("prv-mm-2", "mdl-rerank-2")],
         ),
         mm_route(
+            &engine,
             "rte-embed",
             2,
             ModelType::Embedding,
-            vec![target("prv-mm-1", "mdl-embed")],
+            vec![("prv-mm-1", "mdl-embed")],
         ),
         mm_route(
+            &engine,
             "rte-decision",
             3,
             ModelType::Decision,
-            vec![target("prv-mm-1", "mdl-decision")],
+            vec![("prv-mm-1", "mdl-decision")],
         ),
         mm_route(
+            &engine,
             "rte-image",
             4,
             ModelType::Image,
-            vec![target("prv-mm-1", "mdl-image")],
+            vec![("prv-mm-1", "mdl-image")],
         ),
     ];
 
@@ -398,7 +397,7 @@ async fn multi_model_gateway_forwards_all_non_chat_types_headers_query_and_guard
     let client = Client::new();
     let auth = "Bearer lin-proj-mm-secret";
 
-    // 1. Rerank declarative failover (429 -> fallback 200) + safe header passthrough + model rewrite
+    // 1. Rerank script failover (429 -> fallback 200) + safe header passthrough + model rewrite
     let rerank_resp = client
         .post(format!("{gw_url}/model/mm/v1/rerank"))
         .header("Authorization", auth)

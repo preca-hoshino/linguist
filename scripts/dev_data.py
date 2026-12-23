@@ -1611,7 +1611,7 @@ def cmd_live_runtime(args: argparse.Namespace) -> None:
 
 
 def cmd_seed_multimodel(args: argparse.Namespace) -> None:
-    """Idempotently augment the local PostgreSQL catalog & logs with all 6 multi-model types."""
+    """Idempotently augment the local PostgreSQL catalog & logs with all 5 multi-model types."""
     psql_bin = find_psql()
     db_url = read_local_db_url(args.db_url)
     days = max(1, int(args.days))
@@ -1813,7 +1813,47 @@ def cmd_seed_multimodel(args: argparse.Namespace) -> None:
             """.strip()
         )
 
-    # Upsert zero-VM declarative multi-model routes across all 5 types
+    # Upsert script-driven multi-model routes across all 5 types
+    def _route_script(
+        projects: list[str],
+        call_patterns: list[str],
+        targets: list[dict[str, object]],
+        max_fallbacks: int,
+        reason: str,
+        sort_expr: str | None = None,
+    ) -> str:
+        lines = [
+            "export async function onRoute(ctx: RouteContext): Promise<RouteDecision | undefined> {",
+        ]
+        if projects:
+            lines.append(f"  const projects = {json.dumps(projects, ensure_ascii=False)};")
+            lines.append(
+                "  if (!projects.includes(ctx.request.project.slug) && !projects.includes(ctx.request.project.id)) return { kind: 'skip' };"
+            )
+        if call_patterns:
+            lines.append(f"  const patterns = {json.dumps(call_patterns, ensure_ascii=False)};")
+            lines.append(
+                "  const matched = patterns.some((p) => p.endsWith('*') ? ctx.request.callModel.slug.startsWith(p.slice(0, -1)) : (ctx.request.callModel.slug === p || ctx.request.callModel.id === p));"
+            )
+            lines.append("  if (!matched) return { kind: 'skip' };")
+        lines.append(f"  const desired = {json.dumps(targets, ensure_ascii=False)};")
+        lines.append(
+            "  const pool = desired.map((spec) => ({ spec, cand: ctx.candidates.find((c) => c.provider.id === spec.providerId && c.model.id === spec.modelId) })).filter((x) => Boolean(x.cand));"
+        )
+        lines.append("  if (pool.length === 0) return { kind: 'skip' };")
+        if sort_expr:
+            lines.append(f"  pool.sort({sort_expr});")
+        lines.append("  const [primary, ...rest] = pool;")
+        lines.append("  return {")
+        lines.append("    kind: 'selectRoute',")
+        lines.append("    target: primary.spec,")
+        lines.append(f"    fallbacks: rest.slice(0, {max_fallbacks}).map((x) => x.spec),")
+        lines.append("    rewriteResponseModel: true,")
+        lines.append(f"    reason: {json.dumps(reason, ensure_ascii=False)},")
+        lines.append("  };")
+        lines.append("}")
+        return "\n".join(lines) + "\n"
+
     routes = [
         (
             "rte_aa000001",
@@ -1821,17 +1861,18 @@ def cmd_seed_multimodel(args: argparse.Namespace) -> None:
             "重排最低延迟容灾路由",
             "baai",
             "rerank",
-            {
-                "match": {"projects": [], "callModels": ["rag-rerank", "code-rerank", "rerank-*"]},
-                "strategy": {"kind": "lowestLatency", "metric": "p95"},
-                "targets": [
-                    {"providerId": p_sf, "modelId": "mdl_aa100001", "maxAttempts": 2, "timeoutMs": 6000, "weight": 100},
-                    {"providerId": p_volc, "modelId": "mdl_aa100002", "maxAttempts": 1, "timeoutMs": 8000, "weight": 80},
-                    {"providerId": p_moyuzi, "modelId": "mdl_aa100003", "maxAttempts": 1, "timeoutMs": 8000, "weight": 50},
+            _route_script(
+                [],
+                ["rag-rerank", "code-rerank", "rerank-*"],
+                [
+                    {"providerId": p_sf, "modelId": "mdl_aa100001", "maxAttempts": 2, "timeoutMs": 6000},
+                    {"providerId": p_volc, "modelId": "mdl_aa100002", "maxAttempts": 1, "timeoutMs": 8000},
+                    {"providerId": p_moyuzi, "modelId": "mdl_aa100003", "maxAttempts": 1, "timeoutMs": 8000},
                 ],
-                "maxFallbacks": 2,
-                "rewriteResponseModel": True,
-            },
+                2,
+                "script:rerank-low-latency:p95",
+                "(a, b) => ((a.cand?.metrics.p95LatencyMs ?? 1e9) - (b.cand?.metrics.p95LatencyMs ?? 1e9))",
+            ),
         ),
         (
             "rte_aa000002",
@@ -1839,17 +1880,17 @@ def cmd_seed_multimodel(args: argparse.Namespace) -> None:
             "向量主备优先路由",
             "doubao-color",
             "embedding",
-            {
-                "match": {"projects": [], "callModels": ["rag-embed", "code-embed", "embed-*"]},
-                "strategy": {"kind": "priority"},
-                "targets": [
-                    {"providerId": p_sf, "modelId": "mdl_aa200001", "maxAttempts": 2, "timeoutMs": 8000, "weight": 100},
-                    {"providerId": p_volc, "modelId": "mdl_aa200002", "maxAttempts": 1, "timeoutMs": 10000, "weight": 100},
-                    {"providerId": p_gcp, "modelId": "mdl_aa200003", "maxAttempts": 1, "timeoutMs": 10000, "weight": 100},
+            _route_script(
+                [],
+                ["rag-embed", "code-embed", "embed-*"],
+                [
+                    {"providerId": p_sf, "modelId": "mdl_aa200001", "maxAttempts": 2, "timeoutMs": 8000},
+                    {"providerId": p_volc, "modelId": "mdl_aa200002", "maxAttempts": 1, "timeoutMs": 10000},
+                    {"providerId": p_gcp, "modelId": "mdl_aa200003", "maxAttempts": 1, "timeoutMs": 10000},
                 ],
-                "maxFallbacks": 2,
-                "rewriteResponseModel": True,
-            },
+                2,
+                "script:embedding-priority",
+            ),
         ),
         (
             "rte_aa000003",
@@ -1857,34 +1898,35 @@ def cmd_seed_multimodel(args: argparse.Namespace) -> None:
             "决策最低错误率路由",
             "qwen-color",
             "decision",
-            {
-                "match": {"projects": ["rag-studio"], "callModels": ["intent-gate"]},
-                "strategy": {"kind": "lowestErrorRate"},
-                "targets": [
-                    {"providerId": p_sf, "modelId": "mdl_aa300001", "maxAttempts": 2, "timeoutMs": 4000, "weight": 100},
-                    {"providerId": p_volc, "modelId": "mdl_aa300002", "maxAttempts": 1, "timeoutMs": 5000, "weight": 100},
+            _route_script(
+                ["rag-studio"],
+                ["intent-gate"],
+                [
+                    {"providerId": p_sf, "modelId": "mdl_aa300001", "maxAttempts": 2, "timeoutMs": 4000},
+                    {"providerId": p_volc, "modelId": "mdl_aa300002", "maxAttempts": 1, "timeoutMs": 5000},
                 ],
-                "maxFallbacks": 1,
-                "rewriteResponseModel": True,
-            },
+                1,
+                "script:decision-reliable",
+                "(a, b) => ((a.cand?.metrics.errorRate ?? 0) - (b.cand?.metrics.errorRate ?? 0))",
+            ),
         ),
         (
             "rte_aa000004",
-            "image-weighted-ab",
-            "图片生成加权分流路由",
+            "image-priority",
+            "图片生成主备路由",
             "flux",
             "image",
-            {
-                "match": {"projects": ["rag-studio"], "callModels": ["studio-painter"]},
-                "strategy": {"kind": "weighted"},
-                "targets": [
-                    {"providerId": p_sf, "modelId": "mdl_aa400001", "maxAttempts": 1, "timeoutMs": 60000, "weight": 60},
-                    {"providerId": p_volc, "modelId": "mdl_aa400002", "maxAttempts": 1, "timeoutMs": 60000, "weight": 30},
-                    {"providerId": p_gcp, "modelId": "mdl_aa400003", "maxAttempts": 1, "timeoutMs": 60000, "weight": 10},
+            _route_script(
+                ["rag-studio"],
+                ["studio-painter"],
+                [
+                    {"providerId": p_sf, "modelId": "mdl_aa400001", "maxAttempts": 1, "timeoutMs": 60000},
+                    {"providerId": p_volc, "modelId": "mdl_aa400002", "maxAttempts": 1, "timeoutMs": 60000},
+                    {"providerId": p_gcp, "modelId": "mdl_aa400003", "maxAttempts": 1, "timeoutMs": 60000},
                 ],
-                "maxFallbacks": 2,
-                "rewriteResponseModel": True,
-            },
+                2,
+                "script:image-priority",
+            ),
         ),
     ]
     if chat_targets:
@@ -1895,27 +1937,32 @@ def cmd_seed_multimodel(args: argparse.Namespace) -> None:
                 "RAG 对话最高吞吐 TPS 路由",
                 "deepseek-color",
                 "chat",
-                {
-                    "match": {"projects": ["rag-studio"], "callModels": ["rag-chat"]},
-                    "strategy": {"kind": "fastestTps"},
-                    "targets": chat_targets,
-                    "maxFallbacks": 2,
-                    "rewriteResponseModel": True,
-                },
+                _route_script(
+                    ["rag-studio"],
+                    ["rag-chat"],
+                    [
+                        {"providerId": t["providerId"], "modelId": t["modelId"], "maxAttempts": 1}
+                        for t in chat_targets
+                    ],
+                    2,
+                    "script:rag-chat-fastest-tps",
+                    "(a, b) => ((b.cand?.metrics.avgDecodeTps ?? -1) - (a.cand?.metrics.avgDecodeTps ?? -1))",
+                ),
             )
         )
 
-    for idx, (rid, rslug, rname, ricon, mtype, rcfg) in enumerate(routes):
+    for idx, (rid, rslug, rname, ricon, mtype, rcode) in enumerate(routes):
         pos = 200 + idx
+        route_sid = "scr_aa9" + rid[7:]
         stmts.append(
             f"""
             INSERT INTO catalog_route_rules (
-                id, slug, position, name, icon, enabled, model_type, route_config,
+                id, slug, position, name, icon, enabled, model_type,
                 derived_tags, derived_meta, derived_hooks, is_deleted, deleted_at, updated_at
             ) VALUES (
                 {sql_literal(rid)}, {sql_literal(rslug)}, {pos}, {sql_literal(rname)},
-                {sql_literal(ricon)}, true, {sql_literal(mtype)}, {sql_literal(rcfg)},
-                ARRAY[{sql_literal(mtype)}, 'declarative']::text[], '{{}}'::jsonb, '{{}}'::text[],
+                {sql_literal(ricon)}, true, {sql_literal(mtype)},
+                ARRAY[{sql_literal(mtype)}]::text[], '{{}}'::jsonb, ARRAY['onRoute']::text[],
                 false, NULL, now()
             )
             ON CONFLICT (id) DO UPDATE SET
@@ -1924,8 +1971,29 @@ def cmd_seed_multimodel(args: argparse.Namespace) -> None:
                 icon = EXCLUDED.icon,
                 enabled = true,
                 model_type = EXCLUDED.model_type,
-                route_config = EXCLUDED.route_config,
                 derived_tags = EXCLUDED.derived_tags,
+                derived_hooks = ARRAY['onRoute']::text[],
+                is_deleted = false,
+                deleted_at = NULL,
+                updated_at = now();
+            """.strip()
+        )
+        stmts.append(
+            f"""
+            INSERT INTO catalog_scripts (
+                id, owner_type, route_rule_id, slug, position, name, enabled, code,
+                derived_tags, derived_meta, derived_hooks, is_deleted, deleted_at, updated_at
+            ) VALUES (
+                {sql_literal(route_sid)}, 'route', {sql_literal(rid)}, 'select', 0,
+                '路由选路脚本', true, {sql_literal(rcode)},
+                '{{}}'::text[], '{{}}'::jsonb, ARRAY['onRoute']::text[], false, NULL, now()
+            )
+            ON CONFLICT (id) DO UPDATE SET
+                slug = EXCLUDED.slug,
+                name = EXCLUDED.name,
+                code = EXCLUDED.code,
+                derived_hooks = ARRAY['onRoute']::text[],
+                enabled = true,
                 is_deleted = false,
                 deleted_at = NULL,
                 updated_at = now();
@@ -1954,10 +2022,10 @@ def cmd_seed_multimodel(args: argparse.Namespace) -> None:
     if existing_mm_logs == 0:
         now_utc = dt.datetime.now(dt.timezone.utc)
         scenarios = [
-            ("rerank", "prj_aa000001", "cml_aa000002", p_sf, "mdl_aa100001", "rte_aa000001", "declarative:rerank-low-latency:lowest_latency_p95", (45, 180), (400, 3200), 0, "results", (3, 12), 0.0008),
-            ("embedding", "prj_aa000001", "cml_aa000003", p_sf, "mdl_aa200001", "rte_aa000002", "declarative:embedding-priority:priority", (35, 140), (150, 2400), 0, "embeddings", (1, 16), 0.0004),
-            ("decision", "prj_aa000001", "cml_aa000004", p_sf, "mdl_aa300001", "rte_aa000003", "declarative:decision-reliable:lowest_error_rate", (25, 95), (120, 600), 0, "decisions", (1, 3), 0.0005),
-            ("image", "prj_aa000001", "cml_aa000005", p_sf, "mdl_aa400001", "rte_aa000004", "declarative:image-weighted-ab:weighted", (3200, 8800), (40, 220), 0, "images", (1, 2), 0.25),
+            ("rerank", "prj_aa000001", "cml_aa000002", p_sf, "mdl_aa100001", "rte_aa000001", "script:rerank-low-latency:p95", (45, 180), (400, 3200), 0, "results", (3, 12), 0.0008),
+            ("embedding", "prj_aa000001", "cml_aa000003", p_sf, "mdl_aa200001", "rte_aa000002", "script:embedding-priority", (35, 140), (150, 2400), 0, "embeddings", (1, 16), 0.0004),
+            ("decision", "prj_aa000001", "cml_aa000004", p_sf, "mdl_aa300001", "rte_aa000003", "script:decision-reliable", (25, 95), (120, 600), 0, "decisions", (1, 3), 0.0005),
+            ("image", "prj_aa000001", "cml_aa000005", p_sf, "mdl_aa400001", "rte_aa000004", "script:image-priority", (3200, 8800), (40, 220), 0, "images", (1, 2), 0.25),
         ]
         for sc in scenarios:
             mtype, prid, cmid, pid, mid, rid, reason, dur_range, inp_range, out_tok, extra_key, extra_range, base_cost = sc

@@ -134,7 +134,6 @@ async fn catalog_endpoints_require_auth_and_db() {
             name: "R1".to_string(),
             icon: "route".to_string(),
             model_type: None,
-            route_config: None,
             enabled: true,
             position: 1,
             scripts: r_scripts,
@@ -276,7 +275,6 @@ async fn pg_catalog_crud_reorder_and_runtime_reload(pool: PgPool) {
             name: "Route 1".into(),
             icon: String::new(),
             model_type: None,
-            route_config: None,
             enabled: true,
             scripts: vec![ScriptItem {
                 id: String::new(),
@@ -298,7 +296,6 @@ async fn pg_catalog_crud_reorder_and_runtime_reload(pool: PgPool) {
             name: "Route 2".into(),
             icon: String::new(),
             model_type: None,
-            route_config: None,
             enabled: true,
             scripts: vec![],
             expected_revision: None,
