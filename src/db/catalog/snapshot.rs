@@ -27,7 +27,7 @@ impl PgCatalogProvider {
             );
         }
 
-        let scripts_by_owner = read_active_scripts(&mut tx).await?;
+        let scripts_by_owner = read_active_scripts(&mut tx, &self.secrets).await?;
         let mut directory = EntityDirectory::default();
         let providers = self
             .read_providers(&mut tx, &scripts_by_owner, &mut directory)
@@ -266,12 +266,15 @@ struct ScriptsByOwner {
     mcp_routes: HashMap<String, Vec<ScriptItem>>,
 }
 
-/// Loads all non-deleted scripts ordered by `position ASC`.
-async fn read_active_scripts(tx: &mut Transaction<'_, Postgres>) -> Result<ScriptsByOwner> {
+/// Loads all non-deleted scripts ordered by `position ASC` and decrypts script-scoped secrets.
+async fn read_active_scripts(
+    tx: &mut Transaction<'_, Postgres>,
+    secrets: &crate::catalog::secrets::CatalogSecrets,
+) -> Result<ScriptsByOwner> {
     let rows = sqlx::query_as::<_, ScriptRow>(
         "SELECT id, owner_type, provider_id, provider_model_id, project_id, project_model_id, route_rule_id, \
          mcp_server_id, mcp_tool_id, mcp_endpoint_id, mcp_route_id, \
-         slug, name, enabled, code \
+         slug, name, enabled, code, config, config_version, encrypted_secret_config, has_inspector \
          FROM catalog_scripts \
          WHERE NOT is_deleted \
          ORDER BY position ASC",
@@ -281,12 +284,21 @@ async fn read_active_scripts(tx: &mut Transaction<'_, Postgres>) -> Result<Scrip
 
     let mut out = ScriptsByOwner::default();
     for row in rows {
+        let opened_secrets = secrets.open_script_secrets(&row.id, row.encrypted_secret_config)?;
+        let secret_keys: Vec<String> = opened_secrets.keys().cloned().collect();
+        let config_map = row.config.as_object().cloned().unwrap_or_default();
         let item = ScriptItem {
             id: row.id,
             slug: row.slug,
             name: row.name,
             enabled: row.enabled,
             code: row.code,
+            config: config_map,
+            config_version: row.config_version.max(1),
+            secret_values: None,
+            secret_keys,
+            has_inspector: row.has_inspector,
+            resolved_secrets: crate::models::ScriptSecretMap::new(opened_secrets),
         };
         match row.owner_type.as_str() {
             "provider" => {
@@ -852,6 +864,10 @@ mod rows {
         pub(super) name: String,
         pub(super) enabled: bool,
         pub(super) code: String,
+        pub(super) config: serde_json::Value,
+        pub(super) config_version: i32,
+        pub(super) encrypted_secret_config: Option<Vec<u8>>,
+        pub(super) has_inspector: bool,
     }
 
     #[derive(FromRow)]

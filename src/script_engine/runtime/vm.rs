@@ -17,7 +17,9 @@ use super::HOST_SLOTS;
 use super::billing_host::register_linguist_globals;
 
 pub(super) mod execution;
-pub(super) use execution::{run_billing_chain_local, run_lifecycle_hook_local};
+pub(super) use execution::{
+    run_billing_chain_local, run_inspector_op_local, run_lifecycle_hook_local,
+};
 mod job_queue;
 pub(super) use job_queue::TokioJobQueue;
 

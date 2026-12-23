@@ -1,5 +1,6 @@
 //! Encryption and authentication for credentials stored in the catalog.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use anyhow::{Context, Result, anyhow, ensure};
@@ -16,6 +17,8 @@ pub struct CatalogSecrets {
     upstream: [u8; 32],
     /// Key material for authenticated encryption of the temporary MCP access token.
     mcp_token: [u8; 32],
+    /// Key material for authenticated encryption of script-scoped Inspector secrets.
+    script_secrets: [u8; 32],
 }
 
 impl fmt::Debug for CatalogSecrets {
@@ -55,6 +58,7 @@ impl CatalogSecrets {
             fingerprints: hmac::Key::new(hmac::HMAC_SHA256, &derive(b"linguist catalog v1")),
             upstream: derive(b"linguist upstream keys v1"),
             mcp_token: derive(b"linguist mcp token v1"),
+            script_secrets: derive(b"linguist script secrets v1"),
         })
     }
 
@@ -102,6 +106,42 @@ impl CatalogSecrets {
     /// Returns an error if the ciphertext is malformed or fails authentication.
     pub(crate) fn open_mcp_token(&self, stored: &[u8]) -> Result<String> {
         open_with_key(&self.mcp_token, b"mcp_temp_token_v1", stored)
+    }
+
+    /// Encrypts script-scoped Inspector secret values with a random nonce bound to `script_id`.
+    ///
+    /// # Errors
+    /// Returns an error if serialization, nonce generation, or AEAD sealing fails.
+    pub(crate) fn seal_script_secrets(
+        &self,
+        script_id: &str,
+        secrets: &BTreeMap<String, String>,
+    ) -> Result<Option<Vec<u8>>> {
+        if secrets.is_empty() {
+            return Ok(None);
+        }
+        let encoded = serde_json::to_string(secrets)
+            .context("failed to serialize script secret config")?;
+        seal_with_key(&self.script_secrets, script_id.as_bytes(), &encoded).map(Some)
+    }
+
+    /// Authenticates and decrypts script-scoped Inspector secret values.
+    ///
+    /// # Errors
+    /// Returns an error if ciphertext decryption or JSON decoding fails.
+    pub(crate) fn open_script_secrets(
+        &self,
+        script_id: &str,
+        stored: Option<Vec<u8>>,
+    ) -> Result<BTreeMap<String, String>> {
+        let Some(data) = stored else {
+            return Ok(BTreeMap::new());
+        };
+        let decoded = open_with_key(&self.script_secrets, script_id.as_bytes(), &data)?;
+        if decoded.trim().is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        serde_json::from_str(&decoded).context("invalid encrypted script secret payload")
     }
 }
 

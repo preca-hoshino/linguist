@@ -917,6 +917,7 @@ async fn mcp_gateway_key_pool_rotation_kv_cooldown_and_lifecycle_hooks() {
                 name: "Key Pool Hook".into(),
                 enabled: true,
                 code: server_script.into(),
+                ..ScriptItem::default()
             }],
             ScriptScope::McpServer,
         )
@@ -1171,6 +1172,7 @@ async fn mcp_route_script_bindings_list_tools_and_dynamic_route_work_end_to_end(
             }
         "#
         .into(),
+        ..linguist::models::ScriptItem::default()
     }];
     let compiled_route = engine
         .compile_chain(

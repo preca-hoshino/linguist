@@ -1,9 +1,12 @@
 //! Shared catalog write validation, transaction, and script synchronization helpers.
 
+use std::collections::BTreeMap;
+
 use anyhow::{Context, Result, bail, ensure};
 use sqlx::{Postgres, Transaction};
 
 use super::PgCatalogProvider;
+use crate::catalog::secrets::CatalogSecrets;
 use crate::catalog::short_id::{self, EntityKind};
 use crate::catalog::validation::validate_script_items;
 use crate::models::{CompiledScriptChain, ScriptItem};
@@ -139,6 +142,7 @@ pub(super) async fn soft_delete_owner_scripts(
 #[allow(clippy::too_many_lines)]
 pub(super) async fn sync_entity_scripts(
     tx: &mut Transaction<'_, Postgres>,
+    secrets: &CatalogSecrets,
     owner_type: &str,
     fk_col: &str,
     owner_id: &str,
@@ -148,12 +152,14 @@ pub(super) async fn sync_entity_scripts(
     let mut resolved_ids = Vec::with_capacity(scripts.len());
     let mut is_existing = Vec::with_capacity(scripts.len());
 
-    let existing_active: Vec<String> = sqlx::query_scalar(&format!(
-        "SELECT id FROM catalog_scripts WHERE {fk_col} = $1 AND NOT is_deleted"
+    let existing_rows: Vec<(String, Option<Vec<u8>>)> = sqlx::query_as(&format!(
+        "SELECT id, encrypted_secret_config FROM catalog_scripts WHERE {fk_col} = $1 AND NOT is_deleted"
     ))
     .bind(owner_id)
     .fetch_all(&mut **tx)
     .await?;
+    let mut existing_secrets_by_id: BTreeMap<String, Option<Vec<u8>>> =
+        existing_rows.into_iter().collect();
 
     for (index, item) in scripts.iter().enumerate() {
         let trimmed_id = item.id.trim();
@@ -167,7 +173,7 @@ pub(super) async fn sync_entity_scripts(
                 "scripts[{index}].id must be an existing scr_<8hex> ID or blank for a new script"
             );
             ensure!(
-                existing_active.iter().any(|eid| eid == trimmed_id),
+                existing_secrets_by_id.contains_key(trimmed_id),
                 "scripts[{index}].id '{trimmed_id}' does not belong to active {owner_type} '{owner_id}'"
             );
             resolved_ids.push(trimmed_id.to_string());
@@ -223,11 +229,45 @@ pub(super) async fn sync_entity_scripts(
             item.name.trim()
         };
 
+        let (persisted_config, persisted_version, has_inspector) = if item.enabled {
+            (
+                &unit_compiled.normalized_config,
+                unit_compiled.config_version.max(1),
+                unit_compiled.has_inspector,
+            )
+        } else {
+            (
+                &item.config,
+                item.config_version.max(1),
+                item.has_inspector,
+            )
+        };
+
+        let existing_blob = existing_secrets_by_id.remove(sid).flatten();
+        let sealed_secrets = if let Some(updates) = &item.secret_values {
+            let mut merged = secrets.open_script_secrets(sid, existing_blob)?;
+            for (k, v) in updates {
+                match v {
+                    Some(val) if !val.is_empty() => {
+                        merged.insert(k.clone(), val.clone());
+                    }
+                    _ => {
+                        merged.remove(k);
+                    }
+                }
+            }
+            secrets.seal_script_secrets(sid, &merged)?
+        } else {
+            existing_blob
+        };
+
         if *existing {
             sqlx::query(
                 "UPDATE catalog_scripts \
                  SET slug = $2, position = $3, name = $4, enabled = $5, code = $6, \
-                     derived_tags = $7, derived_meta = $8, derived_hooks = $9, updated_at = NOW() \
+                     derived_tags = $7, derived_meta = $8, derived_hooks = $9, \
+                     config = $10, config_version = $11, encrypted_secret_config = $12, \
+                     has_inspector = $13, updated_at = NOW() \
                  WHERE id = $1 AND NOT is_deleted",
             )
             .bind(sid)
@@ -239,14 +279,19 @@ pub(super) async fn sync_entity_scripts(
             .bind(&unit_compiled.tags)
             .bind(sqlx::types::Json(&unit_compiled.meta))
             .bind(&unit_compiled.hooks)
+            .bind(sqlx::types::Json(persisted_config))
+            .bind(persisted_version)
+            .bind(sealed_secrets)
+            .bind(has_inspector)
             .execute(&mut **tx)
             .await?;
         } else {
             sqlx::query(&format!(
                 "INSERT INTO catalog_scripts \
                  (id, owner_type, {fk_col}, slug, position, name, enabled, code, \
-                  derived_tags, derived_meta, derived_hooks, updated_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())"
+                  derived_tags, derived_meta, derived_hooks, \
+                  config, config_version, encrypted_secret_config, has_inspector, updated_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NOW())"
             ))
             .bind(sid)
             .bind(owner_type)
@@ -259,6 +304,10 @@ pub(super) async fn sync_entity_scripts(
             .bind(&unit_compiled.tags)
             .bind(sqlx::types::Json(&unit_compiled.meta))
             .bind(&unit_compiled.hooks)
+            .bind(sqlx::types::Json(persisted_config))
+            .bind(persisted_version)
+            .bind(sealed_secrets)
+            .bind(has_inspector)
             .execute(&mut **tx)
             .await?;
         }

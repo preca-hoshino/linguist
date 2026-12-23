@@ -1,8 +1,76 @@
 //! Normalized catalog and compiled-script configuration types.
 
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::Arc;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+
+/// Redacted wrapper around decrypted script-scoped secrets to prevent accidental debug logging.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct ScriptSecretMap(Arc<BTreeMap<String, String>>);
+
+impl ScriptSecretMap {
+    /// Wraps a decrypted secret map in a shared redacted container.
+    #[must_use]
+    pub fn new(entries: BTreeMap<String, String>) -> Self {
+        Self(Arc::new(entries))
+    }
+
+    /// Looks up a secret value by key without exposing it in logs.
+    #[must_use]
+    pub fn get(&self, key: &str) -> Option<&str> {
+        self.0.get(key).map(String::as_str)
+    }
+
+    /// Returns whether a non-empty secret exists for `key`.
+    #[must_use]
+    pub fn contains_key(&self, key: &str) -> bool {
+        self.0.contains_key(key)
+    }
+
+    /// Returns the sorted list of stored secret keys (never values).
+    #[must_use]
+    pub fn keys_vec(&self) -> Vec<String> {
+        self.0.keys().cloned().collect()
+    }
+
+    /// Returns the inner shared map.
+    #[must_use]
+    pub fn as_arc(&self) -> Arc<BTreeMap<String, String>> {
+        Arc::clone(&self.0)
+    }
+
+    /// Returns true if no secrets are stored.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl fmt::Debug for ScriptSecretMap {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ScriptSecretMap")
+            .field("key_count", &self.0.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Field-level diagnostic emitted by `onValidate` or Inspector schema validation.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct InspectorFieldMessage {
+    /// Optional bound control key (or nested path like `tiers[0].inputPrice`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// Optional group ID when the diagnostic applies to a group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<String>,
+    /// Human-readable validation message.
+    pub message: String,
+}
 
 /// Single script unit inside an entity's ordered script chain (`scripts[]`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -22,11 +90,52 @@ pub struct ScriptItem {
     /// TypeScript or JavaScript source code.
     #[serde(default)]
     pub code: String,
+    /// Persisted non-sensitive Inspector configuration object.
+    #[serde(default)]
+    pub config: Map<String, Value>,
+    /// Configuration schema version associated with `config` (default `1`).
+    #[serde(default = "default_config_version")]
+    pub config_version: i32,
+    /// Write-only secret field updates (`None` keeps existing value; `Some(None)` or `Some(Some(""))` clears).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret_values: Option<BTreeMap<String, Option<String>>>,
+    /// Read-only list of secret keys currently persisted for this script (never values).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub secret_keys: Vec<String>,
+    /// Read-only flag indicating whether this script exports `onInspector`.
+    #[serde(default)]
+    pub has_inspector: bool,
+    /// Decrypted secrets loaded internally for runtime execution only (never serialized).
+    #[serde(skip)]
+    pub resolved_secrets: ScriptSecretMap,
+}
+
+impl Default for ScriptItem {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            slug: String::new(),
+            name: String::new(),
+            enabled: true,
+            code: String::new(),
+            config: Map::new(),
+            config_version: default_config_version(),
+            secret_values: None,
+            secret_keys: Vec::new(),
+            has_inspector: false,
+            resolved_secrets: ScriptSecretMap::default(),
+        }
+    }
 }
 
 /// Helper default returning `true` for serde defaults.
 const fn default_true() -> bool {
     true
+}
+
+/// Helper default returning schema version `1`.
+const fn default_config_version() -> i32 {
+    1
 }
 
 /// Pre-compiled executable representation of one enabled script unit.
@@ -48,6 +157,16 @@ pub struct CompiledScriptUnit {
     pub hooks: Vec<String>,
     /// Whether the `onBilling` hook is exported.
     pub has_on_billing: bool,
+    /// Whether the `onInspector` hook is exported.
+    pub has_inspector: bool,
+    /// Effective configuration version declared by this script.
+    pub config_version: i32,
+    /// Pre-migrated, default-merged, frozen non-sensitive config exposed as `linguist.config`.
+    pub resolved_config: Arc<Map<String, Value>>,
+    /// Decrypted script-scoped secrets exposed as `linguist.secrets` (redacted in Debug).
+    pub resolved_secrets: ScriptSecretMap,
+    /// Secret keys declared by `onInspector` (`secretInput` / `kvList({ secretValues: true })`).
+    pub declared_secret_keys: Vec<String>,
 }
 
 /// Non-sensitive owner metadata retained alongside a compiled script.
@@ -110,13 +229,23 @@ pub struct McpRouteBindingDecl {
 pub struct CompiledScriptChain {
     /// Deduplicated union of `export const tags` across enabled scripts.
     pub tags: Vec<String>,
-    /// Shallow-merged `export const meta` across enabled scripts (later overwrites earlier).
+    /// Shallow-merged `export const meta` + `publishToMeta` config fields across enabled scripts.
     pub meta: Map<String, Value>,
     /// Distinct registered hook names exported in lifecycle order.
     pub hooks: Vec<String>,
     /// Declarative MCP route bindings extracted from `export const bindings` (`mcpRoute` scope only).
     pub mcp_bindings: Vec<McpRouteBindingDecl>,
-    /// Ordered compiled units for enabled scripts that export at least one runtime hook.
+    /// Whether any enabled script in the chain exports `onInspector`.
+    pub has_inspector: bool,
+    /// Effective configuration version of the last compiled unit (used for per-unit persistence).
+    pub config_version: i32,
+    /// Normalized configuration object of the last compiled unit (used for per-unit persistence).
+    pub normalized_config: Map<String, Value>,
+    /// Declared secret keys across enabled scripts.
+    pub declared_secret_keys: Vec<String>,
+    /// Non-blocking validation warnings emitted by `onValidate`.
+    pub config_warnings: Vec<InspectorFieldMessage>,
+    /// Ordered compiled units for enabled scripts that export at least one runtime/inspector hook.
     pub units: Vec<CompiledScriptUnit>,
 }
 

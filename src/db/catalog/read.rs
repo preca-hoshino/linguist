@@ -141,8 +141,8 @@ async fn fetch_parents(
          ) children
          CROSS JOIN LATERAL (
             SELECT count(*) AS count,
-                   coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'slug', s.slug, 'name', s.name, 'enabled', s.enabled) ORDER BY s.position ASC NULLS LAST, s.id ASC), '[]'::jsonb) AS summary,
-                   coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'slug', s.slug, 'name', s.name, 'enabled', s.enabled, 'code', s.code) ORDER BY s.position ASC NULLS LAST, s.id ASC)
+                   coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'slug', s.slug, 'name', s.name, 'enabled', s.enabled, 'hasInspector', s.has_inspector) ORDER BY s.position ASC NULLS LAST, s.id ASC), '[]'::jsonb) AS summary,
+                   coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'slug', s.slug, 'name', s.name, 'enabled', s.enabled, 'code', s.code, 'config', s.config, 'configVersion', s.config_version, 'hasInspector', s.has_inspector) ORDER BY s.position ASC NULLS LAST, s.id ASC)
                        FILTER (WHERE $1::text IS NOT NULL), '[]'::jsonb) AS full_list
             FROM catalog_scripts s
             WHERE s.{script_fk} = p.id
@@ -230,8 +230,8 @@ async fn fetch_models(
          JOIN {parents} p ON p.id = m.{parent_id} AND NOT p.is_deleted
          CROSS JOIN LATERAL (
             SELECT count(*) AS count,
-                   coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'slug', s.slug, 'name', s.name, 'enabled', s.enabled) ORDER BY s.position ASC NULLS LAST, s.id ASC), '[]'::jsonb) AS summary,
-                   coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'slug', s.slug, 'name', s.name, 'enabled', s.enabled, 'code', s.code) ORDER BY s.position ASC NULLS LAST, s.id ASC)
+                   coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'slug', s.slug, 'name', s.name, 'enabled', s.enabled, 'hasInspector', s.has_inspector) ORDER BY s.position ASC NULLS LAST, s.id ASC), '[]'::jsonb) AS summary,
+                   coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'slug', s.slug, 'name', s.name, 'enabled', s.enabled, 'code', s.code, 'config', s.config, 'configVersion', s.config_version, 'hasInspector', s.has_inspector) ORDER BY s.position ASC NULLS LAST, s.id ASC)
                        FILTER (WHERE $1::text IS NOT NULL), '[]'::jsonb) AS full_list
             FROM catalog_scripts s
             WHERE s.{script_fk} = m.id
@@ -299,8 +299,8 @@ async fn fetch_routes(
         FROM catalog_route_rules r
         CROSS JOIN LATERAL (
             SELECT count(*) AS count,
-                   coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'slug', s.slug, 'name', s.name, 'enabled', s.enabled) ORDER BY s.position ASC NULLS LAST, s.id ASC), '[]'::jsonb) AS summary,
-                   coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'slug', s.slug, 'name', s.name, 'enabled', s.enabled, 'code', s.code) ORDER BY s.position ASC NULLS LAST, s.id ASC)
+                   coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'slug', s.slug, 'name', s.name, 'enabled', s.enabled, 'hasInspector', s.has_inspector) ORDER BY s.position ASC NULLS LAST, s.id ASC), '[]'::jsonb) AS summary,
+                   coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'slug', s.slug, 'name', s.name, 'enabled', s.enabled, 'code', s.code, 'config', s.config, 'configVersion', s.config_version, 'hasInspector', s.has_inspector) ORDER BY s.position ASC NULLS LAST, s.id ASC)
                        FILTER (WHERE $1::text IS NOT NULL), '[]'::jsonb) AS full_list
             FROM catalog_scripts s
             WHERE s.route_rule_id = r.id

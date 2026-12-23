@@ -11,12 +11,16 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 /// Maximum time a foreground hook may wait before failing through its normal error path.
 const ADMISSION_WAIT: Duration = Duration::from_millis(100);
+/// Maximum time an editor Inspector hook may wait before timing out cleanly.
+const EDITOR_ADMISSION_WAIT: Duration = Duration::from_millis(500);
 /// Maximum admitted jobs, including queued and executing work.
-pub(super) const TOTAL_CAPACITY: usize = 16;
+pub(super) const TOTAL_CAPACITY: usize = 20;
 /// Capacity reserved for latency-sensitive foreground hooks.
 const FOREGROUND_CAPACITY: usize = 12;
 /// Maximum concurrent background billing work.
-const BILLING_CAPACITY: usize = TOTAL_CAPACITY - FOREGROUND_CAPACITY;
+const BILLING_CAPACITY: usize = 4;
+/// Maximum concurrent admin Inspector UI jobs (isolated from production traffic).
+const EDITOR_CAPACITY: usize = 4;
 /// Granularity used to account estimated retained payload bytes.
 const BYTE_PERMIT_GRANULARITY: usize = 64 * 1024;
 /// Maximum estimated payload footprint across queued and executing runtime jobs.
@@ -31,6 +35,8 @@ pub(super) struct RuntimeAdmission {
     foreground: Arc<Semaphore>,
     /// Background billing count permit pool.
     billing: Arc<Semaphore>,
+    /// Isolated admin Inspector UI count permit pool.
+    editor: Arc<Semaphore>,
     /// Estimated retained-byte permit pool.
     bytes: Arc<Semaphore>,
     /// Total task count limit.
@@ -69,10 +75,14 @@ impl RuntimeAdmission {
     ) -> Self {
         debug_assert!(foreground_capacity.saturating_add(billing_capacity) <= total_capacity);
         let byte_permits = byte_capacity.div_ceil(BYTE_PERMIT_GRANULARITY);
+        let editor_cap = total_capacity
+            .saturating_sub(foreground_capacity.saturating_add(billing_capacity))
+            .clamp(1, EDITOR_CAPACITY);
         Self {
             total: Arc::new(Semaphore::new(total_capacity)),
             foreground: Arc::new(Semaphore::new(foreground_capacity)),
             billing: Arc::new(Semaphore::new(billing_capacity)),
+            editor: Arc::new(Semaphore::new(editor_cap)),
             bytes: Arc::new(Semaphore::new(byte_permits)),
             total_capacity,
             foreground_capacity,
@@ -102,6 +112,17 @@ impl RuntimeAdmission {
     pub(super) async fn billing(&self, estimated_bytes: usize) -> Result<RuntimeAdmissionPermit> {
         self.acquire(&self.billing, "billing", estimated_bytes, None)
             .await
+    }
+
+    /// Acquires capacity in the isolated admin Inspector UI lane without starving live proxy traffic.
+    pub(super) async fn editor(&self, estimated_bytes: usize) -> Result<RuntimeAdmissionPermit> {
+        self.acquire(
+            &self.editor,
+            "editor",
+            estimated_bytes,
+            Some(EDITOR_ADMISSION_WAIT),
+        )
+        .await
     }
 
     #[cfg(test)]

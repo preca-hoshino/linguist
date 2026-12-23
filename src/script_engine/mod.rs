@@ -1,6 +1,7 @@
 //! TypeScript/JavaScript multi-script compiler and `LocalSet` async sandbox pool.
 
 pub mod compiler;
+pub mod inspector;
 pub mod runtime;
 
 /// Compatibility exports for the gateway routing and attempt preparation stages.
@@ -18,7 +19,10 @@ use anyhow::Result;
 use crate::config::ScriptEngineConfig;
 use crate::models::{CompiledScriptChain, CompiledScriptUnit, ScriptItem};
 use crate::script_engine::compiler::{ScriptScope, compile_script_chain};
-use crate::script_engine::runtime::{BillingExecutionOutput, BillingInput, ScriptRuntimePool};
+use crate::script_engine::inspector::InspectorExecutionResult;
+use crate::script_engine::runtime::{
+    BillingExecutionOutput, BillingInput, InspectorJobInput, ScriptRuntimePool,
+};
 
 /// Sandboxed TypeScript-to-JavaScript execution engine backed by `boa_engine`.
 #[derive(Debug, Clone)]
@@ -106,6 +110,8 @@ impl ScriptEngine {
                 hook,
                 context,
                 kv_scope,
+                Arc::clone(&unit.resolved_config),
+                unit.resolved_secrets.clone(),
                 invocation.as_mut(),
             )
             .await;
@@ -151,6 +157,17 @@ impl ScriptEngine {
         input: &BillingInput,
     ) -> Result<BillingExecutionOutput> {
         self.pool.execute_billing_chain(units, input).await
+    }
+
+    /// Executes an interactive Unity-style Inspector operation (`init`, `render`, `change`, `click`, `reset`, `validate`).
+    ///
+    /// # Errors
+    /// Returns an error if the editor sandbox rejects or fails the operation.
+    pub async fn execute_inspector_op(
+        &self,
+        input: InspectorJobInput,
+    ) -> Result<InspectorExecutionResult> {
+        self.pool.execute_inspector_op(input).await
     }
 
     /// Returns a snapshot of lifecycle execution and `linguist.http` cache metrics.
@@ -238,6 +255,7 @@ mod tests {
                 name: "Legacy request hook".to_string(),
                 enabled: true,
                 code: "export function onRequest() {}".to_string(),
+                ..ScriptItem::default()
             }],
             ScriptScope::Project,
         );
@@ -260,6 +278,7 @@ mod tests {
                             return { kind: "replaceJson", body: { result: ctx.originalJson.result } };
                         }
                     "#.into(),
+                    ..ScriptItem::default()
                 }],
                 ScriptScope::Project,
             )
@@ -289,6 +308,7 @@ mod tests {
                     name: "Invalid response".into(),
                     enabled: true,
                     code: "export function onResponse() { return { kind: 'invented' }; }".into(),
+                    ..ScriptItem::default()
                 }],
                 ScriptScope::Project,
             )
@@ -307,6 +327,7 @@ mod tests {
                     name: "Network in response hook".into(),
                     enabled: true,
                     code: "export function onResponse() { return { kind: 'continue', value: linguist.http.fetchText('https://example.test') }; }".into(),
+                    ..ScriptItem::default()
                 }],
                 ScriptScope::Project,
             )
@@ -331,6 +352,7 @@ mod tests {
                 name: "Legacy infinite loop".to_string(),
                 enabled: true,
                 code: "export function onRequest() { while (true) {} }".to_string(),
+                ..ScriptItem::default()
             }],
             ScriptScope::Project,
         );
@@ -356,6 +378,7 @@ mod tests {
                     }
                 "#
                     .to_string(),
+                    ..ScriptItem::default()
                 }],
                 ScriptScope::Provider,
             )
@@ -374,6 +397,7 @@ mod tests {
                     }
                 "#
                     .to_string(),
+                    ..ScriptItem::default()
                 }],
                 ScriptScope::Model,
             )
@@ -437,5 +461,211 @@ mod tests {
             assert_eq!(out.details["outputAmount"], "4");
             assert_eq!(out.details["otherAmount"], "0.005");
         }
+    }
+
+    #[tokio::test]
+    #[allow(clippy::too_many_lines)]
+    async fn inspector_three_pass_handles_inline_onchange_button_kv_repeater_and_secrets_isolation() {
+        use crate::models::ScriptSecretMap;
+        use crate::script_engine::runtime::{InspectorJobInput, InspectorOp};
+
+        let engine = ScriptEngine::new(ScriptEngineConfig::default());
+        let code = r#"
+            export const configVersion = 1;
+            export async function onInspectorInit(ctx) {
+                ctx.setState("loadedFromInit", true);
+            }
+            export function onInspector(ui, config, ctx) {
+                ui.group("pricing", "计费策略", { icon: "coins", collapsible: true }, (g) => {
+                    g.row("快速预设", (r) => {
+                        r.select("preset", {
+                            default: "custom",
+                            options: ["custom", "deepseek"],
+                            onChange(next) {
+                                if (next === "deepseek") {
+                                    config.inputPrice = "2.0";
+                                    config.outputPrice = "8.0";
+                                }
+                            },
+                        });
+                        r.number("inputPrice", { decimalString: true, default: "1.0" });
+                        r.number("outputPrice", { decimalString: true, default: "4.0" });
+                        r.secretInput("apiToken", { label: "Token" });
+                    });
+                    g.tabs("modeTabs", { bind: "mode", default: "flat" }, (t) => {
+                        t.tab("flat", "固定", (p) => {
+                            p.row((r) => {
+                                r.stat("init", String(Boolean(ctx.uiState.loadedFromInit)));
+                                r.stat("kvCount", String(linguist.kv.get("clicks") ?? 0));
+                                r.button("incBtn", "递增", async () => {
+                                    const n = linguist.kv.incr("clicks", 1, 60) ?? 0;
+                                    const tok = linguist.secrets.get("apiToken");
+                                    ui.toast(`clicks=${n},hasTok=${tok === "sec-123"}`, "success");
+                                });
+                            });
+                        });
+                        t.tab("tiered", "阶梯", (p) => {
+                            p.repeater("tiers", { defaultItem: { minInputTokens: 0, inputPrice: "2.0" } }, (_item, idx, panel) => {
+                                panel.row(`档位 ${idx + 1}`, (r) => {
+                                    r.number("minInputTokens", { integer: true });
+                                    r.number("inputPrice", { decimalString: true });
+                                });
+                            });
+                        });
+                    });
+                });
+            }
+            export async function onIngress() {
+                return {
+                    kind: "continue",
+                    statePatch: {
+                        cfgInput: linguist.config.get("inputPrice", "0"),
+                        secretVisible: linguist.secrets.get("apiToken") === "sec-123",
+                    },
+                };
+            }
+            export function onResponse() {
+                return { kind: "continue", leak: linguist.secrets.get("apiToken") };
+            }
+        "#;
+
+        let mut secrets_map = BTreeMap::new();
+        secrets_map.insert("apiToken".to_string(), "sec-123".to_string());
+        let secret_store = ScriptSecretMap::new(secrets_map);
+
+        let chain = engine
+            .compile_chain(
+                &[ScriptItem {
+                    id: "scr_insp0001".into(),
+                    slug: "inspector".into(),
+                    name: "Inspector".into(),
+                    enabled: true,
+                    code: code.into(),
+                    resolved_secrets: secret_store.clone(),
+                    ..ScriptItem::default()
+                }],
+                ScriptScope::Project,
+            )
+            .expect("inspector script compiles");
+        let unit = &chain.units[0];
+        assert!(unit.has_inspector);
+
+        // 1. Init pass runs `onInspectorInit` and renders tree
+        let init_res = engine
+            .execute_inspector_op(InspectorJobInput {
+                compile_id: unit.compile_id,
+                js_code: unit.js_code.clone(),
+                hooks: unit.hooks.clone(),
+                kv_scope: "prj_test".into(),
+                scope: ScriptScope::Project,
+                config_version: 1,
+                stored_config_version: 1,
+                config: Map::new(),
+                ui_state: Map::new(),
+                active_tabs: BTreeMap::new(),
+                stored_secret_keys: vec!["apiToken".into()],
+                resolved_secrets: secret_store.clone(),
+                base_context: json!({ "scope": "project", "mode": "edit" }),
+                op: InspectorOp::Init,
+            })
+            .await
+            .expect("init succeeds");
+        assert_eq!(init_res.ui_state["loadedFromInit"], true);
+        assert_eq!(init_res.config["inputPrice"], "1.0");
+        assert_eq!(init_res.tree.groups.len(), 1);
+
+        // 2. Change pass triggers inline `onChange` preset mutation
+        let change_res = engine
+            .execute_inspector_op(InspectorJobInput {
+                compile_id: unit.compile_id,
+                js_code: unit.js_code.clone(),
+                hooks: unit.hooks.clone(),
+                kv_scope: "prj_test".into(),
+                scope: ScriptScope::Project,
+                config_version: 1,
+                stored_config_version: 1,
+                config: init_res.config.clone(),
+                ui_state: init_res.ui_state.clone(),
+                active_tabs: BTreeMap::new(),
+                stored_secret_keys: vec!["apiToken".into()],
+                resolved_secrets: secret_store.clone(),
+                base_context: json!({ "scope": "project", "mode": "edit" }),
+                op: InspectorOp::Change {
+                    key: "preset".into(),
+                    old_value: json!("custom"),
+                    new_value: json!("deepseek"),
+                },
+            })
+            .await
+            .expect("change succeeds");
+        assert_eq!(change_res.config["preset"], "deepseek");
+        assert_eq!(change_res.config["inputPrice"], "2.0");
+        assert_eq!(change_res.config["outputPrice"], "8.0");
+
+        // 3. Click pass runs async button with `linguist.kv` write & `linguist.secrets.get`
+        let click_res = engine
+            .execute_inspector_op(InspectorJobInput {
+                compile_id: unit.compile_id,
+                js_code: unit.js_code.clone(),
+                hooks: unit.hooks.clone(),
+                kv_scope: "prj_test".into(),
+                scope: ScriptScope::Project,
+                config_version: 1,
+                stored_config_version: 1,
+                config: change_res.config.clone(),
+                ui_state: change_res.ui_state.clone(),
+                active_tabs: BTreeMap::new(),
+                stored_secret_keys: vec!["apiToken".into()],
+                resolved_secrets: secret_store.clone(),
+                base_context: json!({ "scope": "project", "mode": "edit" }),
+                op: InspectorOp::Click {
+                    control_id: "incBtn".into(),
+                },
+            })
+            .await
+            .expect("click succeeds");
+        assert_eq!(click_res.toasts.len(), 1);
+        assert_eq!(click_res.toasts[0].message, "clicks=1,hasTok=true");
+
+        // 4. Stale button returns `stale: true` without throwing
+        let stale_res = engine
+            .execute_inspector_op(InspectorJobInput {
+                compile_id: unit.compile_id,
+                js_code: unit.js_code.clone(),
+                hooks: unit.hooks.clone(),
+                kv_scope: "prj_test".into(),
+                scope: ScriptScope::Project,
+                config_version: 1,
+                stored_config_version: 1,
+                config: change_res.config.clone(),
+                ui_state: change_res.ui_state.clone(),
+                active_tabs: BTreeMap::new(),
+                stored_secret_keys: vec!["apiToken".into()],
+                resolved_secrets: secret_store.clone(),
+                base_context: json!({ "scope": "project", "mode": "edit" }),
+                op: InspectorOp::Click {
+                    control_id: "missingBtn".into(),
+                },
+            })
+            .await
+            .expect("stale click recovers gracefully");
+        assert!(stale_res.stale);
+
+        // 5. Runtime hot-path `onIngress` reads `linguist.config` + `linguist.secrets`;
+        //    `onResponse` MUST reject `linguist.secrets.get`!
+        let mut runtime_unit = unit.clone();
+        runtime_unit.resolved_config = Arc::new(change_res.config);
+        let ingress_out = engine
+            .execute_lifecycle_hook(&runtime_unit, "onIngress", &json!({}))
+            .await
+            .expect("onIngress reads config and secrets");
+        assert_eq!(ingress_out.as_ref().unwrap()["statePatch"]["cfgInput"], "2.0");
+        assert_eq!(ingress_out.as_ref().unwrap()["statePatch"]["secretVisible"], true);
+
+        let response_err = engine
+            .execute_lifecycle_hook(&runtime_unit, "onResponse", &json!({}))
+            .await
+            .expect_err("onResponse must not read linguist.secrets");
+        assert!(format!("{response_err:#}").contains("disabled"));
     }
 }

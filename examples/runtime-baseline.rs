@@ -51,6 +51,7 @@ async fn main() -> Result<()> {
                 name: "Runtime baseline".to_string(),
                 enabled: true,
                 code: BENCH_HOOK.to_string(),
+                ..ScriptItem::default()
             }],
             ScriptScope::Project,
         )

@@ -55,6 +55,7 @@ impl PgCatalogProvider {
 
         sync_entity_scripts(
             &mut tx,
+            &self.secrets,
             "route",
             "route_rule_id",
             &id,
@@ -112,6 +113,7 @@ impl PgCatalogProvider {
 
         sync_entity_scripts(
             &mut tx,
+            &self.secrets,
             "route",
             "route_rule_id",
             &id,

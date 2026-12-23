@@ -178,6 +178,7 @@ async fn log_writer_prices_slow_batches_without_losing_attempts(pool: PgPool) ->
                     b.draft.setTotal('USD', price);
                 }}"
             ),
+            ..ScriptItem::default()
         }],
         ScriptScope::Provider,
     )?;

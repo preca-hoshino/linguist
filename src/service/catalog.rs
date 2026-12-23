@@ -235,6 +235,46 @@ pub(crate) async fn query_catalog_detail_value(
         };
         item.insert("apiKey".to_string(), json!(decrypted));
     }
+    if let Some(scripts_arr) = value
+        .pointer_mut("/item/scripts")
+        .and_then(Value::as_array_mut)
+        && !scripts_arr.is_empty()
+        && let Ok(secrets) = CatalogSecrets::from_env()
+    {
+        let script_ids: Vec<String> = scripts_arr
+            .iter()
+            .filter_map(|s| s.get("id").and_then(Value::as_str).map(str::to_string))
+            .collect();
+        if !script_ids.is_empty()
+            && let Ok(rows) = sqlx::query_as::<_, (String, Option<Vec<u8>>)>(
+                "SELECT id, encrypted_secret_config FROM catalog_scripts \
+                 WHERE id = ANY($1) AND NOT is_deleted AND encrypted_secret_config IS NOT NULL",
+            )
+            .bind(&script_ids)
+            .fetch_all(pool)
+            .await
+        {
+            let key_map: std::collections::HashMap<String, Vec<String>> = rows
+                .into_iter()
+                .filter_map(|(sid, blob)| {
+                    let keys: Vec<String> = secrets
+                        .open_script_secrets(&sid, blob)
+                        .ok()?
+                        .into_keys()
+                        .collect();
+                    Some((sid, keys))
+                })
+                .collect();
+            for entry in scripts_arr.iter_mut() {
+                if let Some(obj) = entry.as_object_mut()
+                    && let Some(sid) = obj.get("id").and_then(Value::as_str)
+                    && let Some(keys) = key_map.get(sid)
+                {
+                    obj.insert("secretKeys".to_string(), json!(keys));
+                }
+            }
+        }
+    }
     Ok(value)
 }
 
@@ -361,6 +401,10 @@ pub(crate) fn validate_scripts_value(
             "meta": chain.meta,
             "hooks": chain.hooks,
             "bindings": chain.mcp_bindings,
+            "hasInspector": chain.has_inspector,
+            "configVersion": chain.config_version,
+            "secretKeys": chain.declared_secret_keys,
+            "warnings": chain.config_warnings,
         })),
         Err(err) => Err(ApiError::with_message(
             StatusCode::BAD_REQUEST,
@@ -377,6 +421,7 @@ async fn refresh_runtime_after_write(
     committed_rev: i64,
     created_id: Option<String>,
 ) -> Value {
+    let prev_catalog = state.catalog.load_full();
     let loaded = match sync::reload_now(store, &state.catalog).await {
         Ok(rev) => rev,
         Err(err) => {
@@ -384,6 +429,12 @@ async fn refresh_runtime_after_write(
             committed_rev
         }
     };
+    let next_catalog = state.catalog.load_full();
+    crate::service::script_inspector::dispatch_script_lifecycle_transitions(
+        state.engine.clone(),
+        &prev_catalog,
+        &next_catalog,
+    );
     if let Some(redis) = &state.redis
         && redis.pubsub_enabled()
         && let Err(err) = redis

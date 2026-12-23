@@ -242,6 +242,7 @@ mod tests {
         let mut chain = engine.compile_chain(&[ScriptItem {
             id: "scr_00000001".into(), slug: "policy.ts".into(), name: "Policy".into(), enabled: true,
             code: "export async function onIngress(ctx) { return {kind:'continue'}; } export async function onFinalize(ctx) { return {kind:'continue'}; }".into(),
+            ..ScriptItem::default()
         }], ScriptScope::Project).unwrap();
         chain.units[0].owner = Some(ScriptOwner {
             kind: "project".into(),

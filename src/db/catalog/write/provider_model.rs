@@ -80,6 +80,7 @@ impl PgCatalogProvider {
 
         sync_entity_scripts(
             &mut tx,
+            &self.secrets,
             "provider_model",
             "provider_model_id",
             &id,
@@ -151,6 +152,7 @@ impl PgCatalogProvider {
 
         sync_entity_scripts(
             &mut tx,
+            &self.secrets,
             "provider_model",
             "provider_model_id",
             &id,

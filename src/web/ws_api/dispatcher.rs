@@ -17,6 +17,11 @@ use crate::service::catalog::{
     query_catalog_list_value, query_catalog_status_value, reorder_catalog_value,
     update_catalog_value, validate_scripts_value,
 };
+use crate::service::script_inspector::{
+    EntityOptionsQuery, InspectorEventInput, InspectorRequestInput,
+    query_entity_picker_options_value, run_inspector_event_value, run_inspector_init_value,
+    run_inspector_render_value,
+};
 use crate::service::stats::{
     DailyModelsQuery, LeaderboardQuery, MonitoringQuery, OverviewQuery, RecentRequestsQuery,
     RuntimeMonitoringQuery, compute_monitoring_runtime, is_legacy_runtime_window,
@@ -197,6 +202,12 @@ async fn dispatch_read_rpc(
                 Err(err) => Err(err),
             },
         ),
+        "catalog.scripts.inspector.entityOptions" => Some(
+            match parse_params::<EntityOptionsQuery>(params.clone()) {
+                Ok(q) => query_entity_picker_options_value(state, &q),
+                Err(err) => Err(err),
+            },
+        ),
         "mcp.info" => Some(Ok(crate::mcp::query_mcp_info_value(state))),
         _ => None,
     }
@@ -252,6 +263,27 @@ async fn dispatch_write_rpc(
             }
             let input: ValidateScriptsInput = parse_params(params)?;
             validate_scripts_value(state, &input)
+        }
+        "catalog.scripts.inspector.init" => {
+            if !crate::service::auth::verify_csrf_token(session, csrf_token) {
+                return Err(ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch"));
+            }
+            let input: InspectorRequestInput = parse_params(params)?;
+            run_inspector_init_value(state, input).await
+        }
+        "catalog.scripts.inspector.render" => {
+            if !crate::service::auth::verify_csrf_token(session, csrf_token) {
+                return Err(ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch"));
+            }
+            let input: InspectorRequestInput = parse_params(params)?;
+            run_inspector_render_value(state, input).await
+        }
+        "catalog.scripts.inspector.event" => {
+            if !crate::service::auth::verify_csrf_token(session, csrf_token) {
+                return Err(ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch"));
+            }
+            let input: InspectorEventInput = parse_params(params)?;
+            run_inspector_event_value(state, input).await
         }
         "mcp.token.rotate" => {
             if !crate::service::auth::verify_csrf_token(session, csrf_token) {

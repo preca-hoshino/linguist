@@ -49,6 +49,7 @@ fn fixture(
                 }
             "#
             .into(),
+            ..ScriptItem::default()
         }],
         config.timeout_ms,
         config.memory_limit_mb,

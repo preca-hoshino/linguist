@@ -53,6 +53,7 @@ export async function onBilling(b: BillingContext): Promise<void> {
   b.draft.setMeta("billingPeriod", isOffPeak ? "错峰 5 折" : "标准时段");
 }"#
                     .to_string(),
+                    ..ScriptItem::default()
                 }],
                 expected_revision: None,
             })
@@ -77,6 +78,7 @@ export const meta = {
   pricing: { input: "2.0", cacheHit: "0.5", output: "8.0" }
 };"#
                 .to_string(),
+                ..ScriptItem::default()
             }],
             expected_revision: None,
         })
@@ -103,6 +105,7 @@ export async function onIngress(ctx: IngressContext) {
   }
 }"#
                     .to_string(),
+                    ..ScriptItem::default()
                 }],
                 expected_revision: None,
             })
@@ -127,6 +130,7 @@ export async function onIngress(ctx: IngressContext) {
   }
 }"#
                 .to_string(),
+                ..ScriptItem::default()
             }],
             expected_revision: None,
         })
@@ -160,6 +164,7 @@ export async function onIngress(ctx: IngressContext) {
   };
 }"#
                 .to_string(),
+                ..ScriptItem::default()
             }],
             expected_revision: None,
         })

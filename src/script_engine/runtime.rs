@@ -1,7 +1,7 @@
 //! Non-blocking `LocalSet` Boa JS runtime pool, CPU/IO dual-budget enforcement,
 //! `rust_decimal` billing helpers, and SSRF-guarded Singleflight `linguist.http`.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -12,12 +12,13 @@ use anyhow::{Result, anyhow, bail};
 use boa_engine::object::builtins::JsPromise;
 use boa_engine::{Context, JsArgs, JsNativeError, JsResult, JsValue, Source, js_string};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::config::ScriptEngineConfig;
-use crate::models::CompiledScriptUnit;
+use crate::models::{CompiledScriptUnit, ScriptSecretMap};
 use crate::script_engine::compiler::HOOK_SPECS;
+use crate::script_engine::inspector::InspectorExecutionResult;
 use billing_host::active_slot_id;
 
 mod admission;
@@ -37,6 +38,7 @@ pub use types::{
     BillingExecutionOutput, BillingInput, BillingLineItem, BillingTimings, BillingTokens,
     CostItemKind, ScriptRuntimeStats, UsageOverride,
 };
+pub use vm::execution::inspector::{InspectorJobInput, InspectorOp};
 use worker::{RuntimeJob, estimate_billing_job_bytes, spawn_worker_thread};
 
 /// Atomic counters shared across `ScriptRuntimePool` workers and `HttpContext`.
@@ -83,6 +85,10 @@ struct HttpContext {
 struct HostInvocationSlot {
     /// Shared billing draft buffer (populated during `onBilling` runs).
     draft: Rc<RefCell<DraftBuffer>>,
+    /// Frozen non-sensitive script configuration exposed as `linguist.config`.
+    script_config: RefCell<Arc<Map<String, Value>>>,
+    /// Decrypted script-scoped secrets exposed as `linguist.secrets`.
+    script_secrets: RefCell<ScriptSecretMap>,
     /// HTTP helper context.
     http: HttpContext,
     /// Compiled script units allowed to share this invocation's HTTP cache namespace.
@@ -95,8 +101,12 @@ struct HostInvocationSlot {
     max_http_calls: usize,
     /// Default HTTP timeout in milliseconds.
     default_net_timeout_ms: u64,
-    /// Whether `linguist.http` is enabled (disabled during compile-time).
-    allow_network: bool,
+    /// Whether `linguist.http` is enabled in the current phase.
+    allow_network: Cell<bool>,
+    /// Whether `linguist.kv` write operations (`set`/`del`/`incr`) are enabled.
+    allow_kv_write: Cell<bool>,
+    /// Whether `linguist.secrets.get` is enabled in the current phase.
+    allow_secrets: Cell<bool>,
 }
 
 thread_local! {
@@ -214,8 +224,18 @@ impl ScriptRuntimePool {
         hook: &str,
         context: &Value,
     ) -> Result<Option<Value>> {
-        self.execute_lifecycle_hook_tracked(compile_id, js_code, hooks, hook, context, None, None)
-            .await
+        self.execute_lifecycle_hook_tracked(
+            compile_id,
+            js_code,
+            hooks,
+            hook,
+            context,
+            None,
+            Arc::new(Map::new()),
+            ScriptSecretMap::default(),
+            None,
+        )
+        .await
     }
 
     /// Executes a lifecycle hook while reporting queued and worker-start stages.
@@ -228,6 +248,8 @@ impl ScriptRuntimePool {
         hook: &str,
         context: &Value,
         kv_scope: Option<&str>,
+        script_config: Arc<Map<String, Value>>,
+        script_secrets: ScriptSecretMap,
         mut invocation: Option<&mut crate::script_logs::Invocation>,
     ) -> Result<Option<Value>> {
         let spec = HOOK_SPECS
@@ -257,6 +279,8 @@ impl ScriptRuntimePool {
                 js_code: js_code.to_string(),
                 hook: hook.to_string(),
                 kv_scope: resolved_kv_scope,
+                script_config,
+                script_secrets,
                 marker,
                 input: Box::new(context.clone()),
                 reply: tx,
@@ -359,6 +383,32 @@ impl ScriptRuntimePool {
         }
         res
     }
+
+    /// Executes an interactive Inspector UI operation inside the isolated `editor` admission lane.
+    ///
+    /// # Errors
+    /// Returns an error if the editor lane is saturated, JS throws, or limits are exceeded.
+    pub async fn execute_inspector_op(
+        &self,
+        input: InspectorJobInput,
+    ) -> Result<InspectorExecutionResult> {
+        let estimated_bytes = estimate_json_bytes(&input.base_context)
+            .saturating_add(input.js_code.len().saturating_mul(2))
+            .saturating_add(64 * 1024);
+        let admission_permit = self.admission.editor(estimated_bytes).await?;
+        let idx = self.rr.fetch_add(1, Ordering::Relaxed) % self.workers.len();
+        let (tx, rx) = oneshot::channel();
+        self.workers[idx]
+            .send(RuntimeJob::Inspector {
+                input: Box::new(input),
+                reply: tx,
+                admission_permit,
+            })
+            .await
+            .map_err(|_| anyhow!("script worker pool channel closed"))?;
+        rx.await
+            .map_err(|_| anyhow!("script worker dropped inspector task"))?
+    }
 }
 
 /// Parsed options for `linguist.http.fetchJson` / `fetchText`.
@@ -414,16 +464,16 @@ pub(super) fn js_http_fetch(
             Ok::<_, boa_engine::JsError>((
                 slot.http.clone(),
                 Arc::clone(&slot.cache_scope),
-                Rc::clone(&slot.http_calls_used),
+                slot.http_calls_used.clone(),
                 slot.max_http_calls,
                 slot.default_net_timeout_ms,
-                slot.allow_network,
+                slot.allow_network.get(),
             ))
         })?;
 
     if !allow_network {
         return Err(JsNativeError::typ()
-            .with_message("linguist.http is disabled during compile-time evaluation")
+            .with_message("linguist.http is disabled in this hook phase")
             .into());
     }
 

@@ -2,20 +2,21 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as AnyhowContext, Result, anyhow, bail};
 use boa_engine::object::builtins::JsPromise;
 use boa_engine::{JsValue, js_string};
 use rust_decimal::Decimal;
-use serde_json::json;
+use serde_json::{Map, json};
 
-use crate::models::CompiledScriptUnit;
+use crate::models::{CompiledScriptUnit, ScriptSecretMap};
 use crate::script_engine::runtime::billing_host::{
     build_draft_js_object, parse_non_negative_decimal,
 };
 
-use super::super::super::HttpContext;
+use super::super::super::{HOST_SLOTS, HttpContext};
 use super::super::super::types::{BillingExecutionOutput, BillingInput, CostItemKind, DraftBuffer};
 use super::super::{acquire_warm_vm, release_warm_vm};
 use super::register_slot;
@@ -40,8 +41,12 @@ pub(crate) async fn run_billing_chain_local(
         units.iter().map(|unit| unit.compile_id).collect(),
         kv_scope,
         Rc::clone(&draft_rc),
+        Arc::new(Map::new()),
+        ScriptSecretMap::default(),
         http.config.max_http_calls_billing,
         http.config.billing_net_timeout_ms.max(100),
+        true,
+        true,
         true,
     );
 
@@ -64,6 +69,13 @@ pub(crate) async fn run_billing_chain_local(
         if draft_rc.borrow().frozen {
             break;
         }
+
+        HOST_SLOTS.with(|map| {
+            if let Some(slot) = map.borrow().get(&slot_id) {
+                *slot.script_config.borrow_mut() = Arc::clone(&unit.resolved_config);
+                *slot.script_secrets.borrow_mut() = unit.resolved_secrets.clone();
+            }
+        });
 
         let mut invocation = http
             .script_logs

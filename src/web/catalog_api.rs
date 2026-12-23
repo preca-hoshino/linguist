@@ -16,6 +16,11 @@ pub(crate) use crate::service::catalog::{
     query_catalog_list_value, query_catalog_status_value, reorder_catalog_value,
     update_catalog_value, validate_scripts_value,
 };
+use crate::service::script_inspector::{
+    EntityOptionsQuery, InspectorEventInput, InspectorRequestInput,
+    query_entity_picker_options_value, run_inspector_event_value, run_inspector_init_value,
+    run_inspector_render_value,
+};
 use crate::state::AppState;
 
 /// Registers catalog read-write endpoints (protected by admin session middleware).
@@ -28,6 +33,22 @@ pub(super) fn router() -> Router<AppState> {
             post(upload_custom_icon).layer(axum::extract::DefaultBodyLimit::max(65_536)),
         )
         .route("/api/v1/catalog/scripts/validate", post(validate_scripts))
+        .route(
+            "/api/v1/catalog/scripts/inspector/init",
+            post(inspector_init),
+        )
+        .route(
+            "/api/v1/catalog/scripts/inspector/render",
+            post(inspector_render),
+        )
+        .route(
+            "/api/v1/catalog/scripts/inspector/event",
+            post(inspector_event),
+        )
+        .route(
+            "/api/v1/catalog/scripts/inspector/entity-options",
+            get(inspector_entity_options),
+        )
         .route(
             "/api/v1/catalog/{resource}",
             get(list).post(create).put(update).delete(remove),
@@ -196,4 +217,54 @@ async fn validate_scripts(
         return ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch").into_response();
     }
     value_or_error_response(validate_scripts_value(&state, &input))
+}
+
+/// Initializes a script Inspector session (`onInspectorInit` + `onInspector`).
+async fn inspector_init(
+    State(state): State<AppState>,
+    Extension(session): Extension<AdminSession>,
+    headers: HeaderMap,
+    Json(input): Json<InspectorRequestInput>,
+) -> Response {
+    if !crate::service::auth::verify_csrf(&session, &headers) {
+        return ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch").into_response();
+    }
+    value_or_error_response(run_inspector_init_value(&state, input).await)
+}
+
+/// Renders a script Inspector UI tree (`onInspector`).
+async fn inspector_render(
+    State(state): State<AppState>,
+    Extension(session): Extension<AdminSession>,
+    headers: HeaderMap,
+    Json(input): Json<InspectorRequestInput>,
+) -> Response {
+    if !crate::service::auth::verify_csrf(&session, &headers) {
+        return ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch").into_response();
+    }
+    value_or_error_response(run_inspector_render_value(&state, input).await)
+}
+
+/// Dispatches an Inspector UI event (`change`, `click`, `reset`, `validate`).
+async fn inspector_event(
+    State(state): State<AppState>,
+    Extension(session): Extension<AdminSession>,
+    headers: HeaderMap,
+    Json(input): Json<InspectorEventInput>,
+) -> Response {
+    if !crate::service::auth::verify_csrf(&session, &headers) {
+        return ApiError::new(StatusCode::FORBIDDEN, "csrf_mismatch").into_response();
+    }
+    value_or_error_response(run_inspector_event_value(&state, input).await)
+}
+
+/// Lists lightweight catalog entity choices for `entityPicker` controls.
+async fn inspector_entity_options(
+    State(state): State<AppState>,
+    query: Result<Query<EntityOptionsQuery>, QueryRejection>,
+) -> Response {
+    let Ok(Query(params)) = query else {
+        return ApiError::new(StatusCode::BAD_REQUEST, "invalid_query").into_response();
+    };
+    value_or_error_response(query_entity_picker_options_value(&state, &params))
 }

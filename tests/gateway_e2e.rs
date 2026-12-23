@@ -192,6 +192,7 @@ fn compile_code(
         name: id.to_string(),
         enabled: true,
         code: code.to_string(),
+        ..ScriptItem::default()
     }];
     let compiled = engine.compile_chain(&items, scope).unwrap();
     (items, compiled)

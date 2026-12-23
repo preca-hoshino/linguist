@@ -60,6 +60,7 @@ fn compile_single(
         name: id.to_string(),
         enabled: true,
         code: code.to_string(),
+        ..ScriptItem::default()
     }];
     let compiled = engine.compile_chain(&items, scope).unwrap();
     (items, compiled)
@@ -205,6 +206,7 @@ async fn pg_catalog_crud_reorder_and_runtime_reload(pool: PgPool) {
                 name: "URL".into(),
                 enabled: true,
                 code: "export const meta = { url: 'https://example.test/v1' };".into(),
+                ..ScriptItem::default()
             }],
             expected_revision: Some(rev1),
         })
@@ -270,6 +272,7 @@ async fn pg_catalog_crud_reorder_and_runtime_reload(pool: PgPool) {
                 name: "Route".into(),
                 enabled: true,
                 code: "export async function onRoute(ctx) { const candidate = ctx.candidates.find(c => c.provider.slug === 'p1' && c.model.slug === 'm1'); if (!candidate) return { kind: 'reject', statusCode: 404, message: 'Missing test route target' }; return { kind: 'selectRoute', target: { providerId: candidate.provider.id, modelId: candidate.model.id } }; }".into(),
+                ..ScriptItem::default()
             }],
             expected_revision: Some(rev4),
         })

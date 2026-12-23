@@ -1,10 +1,10 @@
 //! TypeScript annotation stripping, module export transformation, and compile-time
 //! extraction/merging of `tags`, `meta`, and exported lifecycle hooks.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -60,6 +60,12 @@ pub enum HookPhase {
     Finalize,
     /// Completed provider probe policy.
     HealthCheck,
+    /// Configuration migration and validation.
+    Config,
+    /// Unity-style Inspector UI construction and editor interaction.
+    Inspector,
+    /// Script activation/deactivation post-commit lifecycle.
+    ScriptLifecycle,
 }
 
 /// Version of the single script contract understood by this compiler.
@@ -107,8 +113,21 @@ impl ScriptScope {
     }
 }
 
+/// All nine catalog scopes permitted for Unity-style Inspector and config lifecycle hooks.
+const ALL_SCRIPT_SCOPES: &[&str] = &[
+    "project",
+    "callModel",
+    "route",
+    "model",
+    "provider",
+    "mcpEndpoint",
+    "mcpRoute",
+    "mcpServer",
+    "mcpTool",
+];
+
 /// Canonical registry of the lifecycle hooks accepted by the compiler.
-pub const HOOK_SPECS: [HookSpec; 20] = [
+pub const HOOK_SPECS: [HookSpec; 27] = [
     HookSpec {
         name: "onIngress",
         allowed_scope: &["project", "callModel"],
@@ -269,16 +288,84 @@ pub const HOOK_SPECS: [HookSpec; 20] = [
         has_decision: true,
         phase: HookPhase::HealthCheck,
     },
+    HookSpec {
+        name: "onConfigMigrate",
+        allowed_scope: ALL_SCRIPT_SCOPES,
+        is_async: false,
+        required_capability: None,
+        has_decision: false,
+        phase: HookPhase::Config,
+    },
+    HookSpec {
+        name: "onValidate",
+        allowed_scope: ALL_SCRIPT_SCOPES,
+        is_async: false,
+        required_capability: None,
+        has_decision: false,
+        phase: HookPhase::Config,
+    },
+    HookSpec {
+        name: "onInspectorInit",
+        allowed_scope: ALL_SCRIPT_SCOPES,
+        is_async: true,
+        required_capability: None,
+        has_decision: false,
+        phase: HookPhase::Inspector,
+    },
+    HookSpec {
+        name: "onInspector",
+        allowed_scope: ALL_SCRIPT_SCOPES,
+        is_async: false,
+        required_capability: None,
+        has_decision: false,
+        phase: HookPhase::Inspector,
+    },
+    HookSpec {
+        name: "onInspectorReset",
+        allowed_scope: ALL_SCRIPT_SCOPES,
+        is_async: false,
+        required_capability: None,
+        has_decision: false,
+        phase: HookPhase::Inspector,
+    },
+    HookSpec {
+        name: "onScriptEnable",
+        allowed_scope: ALL_SCRIPT_SCOPES,
+        is_async: true,
+        required_capability: None,
+        has_decision: false,
+        phase: HookPhase::ScriptLifecycle,
+    },
+    HookSpec {
+        name: "onScriptDisable",
+        allowed_scope: ALL_SCRIPT_SCOPES,
+        is_async: true,
+        required_capability: None,
+        has_decision: false,
+        phase: HookPhase::ScriptLifecycle,
+    },
 ];
 
 use anyhow::{Context as AnyhowContext, Result, anyhow, bail};
 use boa_engine::context::HostHooks;
 use boa_engine::job::IdleJobQueue;
+use boa_engine::object::ObjectInitializer;
+use boa_engine::property::Attribute;
 use boa_engine::realm::Realm;
-use boa_engine::{Context, JsNativeError, JsResult, JsString, Source};
-use serde_json::{Map, Value};
+use boa_engine::{Context, JsNativeError, JsResult, JsString, JsValue, NativeFunction, Source, js_string};
+use serde_json::{Map, Value, json};
 
-use crate::models::{CompiledScriptChain, CompiledScriptUnit, McpRouteBindingDecl, ScriptItem};
+use crate::models::{
+    CompiledScriptChain, CompiledScriptUnit, InspectorFieldMessage, McpRouteBindingDecl,
+    ScriptItem,
+};
+use crate::script_engine::inspector::builder::{
+    InspectorBuildState, build_inspector_ctx_object, build_ui_js_object, clear_inspector_slot_key,
+    register_inspector_slot,
+};
+use crate::script_engine::inspector::{
+    parse_validate_result, validate_config_size,
+};
 
 /// Sandboxed host hooks blocking dynamic `eval`/`Function` compilation and capping buffer sizes.
 #[derive(Debug, Clone, Copy)]
@@ -332,7 +419,7 @@ impl HostHooks for LinguistHostHooks {
 struct ExtractedUnit {
     /// Declared `tags`.
     tags: Vec<String>,
-    /// Declared `meta`.
+    /// Declared `meta` (including any `publishToMeta` inspector projections).
     meta: Map<String, Value>,
     /// Declared `bindings` (`mcpRoute` scope only).
     bindings: Vec<McpRouteBindingDecl>,
@@ -344,6 +431,16 @@ struct ExtractedUnit {
     hooks: Vec<String>,
     /// Whether the v2 onBilling hook is exported.
     has_on_billing: bool,
+    /// Whether `onInspector` is exported.
+    has_inspector: bool,
+    /// Effective schema version (`export const configVersion`, default `1`).
+    config_version: i32,
+    /// Migrated, default-filled, validated configuration object.
+    resolved_config: Map<String, Value>,
+    /// Secret keys declared by `onInspector`.
+    declared_secret_keys: Vec<String>,
+    /// Non-blocking validation warnings from `onValidate`.
+    config_warnings: Vec<InspectorFieldMessage>,
 }
 
 /// Compiles an ordered script chain and validates each exported hook against its owning scope.
@@ -358,12 +455,13 @@ pub fn compile_script_chain(
 ) -> Result<CompiledScriptChain> {
     let mut chain = CompiledScriptChain::default();
     let mut seen_tags = HashSet::new();
+    let mut seen_secret_keys = HashSet::new();
 
     for (idx, item) in scripts.iter().enumerate() {
         if !item.enabled {
             continue;
         }
-        let unit = compile_single_script(&item.code, cpu_timeout_ms, memory_limit_mb)
+        let unit = compile_single_script(item, scope, cpu_timeout_ms, memory_limit_mb)
             .with_context(|| {
                 format!(
                     "script #{} ('{}' / '{}') failed compilation",
@@ -407,6 +505,17 @@ pub fn compile_script_chain(
             chain.meta.insert(k, v);
         }
         chain.mcp_bindings.extend(unit.bindings);
+        if unit.has_inspector {
+            chain.has_inspector = true;
+        }
+        chain.config_version = unit.config_version;
+        chain.normalized_config.clone_from(&unit.resolved_config);
+        for sk in &unit.declared_secret_keys {
+            if seen_secret_keys.insert(sk.clone()) {
+                chain.declared_secret_keys.push(sk.clone());
+            }
+        }
+        chain.config_warnings.extend(unit.config_warnings);
         if !unit.hooks.is_empty() {
             chain.units.push(CompiledScriptUnit {
                 compile_id: NEXT_COMPILE_ID.fetch_add(1, Ordering::Relaxed),
@@ -417,6 +526,11 @@ pub fn compile_script_chain(
                 js_code: unit.js_code,
                 hooks: unit.hooks,
                 has_on_billing: unit.has_on_billing,
+                has_inspector: unit.has_inspector,
+                config_version: unit.config_version,
+                resolved_config: Arc::new(unit.resolved_config),
+                resolved_secrets: item.resolved_secrets.clone(),
+                declared_secret_keys: unit.declared_secret_keys,
             });
         }
     }
@@ -433,15 +547,120 @@ pub fn compile_script_chain(
     Ok(chain)
 }
 
+/// Registers a minimal offline `linguist` stub inside the compile-time Boa VM so `onInspector`
+/// dry-runs can safely call `linguist.kv.get(...)` (returns `null`) and decimal helpers without network access.
+fn register_compile_time_linguist_stub(boa: &mut Context, initial_config: &Map<String, Value>) -> Result<()> {
+    let config_val = JsValue::from_json(&Value::Object(initial_config.clone()), boa)
+        .map_err(|err| anyhow!("failed serializing compile-time config: {err}"))?;
+    let config_obj = config_val
+        .as_object()
+        .cloned()
+        .unwrap_or_else(|| boa_engine::JsObject::with_object_proto(boa.intrinsics()));
+
+    let kv_obj = ObjectInitializer::new(boa)
+        .function(
+            NativeFunction::from_copy_closure(|_this, _args, _ctx| Ok(JsValue::null())),
+            js_string!("get"),
+            1,
+        )
+        .function(
+            NativeFunction::from_copy_closure(|_this, _args, _ctx| {
+                Err(JsNativeError::typ()
+                    .with_message("linguist.kv.set is disabled during compile-time evaluation")
+                    .into())
+            }),
+            js_string!("set"),
+            3,
+        )
+        .function(
+            NativeFunction::from_copy_closure(|_this, _args, _ctx| {
+                Err(JsNativeError::typ()
+                    .with_message("linguist.kv.del is disabled during compile-time evaluation")
+                    .into())
+            }),
+            js_string!("del"),
+            1,
+        )
+        .function(
+            NativeFunction::from_copy_closure(|_this, _args, _ctx| {
+                Err(JsNativeError::typ()
+                    .with_message("linguist.kv.incr is disabled during compile-time evaluation")
+                    .into())
+            }),
+            js_string!("incr"),
+            3,
+        )
+        .build();
+
+    let http_obj = ObjectInitializer::new(boa)
+        .function(
+            NativeFunction::from_copy_closure(|_this, _args, _ctx| {
+                Err(JsNativeError::typ()
+                    .with_message("linguist.http is disabled during compile-time evaluation")
+                    .into())
+            }),
+            js_string!("fetchJson"),
+            2,
+        )
+        .function(
+            NativeFunction::from_copy_closure(|_this, _args, _ctx| {
+                Err(JsNativeError::typ()
+                    .with_message("linguist.http is disabled during compile-time evaluation")
+                    .into())
+            }),
+            js_string!("fetchText"),
+            2,
+        )
+        .build();
+
+    let secrets_obj = ObjectInitializer::new(boa)
+        .function(
+            NativeFunction::from_copy_closure(|_this, _args, _ctx| Ok(JsValue::null())),
+            js_string!("get"),
+            1,
+        )
+        .function(
+            NativeFunction::from_copy_closure(|_this, _args, _ctx| Ok(JsValue::new(false))),
+            js_string!("has"),
+            1,
+        )
+        .build();
+
+    let cfg_helper_src = b"((raw) => ({
+        get(k, fallback) { return Object.prototype.hasOwnProperty.call(raw, k) && raw[k] !== undefined ? raw[k] : (fallback === undefined ? null : fallback); },
+        has(k) { return Object.prototype.hasOwnProperty.call(raw, k) && raw[k] !== undefined; },
+        all() { return Object.assign({}, raw); }
+    }))";
+    let cfg_obj = boa_engine::Script::parse(Source::from_bytes(cfg_helper_src), None, boa)
+        .ok()
+        .and_then(|s| s.evaluate(boa).ok())
+        .and_then(|f| f.as_callable().cloned())
+        .and_then(|f| f.call(&JsValue::undefined(), &[config_obj.into()], boa).ok())
+        .unwrap_or_else(JsValue::undefined);
+
+    let linguist_obj = ObjectInitializer::new(boa)
+        .property(js_string!("kv"), kv_obj, Attribute::READONLY)
+        .property(js_string!("http"), http_obj, Attribute::READONLY)
+        .property(js_string!("config"), cfg_obj, Attribute::READONLY)
+        .property(js_string!("secrets"), secrets_obj, Attribute::READONLY)
+        .build();
+
+    boa.register_global_property(js_string!("linguist"), linguist_obj, Attribute::READONLY)
+        .map_err(|err| anyhow!("failed registering compile-time linguist stub: {err}"))?;
+    Ok(())
+}
+
 /// Compiles one script source, evaluates top-level declarations in an isolated offline VM,
-/// and extracts metadata and registered v2 hook names.
+/// runs `onConfigMigrate` / `onInspector` dry-run / `onValidate`, and extracts metadata and hooks.
 #[allow(clippy::too_many_lines)]
 fn compile_single_script(
-    source: &str,
+    item: &ScriptItem,
+    scope: ScriptScope,
     cpu_timeout_ms: u64,
     memory_limit_mb: u64,
 ) -> Result<ExtractedUnit> {
-    let js_factory = prepare_module_factory_js(source)?;
+    validate_config_size(&item.config)?;
+    let js_factory = prepare_module_factory_js(&item.code)?;
     let mut boa = boa_engine::context::ContextBuilder::new()
         .host_hooks(host_hooks_for_mb(memory_limit_mb))
         .job_queue(Rc::new(IdleJobQueue))
@@ -453,17 +672,22 @@ fn compile_single_script(
     limits.set_recursion_limit(256);
     limits.set_stack_size_limit(8_192);
 
+    register_compile_time_linguist_stub(&mut boa, &item.config)?;
+
     let probe = format!(
         "{js_factory}\n\
          const __m = __linguist_module();\n\
+         globalThis.__linguist_compile_mod = __m;\n\
          const __names = Object.keys(__m);\n\
+         const __metaExports = ['tags', 'meta', 'bindings', 'configVersion'];\n\
          JSON.stringify({{\n\
            tags: __m.tags === undefined ? null : __m.tags,\n\
            meta: __m.meta === undefined ? null : __m.meta,\n\
            bindings: __m.bindings === undefined ? null : __m.bindings,\n\
+           configVersion: __m.configVersion === undefined ? null : __m.configVersion,\n\
            exports: __names,\n\
-           hooks: __names.filter(name => name !== 'tags' && name !== 'meta' && name !== 'bindings' && typeof __m[name] === 'function'),\n\
-           asyncHooks: __names.filter(name => name !== 'tags' && name !== 'meta' && name !== 'bindings' && typeof __m[name] === 'function' && Object.prototype.toString.call(__m[name]) === '[object AsyncFunction]')\n\
+           hooks: __names.filter(name => !__metaExports.includes(name) && typeof __m[name] === 'function'),\n\
+           asyncHooks: __names.filter(name => !__metaExports.includes(name) && typeof __m[name] === 'function' && Object.prototype.toString.call(__m[name]) === '[object AsyncFunction]')\n\
          }});"
     );
 
@@ -495,8 +719,8 @@ fn compile_single_script(
         None | Some(Value::Null) => Vec::new(),
         Some(Value::Array(arr)) => {
             let mut out = Vec::with_capacity(arr.len());
-            for item in arr {
-                let Some(s) = item.as_str() else {
+            for val in arr {
+                let Some(s) = val.as_str() else {
                     bail!("exported `tags` must contain only strings");
                 };
                 out.push(s.to_string());
@@ -506,7 +730,7 @@ fn compile_single_script(
         Some(_) => bail!("exported `tags` must be an array of strings"),
     };
 
-    let meta = match parsed.get("meta") {
+    let mut meta = match parsed.get("meta") {
         None | Some(Value::Null) => Map::new(),
         Some(Value::Object(map)) => map.clone(),
         Some(_) => bail!("exported `meta` must be a plain object"),
@@ -516,6 +740,20 @@ fn compile_single_script(
         None | Some(Value::Null) => Vec::new(),
         Some(Value::Array(arr)) => parse_mcp_route_bindings(arr)?,
         Some(_) => bail!("exported `bindings` must be an array of binding objects"),
+    };
+
+    let config_version: i32 = match parsed.get("configVersion") {
+        None | Some(Value::Null) => 1,
+        Some(Value::Number(n)) => {
+            let Some(v) = n.as_i64().and_then(|v| i32::try_from(v).ok()) else {
+                bail!("exported `configVersion` must be a positive integer");
+            };
+            if v < 1 {
+                bail!("exported `configVersion` must be >= 1");
+            }
+            v
+        }
+        Some(_) => bail!("exported `configVersion` must be a positive integer"),
     };
 
     let exports = parsed
@@ -539,6 +777,7 @@ fn compile_single_script(
         if name != "tags"
             && name != "meta"
             && name != "bindings"
+            && name != "configVersion"
             && !HOOK_SPECS.iter().any(|spec| spec.name == name)
         {
             bail!("unsupported script export `{name}`");
@@ -583,7 +822,210 @@ fn compile_single_script(
         }
     }
     let has_on_billing = hooks.iter().any(|hook| hook == "onBilling");
+    let has_inspector = hooks.iter().any(|hook| hook == "onInspector");
+    let has_on_migrate = hooks.iter().any(|hook| hook == "onConfigMigrate");
+    let has_on_validate = hooks.iter().any(|hook| hook == "onValidate");
     let has_bindings_export = exports.iter().any(|name| name == "bindings");
+
+    let mod_obj = boa
+        .global_object()
+        .get(js_string!("__linguist_compile_mod"), &mut boa)
+        .ok()
+        .and_then(|v| v.as_object().cloned());
+
+    let mut working_config = item.config.clone();
+    let mut declared_secret_keys = Vec::new();
+    let mut config_warnings = Vec::new();
+
+    if let Some(module_obj) = mod_obj {
+        // 1. Run `onConfigMigrate` if persisted version lags declared `configVersion`.
+        if has_on_migrate && item.config_version < config_version {
+            let migrate_fn = module_obj
+                .get(js_string!("onConfigMigrate"), &mut boa)
+                .map_err(|e| anyhow!("failed reading onConfigMigrate: {e}"))?;
+            if let Some(callable) = migrate_fn.as_callable() {
+                let mig_input = json!({
+                    "fromVersion": item.config_version,
+                    "toVersion": config_version,
+                    "config": working_config,
+                    "scope": scope.as_str(),
+                });
+                let mig_arg = JsValue::from_json(&mig_input, &mut boa)
+                    .map_err(|e| anyhow!("failed converting migrate input: {e}"))?;
+                let mig_res = callable
+                    .call(&JsValue::undefined(), &[mig_arg], &mut boa)
+                    .map_err(|e| anyhow!("onConfigMigrate runtime error: {e}"))?;
+                if !mig_res.is_null_or_undefined() {
+                    let migrated_json = mig_res
+                        .to_json(&mut boa)
+                        .map_err(|e| anyhow!("onConfigMigrate result is not JSON: {e}"))?;
+                    let Some(obj) = migrated_json.as_object() else {
+                        bail!("onConfigMigrate must return a plain config object");
+                    };
+                    validate_config_size(obj)?;
+                    working_config.clone_from(obj);
+                }
+            }
+        }
+
+        // Collect known secret keys for `ctx.hasSecret(...)` during compile-time probe.
+        let mut stored_secret_keys: HashSet<String> = item.secret_keys.iter().cloned().collect();
+        for k in item.resolved_secrets.keys_vec() {
+            stored_secret_keys.insert(k);
+        }
+        if let Some(updates) = &item.secret_values {
+            for (k, v) in updates {
+                match v {
+                    Some(s) if !s.is_empty() => {
+                        stored_secret_keys.insert(k.clone());
+                    }
+                    _ => {
+                        stored_secret_keys.remove(k);
+                    }
+                }
+            }
+        }
+
+        let base_ctx = json!({
+            "scope": scope.as_str(),
+            "mode": "compile",
+            "entity": {
+                "id": "",
+                "slug": "",
+                "name": "",
+                "icon": "",
+                "enabled": true,
+                "tags": tags,
+                "meta": meta,
+            },
+            "script": {
+                "id": item.id,
+                "slug": item.slug,
+                "name": item.name,
+                "enabled": item.enabled,
+            },
+            "uiState": {},
+            "errors": {},
+        });
+
+        // 2. Dry-run `onInspector` to validate UI construction, fill defaults, and collect `publishToMeta`.
+        if has_inspector {
+            let insp_fn = module_obj
+                .get(js_string!("onInspector"), &mut boa)
+                .map_err(|e| anyhow!("failed reading onInspector: {e}"))?;
+            if let Some(callable) = insp_fn.as_callable() {
+                let cfg_js_val = JsValue::from_json(&Value::Object(working_config.clone()), &mut boa)
+                    .map_err(|e| anyhow!("failed converting config for onInspector probe: {e}"))?;
+                let cfg_js_obj = cfg_js_val
+                    .as_object()
+                    .cloned()
+                    .ok_or_else(|| anyhow!("config must be a JSON object"))?;
+                let build_state = InspectorBuildState::new(
+                    cfg_js_obj.clone(),
+                    Map::new(),
+                    BTreeMap::new(),
+                    stored_secret_keys.clone(),
+                    false,
+                );
+                let (state_rc, slot_guard) = register_inspector_slot(&mut boa, build_state);
+                let ui_obj = build_ui_js_object(&mut boa);
+                let ctx_obj = build_inspector_ctx_object(&mut boa, &base_ctx)?;
+                let call_res = callable.call(
+                    &JsValue::undefined(),
+                    &[ui_obj.into(), cfg_js_obj.clone().into(), ctx_obj.into()],
+                    &mut boa,
+                );
+                if let Err(err) = call_res {
+                    drop(slot_guard);
+                    clear_inspector_slot_key(&mut boa);
+                    bail!("onInspector compile-time validation error: {err}");
+                }
+                let updated_cfg = JsValue::from(cfg_js_obj)
+                    .to_json(&mut boa)
+                    .map_err(|e| anyhow!("onInspector mutated config into non-JSON: {e}"))?;
+                if let Some(map) = updated_cfg.as_object() {
+                    validate_config_size(map)?;
+                    working_config.clone_from(map);
+                }
+                {
+                    let st = state_rc.borrow();
+                    declared_secret_keys.clone_from(&st.declared_secret_keys);
+                    for (k, v) in &st.published_meta {
+                        meta.insert(k.clone(), v.clone());
+                    }
+                    // Ensure secret keys never leak into plaintext config.
+                    for sk in &declared_secret_keys {
+                        working_config.remove(sk);
+                    }
+                }
+                drop(slot_guard);
+                clear_inspector_slot_key(&mut boa);
+            }
+        }
+
+        // 3. Run `onValidate(config, ctx)` synchronously to enforce schema invariants on every save.
+        if has_on_validate {
+            let val_fn = module_obj
+                .get(js_string!("onValidate"), &mut boa)
+                .map_err(|e| anyhow!("failed reading onValidate: {e}"))?;
+            if let Some(callable) = val_fn.as_callable() {
+                let cfg_js_val = JsValue::from_json(&Value::Object(working_config.clone()), &mut boa)
+                    .map_err(|e| anyhow!("failed converting config for onValidate: {e}"))?;
+                let cfg_js_obj = cfg_js_val
+                    .as_object()
+                    .cloned()
+                    .ok_or_else(|| anyhow!("config must be a JSON object"))?;
+                let build_state = InspectorBuildState::new(
+                    cfg_js_obj.clone(),
+                    Map::new(),
+                    BTreeMap::new(),
+                    stored_secret_keys,
+                    false,
+                );
+                let (_state_rc, slot_guard) = register_inspector_slot(&mut boa, build_state);
+                let ctx_obj = build_inspector_ctx_object(&mut boa, &base_ctx)?;
+                let res = callable.call(
+                    &JsValue::undefined(),
+                    &[cfg_js_obj.into(), ctx_obj.into()],
+                    &mut boa,
+                );
+                drop(slot_guard);
+                clear_inspector_slot_key(&mut boa);
+                let val_out = res.map_err(|e| anyhow!("onValidate runtime error: {e}"))?;
+                if !val_out.is_null_or_undefined() {
+                    let raw_json = val_out
+                        .to_json(&mut boa)
+                        .map_err(|e| anyhow!("onValidate result is not JSON: {e}"))?;
+                    let (valid, errors, warnings, normalized) = parse_validate_result(&raw_json)?;
+                    if !valid {
+                        let summary = errors
+                            .iter()
+                            .map(|e| match &e.key {
+                                Some(k) => format!("{k}: {}", e.message),
+                                None => e.message.clone(),
+                            })
+                            .collect::<Vec<_>>()
+                            .join("; ");
+                        bail!("config_validation_failed: {summary}");
+                    }
+                    if let Some(norm) = normalized {
+                        working_config = norm;
+                        for sk in &declared_secret_keys {
+                            working_config.remove(sk);
+                        }
+                    }
+                    config_warnings = warnings;
+                }
+            }
+        }
+
+        if started.elapsed() > timeout {
+            bail!(
+                "compile-time validation exceeded {}ms",
+                timeout.as_millis()
+            );
+        }
+    }
 
     Ok(ExtractedUnit {
         tags,
@@ -593,6 +1035,11 @@ fn compile_single_script(
         js_code: js_factory,
         hooks,
         has_on_billing,
+        has_inspector,
+        config_version,
+        resolved_config: working_config,
+        declared_secret_keys,
+        config_warnings,
     })
 }
 
@@ -768,6 +1215,7 @@ pub fn prepare_module_factory_js(source: &str) -> Result<String> {
         if export_name != "tags"
             && export_name != "meta"
             && export_name != "bindings"
+            && export_name != "configVersion"
             && !HOOK_SPECS.iter().any(|spec| spec.name == export_name)
         {
             bail!("unsupported script export `{export_name}`");
@@ -1112,6 +1560,7 @@ mod v2_contract_tests {
             name: "Script One".into(),
             enabled: true,
             code: code.into(),
+            ..ScriptItem::default()
         }
     }
 
@@ -1142,6 +1591,13 @@ mod v2_contract_tests {
                 "onMcpBilling",
                 "onMcpFinalize",
                 "onMcpHealthCheck",
+                "onConfigMigrate",
+                "onValidate",
+                "onInspectorInit",
+                "onInspector",
+                "onInspectorReset",
+                "onScriptEnable",
+                "onScriptDisable",
             ]
         );
     }
@@ -1336,5 +1792,65 @@ mod v2_contract_tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn compiles_pure_code_inspector_defaults_publish_to_meta_migration_and_validation() {
+        let code = r#"
+            export const configVersion = 2;
+            export function onConfigMigrate(ctx) {
+                return { mode: ctx.config.legacyMode === "fast" ? "smart" : "fixed", timeoutMs: 12000 };
+            }
+            export function onInspector(ui, config) {
+                ui.group("routing", "路由策略", (g) => {
+                    g.row("基础", (r) => {
+                        const mode = r.select("mode", { default: "fixed", options: ["fixed", "smart"], publishToMeta: "routingMode" });
+                        r.number("timeoutMs", { default: 15000, min: 1000 });
+                        if (mode === "smart") {
+                            r.slider("threshold", { min: 1, max: 20, default: 7, publishToMeta: true });
+                        }
+                        r.secretInput("webhookToken", { label: "Webhook Token" });
+                    });
+                });
+            }
+            export function onValidate(config) {
+                if (Number(config.timeoutMs) < 1000) {
+                    return { valid: false, errors: [{ key: "timeoutMs", message: "超时不能小于 1000ms" }] };
+                }
+                return { valid: true };
+            }
+        "#;
+        let mut s = item(code);
+        s.config_version = 1;
+        s.config.insert("legacyMode".into(), serde_json::json!("fast"));
+        let chain = compile_script_chain(&[s], 1_000, 32, ScriptScope::Route)
+            .expect("inspector script compiles and migrates");
+        assert!(chain.has_inspector);
+        assert_eq!(chain.config_version, 2);
+        assert_eq!(chain.normalized_config["mode"], "smart");
+        assert_eq!(chain.normalized_config["timeoutMs"], 12000);
+        assert_eq!(chain.normalized_config["threshold"], 7);
+        assert_eq!(chain.meta["routingMode"], "smart");
+        assert_eq!(chain.meta["threshold"], 7);
+        assert_eq!(chain.declared_secret_keys, ["webhookToken"]);
+        assert!(!chain.normalized_config.contains_key("webhookToken"));
+
+        // Invalid config must fail compilation via `onValidate`
+        let mut bad = item(code);
+        bad.config_version = 2;
+        bad.config.insert("timeoutMs".into(), serde_json::json!(100));
+        let err = compile_script_chain(&[bad], 1_000, 32, ScriptScope::Route)
+            .expect_err("onValidate must reject timeoutMs < 1000");
+        assert!(format!("{err:#}").contains("config_validation_failed"));
+
+        // secretInput with publishToMeta must be rejected
+        let secret_leak = item(r#"
+            export function onInspector(ui) {
+                ui.group("s", "S", (g) => {
+                    g.row((r) => { r.secretInput("tok", { publishToMeta: true }); });
+                });
+            }
+        "#);
+        assert!(compile_script_chain(&[secret_leak], 1_000, 32, ScriptScope::Provider).is_err());
     }
 }

@@ -1,18 +1,20 @@
 //! Bounded worker jobs and dispatch for the script runtime pool.
 
 use std::future::Future;
+use std::sync::Arc;
 
 use anyhow::Result;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::models::{CompiledScriptUnit, EntityInfo};
+use crate::models::{CompiledScriptUnit, EntityInfo, ScriptSecretMap};
+use crate::script_engine::inspector::InspectorExecutionResult;
 
 use super::admission::{
     RuntimeAdmissionPermit, TOTAL_CAPACITY, estimate_json_bytes, estimate_json_map_bytes,
 };
-use super::vm::{run_billing_chain_local, run_lifecycle_hook_local};
-use super::{BillingExecutionOutput, BillingInput, HttpContext};
+use super::vm::{run_billing_chain_local, run_inspector_op_local, run_lifecycle_hook_local};
+use super::{BillingExecutionOutput, BillingInput, HttpContext, InspectorJobInput};
 
 /// Estimates the retained payload size without cloning the caller's billing input.
 pub(super) fn estimate_billing_job_bytes(
@@ -82,6 +84,10 @@ pub(super) enum RuntimeJob {
         hook: String,
         /// Isolated KV namespace (owner entity ID or compile ID).
         kv_scope: String,
+        /// Frozen non-sensitive config for `linguist.config`.
+        script_config: Arc<Map<String, Value>>,
+        /// Decrypted secrets for `linguist.secrets`.
+        script_secrets: ScriptSecretMap,
         /// Worker-start marker for invocation timing.
         marker: Option<crate::script_logs::ExecutionMarker>,
         /// JSON context passed as the hook's sole argument.
@@ -102,6 +108,15 @@ pub(super) enum RuntimeJob {
         /// Dropped after the payload, including when cancelled in the queue.
         admission_permit: RuntimeAdmissionPermit,
     },
+    /// Execute a Unity-style Inspector operation (`init`, `render`, `change`, `click`, `reset`, `validate`).
+    Inspector {
+        /// Complete Inspector job input.
+        input: Box<InspectorJobInput>,
+        /// Completion channel.
+        reply: oneshot::Sender<Result<InspectorExecutionResult>>,
+        /// Isolated `editor` admission permit.
+        admission_permit: RuntimeAdmissionPermit,
+    },
 }
 
 impl RuntimeJob {
@@ -110,6 +125,7 @@ impl RuntimeJob {
         match self {
             Self::Lifecycle { reply, .. } => reply.is_closed(),
             Self::Billing { reply, .. } => reply.is_closed(),
+            Self::Inspector { reply, .. } => reply.is_closed(),
         }
     }
 }
@@ -151,6 +167,8 @@ async fn dispatch_runtime_job(job: RuntimeJob, hc: HttpContext) {
             js_code,
             hook,
             kv_scope,
+            script_config,
+            script_secrets,
             marker,
             input,
             reply,
@@ -160,7 +178,17 @@ async fn dispatch_runtime_job(job: RuntimeJob, hc: HttpContext) {
                 if let Some(marker) = marker {
                     marker.running();
                 }
-                run_lifecycle_hook_local(compile_id, &js_code, &hook, &kv_scope, &input, hc).await
+                run_lifecycle_hook_local(
+                    compile_id,
+                    &js_code,
+                    &hook,
+                    &kv_scope,
+                    script_config,
+                    script_secrets,
+                    &input,
+                    hc,
+                )
+                .await
             })
             .await;
         }
@@ -172,6 +200,16 @@ async fn dispatch_runtime_job(job: RuntimeJob, hc: HttpContext) {
         } => {
             execute_admitted(reply, admission_permit, async move {
                 run_billing_chain_local(&units, &input, hc).await
+            })
+            .await;
+        }
+        RuntimeJob::Inspector {
+            input,
+            reply,
+            admission_permit,
+        } => {
+            execute_admitted(reply, admission_permit, async move {
+                run_inspector_op_local(*input, hc).await
             })
             .await;
         }
@@ -273,6 +311,11 @@ mod tests {
             js_code,
             hooks: vec!["onBilling".to_string()],
             has_on_billing: true,
+            has_inspector: false,
+            config_version: 1,
+            resolved_config: std::sync::Arc::new(serde_json::Map::new()),
+            resolved_secrets: crate::models::ScriptSecretMap::default(),
+            declared_secret_keys: Vec::new(),
         }
     }
 

@@ -400,23 +400,7 @@ pub(crate) async fn query_server_detail(state: &AppState, id: &str) -> Result<Va
         None => Value::Null,
     };
 
-    let scripts: Vec<ScriptItem> = sqlx::query_as::<_, (String, String, String, bool, String)>(
-        "SELECT id, slug, name, enabled, code FROM catalog_scripts \
-         WHERE mcp_server_id = $1 AND NOT is_deleted ORDER BY position ASC",
-    )
-    .bind(id)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| err_internal(e.to_string()))?
-    .into_iter()
-    .map(|(sid, slug, name, enabled, code)| ScriptItem {
-        id: sid,
-        slug,
-        name,
-        enabled,
-        code,
-    })
-    .collect();
+    let scripts = load_mcp_owner_scripts(pool, "mcp_server_id", id).await?;
 
     let revision: i64 = sqlx::query_scalar("SELECT revision FROM catalog_state WHERE singleton")
         .fetch_one(pool)
@@ -1043,23 +1027,7 @@ pub(crate) async fn query_endpoint_detail(state: &AppState, id: &str) -> Result<
     })
     .collect::<Vec<_>>();
 
-    let scripts: Vec<ScriptItem> = sqlx::query_as::<_, (String, String, String, bool, String)>(
-        "SELECT id, slug, name, enabled, code FROM catalog_scripts \
-         WHERE mcp_endpoint_id = $1 AND NOT is_deleted ORDER BY position ASC",
-    )
-    .bind(id)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| err_internal(e.to_string()))?
-    .into_iter()
-    .map(|(sid, slug, name, enabled, code)| ScriptItem {
-        id: sid,
-        slug,
-        name,
-        enabled,
-        code,
-    })
-    .collect();
+    let scripts = load_mcp_owner_scripts(pool, "mcp_endpoint_id", id).await?;
 
     let revision: i64 = sqlx::query_scalar("SELECT revision FROM catalog_state WHERE singleton")
         .fetch_one(pool)
@@ -1998,23 +1966,7 @@ pub(crate) async fn query_mcp_route_detail(state: &AppState, id: &str) -> Result
     .map_err(|e| err_internal(e.to_string()))?
     .ok_or_else(|| err_not_found("MCP route not found"))?;
 
-    let scripts: Vec<ScriptItem> = sqlx::query_as::<_, (String, String, String, bool, String)>(
-        "SELECT id, slug, name, enabled, code FROM catalog_scripts \
-         WHERE mcp_route_id = $1 AND NOT is_deleted ORDER BY position ASC",
-    )
-    .bind(id)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| err_internal(e.to_string()))?
-    .into_iter()
-    .map(|(sid, slug, name, enabled, code)| ScriptItem {
-        id: sid,
-        slug,
-        name,
-        enabled,
-        code,
-    })
-    .collect();
+    let scripts = load_mcp_owner_scripts(pool, "mcp_route_id", id).await?;
 
     let revision: i64 = sqlx::query_scalar("SELECT revision FROM catalog_state WHERE singleton")
         .fetch_one(pool)
@@ -2418,7 +2370,62 @@ async fn replace_bindings(
     Ok(())
 }
 
-/// Replaces scripts for an MCP entity inside a transaction, persisting per-unit derived tags, meta, and hooks.
+/// Loads active scripts for one MCP owner including Inspector config and redacted `secret_keys`.
+async fn load_mcp_owner_scripts(
+    pool: &PgPool,
+    fk_col: &str,
+    owner_id: &str,
+) -> Result<Vec<ScriptItem>, ApiError> {
+    type McpScriptRow = (
+        String,
+        String,
+        String,
+        bool,
+        String,
+        Value,
+        i32,
+        Option<Vec<u8>>,
+        bool,
+    );
+    let secrets = CatalogSecrets::from_env().ok();
+    let sql = format!(
+        "SELECT id, slug, name, enabled, code, config, config_version, encrypted_secret_config, has_inspector \
+         FROM catalog_scripts \
+         WHERE {fk_col} = $1 AND NOT is_deleted ORDER BY position ASC"
+    );
+    let rows: Vec<McpScriptRow> = sqlx::query_as(&sql)
+        .bind(owner_id)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| err_internal(e.to_string()))?;
+
+    Ok(rows
+        .into_iter()
+        .map(
+            |(sid, slug, name, enabled, code, config, config_version, enc_secrets, has_inspector)| {
+                let secret_keys = secrets
+                    .as_ref()
+                    .and_then(|sec| sec.open_script_secrets(&sid, enc_secrets).ok())
+                    .map_or_else(Vec::new, |m| m.into_keys().collect());
+                ScriptItem {
+                    id: sid,
+                    slug,
+                    name,
+                    enabled,
+                    code,
+                    config: config.as_object().cloned().unwrap_or_default(),
+                    config_version: config_version.max(1),
+                    secret_values: None,
+                    secret_keys,
+                    has_inspector,
+                    resolved_secrets: crate::models::ScriptSecretMap::default(),
+                }
+            },
+        )
+        .collect())
+}
+
+/// Replaces scripts for an MCP entity inside a transaction, persisting Inspector config, encrypted secrets, and derived metadata.
 async fn replace_scripts(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     engine: &crate::script_engine::ScriptEngine,
@@ -2428,6 +2435,17 @@ async fn replace_scripts(
     owner_id: &str,
     scripts: &[ScriptItem],
 ) -> anyhow::Result<()> {
+    let existing_sql = format!(
+        "SELECT id, encrypted_secret_config FROM catalog_scripts WHERE {fk_col} = $1 AND NOT is_deleted"
+    );
+    let existing_rows: Vec<(String, Option<Vec<u8>>)> = sqlx::query_as(&existing_sql)
+        .bind(owner_id)
+        .fetch_all(&mut **tx)
+        .await?;
+    let mut existing_secrets: std::collections::BTreeMap<String, Option<Vec<u8>>> =
+        existing_rows.into_iter().collect();
+    let secrets = CatalogSecrets::from_env().ok();
+
     let del_sql = format!("DELETE FROM catalog_scripts WHERE {fk_col} = $1");
     sqlx::query(&del_sql)
         .bind(owner_id)
@@ -2445,10 +2463,37 @@ async fn replace_scripts(
             s.slug.trim().to_string()
         };
         let unit_compiled = engine.compile_chain(std::slice::from_ref(s), scope)?;
+        let (persisted_config, persisted_version, has_inspector) = if s.enabled {
+            (
+                &unit_compiled.normalized_config,
+                unit_compiled.config_version.max(1),
+                unit_compiled.has_inspector,
+            )
+        } else {
+            (&s.config, s.config_version.max(1), s.has_inspector)
+        };
+        let existing_blob = existing_secrets.remove(&sid).flatten();
+        let sealed_secrets = if let (Some(updates), Some(sec)) = (&s.secret_values, &secrets) {
+            let mut merged = sec.open_script_secrets(&sid, existing_blob)?;
+            for (k, v) in updates {
+                match v {
+                    Some(val) if !val.is_empty() => {
+                        merged.insert(k.clone(), val.clone());
+                    }
+                    _ => {
+                        merged.remove(k);
+                    }
+                }
+            }
+            sec.seal_script_secrets(&sid, &merged)?
+        } else {
+            existing_blob
+        };
+
         let pos = i64::try_from(idx).unwrap_or(0);
         let ins_sql = format!(
-            "INSERT INTO catalog_scripts (id, owner_type, {fk_col}, slug, position, name, enabled, code, derived_tags, derived_meta, derived_hooks, updated_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())"
+            "INSERT INTO catalog_scripts (id, owner_type, {fk_col}, slug, position, name, enabled, code, derived_tags, derived_meta, derived_hooks, config, config_version, encrypted_secret_config, has_inspector, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NOW())"
         );
         sqlx::query(&ins_sql)
             .bind(&sid)
@@ -2462,6 +2507,10 @@ async fn replace_scripts(
             .bind(&unit_compiled.tags)
             .bind(Value::Object(unit_compiled.meta))
             .bind(&unit_compiled.hooks)
+            .bind(sqlx::types::Json(persisted_config))
+            .bind(persisted_version)
+            .bind(sealed_secrets)
+            .bind(has_inspector)
             .execute(&mut **tx)
             .await?;
     }
@@ -2487,8 +2536,9 @@ async fn bump_revision(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> Result
     .await
 }
 
-/// Refreshes the in-memory `RuntimeCatalog` and broadcasts `CatalogChanged`.
+/// Refreshes the in-memory `RuntimeCatalog`, dispatches script lifecycle transitions, and broadcasts `CatalogChanged`.
 async fn notify_catalog_changed(state: &AppState, revision: i64) {
+    let prev_catalog = state.catalog.load_full();
     if let Some(pool) = state.db_pool.as_ref()
         && let Ok(secrets) = CatalogSecrets::from_env()
     {
@@ -2496,6 +2546,12 @@ async fn notify_catalog_changed(state: &AppState, revision: i64) {
             crate::db::catalog::PgCatalogProvider::new(pool.clone(), secrets, state.engine.clone());
         let _ = sync::reload_now(&provider, &state.catalog).await;
     }
+    let next_catalog = state.catalog.load_full();
+    crate::service::script_inspector::dispatch_script_lifecycle_transitions(
+        state.engine.clone(),
+        &prev_catalog,
+        &next_catalog,
+    );
     state
         .realtime
         .emit(crate::realtime::RealtimeSignal::CatalogChanged { revision });

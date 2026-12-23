@@ -6,4 +6,5 @@ pub(crate) mod billing;
 pub(crate) mod catalog;
 pub(crate) mod custom_icons;
 pub(crate) mod health;
+pub(crate) mod script_inspector;
 pub(crate) mod stats;

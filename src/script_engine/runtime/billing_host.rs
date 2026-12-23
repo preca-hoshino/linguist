@@ -55,6 +55,37 @@ pub(super) fn register_linguist_globals(boa: &mut Context, slot_id: u64) -> Resu
         )
         .build();
 
+    let config_obj = ObjectInitializer::new(boa)
+        .function(
+            NativeFunction::from_copy_closure(|_this, args, ctx| js_config_get(args, ctx)),
+            js_string!("get"),
+            2,
+        )
+        .function(
+            NativeFunction::from_copy_closure(|_this, args, ctx| js_config_has(args, ctx)),
+            js_string!("has"),
+            1,
+        )
+        .function(
+            NativeFunction::from_copy_closure(|_this, _args, ctx| js_config_all(ctx)),
+            js_string!("all"),
+            0,
+        )
+        .build();
+
+    let secrets_obj = ObjectInitializer::new(boa)
+        .function(
+            NativeFunction::from_copy_closure(|_this, args, ctx| js_secrets_get(args, ctx)),
+            js_string!("get"),
+            1,
+        )
+        .function(
+            NativeFunction::from_copy_closure(|_this, args, ctx| js_secrets_has(args, ctx)),
+            js_string!("has"),
+            1,
+        )
+        .build();
+
     let linguist_obj = ObjectInitializer::new(boa)
         .function(
             NativeFunction::from_copy_closure(|_this, args, ctx| js_cost_per_million(args, ctx)),
@@ -83,6 +114,8 @@ pub(super) fn register_linguist_globals(boa: &mut Context, slot_id: u64) -> Resu
         )
         .property(js_string!("http"), http_obj, Attribute::READONLY)
         .property(js_string!("kv"), kv_obj, Attribute::READONLY)
+        .property(js_string!("config"), config_obj, Attribute::READONLY)
+        .property(js_string!("secrets"), secrets_obj, Attribute::READONLY)
         .build();
 
     boa.register_global_property(js_string!("linguist"), linguist_obj, Attribute::READONLY)
@@ -479,15 +512,15 @@ fn js_dec_mul(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     Ok(JsValue::new(js_string!(prod.normalize().to_string())))
 }
 
-/// Resolves the active `(HttpContext, kv_scope)` from thread-local `HOST_SLOTS`.
-fn active_kv_slot(ctx: &mut Context) -> JsResult<(super::HttpContext, String)> {
+/// Resolves the active `(HttpContext, kv_scope, allow_kv_write)` from thread-local `HOST_SLOTS`.
+fn active_kv_slot(ctx: &mut Context) -> JsResult<(super::HttpContext, String, bool)> {
     let slot_id = active_slot_id(ctx)?;
     HOST_SLOTS.with(|map| {
         let map_ref = map.borrow();
         let slot = map_ref
             .get(&slot_id)
             .ok_or_else(|| JsNativeError::typ().with_message("expired host slot"))?;
-        Ok((slot.http.clone(), slot.kv_scope.clone()))
+        Ok((slot.http.clone(), slot.kv_scope.clone(), slot.allow_kv_write.get()))
     })
 }
 
@@ -510,7 +543,7 @@ fn js_kv_get(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
         .get_or_undefined(0)
         .to_string(ctx)?
         .to_std_string_escaped();
-    let (http, scope) = active_kv_slot(ctx)?;
+    let (http, scope, _allow_write) = active_kv_slot(ctx)?;
     match http.kv.get(&scope, &key) {
         Some(val) => JsValue::from_json(&val, ctx).map_err(|e| {
             JsNativeError::typ()
@@ -534,7 +567,12 @@ fn js_kv_set(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
         raw_val.to_json(ctx)?
     };
     let ttl = optional_ttl_secs(args.get_or_undefined(2), ctx)?;
-    let (http, scope) = active_kv_slot(ctx)?;
+    let (http, scope, allow_write) = active_kv_slot(ctx)?;
+    if !allow_write {
+        return Err(JsNativeError::typ()
+            .with_message("linguist.kv write operations are disabled in this hook phase")
+            .into());
+    }
     Ok(JsValue::new(http.kv.set(&scope, &key, json_val, ttl)))
 }
 
@@ -544,7 +582,12 @@ fn js_kv_del(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
         .get_or_undefined(0)
         .to_string(ctx)?
         .to_std_string_escaped();
-    let (http, scope) = active_kv_slot(ctx)?;
+    let (http, scope, allow_write) = active_kv_slot(ctx)?;
+    if !allow_write {
+        return Err(JsNativeError::typ()
+            .with_message("linguist.kv write operations are disabled in this hook phase")
+            .into());
+    }
     Ok(JsValue::new(http.kv.del(&scope, &key)))
 }
 
@@ -566,9 +609,117 @@ fn js_kv_incr(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
         d.trunc() as i64
     };
     let ttl = optional_ttl_secs(args.get_or_undefined(2), ctx)?;
-    let (http, scope) = active_kv_slot(ctx)?;
+    let (http, scope, allow_write) = active_kv_slot(ctx)?;
+    if !allow_write {
+        return Err(JsNativeError::typ()
+            .with_message("linguist.kv write operations are disabled in this hook phase")
+            .into());
+    }
     match http.kv.incr(&scope, &key, delta, ttl) {
         Some(n) => Ok(JsValue::new(n as f64)),
         None => Ok(JsValue::null()),
     }
+}
+
+/// Implements `linguist.config.get(key, fallback?)`.
+fn js_config_get(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let key = args
+        .get_or_undefined(0)
+        .to_string(ctx)?
+        .to_std_string_escaped();
+    let fallback = args.get_or_undefined(1).clone();
+    let slot_id = active_slot_id(ctx)?;
+    let found = HOST_SLOTS.with(|map| {
+        let map_ref = map.borrow();
+        let slot = map_ref
+            .get(&slot_id)
+            .ok_or_else(|| JsNativeError::typ().with_message("expired host slot"))?;
+        let cfg = slot.script_config.borrow();
+        let val = cfg
+            .get(&key)
+            .or_else(|| crate::script_engine::inspector::path::get_json_path(&cfg, &key))
+            .cloned();
+        Ok::<_, boa_engine::JsError>(val)
+    })?;
+    match found {
+        Some(v) => JsValue::from_json(&v, ctx),
+        None if !fallback.is_undefined() => Ok(fallback),
+        None => Ok(JsValue::null()),
+    }
+}
+
+/// Implements `linguist.config.has(key)`.
+fn js_config_has(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let key = args
+        .get_or_undefined(0)
+        .to_string(ctx)?
+        .to_std_string_escaped();
+    let slot_id = active_slot_id(ctx)?;
+    let exists = HOST_SLOTS.with(|map| {
+        let map_ref = map.borrow();
+        let slot = map_ref
+            .get(&slot_id)
+            .ok_or_else(|| JsNativeError::typ().with_message("expired host slot"))?;
+        let cfg = slot.script_config.borrow();
+        Ok::<_, boa_engine::JsError>(
+            cfg.contains_key(&key)
+                || crate::script_engine::inspector::path::get_json_path(&cfg, &key).is_some(),
+        )
+    })?;
+    Ok(JsValue::new(exists))
+}
+
+/// Implements `linguist.config.all()`.
+fn js_config_all(ctx: &mut Context) -> JsResult<JsValue> {
+    let slot_id = active_slot_id(ctx)?;
+    let snapshot = HOST_SLOTS.with(|map| {
+        let map_ref = map.borrow();
+        let slot = map_ref
+            .get(&slot_id)
+            .ok_or_else(|| JsNativeError::typ().with_message("expired host slot"))?;
+        Ok::<_, boa_engine::JsError>(Value::Object((**slot.script_config.borrow()).clone()))
+    })?;
+    JsValue::from_json(&snapshot, ctx)
+}
+
+/// Implements `linguist.secrets.get(key)`.
+fn js_secrets_get(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let key = args
+        .get_or_undefined(0)
+        .to_string(ctx)?
+        .to_std_string_escaped();
+    let slot_id = active_slot_id(ctx)?;
+    let val = HOST_SLOTS.with(|map| {
+        let map_ref = map.borrow();
+        let slot = map_ref
+            .get(&slot_id)
+            .ok_or_else(|| JsNativeError::typ().with_message("expired host slot"))?;
+        if !slot.allow_secrets.get() {
+            return Err(JsNativeError::typ()
+                .with_message("linguist.secrets is disabled in this hook phase")
+                .into());
+        }
+        Ok::<_, boa_engine::JsError>(slot.script_secrets.borrow().get(&key).map(str::to_string))
+    })?;
+    match val {
+        Some(s) => Ok(JsValue::new(js_string!(s))),
+        None => Ok(JsValue::null()),
+    }
+}
+
+/// Implements `linguist.secrets.has(key)`.
+fn js_secrets_has(args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let key = args
+        .get_or_undefined(0)
+        .to_string(ctx)?
+        .to_std_string_escaped();
+    let slot_id = active_slot_id(ctx)?;
+    let exists = HOST_SLOTS.with(|map| {
+        let map_ref = map.borrow();
+        let slot = map_ref
+            .get(&slot_id)
+            .ok_or_else(|| JsNativeError::typ().with_message("expired host slot"))?;
+        Ok::<_, boa_engine::JsError>(slot.script_secrets.borrow().contains_key(&key))
+    })?;
+    Ok(JsValue::new(exists))
 }

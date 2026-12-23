@@ -831,6 +831,7 @@ mod tests {
             name: "Main".to_string(),
             enabled: true,
             code: code.to_string(),
+            ..ScriptItem::default()
         }];
         let compiled = engine.compile_chain(&items, scope).unwrap_or_default();
         (items, compiled)
