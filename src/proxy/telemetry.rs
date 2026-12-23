@@ -31,6 +31,7 @@ pub(super) fn finalize_response_error(
                 timestamp: record.created_at,
                 decode_tps: metrics.decode_tps,
                 ttft_ms: metrics.ttft_ms,
+                total_duration_ms: metrics.total_duration_ms,
                 is_error: true,
             },
         );
@@ -78,6 +79,8 @@ pub(super) fn build_inspection_metadata(
         provider_id,
         model_id,
         route_rule_id: ctx.route.rule_id.clone(),
+        model_type: ctx.request.model_type,
+        route_reason: ctx.route.reason.clone(),
         status_code,
         is_stream,
         rewrite_response_model: ctx.route.rewrite_response_model,
@@ -140,6 +143,7 @@ pub(super) fn record_failed_attempt(
             timestamp: now,
             decode_tps: 0.0,
             ttft_ms: elapsed_ms,
+            total_duration_ms: elapsed_ms,
             is_error: true,
         },
     );
@@ -160,6 +164,8 @@ pub(super) fn record_failed_attempt(
         provider_id,
         model_id,
         route_rule_id: ctx.route.rule_id.clone(),
+        model_type: ctx.request.model_type.as_str().to_string(),
+        route_reason: ctx.route.reason.clone(),
         is_stream: ctx.request.signals.is_stream,
         status_code,
         upstream_status_code,

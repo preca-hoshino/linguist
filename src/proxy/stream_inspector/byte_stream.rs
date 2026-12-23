@@ -10,7 +10,7 @@ use futures::Stream;
 use crate::metrics_cache::{MetricSample, MetricsCache};
 use crate::models::RequestLogRecord;
 
-use super::{InspectionMetadata, StreamTelemetryTracker};
+use super::{InspectionMetadata, SseCompletedFlag, StreamTelemetryTracker};
 
 /// Callback signature executed when a stream completes or drops early.
 pub type CompletionCallback = Arc<dyn Fn(RequestLogRecord) + Send + Sync>;
@@ -22,6 +22,8 @@ pub struct InspectedByteStream<S> {
     inner: Pin<Box<S>>,
     /// Telemetry tracker.
     tracker: Arc<Mutex<StreamTelemetryTracker>>,
+    /// Shared flag flipped when `[DONE]` or a terminal `finish_reason` is observed.
+    completed_flag: SseCompletedFlag,
     /// Live metrics cache updated on completion.
     metrics_cache: MetricsCache,
     /// Callback invoked once with the finalized `RequestLogRecord`.
@@ -46,26 +48,47 @@ impl<S> InspectedByteStream<S> {
         metrics_cache: MetricsCache,
         on_complete: CompletionCallback,
     ) -> Self {
+        let completed_flag = SseCompletedFlag::new();
         Self {
             inner: Box::pin(inner),
-            tracker: Arc::new(Mutex::new(StreamTelemetryTracker::new(meta))),
+            tracker: Arc::new(Mutex::new(
+                StreamTelemetryTracker::new(meta).with_completed_flag(completed_flag.clone()),
+            )),
+            completed_flag,
             metrics_cache,
             on_complete,
             tail_flushed: false,
         }
     }
 
+    /// Returns the shared completion flag for response-body finalization.
+    #[must_use]
+    pub(in crate::proxy) fn completed_flag(&self) -> SseCompletedFlag {
+        self.completed_flag.clone()
+    }
+
     /// Finalizes and dispatches telemetry once.
-    fn emit_final(&self, error_message: Option<String>) {
+    fn emit_final(&self, error_message: Option<String>, client_disconnect: bool) {
         let Ok(mut guard) = self.tracker.lock() else {
             return;
         };
         let pid = guard.meta.provider_id.clone();
         let mid = guard.meta.model_id.clone();
         let status = guard.meta.status_code;
-        if let Some((metrics, record)) = guard.finalize(error_message, None) {
+        let finalized = if client_disconnect {
+            if guard.is_logically_complete() {
+                guard.finalize(None, None)
+            } else {
+                guard.finalize_client_disconnect(
+                    error_message.unwrap_or_else(|| "client closed SSE stream early".to_string()),
+                )
+            }
+        } else {
+            guard.finalize(error_message, None)
+        };
+        if let Some((metrics, record)) = finalized {
             if let Some(rt) = &guard.meta.runtime_metrics
-                && record.interrupted
+                && record.upstream_outcome.as_deref() == Some("stream_error")
             {
                 rt.counters
                     .outbound_sse_interrupted
@@ -78,6 +101,7 @@ impl<S> InspectedByteStream<S> {
                     timestamp: record.created_at,
                     decode_tps: metrics.decode_tps,
                     ttft_ms: metrics.ttft_ms,
+                    total_duration_ms: metrics.total_duration_ms,
                     is_error: status >= 400,
                 },
             );
@@ -116,7 +140,7 @@ where
             }
             Poll::Ready(Some(Err(err))) => {
                 let msg = format!("upstream stream interrupted: {:#}", anyhow::Error::new(err));
-                self.emit_final(Some(msg.clone()));
+                self.emit_final(Some(msg.clone()), false);
                 self.tail_flushed = true;
                 Poll::Ready(Some(Err(std::io::Error::other(msg))))
             }
@@ -126,7 +150,7 @@ where
                 } else {
                     Bytes::new()
                 };
-                self.emit_final(None);
+                self.emit_final(None, false);
                 self.tail_flushed = true;
                 if tail.is_empty() {
                     Poll::Ready(None)
@@ -140,8 +164,8 @@ where
 
 impl<S> Drop for InspectedByteStream<S> {
     fn drop(&mut self) {
-        // Ensure telemetry is recorded even if the downstream client disconnects mid-stream.
-        self.emit_final(Some("client closed SSE stream early".to_string()));
+        // Ensure telemetry is recorded even if the downstream client closes before EOF.
+        self.emit_final(Some("client closed SSE stream early".to_string()), true);
     }
 }
 
@@ -218,6 +242,135 @@ mod tests {
                 .as_deref()
                 .unwrap()
                 .contains("upstream read timed out")
+        );
+        assert_eq!(records[0].upstream_outcome.as_deref(), Some("stream_error"));
+        assert_eq!(records[0].downstream_status_code, Some(502));
+        assert_eq!(records[0].downstream_outcome.as_deref(), Some("error"));
+    }
+
+    #[tokio::test]
+    #[allow(clippy::unwrap_used)]
+    async fn drop_after_done_records_completed_delivery() {
+        let recorded = Arc::new(Mutex::new(Vec::new()));
+        let output = Arc::clone(&recorded);
+        let callback: CompletionCallback = Arc::new(move |record| {
+            output.lock().unwrap().push(record);
+        });
+        let runtime = Arc::new(crate::runtime_metrics::RuntimeMetrics::new());
+        let mut meta = test_meta(true, false);
+        meta.runtime_metrics = Some(Arc::clone(&runtime));
+        // Upstream emits [DONE] and then stalls open (Pending forever).
+        let input = futures::stream::iter([Ok::<_, std::io::Error>(Bytes::from_static(
+            b"data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\ndata: [DONE]\n\n",
+        ))])
+        .chain(futures::stream::pending());
+        let mut stream = InspectedByteStream::new(
+            input,
+            meta,
+            MetricsCache::new(&MetricsConfig::default()),
+            callback,
+        );
+        let flag = stream.completed_flag();
+        let _ = stream.next().await.unwrap().unwrap();
+        assert!(flag.is_completed());
+        drop(stream);
+
+        let records = recorded.lock().unwrap();
+        assert_eq!(records.len(), 1);
+        assert!(!records[0].interrupted);
+        assert!(records[0].error_message.is_none());
+        assert_eq!(records[0].upstream_outcome.as_deref(), Some("success"));
+        assert_eq!(records[0].downstream_status_code, Some(200));
+        assert_eq!(records[0].downstream_outcome.as_deref(), Some("delivered"));
+        assert_eq!(
+            runtime
+                .counters
+                .outbound_sse_interrupted
+                .load(std::sync::atomic::Ordering::Relaxed),
+            0
+        );
+    }
+
+    #[tokio::test]
+    #[allow(clippy::unwrap_used)]
+    async fn drop_after_finish_reason_records_completed_delivery() {
+        let recorded = Arc::new(Mutex::new(Vec::new()));
+        let output = Arc::clone(&recorded);
+        let callback: CompletionCallback = Arc::new(move |record| {
+            output.lock().unwrap().push(record);
+        });
+        let input = futures::stream::iter([Ok::<_, std::io::Error>(Bytes::from_static(
+            b"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5}}\n\n",
+        ))])
+        .chain(futures::stream::pending());
+        let mut stream = InspectedByteStream::new(
+            input,
+            test_meta(true, true),
+            MetricsCache::new(&MetricsConfig::default()),
+            callback,
+        );
+        let flag = stream.completed_flag();
+        let _ = stream.next().await.unwrap().unwrap();
+        assert!(flag.is_completed());
+        drop(stream);
+
+        let records = recorded.lock().unwrap();
+        assert_eq!(records.len(), 1);
+        assert!(!records[0].interrupted);
+        assert!(records[0].error_message.is_none());
+        assert_eq!(records[0].upstream_outcome.as_deref(), Some("success"));
+        assert_eq!(records[0].downstream_status_code, Some(200));
+        assert_eq!(records[0].downstream_outcome.as_deref(), Some("delivered"));
+    }
+
+    #[tokio::test]
+    #[allow(clippy::unwrap_used)]
+    async fn drop_mid_stream_records_client_disconnected_without_502() {
+        let recorded = Arc::new(Mutex::new(Vec::new()));
+        let output = Arc::clone(&recorded);
+        let callback: CompletionCallback = Arc::new(move |record| {
+            output.lock().unwrap().push(record);
+        });
+        let runtime = Arc::new(crate::runtime_metrics::RuntimeMetrics::new());
+        let mut meta = test_meta(true, false);
+        meta.runtime_metrics = Some(Arc::clone(&runtime));
+        let input = futures::stream::iter([Ok::<_, std::io::Error>(Bytes::from_static(
+            b"data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n",
+        ))])
+        .chain(futures::stream::pending());
+        let mut stream = InspectedByteStream::new(
+            input,
+            meta,
+            MetricsCache::new(&MetricsConfig::default()),
+            callback,
+        );
+        let flag = stream.completed_flag();
+        let _ = stream.next().await.unwrap().unwrap();
+        assert!(!flag.is_completed());
+        drop(stream);
+
+        let records = recorded.lock().unwrap();
+        assert_eq!(records.len(), 1);
+        assert!(records[0].interrupted);
+        assert_eq!(
+            records[0].error_message.as_deref(),
+            Some("client closed SSE stream early")
+        );
+        assert_eq!(
+            records[0].upstream_outcome.as_deref(),
+            Some("client_disconnected")
+        );
+        assert_eq!(records[0].downstream_status_code, Some(200));
+        assert_eq!(
+            records[0].downstream_outcome.as_deref(),
+            Some("disconnected")
+        );
+        assert_eq!(
+            runtime
+                .counters
+                .outbound_sse_interrupted
+                .load(std::sync::atomic::Ordering::Relaxed),
+            0
         );
     }
 }

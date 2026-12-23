@@ -13,6 +13,7 @@ use tracing::warn;
 use uuid::Uuid;
 
 use crate::catalog::RuntimeCatalog;
+use crate::models::ModelType;
 use crate::state::AppState;
 
 use super::dispatch::dispatch_plan;
@@ -43,10 +44,11 @@ impl Drop for PendingRequestGuard {
 
 /// Shared Stages ①..③ + upstream dispatch pipeline for `/model/{project_id}/v1/...`.
 #[allow(clippy::too_many_lines)]
-pub(super) async fn handle_routed_chat(
+pub(super) async fn handle_routed_request(
     state: AppState,
     catalog: Arc<RuntimeCatalog>,
     project_id: &str,
+    model_type: ModelType,
     body: Value,
     t_ingress: Instant,
     incoming_headers: HeaderMap,
@@ -107,10 +109,12 @@ pub(super) async fn handle_routed_chat(
         attempt_index: 0,
         status_code: None,
         error_category: None,
-        is_stream: body_map
-            .get("stream")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
+        model_type: model_type.as_str().to_string(),
+        is_stream: model_type == ModelType::Chat
+            && body_map
+                .get("stream")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
     });
     let mut pending_guard = PendingRequestGuard {
         hub: Arc::clone(&state.realtime),
@@ -124,6 +128,7 @@ pub(super) async fn handle_routed_chat(
         &state.engine,
         parent_uid,
         project_id,
+        model_type,
         &requested_model,
         body_map,
         script_visible_headers(&incoming_headers),

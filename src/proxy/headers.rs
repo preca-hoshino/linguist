@@ -32,10 +32,37 @@ pub(super) fn is_protected_response_header(name: &HeaderName) -> bool {
         "connection"
             | "transfer-encoding"
             | "content-length"
+            | "content-encoding"
             | "set-cookie"
             | "www-authenticate"
             | "proxy-authenticate"
     )
+}
+
+/// Copies a strict allowlist of non-sensitive diagnostic and rate-limit headers from the upstream
+/// response onto the downstream response headers before `onResponseHeaders` hooks execute.
+pub(super) fn seed_passthrough_response_headers(upstream: &HeaderMap, dst: &mut HeaderMap) {
+    for (name, value) in upstream {
+        let lower = name.as_str();
+        let allowed = matches!(
+            lower,
+            "x-request-id"
+                | "request-id"
+                | "openai-processing-ms"
+                | "openai-version"
+                | "retry-after"
+        ) || lower.starts_with("x-ratelimit-");
+        if !allowed || is_protected_response_header(name) {
+            continue;
+        }
+        let raw = value.as_bytes();
+        if raw.is_empty() || raw.len() > 256 || raw.iter().any(u8::is_ascii_control) {
+            continue;
+        }
+        if !dst.contains_key(name) {
+            dst.insert(name.clone(), value.clone());
+        }
+    }
 }
 
 /// Verifies the request's `Authorization: Bearer <token>` against the path project's `apiKey`.

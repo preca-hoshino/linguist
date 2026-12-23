@@ -2,16 +2,17 @@
 
 use std::collections::BTreeMap;
 
-use super::headers::is_protected_response_header;
-use crate::catalog::RuntimeCatalog;
-use crate::models::{CompiledScriptUnit, ScriptContext};
-use crate::state::AppState;
 use axum::Json;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use reqwest::header::CONTENT_TYPE;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+
+use super::headers::is_protected_response_header;
+use crate::catalog::RuntimeCatalog;
+use crate::models::{CompiledScriptUnit, ModelType, ScriptContext};
+use crate::state::AppState;
 
 /// Structured action returned by an upstream failure hook before downstream commitment.
 #[derive(Debug, Deserialize)]
@@ -35,7 +36,7 @@ pub(crate) enum UpstreamErrorDecision {
         /// JSON error payload.
         body: Value,
     },
-    /// Return a valid empty completion to conclude the caller's turn.
+    /// Return a valid empty chat completion to conclude the caller's turn (`chat` only).
     EmptyCompletion,
 }
 
@@ -53,11 +54,13 @@ pub(super) async fn run_upstream_error_hooks(
                 "requestId": ctx.request.uid,
                 "attemptId": format!("{}:{}", ctx.request.uid, ctx.request.attempt),
                 "attempt": ctx.request.attempt,
+                "modelType": ctx.request.model_type.as_str(),
                 "isStream": ctx.request.signals.is_stream,
                 "project": &ctx.project,
                 "callModel": &ctx.call_model,
             },
             "error": error,
+            "attemptState": &ctx.state,
             "downstream": { "committed": false, "statusCode": null },
         });
         let output = state
@@ -86,6 +89,16 @@ pub(super) async fn run_upstream_error_hooks(
                 "script '{}' ('{}'), hook onUpstreamError normalizeError statusCode must be 400..=599",
                 unit.name,
                 unit.id
+            );
+        }
+        if matches!(decision, UpstreamErrorDecision::EmptyCompletion)
+            && ctx.request.model_type != ModelType::Chat
+        {
+            anyhow::bail!(
+                "script '{}' ('{}'), hook onUpstreamError emptyCompletion is only valid for 'chat' requests (got '{}')",
+                unit.name,
+                unit.id,
+                ctx.request.model_type.as_str()
             );
         }
         return Ok(Some(decision));
@@ -161,11 +174,13 @@ pub(super) async fn apply_response_headers(
                 "requestId": ctx.request.uid,
                 "attemptId": format!("{}:{}", ctx.request.uid, ctx.request.attempt),
                 "attempt": ctx.request.attempt,
+                "modelType": ctx.request.model_type.as_str(),
                 "isStream": ctx.request.signals.is_stream,
                 "project": &ctx.project,
                 "callModel": &ctx.call_model,
             },
             "upstream": upstream,
+            "attemptState": &ctx.state,
             "state": &response_state,
         });
         let output = state
@@ -209,8 +224,13 @@ pub(super) async fn apply_response_headers(
                     );
                 }
                 for (name, value) in patch {
-                    let header_name = HeaderName::try_from(name.as_str())
-                        .map_err(|err| anyhow::anyhow!("script '{}' ('{}'), hook onResponseHeaders supplied invalid header name: {err}", unit.name, unit.id))?;
+                    let header_name = HeaderName::try_from(name.as_str()).map_err(|err| {
+                        anyhow::anyhow!(
+                            "script '{}' ('{}'), hook onResponseHeaders supplied invalid header name: {err}",
+                            unit.name,
+                            unit.id
+                        )
+                    })?;
                     if is_protected_response_header(&header_name) {
                         anyhow::bail!(
                             "script '{}' ('{}'), hook onResponseHeaders cannot modify protected header '{}'",
@@ -221,8 +241,14 @@ pub(super) async fn apply_response_headers(
                     }
                     match value {
                         Some(value) => {
-                            let header_value = HeaderValue::from_str(&value)
-                                .map_err(|err| anyhow::anyhow!("script '{}' ('{}'), hook onResponseHeaders supplied invalid value for '{}': {err}", unit.name, unit.id, header_name))?;
+                            let header_value = HeaderValue::from_str(&value).map_err(|err| {
+                                anyhow::anyhow!(
+                                    "script '{}' ('{}'), hook onResponseHeaders supplied invalid value for '{}': {err}",
+                                    unit.name,
+                                    unit.id,
+                                    header_name
+                                )
+                            })?;
                             headers.insert(header_name, header_value);
                         }
                         None => {
@@ -239,7 +265,7 @@ pub(super) async fn apply_response_headers(
     Ok((headers, response_state, buffer_mode))
 }
 
-/// Structured JSON response transformation action.
+/// Structured response transformation action returned by `onResponse`.
 #[derive(Debug, Deserialize)]
 #[serde(
     tag = "kind",
@@ -264,7 +290,7 @@ pub(crate) enum ResponseDecision {
     },
 }
 
-/// Executes the response body stage after the complete upstream JSON body has been buffered.
+/// Executes an ordered `onResponse` hook chain over a buffered JSON body.
 pub(super) async fn apply_response_hooks(
     state: &AppState,
     ctx: &ScriptContext,
@@ -280,12 +306,14 @@ pub(super) async fn apply_response_hooks(
                 "requestId": ctx.request.uid,
                 "attemptId": format!("{}:{}", ctx.request.uid, ctx.request.attempt),
                 "attempt": ctx.request.attempt,
+                "modelType": ctx.request.model_type.as_str(),
                 "isStream": ctx.request.signals.is_stream,
                 "project": &ctx.project,
                 "callModel": &ctx.call_model,
             },
             "upstream": upstream,
             "originalJson": &body,
+            "attemptState": &ctx.state,
             "responseState": &response_state,
         });
         let output = state
@@ -353,15 +381,15 @@ pub(super) fn response_hook_units<'a>(
             model.id
         )
     })?;
+    for chain in [&provider_cfg.compiled, &model_cfg.compiled] {
+        units.extend(
+            chain
+                .units
+                .iter()
+                .filter(|unit| unit.hooks.iter().any(|hook| hook == hook_name)),
+        );
+    }
     if ctx.project.id == "system" {
-        for chain in [&provider_cfg.compiled, &model_cfg.compiled] {
-            units.extend(
-                chain
-                    .units
-                    .iter()
-                    .filter(|u| u.hooks.iter().any(|h| h == hook_name)),
-            );
-        }
         return Ok(units);
     }
     let project = catalog.find_project(&ctx.project.id).ok_or_else(|| {
@@ -386,13 +414,7 @@ pub(super) fn response_hook_units<'a>(
         .iter()
         .find(|item| item.id == ctx.route.rule_id.as_deref().unwrap_or_default())
         .ok_or_else(|| anyhow::anyhow!("selected response route is missing from catalog"))?;
-    for chain in [
-        &provider_cfg.compiled,
-        &model_cfg.compiled,
-        &route.compiled,
-        &call_model.compiled,
-        &project.compiled,
-    ] {
+    for chain in [&route.compiled, &call_model.compiled, &project.compiled] {
         units.extend(
             chain
                 .units

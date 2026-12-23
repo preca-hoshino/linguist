@@ -28,6 +28,7 @@ use super::response_hooks::{
 use super::sse_response::stream_sse_response;
 use super::telemetry::{build_inspection_metadata, record_failed_attempt};
 use super::{AttemptTimings, openai_error};
+use crate::models::ModelType;
 use http_error::handle_upstream_http_error;
 
 /// RAII guard decrementing `outbound_inflight` when an upstream HTTP attempt exits.
@@ -124,7 +125,9 @@ pub(super) async fn send_upstream_attempt(
         state.http_client.post(&attempt_ctx.request.url),
         &outbound_headers,
     );
-    if outbound_body.get("stream").and_then(Value::as_bool) != Some(true) {
+    let is_chat_stream = attempt_ctx.request.model_type == ModelType::Chat
+        && outbound_body.get("stream").and_then(Value::as_bool) == Some(true);
+    if !is_chat_stream {
         let timeout_ms = attempt_ctx.request.timeout_ms.map_or(
             state
                 .config
@@ -423,6 +426,7 @@ pub(super) async fn send_upstream_attempt(
     }
 
     let is_sse = status.is_success()
+        && attempt_ctx.request.model_type == ModelType::Chat
         && content_type
             .as_deref()
             .is_some_and(|ct| ct.to_ascii_lowercase().contains("text/event-stream"));

@@ -13,12 +13,13 @@ use tracing::warn;
 use uuid::Uuid;
 
 use crate::catalog::RuntimeCatalog;
-use crate::models::ScriptContext;
+use crate::models::{ModelType, ScriptContext};
 use crate::proxy::routing::stages::{RoutingPlan, StageOutcome, prepare_attempt_context};
 use crate::state::AppState;
 
 use super::finalize::finalize_response_body;
 use super::headers::{inject_provider_auth_if_absent, is_protected_response_header};
+use super::stream_inspector::SseCompletedFlag;
 use super::upstream::{AttemptOutcome, UpstreamSummary, send_upstream_attempt};
 use super::{AttemptTimings, openai_error};
 
@@ -35,6 +36,7 @@ pub(super) async fn dispatch_plan(
     let (response, attempts) =
         dispatch_plan_inner(state, catalog, parent_uid, plan, routing_ms).await;
     let upstream = response.extensions().get::<UpstreamSummary>().cloned();
+    let sse_completed = response.extensions().get::<SseCompletedFlag>().cloned();
     let upstream_status = upstream.as_ref().and_then(|summary| summary.status_code);
     let upstream_outcome = upstream.as_ref().map_or_else(
         || {
@@ -59,6 +61,7 @@ pub(super) async fn dispatch_plan(
         upstream_status,
         upstream_outcome,
         downstream_status,
+        sse_completed,
     )
 }
 
@@ -145,7 +148,7 @@ pub(super) async fn dispatch_plan_inner(
 }
 
 /// Attempts Stages ④ & ⑤ preparation and upstream HTTP execution for one endpoint.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 async fn try_single_endpoint(
     state: &AppState,
     catalog: &Arc<RuntimeCatalog>,
@@ -218,7 +221,23 @@ async fn try_single_endpoint(
         }
     };
 
-    if state.probe_record.is_some() {
+    if let Some(ep_timeout) = endpoint.timeout_ms
+        && ep_timeout > 0
+    {
+        attempt_ctx.request.timeout_ms = Some(
+            attempt_ctx
+                .request
+                .timeout_ms
+                .map_or(ep_timeout, |cur| cur.min(ep_timeout)),
+        );
+    }
+    if let Some(ref ep_codes) = endpoint.retry_status_codes
+        && !ep_codes.is_empty()
+    {
+        attempt_ctx.request.retry_status_codes = Some(ep_codes.clone());
+    }
+
+    if state.probe_record.is_some() && model.model_type == ModelType::Chat {
         attempt_ctx
             .request
             .body
@@ -253,14 +272,15 @@ async fn try_single_endpoint(
     .await
 }
 
-/// Builds final outbound headers (with provider bearer fallback) and body (`stream_options`)
+/// Builds final outbound headers (with provider Bearer auth) and body (`stream_options`)
 /// by moving `body` and `headers` out of `attempt_ctx` without deep cloning.
 fn prepare_outbound_payload(
     attempt_ctx: &mut ScriptContext,
     api_key: &str,
 ) -> (BTreeMap<String, String>, Map<String, Value>) {
     let mut outbound_body = std::mem::take(&mut attempt_ctx.request.body);
-    if attempt_ctx.request.signals.is_stream
+    if attempt_ctx.request.model_type.auto_inject_stream_options()
+        && attempt_ctx.request.signals.is_stream
         && attempt_ctx.request.inject_stream_options
         && !outbound_body.contains_key("stream_options")
     {

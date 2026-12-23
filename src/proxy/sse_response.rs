@@ -18,6 +18,7 @@ use crate::catalog::RuntimeCatalog;
 use crate::models::{CompiledScriptUnit, ScriptContext};
 use crate::state::AppState;
 
+use super::headers::seed_passthrough_response_headers;
 use super::openai_error;
 use super::response_hooks::{
     apply_response_headers, response_hook_units, sanitized_upstream_context,
@@ -50,6 +51,7 @@ pub(super) async fn stream_sse_response(
         HeaderName::from_static("x-accel-buffering"),
         HeaderValue::from_static("no"),
     );
+    seed_passthrough_response_headers(upstream_res.headers(), &mut response_headers);
     let header_units = match response_hook_units(catalog, ctx, "onResponseHeaders") {
         Ok(units) => units,
         Err(err) => {
@@ -175,12 +177,15 @@ pub(super) async fn stream_sse_response(
     });
     let inspected_stream =
         InspectedByteStream::new(transformed_stream, meta, state.metrics.clone(), on_complete);
-    (
+    let completed_flag = inspected_stream.completed_flag();
+    let mut response = (
         status,
         response_headers,
         Body::from_stream(inspected_stream),
     )
-        .into_response()
+        .into_response();
+    response.extensions_mut().insert(completed_flag);
+    response
 }
 
 /// Buffers transformed SSE bytes through the first complete event, then resumes streaming the tail.

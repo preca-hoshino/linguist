@@ -20,6 +20,7 @@ use crate::state::AppState;
 use super::{AttemptOutcome, AttemptTimings, openai_error};
 use crate::proxy::response_hooks::{
     UpstreamErrorDecision, empty_completion_response, run_upstream_error_hooks,
+    sanitized_upstream_context,
 };
 use crate::proxy::telemetry::record_failed_attempt;
 
@@ -49,6 +50,8 @@ pub(super) async fn handle_upstream_http_error(
 ) -> AttemptOutcome {
     let status_u16 = status.as_u16();
     let elapsed_ms = t_start.elapsed().as_secs_f64() * 1000.0;
+    let upstream_meta =
+        sanitized_upstream_context(status, content_type.as_deref(), upstream_res.headers());
     let bytes = match upstream_res.bytes().await {
         Ok(bytes) => bytes,
         Err(err) => {
@@ -95,12 +98,15 @@ pub(super) async fn handle_upstream_http_error(
         .and_then(Value::as_str)
         .unwrap_or("upstream HTTP error")
         .to_string();
+    let raw_body_preview: String = String::from_utf8_lossy(&bytes).chars().take(8192).collect();
     let error_context = json!({
         "category": "http",
         "message": error_message,
         "statusCode": status_u16,
         "code": body.pointer("/error/code").cloned().unwrap_or(Value::Null),
         "type": body.pointer("/error/type").cloned().unwrap_or(Value::Null),
+        "rawBody": raw_body_preview,
+        "upstreamHeaders": upstream_meta.get("headers").cloned().unwrap_or(Value::Null),
     });
     let decision = match run_upstream_error_hooks(state, catalog, ctx, error_context).await {
         Ok(decision) => decision,

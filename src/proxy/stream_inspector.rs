@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use bytes::Bytes;
@@ -12,7 +13,7 @@ use serde_json::Value;
 use serde_json::value::RawValue;
 use uuid::Uuid;
 
-use crate::models::RequestLogRecord;
+use crate::models::{ModelType, RequestLogRecord};
 
 mod byte_stream;
 
@@ -41,6 +42,10 @@ pub struct InspectionMetadata {
     pub model_id: String,
     /// Matched route rule short-hash ID.
     pub route_rule_id: Option<String>,
+    /// Canonical model type for this attempt (`chat`, `rerank`, `embedding`, `decision`, `image`).
+    pub model_type: ModelType,
+    /// Optional human-readable route selection reason.
+    pub route_reason: Option<String>,
     /// Upstream HTTP status code.
     pub status_code: i32,
     /// Whether the response was streaming.
@@ -106,6 +111,36 @@ pub struct InspectedMetrics {
     pub token_source: String,
 }
 
+/// Shared completion signal flipped once an SSE stream emits `[DONE]` or a terminal `finish_reason`.
+#[derive(Debug, Clone, Default)]
+pub(super) struct SseCompletedFlag(Arc<AtomicBool>);
+
+impl SseCompletedFlag {
+    /// Creates an unset completion flag.
+    pub(super) fn new() -> Self {
+        Self(Arc::new(AtomicBool::new(false)))
+    }
+
+    /// Marks the SSE stream as logically complete.
+    pub(super) fn mark_completed(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    /// Returns whether the SSE stream already reached a logical completion marker.
+    pub(super) fn is_completed(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+/// Internal classification controlling how final telemetry status/outcome fields are recorded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FinalizationKind {
+    /// Normal EOF or upstream/gateway failure.
+    Standard,
+    /// Downstream client dropped the SSE stream before `[DONE]` or `finish_reason`.
+    ClientDisconnect,
+}
+
 /// Stateful incremental inspector processing raw SSE byte chunks or JSON responses.
 #[derive(Debug)]
 pub struct StreamTelemetryTracker {
@@ -119,6 +154,10 @@ pub struct StreamTelemetryTracker {
     t_last_token: Option<Instant>,
     /// Whether any streaming delta carried explicit reasoning text.
     saw_reasoning_delta: bool,
+    /// Whether the upstream SSE stream emitted a complete `data: [DONE]` marker.
+    saw_done: bool,
+    /// Optional shared flag notifying response-body finalization of logical SSE completion.
+    completed_flag: Option<SseCompletedFlag>,
     /// Accumulated output character count (used for fallback estimation).
     output_chars: usize,
     /// Extracted finish reason.
@@ -162,12 +201,32 @@ impl StreamTelemetryTracker {
             t_first_token: None,
             t_last_token: None,
             saw_reasoning_delta: false,
+            saw_done: false,
+            completed_flag: None,
             output_chars: 0,
             finish_reason: None,
             usage: None,
             raw_usage: None,
             extra_tokens: BTreeMap::new(),
             finalized: false,
+        }
+    }
+
+    /// Attaches a shared completion flag updated when `[DONE]` or a terminal `finish_reason` arrives.
+    pub(super) fn with_completed_flag(mut self, flag: SseCompletedFlag) -> Self {
+        self.completed_flag = Some(flag);
+        self
+    }
+
+    /// Returns whether the SSE stream already delivered `[DONE]` or a non-error `finish_reason`.
+    pub(super) fn is_logically_complete(&self) -> bool {
+        self.saw_done || self.finish_reason.as_deref().is_some_and(|r| r != "error")
+    }
+
+    /// Updates the shared completion flag when a logical completion marker is observed.
+    fn mark_logically_complete(&self) {
+        if let Some(flag) = &self.completed_flag {
+            flag.mark_completed();
         }
     }
 
@@ -274,40 +333,117 @@ impl StreamTelemetryTracker {
         }
     }
 
-    /// Inspects a complete non-streaming JSON response body, updates metrics, and
-    /// rewrites `"model"` if configured.
-    pub fn process_json_response(&mut self, raw_bytes: &[u8]) -> Bytes {
-        let now = Instant::now();
-
-        let Ok(mut val) = serde_json::from_slice::<Value>(raw_bytes) else {
-            return Bytes::copy_from_slice(raw_bytes);
+    /// Inspects a complete non-streaming JSON response body without allocating a full JSON DOM
+    /// for large payloads (e.g. `image` `b64_json` or high-dimensional `embedding` arrays),
+    /// updates telemetry metrics, and rewrites top-level `"model"` when configured.
+    pub fn process_json_response(&mut self, raw_bytes: Bytes) -> Bytes {
+        let Ok(json_str) = std::str::from_utf8(&raw_bytes) else {
+            return raw_bytes;
+        };
+        let Ok(probe) = serde_json::from_str::<JsonResponseProbe<'_>>(json_str) else {
+            return raw_bytes;
         };
 
-        self.extract_from_json_value(&val, now, false);
-
-        if self.meta.rewrite_response_model
-            && let Some(obj) = val.as_object_mut()
-            && obj.contains_key("model")
+        if self.meta.model_type == ModelType::Chat
+            && let Some(choices) = &probe.choices
         {
-            obj.insert(
-                "model".to_string(),
-                Value::String(self.meta.call_model_slug.clone()),
-            );
-            if let Ok(serialized) = serde_json::to_vec(&val) {
-                return Bytes::from(serialized);
+            for choice in choices {
+                if let Some(reason) = choice.finish_reason.filter(|r| !r.is_empty()) {
+                    self.finish_reason = Some(reason.to_string());
+                }
+                if let Some(raw_msg) = choice.message
+                    && let Ok(msg_val) = serde_json::from_str::<Value>(raw_msg.get())
+                {
+                    self.output_chars = self
+                        .output_chars
+                        .saturating_add(count_delta_chars(&msg_val));
+                }
             }
         }
 
-        Bytes::copy_from_slice(raw_bytes)
+        if let Some(raw_usage) = probe.usage
+            && let Ok(usage_val) = serde_json::from_str::<Value>(raw_usage.get())
+            && let Some(usage) = usage_val.as_object()
+        {
+            self.raw_usage = Some(Value::Object(usage.clone()));
+            self.record_usage_object(usage);
+        } else if let Some(raw_meta) = probe.meta {
+            self.record_meta_usage(raw_meta);
+        }
+
+        match self.meta.model_type {
+            ModelType::Image => {
+                if let Some(items) = &probe.data {
+                    self.extra_tokens
+                        .entry("images".to_string())
+                        .or_insert(i64::try_from(items.len()).unwrap_or(0));
+                }
+            }
+            ModelType::Rerank => {
+                if let Some(items) = &probe.results {
+                    self.extra_tokens
+                        .entry("results".to_string())
+                        .or_insert(i64::try_from(items.len()).unwrap_or(0));
+                }
+            }
+            ModelType::Embedding => {
+                if let Some(items) = &probe.data {
+                    self.extra_tokens
+                        .entry("embeddings".to_string())
+                        .or_insert(i64::try_from(items.len()).unwrap_or(0));
+                }
+            }
+            ModelType::Decision => {
+                let count = probe.data.as_ref().or(probe.results.as_ref()).map(Vec::len);
+                if let Some(count) = count {
+                    self.extra_tokens
+                        .entry("decisions".to_string())
+                        .or_insert(i64::try_from(count).unwrap_or(1));
+                }
+            }
+            ModelType::Chat => {}
+        }
+
+        if self.meta.rewrite_response_model
+            && let Some(rewritten) =
+                rewrite_top_level_model_json(json_str, &self.meta.call_model_slug)
+        {
+            return Bytes::from(rewritten.into_bytes());
+        }
+
+        raw_bytes
     }
 
     /// Finalizes timing and usage metrics and builds a `RequestLogRecord`.
     /// Returns `None` if already finalized.
-    #[allow(clippy::too_many_lines)]
     pub fn finalize(
         &mut self,
         error_message: Option<String>,
         response_body: Option<Value>,
+    ) -> Option<(InspectedMetrics, RequestLogRecord)> {
+        self.finalize_inner(error_message, response_body, FinalizationKind::Standard)
+    }
+
+    /// Finalizes telemetry for a mid-stream downstream disconnect without reporting HTTP 502
+    /// or blaming the upstream with `stream_error`.
+    pub(super) fn finalize_client_disconnect(
+        &mut self,
+        error_message: String,
+    ) -> Option<(InspectedMetrics, RequestLogRecord)> {
+        self.finalize_inner(
+            Some(error_message),
+            None,
+            FinalizationKind::ClientDisconnect,
+        )
+    }
+
+    /// Shared telemetry finalization path.
+    #[allow(clippy::too_many_lines)]
+    fn finalize_inner(
+        &mut self,
+        error_message: Option<String>,
+        response_body: Option<Value>,
+        kind: FinalizationKind,
     ) -> Option<(InspectedMetrics, RequestLogRecord)> {
         if self.finalized {
             return None;
@@ -330,18 +466,22 @@ impl StreamTelemetryTracker {
         };
 
         #[allow(clippy::cast_precision_loss)]
-        let decode_tps =
-            if self.meta.is_stream && generation_duration_ms >= 50.0 && decode_output >= 2 {
-                (decode_output as f64) / (generation_duration_ms / 1000.0)
-            } else {
-                0.0
-            };
-        #[allow(clippy::cast_precision_loss)]
-        let e2e_tps = if total_duration_ms > 0.1 && output > 0 {
-            (output as f64) / (total_duration_ms / 1000.0)
+        let decode_tps = if self.meta.model_type == ModelType::Chat
+            && self.meta.is_stream
+            && generation_duration_ms >= 50.0
+            && decode_output >= 2
+        {
+            (decode_output as f64) / (generation_duration_ms / 1000.0)
         } else {
             0.0
         };
+        #[allow(clippy::cast_precision_loss)]
+        let e2e_tps =
+            if self.meta.model_type == ModelType::Chat && total_duration_ms > 0.1 && output > 0 {
+                (output as f64) / (total_duration_ms / 1000.0)
+            } else {
+                0.0
+            };
 
         let metrics = InspectedMetrics {
             input_tokens: input,
@@ -373,27 +513,36 @@ impl StreamTelemetryTracker {
             provider_id: self.meta.provider_id.clone(),
             model_id: self.meta.model_id.clone(),
             route_rule_id: self.meta.route_rule_id.clone(),
+            model_type: self.meta.model_type.as_str().to_string(),
+            route_reason: self.meta.route_reason.clone(),
             is_stream: self.meta.is_stream,
             status_code: self.meta.status_code,
             upstream_status_code: Some(self.meta.status_code),
-            upstream_outcome: Some(if error_message.is_some() {
-                "stream_error".to_string()
-            } else if (200..300).contains(&self.meta.status_code) {
-                "success".to_string()
-            } else {
-                "http_error".to_string()
+            upstream_outcome: Some(match kind {
+                FinalizationKind::ClientDisconnect => "client_disconnected".to_string(),
+                FinalizationKind::Standard if error_message.is_some() => "stream_error".to_string(),
+                FinalizationKind::Standard if (200..300).contains(&self.meta.status_code) => {
+                    "success".to_string()
+                }
+                FinalizationKind::Standard => "http_error".to_string(),
             }),
-            downstream_status_code: Some(if error_message.is_some() {
-                502
-            } else {
-                self.meta.status_code
+            downstream_status_code: Some(match kind {
+                FinalizationKind::Standard
+                    if error_message.is_some() && (200..300).contains(&self.meta.status_code) =>
+                {
+                    502
+                }
+                FinalizationKind::ClientDisconnect | FinalizationKind::Standard => {
+                    self.meta.status_code
+                }
             }),
-            downstream_outcome: Some(if error_message.is_some() {
-                "error".to_string()
-            } else if (200..300).contains(&self.meta.status_code) {
-                "delivered".to_string()
-            } else {
-                "error".to_string()
+            downstream_outcome: Some(match kind {
+                FinalizationKind::ClientDisconnect => "disconnected".to_string(),
+                FinalizationKind::Standard if error_message.is_some() => "error".to_string(),
+                FinalizationKind::Standard if (200..300).contains(&self.meta.status_code) => {
+                    "delivered".to_string()
+                }
+                FinalizationKind::Standard => "error".to_string(),
             }),
             input_tokens: input,
             output_tokens: output,
@@ -467,6 +616,12 @@ impl StreamTelemetryTracker {
             );
         }
 
+        if self.meta.model_type == ModelType::Image
+            && self.extra_tokens.get("images").is_some_and(|&n| n > 0)
+        {
+            return (0, 0, 0, 0, 0, 0, "fallback_estimated".to_string());
+        }
+
         let est_in = if self.meta.estimated_input_chars > 0 {
             i64::try_from((self.meta.estimated_input_chars / 4).max(1)).unwrap_or(1)
         } else {
@@ -494,7 +649,12 @@ impl StreamTelemetryTracker {
         let Some(data_payload) = trimmed.strip_prefix("data:").map(str::trim_start) else {
             return;
         };
-        if data_payload == "[DONE]" || data_payload.is_empty() {
+        if data_payload == "[DONE]" {
+            self.saw_done = true;
+            self.mark_logically_complete();
+            return;
+        }
+        if data_payload.is_empty() {
             return;
         }
         if let Ok(probe) = serde_json::from_str::<SseChunkProbe<'_>>(data_payload) {
@@ -508,7 +668,12 @@ impl StreamTelemetryTracker {
         let trimmed = line.trim();
         let data_payload = trimmed.strip_prefix("data:").map(str::trim_start)?;
 
-        if data_payload == "[DONE]" || data_payload.is_empty() {
+        if data_payload == "[DONE]" {
+            self.saw_done = true;
+            self.mark_logically_complete();
+            return None;
+        }
+        if data_payload.is_empty() {
             return None;
         }
 
@@ -546,6 +711,9 @@ impl StreamTelemetryTracker {
             for choice in choices {
                 if let Some(reason) = choice.finish_reason.filter(|r| !r.is_empty()) {
                     self.finish_reason = Some(reason.to_string());
+                    if reason != "error" {
+                        self.mark_logically_complete();
+                    }
                 } else {
                     all_have_finish_reason = false;
                 }
@@ -585,18 +753,30 @@ impl StreamTelemetryTracker {
 
     /// Records `OpenAI` usage counters from a parsed `usage` JSON object.
     fn record_usage_object(&mut self, usage: &serde_json::Map<String, Value>) {
-        let input_tokens = usage
+        let mut input_tokens = usage
             .get("prompt_tokens")
+            .or_else(|| usage.get("input_tokens"))
             .and_then(Value::as_i64)
             .unwrap_or(0);
         let output_tokens = usage
             .get("completion_tokens")
+            .or_else(|| usage.get("output_tokens"))
             .and_then(Value::as_i64)
             .unwrap_or(0);
         let total_tokens = usage
             .get("total_tokens")
             .and_then(Value::as_i64)
             .unwrap_or_else(|| input_tokens.saturating_add(output_tokens));
+        // Some OpenAI-compatible rerank/embedding upstreams omit prompt_tokens and report total_tokens only.
+        if matches!(
+            self.meta.model_type,
+            ModelType::Embedding | ModelType::Rerank
+        ) && input_tokens == 0
+            && output_tokens == 0
+            && total_tokens > 0
+        {
+            input_tokens = total_tokens;
+        }
 
         let cache_read_tokens = usage
             .get("prompt_tokens_details")
@@ -651,6 +831,31 @@ impl StreamTelemetryTracker {
         });
     }
 
+    /// Extracts compatible `meta.tokens` and `meta.billed_units.search_units` when top-level `usage`
+    /// is absent (common across OpenAI-compatible rerank providers).
+    fn record_meta_usage(&mut self, raw_meta: &RawValue) {
+        let Ok(meta_val) = serde_json::from_str::<Value>(raw_meta.get()) else {
+            return;
+        };
+        let Some(meta) = meta_val.as_object() else {
+            return;
+        };
+        if let Some(search_units) = meta
+            .get("billed_units")
+            .and_then(|b| b.get("search_units"))
+            .and_then(Value::as_i64)
+            .filter(|&n| n > 0)
+        {
+            self.extra_tokens
+                .entry("search_units".to_string())
+                .or_insert(search_units);
+        }
+        if let Some(tokens) = meta.get("tokens").and_then(Value::as_object) {
+            self.raw_usage = Some(Value::Object(tokens.clone()));
+            self.record_usage_object(tokens);
+        }
+    }
+
     /// Extracts delta content length, first-token timestamp, finish reason, and usage
     /// counters from a parsed `OpenAI` JSON payload.
     fn extract_from_json_value(&mut self, val: &Value, now: Instant, is_sse: bool) {
@@ -660,6 +865,9 @@ impl StreamTelemetryTracker {
                     && !reason.is_empty()
                 {
                     self.finish_reason = Some(reason.to_string());
+                    if is_sse && reason != "error" {
+                        self.mark_logically_complete();
+                    }
                 }
 
                 if is_sse {
@@ -708,6 +916,38 @@ impl StreamTelemetryTracker {
             self.record_usage_object(usage);
         }
     }
+}
+
+/// Lightweight borrowed non-streaming JSON projection that skips large array payloads
+/// (such as `image` `b64_json` or high-dimensional `embedding` vectors) without DOM allocation.
+#[derive(Debug, Deserialize)]
+struct JsonResponseProbe<'a> {
+    /// Optional `choices` array (only inspected for `chat`).
+    #[serde(default, borrow)]
+    choices: Option<Vec<JsonChoiceProbe<'a>>>,
+    /// Optional raw `usage` object.
+    #[serde(default, borrow)]
+    usage: Option<&'a RawValue>,
+    /// Optional raw `meta` object (`meta.tokens` / `meta.billed_units`).
+    #[serde(default, borrow)]
+    meta: Option<&'a RawValue>,
+    /// Discarded elements of `data` used only to count items (`image`/`embedding`/`decision`).
+    #[serde(default)]
+    data: Option<Vec<serde::de::IgnoredAny>>,
+    /// Discarded elements of `results` used only to count items (`rerank`/`decision`).
+    #[serde(default)]
+    results: Option<Vec<serde::de::IgnoredAny>>,
+}
+
+/// Lightweight borrowed non-streaming choice projection.
+#[derive(Debug, Deserialize)]
+struct JsonChoiceProbe<'a> {
+    /// Optional finish reason.
+    #[serde(default, borrow)]
+    finish_reason: Option<&'a str>,
+    /// Optional raw assistant message object.
+    #[serde(default, borrow)]
+    message: Option<&'a RawValue>,
 }
 
 /// Lightweight borrowed SSE chunk projection avoiding full `serde_json::Value` DOM allocation.
@@ -910,6 +1150,8 @@ mod tests {
             provider_id: "prv_11111111".to_string(),
             model_id: "mdl_11111111".to_string(),
             route_rule_id: Some("rte_11111111".to_string()),
+            model_type: ModelType::Chat,
+            route_reason: None,
             status_code: 200,
             is_stream,
             rewrite_response_model: rewrite_model,
@@ -1037,9 +1279,9 @@ mod tests {
         // Non-streaming: ttft_ms and decode_tps stay 0.0, e2e_tps > 0.0
         let mut non_stream = StreamTelemetryTracker::new(test_meta(false, false));
         thread::sleep(Duration::from_millis(15));
-        let _ = non_stream.process_json_response(
+        let _ = non_stream.process_json_response(Bytes::from_static(
             br#"{"choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":10,"completion_tokens":20}}"#,
-        );
+        ));
         let ns_res = non_stream.finalize(None, None);
         assert!(ns_res.is_some());
         if let Some((ns_m, ns_record)) = ns_res {
@@ -1098,7 +1340,7 @@ mod tests {
     #[test]
     fn oversized_upstream_usage_does_not_overflow_telemetry() {
         let mut tracker = StreamTelemetryTracker::new(test_meta(false, false));
-        tracker.process_json_response(br#"{"choices":[],"usage":{"prompt_tokens":9223372036854775807,"completion_tokens":1}}"#);
+        tracker.process_json_response(Bytes::from_static(br#"{"choices":[],"usage":{"prompt_tokens":9223372036854775807,"completion_tokens":1}}"#));
         let result = tracker.finalize(None, None);
         assert!(result.is_some_and(|(metrics, _)| metrics.total_tokens == i64::MAX));
     }
@@ -1147,5 +1389,89 @@ mod tests {
             assert_eq!(metrics.input_tokens, 30); // 120 / 4
             assert_eq!(metrics.output_tokens, 4); // 16 / 4
         }
+    }
+
+    #[test]
+    fn finalize_preserves_non_2xx_status_on_error() {
+        let mut meta = test_meta(false, false);
+        meta.status_code = 504;
+        let mut tracker = StreamTelemetryTracker::new(meta);
+        let (_, record) = tracker
+            .finalize(Some("probe timeout".to_string()), None)
+            .unwrap();
+        assert_eq!(record.status_code, 504);
+        assert_eq!(record.downstream_status_code, Some(504));
+        assert_eq!(record.upstream_outcome.as_deref(), Some("stream_error"));
+    }
+
+    #[test]
+    fn done_marker_and_error_finish_reason_completion_semantics() {
+        let mut done_tracker = StreamTelemetryTracker::new(test_meta(true, false));
+        done_tracker.process_sse_chunk(b"data: [DONE]\n\n");
+        assert!(done_tracker.is_logically_complete());
+
+        let mut error_tracker = StreamTelemetryTracker::new(test_meta(true, false));
+        error_tracker.process_sse_chunk(
+            b"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"error\"}]}\n\n",
+        );
+        assert!(!error_tracker.is_logically_complete());
+    }
+
+    #[test]
+    fn non_chat_json_probe_extracts_counts_meta_usage_and_skips_image_tokens() {
+        // Rerank with meta.tokens + search_units
+        let mut rerank_meta = test_meta(false, true);
+        rerank_meta.model_type = ModelType::Rerank;
+        let mut rerank = StreamTelemetryTracker::new(rerank_meta);
+        let out = rerank.process_json_response(Bytes::from_static(
+            br#"{"model":"bge-reranker-v2-m3","results":[{"index":0,"relevance_score":0.9},{"index":1,"relevance_score":0.2}],"meta":{"tokens":{"input_tokens":42,"output_tokens":0},"billed_units":{"search_units":1}}}"#,
+        ));
+        assert!(String::from_utf8_lossy(&out).contains("\"model\":\"smart-coder\""));
+        let (_, rec) = rerank.finalize(None, None).unwrap();
+        assert_eq!(rec.input_tokens, 42);
+        assert_eq!(rec.output_tokens, 0);
+        assert_eq!(rec.total_tokens, 42);
+        assert_eq!(rec.token_source, "upstream_usage");
+        assert_eq!(rec.extra_tokens.get("results"), Some(&2));
+        assert_eq!(rec.extra_tokens.get("search_units"), Some(&1));
+
+        // Embedding with total_tokens only -> mapped to input_tokens
+        let mut embed_meta = test_meta(false, false);
+        embed_meta.model_type = ModelType::Embedding;
+        let mut embed = StreamTelemetryTracker::new(embed_meta);
+        let _ = embed.process_json_response(Bytes::from_static(
+            br#"{"data":[{"embedding":[0.1,0.2]}],"usage":{"total_tokens":128}}"#,
+        ));
+        let (_, rec) = embed.finalize(None, None).unwrap();
+        assert_eq!(rec.input_tokens, 128);
+        assert_eq!(rec.output_tokens, 0);
+        assert_eq!(rec.total_tokens, 128);
+        assert_eq!(rec.extra_tokens.get("embeddings"), Some(&1));
+
+        // Decision using results array fallback
+        let mut dec_meta = test_meta(false, false);
+        dec_meta.model_type = ModelType::Decision;
+        let mut dec = StreamTelemetryTracker::new(dec_meta);
+        let _ = dec.process_json_response(Bytes::from_static(
+            br#"{"results":[{"label":"allow","score":0.99}]}"#,
+        ));
+        let (_, rec) = dec.finalize(None, None).unwrap();
+        assert_eq!(rec.extra_tokens.get("decisions"), Some(&1));
+
+        // Image without usage -> 0 tokens (no prompt-char fallback), extra_tokens.images = 2
+        let mut img_meta = test_meta(false, true);
+        img_meta.model_type = ModelType::Image;
+        let raw_img = Bytes::from(format!(
+            r#"{{"created":1,"data":[{{"b64_json":"{}"}},{{"b64_json":"AAAA"}}]}}"#,
+            "A".repeat(4096)
+        ));
+        let mut img = StreamTelemetryTracker::new(img_meta);
+        let img_out = img.process_json_response(raw_img.clone());
+        assert_eq!(img_out, raw_img); // no top-level model => untouched zero-copy return
+        let (_, rec) = img.finalize(None, None).unwrap();
+        assert_eq!(rec.input_tokens, 0);
+        assert_eq!(rec.output_tokens, 0);
+        assert_eq!(rec.total_tokens, 0);
+        assert_eq!(rec.extra_tokens.get("images"), Some(&2));
     }
 }

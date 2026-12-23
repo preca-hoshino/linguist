@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use crate::catalog::RuntimeCatalog;
 use crate::models::{CompiledScriptUnit, ScriptContext};
+use crate::proxy::stream_inspector::SseCompletedFlag;
 use crate::state::AppState;
 
 /// Per-body stream wrapper that invokes `onFinalize` once delivery completes or disconnects.
@@ -33,6 +34,8 @@ struct FinalizeBodyState {
     upstream_outcome: String,
     /// Downstream HTTP status code returned to caller.
     downstream_status: u16,
+    /// Shared SSE completion marker preventing completed streams from logging as disconnected on drop.
+    sse_completed: Option<SseCompletedFlag>,
     /// Guards against running `onFinalize` more than once.
     finalized: bool,
 }
@@ -92,13 +95,32 @@ impl Drop for FinalizeBodyState {
             return;
         }
         self.finalized = true;
+        let completed = self
+            .sse_completed
+            .as_ref()
+            .is_some_and(SseCompletedFlag::is_completed)
+            && (200..300).contains(&self.downstream_status);
+        let outcome = if completed {
+            "delivered"
+        } else {
+            "disconnected"
+        };
         if let Ok(id) = Uuid::parse_str(&self.ctx.request.uid) {
             self.state.realtime.update_request(id, |item| {
-                item.phase = "failed".into();
+                item.phase = if completed { "completed" } else { "failed" }.into();
                 item.status_code = Some(self.downstream_status);
-                item.error_category = Some("disconnected".into());
+                if !completed {
+                    item.error_category = Some("disconnected".into());
+                }
             });
-            crate::health::record_outcome(&self.state, id, &self.ctx.project.id, "disconnected");
+            if !completed {
+                crate::health::record_outcome(
+                    &self.state,
+                    id,
+                    &self.ctx.project.id,
+                    "disconnected",
+                );
+            }
         }
         let state = self.state.clone();
         let catalog = Arc::clone(&self.catalog);
@@ -117,7 +139,7 @@ impl Drop for FinalizeBodyState {
                     upstream_status,
                     &upstream_outcome,
                     downstream_status,
-                    "disconnected",
+                    outcome,
                 )
                 .await
                 {
@@ -140,6 +162,7 @@ pub(super) fn finalize_response_body(
     upstream_status: Option<u16>,
     upstream_outcome: &str,
     downstream_status: u16,
+    sse_completed: Option<SseCompletedFlag>,
 ) -> Response {
     let (parts, body) = response.into_parts();
     let source: BoxStream<'static, Result<bytes::Bytes, std::io::Error>> = Box::pin(
@@ -156,6 +179,7 @@ pub(super) fn finalize_response_body(
             upstream_status,
             upstream_outcome: upstream_outcome.to_string(),
             downstream_status,
+            sse_completed,
             finalized: false,
         },
         |mut wrapped| async move {
@@ -244,6 +268,7 @@ pub(super) async fn run_finalize_hooks(
     let request = json!({
         "requestId": ctx.request.uid,
         "attempt": ctx.request.attempt,
+        "modelType": ctx.request.model_type.as_str(),
         "isStream": ctx.request.signals.is_stream,
         "project": &ctx.project,
         "callModel": &ctx.call_model,
@@ -350,4 +375,134 @@ fn finalize_hook_units<'a>(
             .filter(|unit| unit.hooks.iter().any(|hook| hook == "onFinalize")),
     );
     Ok(units)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use chrono::Utc;
+
+    use super::*;
+    use crate::models::{
+        EntityInfo, ModelType, RequestState, RouteState, ScriptStage,
+        extract_request_signals_for_type,
+    };
+
+    #[tokio::test]
+    #[allow(clippy::too_many_lines)]
+    async fn drop_with_completed_sse_flag_marks_live_request_completed() {
+        let state = AppState::new(
+            crate::config::AppConfig::default(),
+            Arc::new(arc_swap::ArcSwap::from_pointee(RuntimeCatalog::default())),
+            crate::metrics_cache::MetricsCache::new(&crate::config::MetricsConfig::default()),
+            crate::script_engine::ScriptEngine::new(crate::config::ScriptEngineConfig::default()),
+            None,
+            None,
+        )
+        .unwrap();
+        let req_id = Uuid::new_v4();
+        let now = Utc::now();
+        state.realtime.start_request(crate::realtime::LiveRequest {
+            request_uid: req_id,
+            attempt_uid: Some(req_id),
+            version: 1,
+            phase: "transferring".into(),
+            created_at: now,
+            updated_at: now,
+            project_id: "prj_1".into(),
+            project_slug: "pi".into(),
+            project_name: "Pi".into(),
+            project_icon: String::new(),
+            call_model_id: "cml_1".into(),
+            call_model_slug: "m".into(),
+            call_model_name: "M".into(),
+            call_model_icon: String::new(),
+            route_rule_id: None,
+            route_rule_name: None,
+            route_rule_icon: None,
+            provider_id: "prv_1".into(),
+            provider_slug: "p".into(),
+            provider_name: "P".into(),
+            provider_icon: String::new(),
+            model_id: "mdl_1".into(),
+            model_slug: "m".into(),
+            model_name: "M".into(),
+            model_icon: String::new(),
+            attempt_index: 1,
+            status_code: None,
+            error_category: None,
+            model_type: "chat".into(),
+            is_stream: true,
+        });
+        let flag = SseCompletedFlag::new();
+        flag.mark_completed();
+        let ctx = ScriptContext {
+            stage: ScriptStage::Provider,
+            project: EntityInfo {
+                id: "prj_1".into(),
+                slug: "pi".into(),
+                name: "Pi".into(),
+                icon: String::new(),
+                tags: Vec::new(),
+                meta: Map::new(),
+                model_type: None,
+            },
+            call_model: EntityInfo {
+                id: "cml_1".into(),
+                slug: "m".into(),
+                name: "M".into(),
+                icon: String::new(),
+                tags: Vec::new(),
+                meta: Map::new(),
+                model_type: Some(ModelType::Chat),
+            },
+            route_info: None,
+            provider: None,
+            model: None,
+            route: RouteState {
+                rule_id: None,
+                reason: None,
+                candidates: Vec::new(),
+                target: None,
+                fallbacks: Vec::new(),
+                continue_routing: false,
+                rewrite_response_model: false,
+            },
+            request: RequestState {
+                uid: req_id.to_string(),
+                attempt: 1,
+                model_type: ModelType::Chat,
+                url: String::new(),
+                headers: BTreeMap::new(),
+                body: Map::new(),
+                inject_stream_options: false,
+                timeout_ms: None,
+                retry_status_codes: None,
+                signals: extract_request_signals_for_type(ModelType::Chat, &Map::new()),
+            },
+            state: Map::new(),
+            reject: None,
+        };
+        let guard = FinalizeBodyState {
+            source: Box::pin(stream::pending()),
+            state: state.clone(),
+            catalog: Arc::new(RuntimeCatalog::default()),
+            ctx,
+            attempt_count: 1,
+            upstream_status: Some(200),
+            upstream_outcome: "success".into(),
+            downstream_status: 200,
+            sse_completed: Some(flag),
+            finalized: false,
+        };
+        drop(guard);
+
+        let live = state.realtime.live_requests();
+        let entry = live.iter().find(|r| r.request_uid == req_id).unwrap();
+        assert_eq!(entry.phase, "completed");
+        assert_eq!(entry.status_code, Some(200));
+        assert!(entry.error_category.is_none());
+    }
 }

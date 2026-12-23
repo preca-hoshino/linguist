@@ -14,8 +14,9 @@ use uuid::Uuid;
 use crate::catalog::RuntimeCatalog;
 use crate::metrics_cache::MetricsCache;
 use crate::models::{
-    RejectDirective, RequestState, RouteEndpoint, RouteState, ScriptContext, ScriptStage,
-    extract_request_signals,
+    CallModelConfig, CandidateItem, DeclarativeRouteConfig, DeclarativeRouteStrategy, ModelType,
+    ProjectConfig, RejectDirective, RequestState, RouteEndpoint, RouteRuleConfig, RouteState,
+    ScriptContext, ScriptStage, extract_request_signals_for_type,
 };
 use crate::script_engine::ScriptEngine;
 
@@ -148,6 +149,12 @@ pub(crate) enum RouteDecision {
         /// Ordered fallback endpoints.
         #[serde(default)]
         fallbacks: Vec<RouteEndpoint>,
+        /// Optional human-readable selection reason persisted on logs.
+        #[serde(default)]
+        reason: Option<String>,
+        /// Optional override for rewriting response `model` back to `callModel.slug`.
+        #[serde(default)]
+        rewrite_response_model: Option<bool>,
         /// Optional route state patch.
         #[serde(default)]
         state_patch: Option<Map<String, Value>>,
@@ -197,6 +204,7 @@ pub async fn run_routing_stages(
     engine: &ScriptEngine,
     request_uid: Uuid,
     project_id: &str,
+    model_type: ModelType,
     requested_model: &str,
     incoming_body: Map<String, Value>,
     incoming_headers: BTreeMap<String, String>,
@@ -212,7 +220,40 @@ pub async fn run_routing_stages(
         }));
     };
 
-    let mut candidates = catalog.build_all_candidates(|pid, mid| metrics.get_metrics(pid, mid));
+    if !project.allowed_model_types.is_empty() && !project.allowed_model_types.contains(&model_type)
+    {
+        return Ok(StageOutcome::Rejected(RejectDirective {
+            status_code: 403,
+            message: format!(
+                "Project '{}' does not allow '{}' model requests",
+                project.slug,
+                model_type.as_str()
+            ),
+        }));
+    }
+
+    if call_model.model_type != model_type {
+        return Ok(StageOutcome::Rejected(RejectDirective {
+            status_code: 400,
+            message: format!(
+                "Call model '{}' is of type '{}'; please call /model/{}{}",
+                call_model.slug,
+                call_model.model_type.as_str(),
+                project.slug,
+                call_model.model_type.endpoint_suffix()
+            ),
+        }));
+    }
+
+    if let Err(reason) = model_type.validate_ingress_body(&incoming_body) {
+        return Ok(StageOutcome::Rejected(RejectDirective {
+            status_code: 400,
+            message: reason.to_string(),
+        }));
+    }
+
+    let mut candidates =
+        catalog.build_candidates_for_type(model_type, |pid, mid| metrics.get_metrics(pid, mid));
     let health = metrics.health.load_full();
     candidates.retain_mut(|candidate| {
         if let Some(entry) = health.get(&candidate.provider.id) {
@@ -223,7 +264,7 @@ pub async fn run_routing_stages(
         }
         true
     });
-    let signals = extract_request_signals(&incoming_body);
+    let signals = extract_request_signals_for_type(model_type, &incoming_body);
     let mut headers = BTreeMap::new();
     headers.insert("content-type".to_string(), "application/json".to_string());
 
@@ -236,6 +277,7 @@ pub async fn run_routing_stages(
         model: None,
         route: RouteState {
             rule_id: None,
+            reason: None,
             candidates,
             target: None,
             fallbacks: Vec::new(),
@@ -245,10 +287,11 @@ pub async fn run_routing_stages(
         request: RequestState {
             uid: request_uid.to_string(),
             attempt: 1,
+            model_type,
             url: String::new(),
             headers,
             body: incoming_body,
-            inject_stream_options: true,
+            inject_stream_options: model_type.auto_inject_stream_options(),
             timeout_ms: None,
             retry_status_codes: None,
             signals,
@@ -257,11 +300,12 @@ pub async fn run_routing_stages(
         reject: None,
     };
 
-    let (ctx, constraints, ingress_exit) = run_ingress_hooks(
+    let (ctx, constraints, ingress_headers, ingress_exit) = run_ingress_hooks(
         catalog,
         engine,
         project,
         call_model,
+        model_type,
         request_uid,
         incoming_headers,
         ctx,
@@ -286,17 +330,21 @@ pub async fn run_routing_stages(
         engine,
         project,
         call_model,
+        model_type,
+        request_uid,
+        &ingress_headers,
         ctx,
         &constraints,
         &health,
+        None,
     )
     .await;
-    let (ctx, selected_rule) = match route_result {
+    let (mut ctx, selected_rule) = match route_result {
         Ok(result) => result,
         Err(RouteHookError::Rejected(reject)) => return Ok(StageOutcome::Rejected(reject)),
         Err(RouteHookError::Failed(error)) => return Err(error),
     };
-    let Some((rule_id, target, fallbacks)) = selected_rule else {
+    let Some(selection) = selected_rule else {
         if health.values().any(|p| p.suspended) && ctx.route.candidates.is_empty() {
             return Ok(StageOutcome::Rejected(RejectDirective {
                 status_code: 503,
@@ -306,18 +354,20 @@ pub async fn run_routing_stages(
         return Ok(StageOutcome::Rejected(RejectDirective {
             status_code: 404,
             message: format!(
-                "No enabled route selected a target model for '{project_id}/{requested_model}'"
+                "No enabled route selected a '{}' target model for '{project_id}/{requested_model}'",
+                model_type.as_str()
             ),
         }));
     };
 
-    let mut ctx = ctx;
-    ctx.route.rule_id = Some(rule_id);
-    ctx.route.target = Some(target.clone());
-    ctx.route.fallbacks.clone_from(&fallbacks);
+    ctx.route.rule_id = Some(selection.rule_id);
+    ctx.route.reason = selection.reason;
+    ctx.route.rewrite_response_model = selection.rewrite_response_model;
+    ctx.route.target = Some(selection.target.clone());
+    ctx.route.fallbacks.clone_from(&selection.fallbacks);
 
-    let mut endpoints = Vec::with_capacity(1 + fallbacks.len());
-    for endpoint in std::iter::once(&target).chain(&fallbacks) {
+    let mut endpoints = Vec::with_capacity(1 + selection.fallbacks.len());
+    for endpoint in std::iter::once(&selection.target).chain(&selection.fallbacks) {
         endpoints.extend(std::iter::repeat_n(
             endpoint.clone(),
             usize::from(endpoint.max_attempts),
@@ -334,18 +384,25 @@ pub async fn run_routing_stages(
 }
 
 /// Executes `onIngress` hooks across project and call-model scopes.
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 async fn run_ingress_hooks(
     catalog: &RuntimeCatalog,
     engine: &ScriptEngine,
-    project: &crate::models::ProjectConfig,
-    call_model: &crate::models::CallModelConfig,
+    project: &ProjectConfig,
+    call_model: &CallModelConfig,
+    model_type: ModelType,
     request_uid: Uuid,
     incoming_headers: BTreeMap<String, String>,
     mut ctx: ScriptContext,
-) -> Result<(ScriptContext, IngressConstraints, IngressExit)> {
+) -> Result<(
+    ScriptContext,
+    IngressConstraints,
+    BTreeMap<String, String>,
+    IngressExit,
+)> {
     let mut constraints = IngressConstraints::default();
     let mut ingress_headers = incoming_headers;
+    let ingress_path = format!("/model/{}{}", project.slug, model_type.endpoint_suffix());
     for (scope, entity_id, units) in [
         (
             "project",
@@ -366,11 +423,12 @@ async fn run_ingress_hooks(
                 "request": {
                     "requestId": request_uid.to_string(),
                     "attempt": 1,
+                    "modelType": model_type.as_str(),
                     "isStream": ctx.request.signals.is_stream,
                     "project": project.to_entity_info(),
                     "callModel": call_model.to_entity_info(),
                     "method": "POST",
-                    "path": format!("/model/{}/v1/chat/completions", project.slug),
+                    "path": &ingress_path,
                     "headers": &ingress_headers,
                     "body": &ctx.request.body,
                 },
@@ -418,6 +476,7 @@ async fn run_ingress_hooks(
                     return Ok((
                         ctx,
                         constraints,
+                        ingress_headers,
                         IngressExit::Rejected(RejectDirective {
                             status_code,
                             message,
@@ -434,6 +493,7 @@ async fn run_ingress_hooks(
                     return Ok((
                         ctx,
                         constraints,
+                        ingress_headers,
                         IngressExit::RespondLocal(LocalResponse {
                             status_code,
                             headers,
@@ -444,8 +504,8 @@ async fn run_ingress_hooks(
             }
         }
     }
-    ctx.request.signals = extract_request_signals(&ctx.request.body);
-    Ok((ctx, constraints, IngressExit::Continue))
+    ctx.request.signals = extract_request_signals_for_type(model_type, &ctx.request.body);
+    Ok((ctx, constraints, ingress_headers, IngressExit::Continue))
 }
 
 /// Applies a validated request header, body, and timeout patch (`null` removes keys).
@@ -595,23 +655,294 @@ enum RouteHookError {
     Failed(anyhow::Error),
 }
 
-/// Executes enabled `onRoute` rules in position order until one selects a route or rejects.
-#[allow(clippy::too_many_lines)]
+/// Selected route output produced by either declarative or script routing.
+struct RouteSelection {
+    /// Winning route rule ID.
+    rule_id: String,
+    /// Primary upstream target endpoint.
+    target: RouteEndpoint,
+    /// Ordered fallback target endpoints.
+    fallbacks: Vec<RouteEndpoint>,
+    /// Optional human-readable selection reason persisted on logs.
+    reason: Option<String>,
+    /// Whether response `model` field should be rewritten back to `callModel.slug`.
+    rewrite_response_model: bool,
+}
+
+/// Evaluates whether a call model identifier/slug matches a declarative pattern (`*` or trailing `*`).
+fn matches_pattern(pattern: &str, id: &str, slug: &str) -> bool {
+    let p = pattern.trim();
+    if p.is_empty() || p == "*" {
+        return true;
+    }
+    if let Some(prefix) = p.strip_suffix('*') {
+        id.starts_with(prefix) || slug.starts_with(prefix)
+    } else {
+        id == p || slug == p
+    }
+}
+
+/// Evaluates whether a declarative route's `match` block matches the incoming request.
+fn matches_declarative_predicate(
+    cfg: &DeclarativeRouteConfig,
+    project: &ProjectConfig,
+    call_model: &CallModelConfig,
+    is_stream: bool,
+) -> bool {
+    let m = &cfg.match_rule;
+    if !m.projects.is_empty()
+        && !m
+            .projects
+            .iter()
+            .any(|p| matches_pattern(p, &project.id, &project.slug))
+    {
+        return false;
+    }
+    if !m.call_models.is_empty()
+        && !m
+            .call_models
+            .iter()
+            .any(|p| matches_pattern(p, &call_model.id, &call_model.slug))
+    {
+        return false;
+    }
+    if let Some(want_stream) = m.only_when_stream
+        && is_stream != want_stream
+    {
+        return false;
+    }
+    true
+}
+
+/// Evaluates a zero-VM declarative route rule against the filtered candidate pool.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn evaluate_declarative_route(
+    rule: &RouteRuleConfig,
+    cfg: &DeclarativeRouteConfig,
+    project: &ProjectConfig,
+    call_model: &CallModelConfig,
+    is_stream: bool,
+    request_uid: Uuid,
+    candidates: &[&CandidateItem],
+    constraints: &IngressConstraints,
+    health: &crate::health::Directory,
+) -> DeclarativeEvalOutcome {
+    if !matches_declarative_predicate(cfg, project, call_model, is_stream) {
+        return DeclarativeEvalOutcome::SkippedByMatch;
+    }
+
+    let required_tags = &cfg.match_rule.require_model_tags;
+    let has_required_tags = |c: &CandidateItem| {
+        required_tags
+            .iter()
+            .all(|tag| c.model.tags.iter().any(|t| t == tag))
+    };
+
+    let mut ranked: Vec<(&CandidateItem, RouteEndpoint, u32)> = Vec::new();
+    let mut had_suspended_explicit = false;
+
+    if cfg.targets.is_empty() {
+        for &cand in candidates {
+            if !has_required_tags(cand) {
+                continue;
+            }
+            ranked.push((
+                cand,
+                RouteEndpoint {
+                    provider_id: cand.provider.id.clone(),
+                    model_id: cand.model.id.clone(),
+                    max_attempts: 1,
+                    timeout_ms: None,
+                    retry_status_codes: None,
+                },
+                100,
+            ));
+        }
+    } else {
+        for target in &cfg.targets {
+            if health.get(&target.provider_id).is_some_and(|h| h.suspended) {
+                had_suspended_explicit = true;
+                continue;
+            }
+            let Some(&cand) = candidates
+                .iter()
+                .find(|c| c.provider.id == target.provider_id && c.model.id == target.model_id)
+            else {
+                continue;
+            };
+            if !has_required_tags(cand) {
+                continue;
+            }
+            ranked.push((
+                cand,
+                RouteEndpoint {
+                    provider_id: target.provider_id.clone(),
+                    model_id: target.model_id.clone(),
+                    max_attempts: target.max_attempts.clamp(1, 5),
+                    timeout_ms: target.timeout_ms,
+                    retry_status_codes: target.retry_status_codes.clone(),
+                },
+                target.weight,
+            ));
+        }
+    }
+
+    if ranked.is_empty() {
+        return if had_suspended_explicit {
+            DeclarativeEvalOutcome::AllSuspended
+        } else {
+            DeclarativeEvalOutcome::NoEligibleCandidates
+        };
+    }
+
+    let strategy_label = match &cfg.strategy {
+        DeclarativeRouteStrategy::Priority => "priority",
+        DeclarativeRouteStrategy::LowestLatency { metric } => {
+            let use_p95 = metric.as_deref() == Some("p95");
+            ranked.sort_by(|(a, _, _), (b, _, _)| {
+                let lat = |c: &CandidateItem| {
+                    let primary = if use_p95 {
+                        c.metrics.p95_latency_ms
+                    } else {
+                        c.metrics.avg_latency_ms
+                    };
+                    let val = primary.or(c.metrics.avg_ttft_ms);
+                    match val {
+                        Some(v) if c.metrics.sample_count > 0 && v > 0.0 => v,
+                        _ => f64::INFINITY,
+                    }
+                };
+                lat(a).total_cmp(&lat(b)).then_with(|| {
+                    a.metrics
+                        .error_rate
+                        .unwrap_or(0.0)
+                        .total_cmp(&b.metrics.error_rate.unwrap_or(0.0))
+                })
+            });
+            if use_p95 {
+                "lowest_latency_p95"
+            } else {
+                "lowest_latency_avg"
+            }
+        }
+        DeclarativeRouteStrategy::FastestTps => {
+            ranked.sort_by(|(a, _, _), (b, _, _)| {
+                let tps = |c: &CandidateItem| {
+                    c.metrics
+                        .avg_decode_tps
+                        .filter(|v| *v > 0.0)
+                        .unwrap_or(-1.0)
+                };
+                tps(b).total_cmp(&tps(a)).then_with(|| {
+                    a.metrics
+                        .error_rate
+                        .unwrap_or(0.0)
+                        .total_cmp(&b.metrics.error_rate.unwrap_or(0.0))
+                })
+            });
+            "fastest_tps"
+        }
+        DeclarativeRouteStrategy::LowestErrorRate => {
+            ranked.sort_by(|(a, _, _), (b, _, _)| {
+                a.metrics
+                    .error_rate
+                    .unwrap_or(0.0)
+                    .total_cmp(&b.metrics.error_rate.unwrap_or(0.0))
+                    .then_with(|| {
+                        a.metrics
+                            .avg_latency_ms
+                            .unwrap_or(f64::INFINITY)
+                            .total_cmp(&b.metrics.avg_latency_ms.unwrap_or(f64::INFINITY))
+                    })
+            });
+            "lowest_error_rate"
+        }
+        DeclarativeRouteStrategy::Weighted => {
+            let total_weight: u64 = ranked.iter().map(|(_, _, w)| u64::from(*w)).sum();
+            if total_weight > 0 {
+                let seed = u128::from_be_bytes(*request_uid.as_bytes());
+                let ticket = u64::try_from(seed % u128::from(total_weight)).unwrap_or(0);
+                let mut acc = 0u64;
+                let mut winner_idx = 0usize;
+                for (i, (_, _, w)) in ranked.iter().enumerate() {
+                    acc = acc.saturating_add(u64::from(*w));
+                    if ticket < acc {
+                        winner_idx = i;
+                        break;
+                    }
+                }
+                let primary = ranked.remove(winner_idx);
+                ranked.sort_by(|(_, _, wa), (_, _, wb)| wb.cmp(wa));
+                ranked.insert(0, primary);
+            }
+            "weighted"
+        }
+    };
+
+    let max_fallbacks = usize::from(cfg.max_fallbacks.unwrap_or(3));
+    let mut endpoints: Vec<RouteEndpoint> = ranked
+        .into_iter()
+        .take(1 + max_fallbacks)
+        .map(|(_, ep, _)| ep)
+        .collect();
+
+    // Respect ingress max_attempts budget cleanly without throwing errors for declarative routes.
+    if let Some(budget) = constraints.max_attempts {
+        let mut remaining = budget;
+        let mut budgeted = Vec::new();
+        for mut ep in endpoints {
+            if remaining == 0 {
+                break;
+            }
+            ep.max_attempts = ep.max_attempts.min(remaining).max(1);
+            remaining = remaining.saturating_sub(ep.max_attempts);
+            budgeted.push(ep);
+        }
+        endpoints = budgeted;
+    }
+
+    let mut iter = endpoints.into_iter();
+    let Some(target) = iter.next() else {
+        return DeclarativeEvalOutcome::NoEligibleCandidates;
+    };
+    let fallbacks: Vec<RouteEndpoint> = iter.collect();
+    DeclarativeEvalOutcome::Selected(RouteSelection {
+        rule_id: rule.id.clone(),
+        target,
+        fallbacks,
+        reason: Some(format!("declarative:{}:{strategy_label}", rule.slug)),
+        rewrite_response_model: cfg.rewrite_response_model,
+    })
+}
+
+/// Result of evaluating a single declarative route rule.
+enum DeclarativeEvalOutcome {
+    /// Request did not match `routeConfig.match`.
+    SkippedByMatch,
+    /// Rule matched, but no enabled/eligible candidates exist in the pool.
+    NoEligibleCandidates,
+    /// All explicit targets in this rule are currently suspended.
+    AllSuspended,
+    /// Rule selected a valid primary + fallback route.
+    Selected(RouteSelection),
+}
+
+/// Executes enabled routes (declarative zero-VM or `onRoute` scripts) in position order until
+/// one selects a route or rejects.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 async fn run_route_hooks(
     catalog: &RuntimeCatalog,
     engine: &ScriptEngine,
-    project: &crate::models::ProjectConfig,
-    call_model: &crate::models::CallModelConfig,
+    project: &ProjectConfig,
+    call_model: &CallModelConfig,
+    model_type: ModelType,
+    request_uid: Uuid,
+    ingress_headers: &BTreeMap<String, String>,
     mut ctx: ScriptContext,
     constraints: &IngressConstraints,
     health: &crate::health::Directory,
-) -> std::result::Result<
-    (
-        ScriptContext,
-        Option<(String, RouteEndpoint, Vec<RouteEndpoint>)>,
-    ),
-    RouteHookError,
-> {
+    mut trace: Option<&mut Vec<Value>>,
+) -> std::result::Result<(ScriptContext, Option<RouteSelection>), RouteHookError> {
     let candidates: Vec<_> = ctx
         .route
         .candidates
@@ -623,21 +954,161 @@ async fn run_route_hooks(
                 .is_none_or(|allowed| allowed.contains(&candidate.provider.id))
         })
         .collect();
-    let mut selected = None;
+    let route_path = format!("/model/{}{}", project.slug, model_type.endpoint_suffix());
+    let mut selected: Option<RouteSelection> = None;
     let mut blocked = false;
     for rule in catalog.routes.iter().filter(|rule| rule.enabled) {
-        let mut skip_rule = false;
-        for unit in rule
+        // O(1) zero-VM model_type scope short-circuit.
+        if let Some(rule_mt) = rule.model_type
+            && rule_mt != model_type
+        {
+            if let Some(t) = trace.as_deref_mut() {
+                t.push(json!({
+                    "ruleId": rule.id,
+                    "slug": rule.slug,
+                    "name": rule.name,
+                    "modelType": rule_mt.as_str(),
+                    "mode": if rule.route_config.is_some() { "declarative" } else { "script" },
+                    "outcome": "skipped_by_type",
+                    "detail": format!("Route scoped to '{}', request is '{}'", rule_mt.as_str(), model_type.as_str()),
+                }));
+            }
+            continue;
+        }
+
+        let route_units: Vec<_> = rule
             .compiled
             .units
             .iter()
             .filter(|unit| unit.hooks.iter().any(|hook| hook == "onRoute"))
+            .collect();
+
+        // Pure declarative route (zero VM entry!).
+        if route_units.is_empty() {
+            if let Some(cfg) = rule.route_config.as_ref() {
+                match evaluate_declarative_route(
+                    rule,
+                    cfg,
+                    project,
+                    call_model,
+                    ctx.request.signals.is_stream,
+                    request_uid,
+                    &candidates,
+                    constraints,
+                    health,
+                ) {
+                    DeclarativeEvalOutcome::SkippedByMatch => {
+                        if let Some(t) = trace.as_deref_mut() {
+                            t.push(json!({
+                                "ruleId": rule.id,
+                                "slug": rule.slug,
+                                "name": rule.name,
+                                "modelType": rule.model_type.map(ModelType::as_str),
+                                "mode": "declarative",
+                                "outcome": "skipped_by_match",
+                                "detail": "Request did not match declarative project/callModel/stream filters",
+                            }));
+                        }
+                    }
+                    DeclarativeEvalOutcome::NoEligibleCandidates => {
+                        if let Some(t) = trace.as_deref_mut() {
+                            t.push(json!({
+                                "ruleId": rule.id,
+                                "slug": rule.slug,
+                                "name": rule.name,
+                                "modelType": rule.model_type.map(ModelType::as_str),
+                                "mode": "declarative",
+                                "outcome": "skipped_by_no_candidates",
+                                "detail": "No eligible upstream candidates matched configured targets/tags",
+                            }));
+                        }
+                    }
+                    DeclarativeEvalOutcome::AllSuspended => {
+                        blocked = true;
+                        if let Some(t) = trace.as_deref_mut() {
+                            t.push(json!({
+                                "ruleId": rule.id,
+                                "slug": rule.slug,
+                                "name": rule.name,
+                                "modelType": rule.model_type.map(ModelType::as_str),
+                                "mode": "declarative",
+                                "outcome": "all_suspended",
+                                "detail": "All configured target providers are suspended",
+                            }));
+                        }
+                    }
+                    DeclarativeEvalOutcome::Selected(sel) => {
+                        validate_route_selection(
+                            catalog,
+                            model_type,
+                            &candidates,
+                            &sel.target,
+                            &sel.fallbacks,
+                            constraints,
+                        )
+                        .with_context(|| {
+                            format!(
+                                "declarative route '{}' ('{}') selected an invalid route",
+                                rule.name, rule.id
+                            )
+                        })
+                        .map_err(RouteHookError::Failed)?;
+                        if let Some(t) = trace.as_deref_mut() {
+                            t.push(json!({
+                                "ruleId": rule.id,
+                                "slug": rule.slug,
+                                "name": rule.name,
+                                "modelType": rule.model_type.map(ModelType::as_str),
+                                "mode": "declarative",
+                                "outcome": "selected",
+                                "detail": sel.reason.as_deref().unwrap_or("declarative"),
+                                "target": &sel.target,
+                                "fallbacks": &sel.fallbacks,
+                            }));
+                        }
+                        selected = Some(sel);
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+
+        // Optional declarative match pre-filter even when script hooks exist.
+        if let Some(cfg) = rule.route_config.as_ref()
+            && !matches_declarative_predicate(
+                cfg,
+                project,
+                call_model,
+                ctx.request.signals.is_stream,
+            )
         {
+            if let Some(t) = trace.as_deref_mut() {
+                t.push(json!({
+                    "ruleId": rule.id,
+                    "slug": rule.slug,
+                    "name": rule.name,
+                    "modelType": rule.model_type.map(ModelType::as_str),
+                    "mode": "hybrid",
+                    "outcome": "skipped_by_match",
+                    "detail": "Skipped script execution via declarative match pre-filter",
+                }));
+            }
+            continue;
+        }
+
+        let mut skip_rule = false;
+        let mut script_outcome_recorded = false;
+        for unit in route_units {
             let context = json!({
                 "request": {
                     "requestId": ctx.request.uid,
                     "attempt": 1,
+                    "modelType": model_type.as_str(),
                     "isStream": ctx.request.signals.is_stream,
+                    "path": &route_path,
+                    "headers": ingress_headers,
+                    "signals": &ctx.request.signals,
                     "project": project.to_entity_info(),
                     "callModel": call_model.to_entity_info(),
                     "body": &ctx.request.body,
@@ -674,11 +1145,25 @@ async fn run_route_hooks(
                         ctx.state.extend(patch);
                     }
                     skip_rule = true;
+                    script_outcome_recorded = true;
+                    if let Some(t) = trace.as_deref_mut() {
+                        t.push(json!({
+                            "ruleId": rule.id,
+                            "slug": rule.slug,
+                            "name": rule.name,
+                            "modelType": rule.model_type.map(ModelType::as_str),
+                            "mode": "script",
+                            "outcome": "script_skip",
+                            "detail": format!("Script '{}' returned skip", unit.name),
+                        }));
+                    }
                     break;
                 }
                 RouteDecision::SelectRoute {
                     target,
                     fallbacks,
+                    reason,
+                    rewrite_response_model,
                     state_patch,
                 } => {
                     if let Some(patch) = state_patch {
@@ -691,13 +1176,56 @@ async fn run_route_hooks(
                         .filter(|ep| !health.get(&ep.provider_id).is_some_and(|v| v.suspended));
                     let Some(target) = available.next() else {
                         blocked = true;
+                        script_outcome_recorded = true;
+                        if let Some(t) = trace.as_deref_mut() {
+                            t.push(json!({
+                                "ruleId": rule.id,
+                                "slug": rule.slug,
+                                "name": rule.name,
+                                "modelType": rule.model_type.map(ModelType::as_str),
+                                "mode": "script",
+                                "outcome": "all_suspended",
+                                "detail": "Selected targets are all suspended",
+                            }));
+                        }
                         break;
                     };
                     let fallbacks: Vec<_> = available.collect();
-                    validate_route_selection(catalog, &candidates, &target, &fallbacks, constraints)
-                        .with_context(|| format!("route '{}' ('{}'), script '{}' ('{}'), hook onRoute selected an invalid route", rule.name, rule.id, unit.name, unit.id))
-                        .map_err(RouteHookError::Failed)?;
-                    selected = Some((rule.id.clone(), target, fallbacks));
+                    validate_route_selection(
+                        catalog,
+                        model_type,
+                        &candidates,
+                        &target,
+                        &fallbacks,
+                        constraints,
+                    )
+                    .with_context(|| format!("route '{}' ('{}'), script '{}' ('{}'), hook onRoute selected an invalid route", rule.name, rule.id, unit.name, unit.id))
+                    .map_err(RouteHookError::Failed)?;
+                    let effective_reason = reason
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| Some(format!("script:{}", rule.slug)));
+                    script_outcome_recorded = true;
+                    if let Some(t) = trace.as_deref_mut() {
+                        t.push(json!({
+                            "ruleId": rule.id,
+                            "slug": rule.slug,
+                            "name": rule.name,
+                            "modelType": rule.model_type.map(ModelType::as_str),
+                            "mode": "script",
+                            "outcome": "selected",
+                            "detail": effective_reason.as_deref().unwrap_or("script"),
+                            "target": &target,
+                            "fallbacks": &fallbacks,
+                        }));
+                    }
+                    selected = Some(RouteSelection {
+                        rule_id: rule.id.clone(),
+                        target,
+                        fallbacks,
+                        reason: effective_reason,
+                        rewrite_response_model: rewrite_response_model.unwrap_or(true),
+                    });
                     break;
                 }
                 RouteDecision::Reject {
@@ -705,6 +1233,17 @@ async fn run_route_hooks(
                     message,
                 } => {
                     validate_error_status(status_code).with_context(|| format!("route '{}' ('{}'), script '{}' ('{}'), hook onRoute reject action is invalid", rule.name, rule.id, unit.name, unit.id)).map_err(RouteHookError::Failed)?;
+                    if let Some(t) = trace.as_deref_mut() {
+                        t.push(json!({
+                            "ruleId": rule.id,
+                            "slug": rule.slug,
+                            "name": rule.name,
+                            "modelType": rule.model_type.map(ModelType::as_str),
+                            "mode": "script",
+                            "outcome": "rejected",
+                            "detail": format!("HTTP {status_code}: {message}"),
+                        }));
+                    }
                     return Err(RouteHookError::Rejected(RejectDirective {
                         status_code,
                         message,
@@ -714,6 +1253,20 @@ async fn run_route_hooks(
             if selected.is_some() {
                 break;
             }
+        }
+        if !script_outcome_recorded
+            && selected.is_none()
+            && let Some(t) = trace.as_deref_mut()
+        {
+            t.push(json!({
+                "ruleId": rule.id,
+                "slug": rule.slug,
+                "name": rule.name,
+                "modelType": rule.model_type.map(ModelType::as_str),
+                "mode": "script",
+                "outcome": "script_continue",
+                "detail": "Script returned undefined / continue without selecting a route",
+            }));
         }
         if selected.is_some() {
             break;
@@ -726,24 +1279,26 @@ async fn run_route_hooks(
             message: "Selected upstream providers are suspended".into(),
         }));
     }
-    if let Some((_, ref target, ref fallbacks)) = selected {
+    if let Some(ref sel) = selected {
         ctx.route.candidates.retain(|candidate| {
             constraints
                 .allowed_provider_ids
                 .as_ref()
                 .is_none_or(|allowed| allowed.contains(&candidate.provider.id))
         });
-        ctx.route.target = Some(target.clone());
-        ctx.route.fallbacks.clone_from(fallbacks);
-        ctx.route.rewrite_response_model = true;
+        ctx.route.target = Some(sel.target.clone());
+        ctx.route.fallbacks.clone_from(&sel.fallbacks);
+        ctx.route.reason.clone_from(&sel.reason);
+        ctx.route.rewrite_response_model = sel.rewrite_response_model;
     }
     Ok((ctx, selected))
 }
 
-/// Validates selected primary and fallback route endpoints against ingress constraints.
+/// Validates selected primary and fallback route endpoints against `model_type` and ingress constraints.
 fn validate_route_selection(
     catalog: &RuntimeCatalog,
-    candidates: &[&crate::models::CandidateItem],
+    model_type: ModelType,
+    candidates: &[&CandidateItem],
     target: &RouteEndpoint,
     fallbacks: &[RouteEndpoint],
     constraints: &IngressConstraints,
@@ -763,9 +1318,10 @@ fn validate_route_selection(
             candidate.provider.id == endpoint.provider_id && candidate.model.id == endpoint.model_id
         }) {
             bail!(
-                "endpoint {}/{} is not an eligible candidate",
+                "endpoint {}/{} is not an eligible '{}' candidate",
                 endpoint.provider_id,
-                endpoint.model_id
+                endpoint.model_id,
+                model_type.as_str()
             );
         }
         if seen.iter().any(|existing: &RouteEndpoint| {
@@ -792,6 +1348,15 @@ fn validate_route_selection(
                 endpoint.model_id
             );
         }
+        if model.model_type != model_type {
+            bail!(
+                "endpoint {}/{} has modelType '{}' which does not match request type '{}'",
+                endpoint.provider_id,
+                endpoint.model_id,
+                model.model_type.as_str(),
+                model_type.as_str()
+            );
+        }
         seen.push(endpoint.clone());
     }
     let total_attempts = std::iter::once(target)
@@ -807,6 +1372,429 @@ fn validate_route_selection(
         );
     }
     Ok(())
+}
+
+/// Dry-runs the full ingress + routing + `onPrepareAttempt` pipeline without sending any upstream
+/// HTTP traffic, returning a rich diagnostic trace for the Route Simulator UI.
+///
+/// # Errors
+/// Returns an error only on internal serialization failures; routing/script failures are returned
+/// in the structured JSON simulation result.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+pub async fn simulate_routing(
+    catalog: &Arc<RuntimeCatalog>,
+    metrics: &MetricsCache,
+    engine: &ScriptEngine,
+    project_ref: &str,
+    call_model_ref: &str,
+    model_type_override: Option<ModelType>,
+    incoming_body: Map<String, Value>,
+    incoming_headers: BTreeMap<String, String>,
+) -> Result<Value> {
+    let project = catalog
+        .find_project(project_ref)
+        .or_else(|| catalog.find_project_by_slug(project_ref));
+    let Some(project) = project else {
+        return Ok(json!({
+            "ok": false,
+            "stage": "lookup",
+            "statusCode": 404,
+            "error": format!("Project '{project_ref}' not found"),
+            "trace": [],
+            "candidates": [],
+            "attemptPreviews": [],
+        }));
+    };
+
+    let call_model = project
+        .call_models
+        .iter()
+        .find(|cm| cm.id == call_model_ref || cm.slug == call_model_ref);
+    let Some(call_model) = call_model else {
+        return Ok(json!({
+            "ok": false,
+            "stage": "lookup",
+            "statusCode": 404,
+            "error": format!("Call model '{call_model_ref}' not found in project '{}'", project.slug),
+            "trace": [],
+            "candidates": [],
+            "attemptPreviews": [],
+        }));
+    };
+
+    let model_type = model_type_override.unwrap_or(call_model.model_type);
+    let endpoint_path = format!("/model/{}{}", project.slug, model_type.endpoint_suffix());
+
+    if !project.enabled || !call_model.enabled {
+        return Ok(json!({
+            "ok": false,
+            "stage": "ingress_guard",
+            "modelType": model_type.as_str(),
+            "endpointPath": endpoint_path,
+            "statusCode": 404,
+            "error": "Project or call model is currently disabled",
+            "trace": [],
+            "candidates": [],
+            "attemptPreviews": [],
+        }));
+    }
+
+    if !project.allowed_model_types.is_empty() && !project.allowed_model_types.contains(&model_type)
+    {
+        return Ok(json!({
+            "ok": false,
+            "stage": "ingress_guard",
+            "modelType": model_type.as_str(),
+            "endpointPath": endpoint_path,
+            "statusCode": 403,
+            "error": format!("Project '{}' does not allow '{}' requests", project.slug, model_type.as_str()),
+            "trace": [],
+            "candidates": [],
+            "attemptPreviews": [],
+        }));
+    }
+
+    if call_model.model_type != model_type {
+        return Ok(json!({
+            "ok": false,
+            "stage": "ingress_guard",
+            "modelType": model_type.as_str(),
+            "endpointPath": endpoint_path,
+            "statusCode": 400,
+            "error": format!(
+                "Call model '{}' has type '{}', expected '{}'",
+                call_model.slug,
+                call_model.model_type.as_str(),
+                model_type.as_str()
+            ),
+            "trace": [],
+            "candidates": [],
+            "attemptPreviews": [],
+        }));
+    }
+
+    let mut body = incoming_body;
+    body.entry("model".to_string())
+        .or_insert_with(|| Value::String(call_model.slug.clone()));
+
+    let validation_warning = model_type.validate_ingress_body(&body).err();
+
+    let total_enabled_models: usize = catalog
+        .providers
+        .iter()
+        .filter(|p| p.enabled)
+        .flat_map(|p| p.models.iter())
+        .filter(|m| m.enabled)
+        .count();
+
+    let mut candidates =
+        catalog.build_candidates_for_type(model_type, |pid, mid| metrics.get_metrics(pid, mid));
+    let same_type_count = candidates.len();
+    let health = metrics.health.load_full();
+    let mut suspended_count = 0usize;
+    candidates.retain_mut(|candidate| {
+        if let Some(entry) = health.get(&candidate.provider.id) {
+            if entry.suspended {
+                suspended_count += 1;
+                return false;
+            }
+            candidate.health = entry.health.clone();
+        }
+        true
+    });
+
+    let candidate_summary: Vec<Value> = candidates
+        .iter()
+        .map(|c| {
+            json!({
+                "providerId": c.provider.id,
+                "providerSlug": c.provider.slug,
+                "providerName": c.provider.name,
+                "modelId": c.model.id,
+                "modelSlug": c.model.slug,
+                "modelName": c.model.name,
+                "modelType": c.model.model_type,
+                "tags": c.model.tags,
+                "metrics": c.metrics,
+                "health": c.health,
+            })
+        })
+        .collect();
+
+    let request_uid = Uuid::new_v4();
+    let signals = extract_request_signals_for_type(model_type, &body);
+    let mut headers = BTreeMap::new();
+    headers.insert("content-type".to_string(), "application/json".to_string());
+    let ctx = ScriptContext {
+        stage: ScriptStage::Project,
+        project: project.to_entity_info(),
+        call_model: call_model.to_entity_info(),
+        route_info: None,
+        provider: None,
+        model: None,
+        route: RouteState {
+            rule_id: None,
+            reason: None,
+            candidates,
+            target: None,
+            fallbacks: Vec::new(),
+            continue_routing: false,
+            rewrite_response_model: false,
+        },
+        request: RequestState {
+            uid: request_uid.to_string(),
+            attempt: 1,
+            model_type,
+            url: String::new(),
+            headers,
+            body,
+            inject_stream_options: model_type.auto_inject_stream_options(),
+            timeout_ms: None,
+            retry_status_codes: None,
+            signals,
+        },
+        state: Map::new(),
+        reject: None,
+    };
+
+    let (ctx, constraints, ingress_headers, ingress_exit) = match run_ingress_hooks(
+        catalog,
+        engine,
+        project,
+        call_model,
+        model_type,
+        request_uid,
+        incoming_headers,
+        ctx,
+    )
+    .await
+    {
+        Ok(res) => res,
+        Err(err) => {
+            return Ok(json!({
+                "ok": false,
+                "stage": "ingress",
+                "modelType": model_type.as_str(),
+                "endpointPath": endpoint_path,
+                "statusCode": 500,
+                "error": format!("{err:#}"),
+                "candidates": candidate_summary,
+                "candidateStats": {
+                    "totalEnabled": total_enabled_models,
+                    "matchingType": same_type_count,
+                    "excludedByType": total_enabled_models.saturating_sub(same_type_count),
+                    "excludedSuspended": suspended_count,
+                },
+                "trace": [],
+                "attemptPreviews": [],
+            }));
+        }
+    };
+
+    match ingress_exit {
+        IngressExit::Continue => {}
+        IngressExit::Rejected(reject) => {
+            return Ok(json!({
+                "ok": false,
+                "stage": "ingress",
+                "modelType": model_type.as_str(),
+                "endpointPath": endpoint_path,
+                "statusCode": reject.status_code,
+                "error": reject.message,
+                "candidates": candidate_summary,
+                "trace": [],
+                "attemptPreviews": [],
+            }));
+        }
+        IngressExit::RespondLocal(local) => {
+            return Ok(json!({
+                "ok": true,
+                "stage": "ingress_local",
+                "modelType": model_type.as_str(),
+                "endpointPath": endpoint_path,
+                "localResponse": {
+                    "statusCode": local.status_code,
+                    "headers": local.headers,
+                    "body": local.body,
+                },
+                "candidates": candidate_summary,
+                "trace": [],
+                "attemptPreviews": [],
+            }));
+        }
+    }
+
+    let mut trace = Vec::new();
+    let route_result = run_route_hooks(
+        catalog,
+        engine,
+        project,
+        call_model,
+        model_type,
+        request_uid,
+        &ingress_headers,
+        ctx,
+        &constraints,
+        &health,
+        Some(&mut trace),
+    )
+    .await;
+
+    let (ctx, selected) = match route_result {
+        Ok(res) => res,
+        Err(RouteHookError::Rejected(reject)) => {
+            return Ok(json!({
+                "ok": false,
+                "stage": "route",
+                "modelType": model_type.as_str(),
+                "endpointPath": endpoint_path,
+                "statusCode": reject.status_code,
+                "error": reject.message,
+                "validationWarning": validation_warning,
+                "candidates": candidate_summary,
+                "candidateStats": {
+                    "totalEnabled": total_enabled_models,
+                    "matchingType": same_type_count,
+                    "excludedByType": total_enabled_models.saturating_sub(same_type_count),
+                    "excludedSuspended": suspended_count,
+                },
+                "trace": trace,
+                "attemptPreviews": [],
+            }));
+        }
+        Err(RouteHookError::Failed(err)) => {
+            return Ok(json!({
+                "ok": false,
+                "stage": "route",
+                "modelType": model_type.as_str(),
+                "endpointPath": endpoint_path,
+                "statusCode": 500,
+                "error": format!("{err:#}"),
+                "validationWarning": validation_warning,
+                "candidates": candidate_summary,
+                "trace": trace,
+                "attemptPreviews": [],
+            }));
+        }
+    };
+
+    let Some(sel) = selected else {
+        return Ok(json!({
+            "ok": false,
+            "stage": "route",
+            "modelType": model_type.as_str(),
+            "endpointPath": endpoint_path,
+            "statusCode": 404,
+            "error": format!("No enabled route selected a '{}' upstream target", model_type.as_str()),
+            "validationWarning": validation_warning,
+            "candidates": candidate_summary,
+            "candidateStats": {
+                "totalEnabled": total_enabled_models,
+                "matchingType": same_type_count,
+                "excludedByType": total_enabled_models.saturating_sub(same_type_count),
+                "excludedSuspended": suspended_count,
+            },
+            "trace": trace,
+            "attemptPreviews": [],
+        }));
+    };
+
+    let mut attempt_previews = Vec::new();
+    for (idx, ep) in std::iter::once(&sel.target)
+        .chain(&sel.fallbacks)
+        .enumerate()
+    {
+        let Some((provider, model)) = catalog.find_model(&ep.provider_id, &ep.model_id) else {
+            continue;
+        };
+        let attempt_num = u16::try_from(idx + 1).unwrap_or(u16::MAX);
+        match prepare_attempt_context(catalog, &ctx, attempt_num, provider, model, engine).await {
+            Ok(StageOutcome::Ready(prepared)) => {
+                let safe_headers: BTreeMap<String, String> = prepared
+                    .request
+                    .headers
+                    .into_iter()
+                    .map(|(k, v)| {
+                        let lower = k.to_ascii_lowercase();
+                        if matches!(
+                            lower.as_str(),
+                            "authorization" | "x-api-key" | "api-key" | "cookie"
+                        ) {
+                            (k, "[REDACTED]".to_string())
+                        } else {
+                            (k, v)
+                        }
+                    })
+                    .collect();
+                attempt_previews.push(json!({
+                    "role": if idx == 0 { "primary" } else { "fallback" },
+                    "providerId": provider.id,
+                    "providerName": provider.name,
+                    "modelId": model.id,
+                    "modelName": model.name,
+                    "modelType": model.model_type.as_str(),
+                    "maxAttempts": ep.max_attempts,
+                    "timeoutMs": ep.timeout_ms.or(prepared.request.timeout_ms),
+                    "retryStatusCodes": ep.retry_status_codes.as_ref().or(prepared.request.retry_status_codes.as_ref()),
+                    "url": prepared.request.url,
+                    "headers": safe_headers,
+                    "body": prepared.request.body,
+                }));
+            }
+            Ok(StageOutcome::Rejected(reject)) => {
+                attempt_previews.push(json!({
+                    "role": if idx == 0 { "primary" } else { "fallback" },
+                    "providerId": provider.id,
+                    "providerName": provider.name,
+                    "modelId": model.id,
+                    "modelName": model.name,
+                    "rejected": { "statusCode": reject.status_code, "message": reject.message },
+                }));
+            }
+            Err(err) => {
+                attempt_previews.push(json!({
+                    "role": if idx == 0 { "primary" } else { "fallback" },
+                    "providerId": provider.id,
+                    "providerName": provider.name,
+                    "modelId": model.id,
+                    "modelName": model.name,
+                    "error": format!("{err:#}"),
+                }));
+            }
+        }
+    }
+
+    let selected_rule_name = catalog
+        .routes
+        .iter()
+        .find(|r| r.id == sel.rule_id)
+        .map(|r| r.name.clone());
+
+    Ok(json!({
+        "ok": true,
+        "stage": "ready",
+        "modelType": model_type.as_str(),
+        "endpointPath": endpoint_path,
+        "validationWarning": validation_warning,
+        "signals": ctx.request.signals,
+        "selectedRule": {
+            "id": sel.rule_id,
+            "name": selected_rule_name,
+            "reason": sel.reason,
+            "rewriteResponseModel": sel.rewrite_response_model,
+            "target": sel.target,
+            "fallbacks": sel.fallbacks,
+        },
+        "candidateStats": {
+            "totalEnabled": total_enabled_models,
+            "matchingType": same_type_count,
+            "excludedByType": total_enabled_models.saturating_sub(same_type_count),
+            "excludedSuspended": suspended_count,
+        },
+        "candidates": candidate_summary,
+        "trace": trace,
+        "attemptPreviews": attempt_previews,
+    }))
 }
 
 #[cfg(test)]
@@ -923,6 +1911,7 @@ mod tests {
                         slug: "primary-m".to_string(),
                         name: "Primary".to_string(),
                         icon: "openai".to_string(),
+                        model_type: ModelType::Chat,
                         enabled: true,
                         scripts: m1_scripts,
                         compiled: m1_comp,
@@ -943,6 +1932,7 @@ mod tests {
                         slug: "fallback-m".to_string(),
                         name: "Fallback".to_string(),
                         icon: "qwen-color".to_string(),
+                        model_type: ModelType::Chat,
                         enabled: true,
                         scripts: m2_scripts,
                         compiled: m2_comp,
@@ -954,6 +1944,7 @@ mod tests {
                 slug: "coding".to_string(),
                 name: "Coding".to_string(),
                 icon: "githubcopilot".to_string(),
+                allowed_model_types: Vec::new(),
                 enabled: true,
                 api_key: "lin-proj-coding".to_string(),
                 previous_api_key: None,
@@ -966,6 +1957,7 @@ mod tests {
                     slug: "smart".to_string(),
                     name: "Smart".to_string(),
                     icon: "cursor".to_string(),
+                    model_type: ModelType::Chat,
                     enabled: true,
                     scripts: cm_scripts,
                     compiled: cm_comp,
@@ -977,6 +1969,8 @@ mod tests {
                     slug: "r-guard".to_string(),
                     name: "Guard".to_string(),
                     icon: "route".to_string(),
+                    model_type: None,
+                    route_config: None,
                     enabled: true,
                     position: 0,
                     scripts: r1_scripts,
@@ -987,6 +1981,8 @@ mod tests {
                     slug: "r-smart".to_string(),
                     name: "Smart Route".to_string(),
                     icon: "route".to_string(),
+                    model_type: None,
+                    route_config: None,
                     enabled: true,
                     position: 1,
                     scripts: r2_scripts,
@@ -1009,6 +2005,7 @@ mod tests {
             &engine,
             Uuid::new_v4(),
             "coding",
+            ModelType::Chat,
             "smart",
             body,
             BTreeMap::new(),
@@ -1060,6 +2057,7 @@ mod tests {
             &engine,
             Uuid::new_v4(),
             "coding",
+            ModelType::Chat,
             "smart",
             constrained_body,
             BTreeMap::new(),
@@ -1182,6 +2180,7 @@ export async function onBilling(b: BillingContext): Promise<void> {
                 slug: "gpt-6.2-sol".to_string(),
                 name: "GPT 6.2 Sol".to_string(),
                 icon: "openai".to_string(),
+                model_type: ModelType::Chat,
                 enabled: true,
                 scripts: Vec::new(),
                 compiled: model_comp,
@@ -1200,6 +2199,7 @@ export async function onBilling(b: BillingContext): Promise<void> {
                 slug: "coding".to_string(),
                 name: "Coding".to_string(),
                 icon: "openai".to_string(),
+                model_type: None,
                 tags: Vec::new(),
                 meta: Map::new(),
             },
@@ -1208,6 +2208,7 @@ export async function onBilling(b: BillingContext): Promise<void> {
                 slug: "gpt-6.2-sol".to_string(),
                 name: "GPT 6.2 Sol".to_string(),
                 icon: "openai".to_string(),
+                model_type: Some(ModelType::Chat),
                 tags: Vec::new(),
                 meta: Map::new(),
             },
@@ -1216,11 +2217,14 @@ export async function onBilling(b: BillingContext): Promise<void> {
             model: None,
             route: RouteState {
                 rule_id: Some("coding-direct-route".to_string()),
+                reason: None,
                 candidates: Vec::new(),
                 target: Some(RouteEndpoint {
                     provider_id: "codex-proxy".to_string(),
                     model_id: "gpt-6.2-sol".to_string(),
                     max_attempts: 1,
+                    timeout_ms: None,
+                    retry_status_codes: None,
                 }),
                 fallbacks: Vec::new(),
                 continue_routing: false,
@@ -1229,13 +2233,14 @@ export async function onBilling(b: BillingContext): Promise<void> {
             request: RequestState {
                 uid: Uuid::new_v4().to_string(),
                 attempt: 1,
+                model_type: ModelType::Chat,
                 url: String::new(),
                 headers: BTreeMap::new(),
                 body,
                 inject_stream_options: true,
                 timeout_ms: None,
                 retry_status_codes: None,
-                signals: extract_request_signals(&Map::new()),
+                signals: extract_request_signals_for_type(ModelType::Chat, &Map::new()),
             },
             state: Map::new(),
             reject: None,

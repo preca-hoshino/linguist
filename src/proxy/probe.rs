@@ -6,12 +6,12 @@ use super::{
 use crate::{
     catalog::RuntimeCatalog,
     models::{
-        EntityInfo, RequestLogRecord, RequestState, RouteEndpoint, RouteState, ScriptContext,
-        ScriptStage, extract_request_signals,
+        EntityInfo, ModelType, RequestLogRecord, RequestState, RouteEndpoint, RouteState,
+        ScriptContext, ScriptStage, extract_request_signals_for_type,
     },
     state::AppState,
 };
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
     sync::{Arc, Mutex},
@@ -30,6 +30,14 @@ pub(crate) async fn run(
     timeout_ms: u64,
 ) -> Result<(RequestLogRecord, Value)> {
     let id = Uuid::new_v4();
+    let model_type = catalog
+        .find_model(provider, model)
+        .map_or(ModelType::Chat, |(_, m)| m.model_type);
+    ensure!(
+        model_type == ModelType::Chat,
+        "health probes only support chat models (got '{}')",
+        model_type.as_str()
+    );
     let entity = |key: &str, name: &str| EntityInfo {
         id: key.into(),
         slug: key.into(),
@@ -37,11 +45,14 @@ pub(crate) async fn run(
         icon: String::new(),
         tags: vec![],
         meta: serde_json::Map::default(),
+        model_type: Some(model_type),
     };
     let target = RouteEndpoint {
         provider_id: provider.into(),
         model_id: model.into(),
         max_attempts: 1,
+        timeout_ms: None,
+        retry_status_codes: None,
     };
     let body = serde_json::Map::from_iter([
         ("stream".into(), json!(false)),
@@ -63,13 +74,15 @@ pub(crate) async fn run(
             fallbacks: vec![],
             continue_routing: false,
             rewrite_response_model: false,
+            reason: None,
         },
         request: RequestState {
             uid: id.to_string(),
             attempt: 1,
+            model_type,
             url: String::new(),
             headers: [("content-type".into(), "application/json".into())].into(),
-            signals: extract_request_signals(&body),
+            signals: extract_request_signals_for_type(model_type, &body),
             body,
             inject_stream_options: false,
             timeout_ms: None,
@@ -155,4 +168,65 @@ pub(crate) async fn run(
         record.upstream_outcome = Some("timeout".into());
     }
     Ok((record, payload))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::config::{AppConfig, MetricsConfig, ScriptEngineConfig};
+    use crate::metrics_cache::MetricsCache;
+    use crate::models::{CompiledScriptChain, ModelConfig, ProviderConfig};
+    use crate::script_engine::ScriptEngine;
+    use arc_swap::ArcSwap;
+
+    #[tokio::test]
+    async fn probe_rejects_non_chat_models() {
+        let catalog = Arc::new(RuntimeCatalog::new(
+            vec![ProviderConfig {
+                id: "prv_1".into(),
+                slug: "prv_1".into(),
+                name: "P".into(),
+                icon: "openai".into(),
+                enabled: true,
+                api_key: String::new(),
+                scripts: vec![],
+                compiled: CompiledScriptChain::default(),
+                models: vec![ModelConfig {
+                    id: "mdl_embed".into(),
+                    provider_id: "prv_1".into(),
+                    slug: "embed".into(),
+                    name: "Embed".into(),
+                    icon: "openai".into(),
+                    model_type: ModelType::Embedding,
+                    enabled: true,
+                    scripts: vec![],
+                    compiled: CompiledScriptChain::default(),
+                }],
+            }],
+            vec![],
+            vec![],
+        ));
+        let state = AppState::new(
+            AppConfig::default(),
+            Arc::new(ArcSwap::from_pointee(RuntimeCatalog::new(
+                vec![],
+                vec![],
+                vec![],
+            ))),
+            MetricsCache::new(&MetricsConfig::default()),
+            ScriptEngine::new(ScriptEngineConfig::default()),
+            None,
+            None,
+        )
+        .unwrap();
+        let err = run(&state, &catalog, "prv_1", "mdl_embed", "ping", 1000)
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("health probes only support chat models"),
+            "unexpected error: {err}"
+        );
+    }
 }

@@ -1,4 +1,4 @@
-//! Non-streaming upstream delivery and response hooks.
+//! Non-streaming `OpenAI` JSON delivery and response hooks.
 
 use std::sync::Arc;
 
@@ -11,6 +11,7 @@ use crate::metrics_cache::MetricSample;
 use crate::models::ScriptContext;
 use crate::state::AppState;
 
+use super::headers::seed_passthrough_response_headers;
 use super::openai_error;
 use super::response_hooks::{
     apply_response_headers, apply_response_hooks, response_hook_units, sanitized_upstream_context,
@@ -18,9 +19,31 @@ use super::response_hooks::{
 use super::stream_inspector::{InspectionMetadata, StreamTelemetryTracker};
 use super::telemetry::finalize_response_error;
 
-/// Authenticated response to upstream service failures must remain distinct from script failures.
-/// Buffers and inspects a complete non-streaming upstream response.
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+/// Emits finalized metrics & log record for a buffered response.
+fn emit_buffered_telemetry(
+    state: &AppState,
+    tracker: &mut StreamTelemetryTracker,
+    is_error: bool,
+    err_msg: Option<String>,
+) {
+    if let Some((metrics, record)) = tracker.finalize(err_msg, None) {
+        state.metrics.record(
+            &record.provider_id,
+            &record.model_id,
+            MetricSample {
+                timestamp: record.created_at,
+                decode_tps: metrics.decode_tps,
+                ttft_ms: metrics.ttft_ms,
+                total_duration_ms: metrics.total_duration_ms,
+                is_error,
+            },
+        );
+        state.emit_log(record);
+    }
+}
+
+/// Buffers and inspects a complete non-streaming `OpenAI` JSON upstream response.
+#[allow(clippy::too_many_lines)]
 pub(super) async fn buffer_json_response(
     state: &AppState,
     catalog: &Arc<RuntimeCatalog>,
@@ -40,6 +63,7 @@ pub(super) async fn buffer_json_response(
         HeaderName::from_static("content-type"),
         initial_content_type,
     );
+    seed_passthrough_response_headers(upstream_res.headers(), &mut response_headers);
     let header_units = match response_hook_units(catalog, ctx, "onResponseHeaders") {
         Ok(units) => units,
         Err(err) => {
@@ -100,113 +124,98 @@ pub(super) async fn buffer_json_response(
         }
     };
 
-    let rewritten = tracker.process_json_response(&body_bytes);
-    let mut delivered_bytes = rewritten.to_vec();
-    if status.is_success()
-        && content_type.is_some_and(|value| value.to_ascii_lowercase().contains("application/json"))
-    {
-        let response_units = match response_hook_units(catalog, ctx, "onResponse") {
-            Ok(units) => units,
-            Err(err) => {
-                finalize_response_error(
-                    state,
-                    &mut tracker,
-                    format!("response hook setup failed: {err:#}"),
-                );
-                return openai_error(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    &format!("Response script setup failed: {err}"),
-                    "script_error",
-                );
-            }
-        };
-        if !response_units.is_empty() {
-            let original: Value = match serde_json::from_slice(&body_bytes) {
-                Ok(value) => value,
-                Err(err) => {
-                    finalize_response_error(
-                        state,
-                        &mut tracker,
-                        format!("onResponse requires valid JSON: {err}"),
-                    );
-                    return openai_error(
-                        StatusCode::BAD_GATEWAY,
-                        "Upstream returned invalid JSON for a configured response hook",
-                        "script_error",
-                    );
-                }
-            };
-            match apply_response_hooks(
+    let response_units = match response_hook_units(catalog, ctx, "onResponse") {
+        Ok(units) => units,
+        Err(err) => {
+            finalize_response_error(
                 state,
-                ctx,
-                &upstream_context,
-                original,
-                response_state,
-                response_units,
-            )
-            .await
-            {
-                Ok(value) => {
-                    let mut value = value;
-                    if ctx.route.rewrite_response_model
-                        && let Some(object) = value.as_object_mut()
-                        && object.contains_key("model")
-                    {
-                        object.insert(
-                            "model".to_string(),
-                            Value::String(ctx.call_model.slug.clone()),
-                        );
-                    }
-                    match serde_json::to_vec(&value) {
-                        Ok(bytes) => delivered_bytes = bytes,
-                        Err(err) => {
-                            finalize_response_error(
-                                state,
-                                &mut tracker,
-                                format!("onResponse result serialization failed: {err}"),
-                            );
-                            return openai_error(
-                                StatusCode::INTERNAL_SERVER_ERROR,
-                                "Script response action could not be serialized",
-                                "script_error",
-                            );
-                        }
-                    }
-                }
-                Err(err) => {
-                    finalize_response_error(
-                        state,
-                        &mut tracker,
-                        format!("response script error: {err:#}"),
-                    );
-                    return openai_error(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        &format!("Response script failed: {err}"),
-                        "script_error",
-                    );
-                }
-            }
+                &mut tracker,
+                format!("response hook setup failed: {err:#}"),
+            );
+            return openai_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("Response script setup failed: {err}"),
+                "script_error",
+            );
         }
-    }
+    };
+
     let err_msg = (!status.is_success()).then(|| {
         let preview = String::from_utf8_lossy(&body_bytes);
         let bounded: String = preview.chars().take(1024).collect();
         format!("HTTP {}: {}", status.as_u16(), bounded)
     });
+    let processed = tracker.process_json_response(body_bytes);
+    let is_json_ct = content_type.is_none_or(|value| value.to_ascii_lowercase().contains("json"));
+    let delivered_bytes = if status.is_success() && is_json_ct && !response_units.is_empty() {
+        let parsed: Value = match serde_json::from_slice(&processed) {
+            Ok(value) => value,
+            Err(err) => {
+                finalize_response_error(
+                    state,
+                    &mut tracker,
+                    format!("onResponse requires valid JSON: {err}"),
+                );
+                return openai_error(
+                    StatusCode::BAD_GATEWAY,
+                    "Upstream returned invalid JSON for a configured response hook",
+                    "script_error",
+                );
+            }
+        };
+        let mut transformed = match apply_response_hooks(
+            state,
+            ctx,
+            &upstream_context,
+            parsed,
+            response_state,
+            response_units,
+        )
+        .await
+        {
+            Ok(value) => value,
+            Err(err) => {
+                finalize_response_error(
+                    state,
+                    &mut tracker,
+                    format!("response script error: {err:#}"),
+                );
+                return openai_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    &format!("Response script failed: {err}"),
+                    "script_error",
+                );
+            }
+        };
+        if ctx.route.rewrite_response_model
+            && let Some(object) = transformed.as_object_mut()
+            && object.contains_key("model")
+        {
+            object.insert(
+                "model".to_string(),
+                Value::String(ctx.call_model.slug.clone()),
+            );
+        }
+        match serde_json::to_vec(&transformed) {
+            Ok(bytes) => axum::body::Bytes::from(bytes),
+            Err(err) => {
+                finalize_response_error(
+                    state,
+                    &mut tracker,
+                    format!("onResponse result serialization failed: {err}"),
+                );
+                return openai_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Script response action could not be serialized",
+                    "script_error",
+                );
+            }
+        }
+    } else {
+        processed
+    };
 
-    if let Some((metrics, record)) = tracker.finalize(err_msg, None) {
-        state.metrics.record(
-            &record.provider_id,
-            &record.model_id,
-            MetricSample {
-                timestamp: record.created_at,
-                decode_tps: metrics.decode_tps,
-                ttft_ms: metrics.ttft_ms,
-                is_error: !status.is_success(),
-            },
-        );
-        state.emit_log(record);
-    }
+    emit_buffered_telemetry(state, &mut tracker, !status.is_success(), err_msg);
 
     (status, response_headers, delivered_bytes).into_response()
 }
