@@ -6,8 +6,8 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
-  ChevronRight,
   Copy,
+  ChevronRight,
   FlaskConical,
   Loader2,
   Play,
@@ -37,7 +37,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { catalogErrorMessage, listCatalog, simulateRoute } from "../api";
 import {
   buildProjectEndpointPath,
-  buildProjectEndpointUrl,
   MODEL_TYPE_META,
   normalizeModelType,
 } from "../model-types";
@@ -349,9 +348,6 @@ export function RouteSimulatorDialog({
   const endpointPath = selectedProject
     ? buildProjectEndpointPath(selectedProject.slug, effectiveType)
     : "/model/{project}/v1/...";
-  const endpointUrl = selectedProject
-    ? buildProjectEndpointUrl(selectedProject.slug, effectiveType)
-    : "";
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -424,23 +420,7 @@ export function RouteSimulatorDialog({
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
                 {selectedCallModel ? <ModelTypeBadge type={selectedCallModel.modelType} compact /> : null}
-                {endpointUrl ? (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="size-6.5 text-muted-foreground hover:text-foreground"
-                    onClick={() => {
-                      copyValue("sim-url", endpointUrl);
-                    }}
-                  >
-                    {copiedId === "sim-url" ? (
-                      <Check className="size-3 text-emerald-500" />
-                    ) : (
-                      <Copy className="size-3" />
-                    )}
-                  </Button>
-                ) : null}
+
               </div>
             </div>
 
@@ -693,29 +673,23 @@ export function RouteSimulatorDialog({
         </div>
 
         {/* Sticky Action Footer */}
-        <div className="flex items-center justify-between gap-2 border-t border-border/75 bg-muted/15 px-5 py-3">
+        <div className="border-t border-border/75 bg-muted/15 px-5 py-3">
           <Button
             type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              onOpenChange(false);
-            }}
-          >
-            {t("common.close")}
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            className="gap-1.5 px-4"
+            size="lg"
+            className="w-full gap-1.5"
             disabled={running || !projectId || !callModelId}
             onClick={() => {
               void runSimulation();
             }}
           >
-            {running ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
+            {running ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />}
             <span>
-              {running ? t("catalogExtras.simulator.running") : t("catalogExtras.simulator.run")}
+              {running
+                ? t("catalogExtras.simulator.running")
+                : result
+                  ? t("catalogExtras.simulator.retry")
+                  : t("catalogExtras.simulator.run")}
             </span>
           </Button>
         </div>
