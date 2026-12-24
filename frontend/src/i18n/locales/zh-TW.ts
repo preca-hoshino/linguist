@@ -2159,10 +2159,13 @@ export const zhTW = {
     clientListAria: "選擇用戶端",
     searchPlaceholder: "搜尋名稱或 Slug…",
     emptyOptions: "無相符選項",
-    showKey: "顯示 Key",
-    hideKey: "隱藏 Key",
+    showKey: "顯示 API Key",
+    hideKey: "隱藏 API Key",
     jump: "跳轉",
     noKeyHint: "未設定 API Key",
+    keyUnavailable: "無法載入 API Key",
+    connectionValues: "接入組態",
+    copyFailed: "無法複製到剪貼簿",
     tabs: {
       model: "模型",
       mcp: "MCP",
@@ -2209,7 +2212,7 @@ export const zhTW = {
     mcpSteps: {
       cherry1: "開啟 Cherry Studio 設定 → MCP 伺服器 → 新增伺服器。",
       cherry2: "類型選擇「串流 HTTP (Streamable HTTP)」，填入上方 MCP 位址。",
-      cherry3: "若使用 Header 驗證，在請求標頭中新增 Authorization 並貼上上方值，儲存後啟用。",
+      cherry3: "填入上方列出的請求標頭（如有），儲存後啟用。",
     },
   },
 } as const;

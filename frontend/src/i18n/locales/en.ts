@@ -2159,10 +2159,13 @@ export const en = {
     clientListAria: "Select client",
     searchPlaceholder: "Search by name or slug...",
     emptyOptions: "No matching options",
-    showKey: "Show key",
-    hideKey: "Hide key",
+    showKey: "Show API key",
+    hideKey: "Hide API key",
     jump: "Open",
     noKeyHint: "No API Key configured",
+    keyUnavailable: "Could not load API key",
+    connectionValues: "Connection settings",
+    copyFailed: "Could not copy to clipboard",
     tabs: {
       model: "Model",
       mcp: "MCP",
@@ -2209,7 +2212,7 @@ export const en = {
     mcpSteps: {
       cherry1: "Open Cherry Studio Settings -> MCP Servers -> Add Server.",
       cherry2: "Select Streamable HTTP as the transport type and paste the MCP URL above.",
-      cherry3: "If using header auth, add an Authorization header with the value above, save, and enable.",
+      cherry3: "Fill in any headers shown above, then save and enable.",
     },
   },
 } as const;

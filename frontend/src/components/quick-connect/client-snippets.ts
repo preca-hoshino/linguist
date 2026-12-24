@@ -11,10 +11,9 @@ export interface ClientSnippet {
   name: string;
   iconSlug?: string;
   iconKind: "lobe" | "terminal" | "chatbox" | "vscode";
-  mode: "code" | "steps";
   language?: string;
   filename?: string;
-  code?: string;
+  code: string;
   steps?: string[];
 }
 
@@ -148,12 +147,13 @@ export function getModelClientSnippets({
   const endpointUrl = buildProjectEndpointUrl(projectSlug, modelType);
   const bodyJson = JSON.stringify(MODEL_TYPE_META[modelType].sampleBody(modelSlug), null, 2);
   const providerHost = baseUrl.replace(/\/v1$/, "");
+  const connectionValues = { "Base URL": baseUrl, "API Key": apiKey, "Model ID": modelSlug };
+  const connectionCode = JSON.stringify(connectionValues, null, 2);
   const list: ClientSnippet[] = [
     {
       id: "curl",
       name: "cURL",
       iconKind: "terminal",
-      mode: "code",
       language: "bash",
       filename: "terminal",
       code: `curl -X POST "${endpointUrl}" \\\n  -H "Authorization: Bearer ${apiKey}" \\\n  -H "Content-Type: application/json" \\\n  -d '${bodyJson}'`,
@@ -163,7 +163,6 @@ export function getModelClientSnippets({
       name: "Python",
       iconSlug: "openai",
       iconKind: "lobe",
-      mode: "code",
       language: "python",
       filename: "main.py",
       code: buildPythonModelSnippet(baseUrl, modelSlug, modelType, apiKey),
@@ -173,7 +172,6 @@ export function getModelClientSnippets({
       name: "Node.js",
       iconSlug: "openai",
       iconKind: "lobe",
-      mode: "code",
       language: "typescript",
       filename: "index.ts",
       code: buildNodeModelSnippet(baseUrl, modelSlug, modelType, apiKey),
@@ -187,7 +185,7 @@ export function getModelClientSnippets({
         name: "Cherry Studio",
         iconSlug: "cherrystudio-color",
         iconKind: "lobe",
-        mode: "steps",
+        code: connectionCode,
         steps: [
           t("quickConnect.modelSteps.cherry1"),
           t("quickConnect.modelSteps.cherry2"),
@@ -199,7 +197,7 @@ export function getModelClientSnippets({
         name: "LobeChat",
         iconSlug: "lobehub-color",
         iconKind: "lobe",
-        mode: "steps",
+        code: connectionCode,
         steps: [
           t("quickConnect.modelSteps.lobe1"),
           t("quickConnect.modelSteps.lobe2"),
@@ -210,7 +208,7 @@ export function getModelClientSnippets({
         id: "chatbox",
         name: "ChatBox",
         iconKind: "chatbox",
-        mode: "steps",
+        code: connectionCode,
         steps: [
           t("quickConnect.modelSteps.chatbox1"),
           t("quickConnect.modelSteps.chatbox2"),
@@ -222,7 +220,7 @@ export function getModelClientSnippets({
         name: "Cursor",
         iconSlug: "cursor",
         iconKind: "lobe",
-        mode: "steps",
+        code: connectionCode,
         steps: [
           t("quickConnect.modelSteps.cursor1"),
           t("quickConnect.modelSteps.cursor2"),
@@ -234,7 +232,7 @@ export function getModelClientSnippets({
         name: "Cline",
         iconSlug: "cline",
         iconKind: "lobe",
-        mode: "steps",
+        code: connectionCode,
         steps: [
           t("quickConnect.modelSteps.cline1"),
           t("quickConnect.modelSteps.cline2"),
@@ -246,7 +244,6 @@ export function getModelClientSnippets({
         name: "Codex CLI",
         iconSlug: "codex-color",
         iconKind: "lobe",
-        mode: "code",
         language: "toml",
         filename: "~/.codex/config.toml",
         code: `model = "${modelSlug}"
@@ -265,7 +262,6 @@ env_key = "LINGUIST_API_KEY"
         name: "Claude Code",
         iconSlug: "claudecode-color",
         iconKind: "lobe",
-        mode: "code",
         language: "bash",
         filename: "terminal",
         code: `export ANTHROPIC_BASE_URL="${providerHost}"
@@ -282,7 +278,7 @@ claude --model "${modelSlug}"`,
         name: "Dify",
         iconSlug: "dify-color",
         iconKind: "lobe",
-        mode: "steps",
+        code: JSON.stringify({ ...connectionValues, "Endpoint URL": endpointUrl }, null, 2),
         steps: [
           t("quickConnect.modelSteps.dify1"),
           t("quickConnect.modelSteps.dify2", { type: modelType }),
@@ -294,7 +290,6 @@ claude --model "${modelSlug}"`,
         name: "LangChain",
         iconSlug: "langchain-color",
         iconKind: "lobe",
-        mode: "code",
         language: "python",
         filename: "langchain_example.py",
         code:
@@ -397,13 +392,13 @@ url = "${effectiveUrl}"`;
     authMode === "bearer"
       ? `curl -X POST "${rawUrl}" \\\n  -H "Authorization: Bearer ${apiKey}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'`
       : `curl -X POST "${effectiveUrl}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'`;
+  const connectionCode = JSON.stringify({ "Server Name": nameKey, "MCP URL": effectiveUrl, ...headersBlock }, null, 2);
 
   return [
     {
       id: "curl",
       name: "cURL",
       iconKind: "terminal",
-      mode: "code",
       language: "bash",
       filename: "terminal",
       code: curlCmd,
@@ -413,7 +408,6 @@ url = "${effectiveUrl}"`;
       name: "Claude Code",
       iconSlug: "claudecode-color",
       iconKind: "lobe",
-      mode: "code",
       language: "bash",
       filename: "terminal",
       code: claudeCodeCmd,
@@ -423,7 +417,6 @@ url = "${effectiveUrl}"`;
       name: "Cursor",
       iconSlug: "cursor",
       iconKind: "lobe",
-      mode: "code",
       language: "json",
       filename: ".cursor/mcp.json",
       code: JSON.stringify(cursorConfig, null, 2),
@@ -433,7 +426,6 @@ url = "${effectiveUrl}"`;
       name: "Claude Desktop",
       iconSlug: "claude-color",
       iconKind: "lobe",
-      mode: "code",
       language: "json",
       filename: "claude_desktop_config.json",
       code: JSON.stringify(claudeDesktopConfig, null, 2),
@@ -443,7 +435,6 @@ url = "${effectiveUrl}"`;
       name: "Codex CLI",
       iconSlug: "codex-color",
       iconKind: "lobe",
-      mode: "code",
       language: "toml",
       filename: "~/.codex/config.toml",
       code: codexToml,
@@ -452,7 +443,6 @@ url = "${effectiveUrl}"`;
       id: "vscode",
       name: "VS Code",
       iconKind: "vscode",
-      mode: "code",
       language: "json",
       filename: ".vscode/mcp.json",
       code: JSON.stringify(vscodeConfig, null, 2),
@@ -462,7 +452,7 @@ url = "${effectiveUrl}"`;
       name: "Cherry Studio",
       iconSlug: "cherrystudio-color",
       iconKind: "lobe",
-      mode: "steps",
+      code: connectionCode,
       steps: [
         t("quickConnect.mcpSteps.cherry1"),
         t("quickConnect.mcpSteps.cherry2"),

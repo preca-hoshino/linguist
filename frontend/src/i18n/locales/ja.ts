@@ -2159,10 +2159,13 @@ export const ja = {
     clientListAria: "クライアントを選択",
     searchPlaceholder: "名前または Slug で検索…",
     emptyOptions: "一致する項目がありません",
-    showKey: "Key を表示",
-    hideKey: "Key を隠す",
+    showKey: "API Key を表示",
+    hideKey: "API Key を隠す",
     jump: "開く",
     noKeyHint: "API Key 未設定",
+    keyUnavailable: "API Key を読み込めませんでした",
+    connectionValues: "接続設定",
+    copyFailed: "クリップボードにコピーできませんでした",
     tabs: {
       model: "モデル",
       mcp: "MCP",
@@ -2209,7 +2212,7 @@ export const ja = {
     mcpSteps: {
       cherry1: "Cherry Studio の設定 → MCP サーバー → サーバーを追加します。",
       cherry2: "トランスポートに Streamable HTTP を選択し、上の MCP URL を貼り付けます。",
-      cherry3: "ヘッダー認証の場合は Authorization ヘッダーに上の値を追加して保存・有効化します。",
+      cherry3: "上に表示されたヘッダーがあれば入力し、保存して有効にします。",
     },
   },
 } as const;

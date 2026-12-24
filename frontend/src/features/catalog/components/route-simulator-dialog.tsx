@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   AlertTriangle,
@@ -6,8 +6,8 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
-  Copy,
   ChevronRight,
+  Copy,
   FlaskConical,
   Loader2,
   Play,
@@ -30,16 +30,13 @@ import {
   Sheet,
   SheetContent,
   SheetDescription,
+  SheetFooter,
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { catalogErrorMessage, listCatalog, simulateRoute } from "../api";
-import {
-  buildProjectEndpointPath,
-  MODEL_TYPE_META,
-  normalizeModelType,
-} from "../model-types";
+import { MODEL_TYPE_META, normalizeModelType } from "../model-types";
 import type {
   ModelType,
   ParentItem,
@@ -118,6 +115,7 @@ function AttemptPreviewCard({
               variant="ghost"
               size="icon"
               className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
+              aria-label={t("common.copy")}
               onClick={onCopyUrl}
             >
               {copiedUrl ? <Check className="size-3 text-emerald-500" /> : <Copy className="size-3" />}
@@ -173,6 +171,8 @@ export function RouteSimulatorDialog({
   const [callModels, setCallModels] = useState<ProjectModel[]>([]);
   const [loadingCatalog, setLoadingCatalog] = useState(false);
   const [projectId, setProjectId] = useState("");
+  const projectIdRef = useRef(projectId);
+  projectIdRef.current = projectId;
   const [callModelId, setCallModelId] = useState("");
   const [bodyText, setBodyText] = useState("");
   const [jsonError, setJsonError] = useState("");
@@ -192,18 +192,25 @@ export function RouteSimulatorDialog({
         if (controller.signal.aborted) return;
         setProjects(projRes.items);
         setCallModels(cmRes.items);
-        if (!projectId && projRes.items.length > 0) {
+        if (!projectIdRef.current && projRes.items.length > 0) {
           const preferredCm = defaultModelType
             ? cmRes.items.find((c) => c.modelType === defaultModelType && c.enabled)
             : cmRes.items.find((c) => c.enabled);
           const initialProject = preferredCm?.projectId ?? projRes.items[0]?.id ?? "";
+          const initialCallModel =
+            preferredCm ??
+            cmRes.items.find((cm) => cm.projectId === initialProject && cm.enabled) ??
+            cmRes.items.find((cm) => cm.projectId === initialProject) ??
+            null;
           setProjectId(initialProject);
-          if (preferredCm) {
-            setCallModelId(preferredCm.id);
-            const mt = normalizeModelType(preferredCm.modelType);
-            setBodyText(JSON.stringify(MODEL_TYPE_META[mt].sampleBody(preferredCm.slug), null, 2));
-            setJsonError("");
+          setCallModelId(initialCallModel?.id ?? "");
+          if (initialCallModel) {
+            const mt = normalizeModelType(initialCallModel.modelType);
+            setBodyText(JSON.stringify(MODEL_TYPE_META[mt].sampleBody(initialCallModel.slug), null, 2));
+          } else {
+            setBodyText("{}");
           }
+          setJsonError("");
         }
       })
       .catch(() => {})
@@ -213,7 +220,7 @@ export function RouteSimulatorDialog({
     return () => {
       controller.abort();
     };
-  }, [open, defaultModelType, projectId]);
+  }, [open, defaultModelType]);
 
   const projectCallModels = useMemo(
     () => callModels.filter((cm) => cm.projectId === projectId),
@@ -269,11 +276,13 @@ export function RouteSimulatorDialog({
   }
 
   function selectProject(nextProjectId: string) {
+    if (nextProjectId === projectId) return;
     setProjectId(nextProjectId);
     setResult(null);
     const matching = callModels.filter((cm) => cm.projectId === nextProjectId);
     const preferred =
-      (defaultModelType ? matching.find((c) => c.modelType === defaultModelType) : null) ??
+      (defaultModelType ? matching.find((c) => c.modelType === defaultModelType && c.enabled) : null) ??
+      matching.find((c) => c.enabled) ??
       matching[0] ??
       null;
     setCallModelId(preferred?.id ?? "");
@@ -281,6 +290,7 @@ export function RouteSimulatorDialog({
   }
 
   function selectCallModel(nextCmId: string) {
+    if (nextCmId === callModelId) return;
     setCallModelId(nextCmId);
     setResult(null);
     const cm = projectCallModels.find((c) => c.id === nextCmId) ?? null;
@@ -307,10 +317,7 @@ export function RouteSimulatorDialog({
   }
 
   async function runSimulation() {
-    if (!projectId || !callModelId) {
-      toast.error(t("catalogExtras.simulator.errSelectTarget"));
-      return;
-    }
+    if (running || loadingCatalog || !selectedProject || !selectedCallModel) return;
     let parsedBody: Record<string, unknown>;
     try {
       const parsed: unknown = JSON.parse(bodyText || "{}");
@@ -329,9 +336,9 @@ export function RouteSimulatorDialog({
     try {
       const res = await simulateRoute(
         {
-          projectId,
-          callModelId,
-          modelType: selectedCallModel?.modelType,
+          projectId: selectedProject.id,
+          callModelId: selectedCallModel.id,
+          modelType: selectedCallModel.modelType,
           body: parsedBody,
         },
         csrfToken,
@@ -343,11 +350,6 @@ export function RouteSimulatorDialog({
       setRunning(false);
     }
   }
-
-  const effectiveType: ModelType = normalizeModelType(selectedCallModel?.modelType);
-  const endpointPath = selectedProject
-    ? buildProjectEndpointPath(selectedProject.slug, effectiveType)
-    : "/model/{project}/v1/...";
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -362,7 +364,7 @@ export function RouteSimulatorDialog({
             </div>
             <div className="min-w-0 flex-1">
               <SheetTitle className="text-base font-semibold tracking-tight">
-                {t("catalogExtras.simulator.title")}
+                {t("catalogExtras.simulator.openBtn")}
               </SheetTitle>
               <SheetDescription className="text-xs">
                 {t("catalogExtras.simulator.desc")}
@@ -372,8 +374,7 @@ export function RouteSimulatorDialog({
         </SheetHeader>
 
         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-5">
-          {/* Request Configuration Section */}
-          <section className="space-y-3.5 rounded-xl border border-border/80 bg-card/50 p-4 shadow-xs">
+          <section className="space-y-4">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="sim-project" className="text-xs font-medium text-muted-foreground">
@@ -389,6 +390,7 @@ export function RouteSimulatorDialog({
                   searchPlaceholder={t("quickConnect.searchPlaceholder")}
                   emptyText={t("quickConnect.emptyOptions")}
                   loading={loadingCatalog}
+                  disabled={running}
                 />
               </div>
 
@@ -406,21 +408,8 @@ export function RouteSimulatorDialog({
                   searchPlaceholder={t("quickConnect.searchPlaceholder")}
                   emptyText={t("quickConnect.model.noModels")}
                   loading={loadingCatalog}
-                  disabled={!projectId}
+                  disabled={running || !selectedProject}
                 />
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/75 bg-background/75 px-3 py-2">
-              <div className="flex min-w-0 items-center gap-2">
-                <Badge variant="outline" className="mono shrink-0 px-1.5 py-0 text-[10px] font-semibold text-primary">
-                  POST
-                </Badge>
-                <code className="mono truncate text-xs text-foreground">{endpointPath}</code>
-              </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                {selectedCallModel ? <ModelTypeBadge type={selectedCallModel.modelType} compact /> : null}
-
               </div>
             </div>
 
@@ -435,6 +424,7 @@ export function RouteSimulatorDialog({
                     variant="ghost"
                     size="sm"
                     className="h-7 gap-1 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+                    disabled={running}
                     onClick={formatBodyJson}
                   >
                     <Braces className="size-3" />
@@ -445,7 +435,7 @@ export function RouteSimulatorDialog({
                     variant="ghost"
                     size="sm"
                     className="h-7 gap-1 px-2 text-[11px] text-muted-foreground hover:text-foreground"
-                    disabled={!selectedCallModel}
+                    disabled={running || !selectedCallModel}
                     onClick={() => {
                       applySample(selectedCallModel);
                     }}
@@ -458,12 +448,13 @@ export function RouteSimulatorDialog({
               <Textarea
                 id="sim-body"
                 value={bodyText}
+                readOnly={running}
                 onChange={(e) => {
                   setBodyText(e.target.value);
                   if (jsonError) setJsonError("");
                 }}
                 onKeyDown={(e) => {
-                  if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !running && projectId && callModelId) {
+                  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
                     e.preventDefault();
                     void runSimulation();
                   }
@@ -478,15 +469,7 @@ export function RouteSimulatorDialog({
             </div>
           </section>
 
-          {/* Simulation Output */}
-          {!result ? (
-            <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border/80 bg-muted/15 px-6 py-10 text-center">
-              <FlaskConical className="size-6 text-muted-foreground/60" />
-              <p className="text-xs font-medium text-muted-foreground">
-                {t("catalogExtras.simulator.desc")}
-              </p>
-            </div>
-          ) : (
+          {result ? (
             <div className="space-y-4">
               {/* Outcome Banner */}
               <div
@@ -669,16 +652,15 @@ export function RouteSimulatorDialog({
                 </section>
               ) : null}
             </div>
-          )}
+          ) : null}
         </div>
 
-        {/* Sticky Action Footer */}
-        <div className="border-t border-border/75 bg-muted/15 px-5 py-3">
+        <SheetFooter className="shrink-0 border-t px-5 py-3">
           <Button
             type="button"
             size="lg"
             className="w-full gap-1.5"
-            disabled={running || !projectId || !callModelId}
+            disabled={running || loadingCatalog || !selectedProject || !selectedCallModel}
             onClick={() => {
               void runSimulation();
             }}
@@ -692,7 +674,7 @@ export function RouteSimulatorDialog({
                   : t("catalogExtras.simulator.run")}
             </span>
           </Button>
-        </div>
+        </SheetFooter>
       </SheetContent>
     </Sheet>
   );

@@ -2159,10 +2159,13 @@ export const zhCN = {
     clientListAria: "选择客户端",
     searchPlaceholder: "搜索名称或 Slug…",
     emptyOptions: "无匹配选项",
-    showKey: "显示 Key",
-    hideKey: "隐藏 Key",
+    showKey: "显示 API Key",
+    hideKey: "隐藏 API Key",
     jump: "跳转",
     noKeyHint: "未配置 API Key",
+    keyUnavailable: "无法加载 API Key",
+    connectionValues: "接入配置",
+    copyFailed: "无法复制到剪贴板",
     tabs: {
       model: "模型",
       mcp: "MCP",
@@ -2209,7 +2212,7 @@ export const zhCN = {
     mcpSteps: {
       cherry1: "打开 Cherry Studio 设置 → MCP 服务器 → 添加服务器。",
       cherry2: "类型选择“流式传输 HTTP (Streamable HTTP)”，填入上方 MCP 地址。",
-      cherry3: "若使用 Header 鉴权，在请求头中添加 Authorization 并粘贴上方值，保存后启用。",
+      cherry3: "填入上方列出的请求头（如有），保存后启用。",
     },
   },
 } as const;
