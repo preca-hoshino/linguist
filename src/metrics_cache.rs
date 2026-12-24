@@ -107,7 +107,7 @@ fn compute_candidate_metrics(
     #[allow(clippy::cast_precision_loss)]
     let error_rate = error_count as f64 / total as f64;
     #[allow(clippy::cast_precision_loss)]
-    let avg_decode_tps = (tps_count > 0).then(|| sum_tps / tps_count as f64);
+    let avg_decode_tps = (tps_count > 0).then_some(sum_tps / tps_count as f64);
     let p50_decode_tps = if success_tps.is_empty() {
         None
     } else {
@@ -116,10 +116,10 @@ fn compute_candidate_metrics(
         Some(*median)
     };
     #[allow(clippy::cast_precision_loss)]
-    let avg_ttft_ms = (ttft_count > 0).then(|| sum_ttft / ttft_count as f64);
+    let avg_ttft_ms = (ttft_count > 0).then_some(sum_ttft / ttft_count as f64);
     #[allow(clippy::cast_precision_loss)]
     let avg_latency_ms =
-        (!latency_samples.is_empty()).then(|| sum_latency / latency_samples.len() as f64);
+        (!latency_samples.is_empty()).then_some(sum_latency / latency_samples.len() as f64);
     let p95_latency_ms = if latency_samples.is_empty() {
         None
     } else {

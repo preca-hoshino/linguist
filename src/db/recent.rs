@@ -177,7 +177,7 @@ pub(super) fn request_cache_hit_rate(
         && input > 0
         && cache_read >= 0
         && cache_read <= input)
-        .then(|| (cache_read as f64) * 100.0 / (input as f64))
+        .then_some((cache_read as f64) * 100.0 / (input as f64))
 }
 
 /// Maps one `request_logs` row into a `RecentRequestItem` with catalog directory resolution and FX conversion.

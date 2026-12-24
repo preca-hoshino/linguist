@@ -38,13 +38,11 @@ pub(super) async fn dispatch_plan(
     let upstream = response.extensions().get::<UpstreamSummary>().cloned();
     let sse_completed = response.extensions().get::<SseCompletedFlag>().cloned();
     let upstream_status = upstream.as_ref().and_then(|summary| summary.status_code);
-    let upstream_outcome = upstream.as_ref().map_or_else(
-        || {
-            if attempts == 0 {
-                "not_attempted"
-            } else {
-                "not_recorded"
-            }
+    let upstream_outcome = upstream.as_ref().map_or(
+        if attempts == 0 {
+            "not_attempted"
+        } else {
+            "not_recorded"
         },
         |summary| summary.outcome,
     );
