@@ -1014,15 +1014,6 @@ export function CatalogDialog<K extends CatalogResource>({
           ) : (
             <CatalogScriptsPane
               resource={resource}
-              scope={scriptScopeByResource[resource]}
-              entityId={form.id || undefined}
-              entityDraft={{
-                id: form.id,
-                slug: form.slug,
-                name: form.name,
-                icon: form.icon,
-                enabled: form.enabled,
-              }}
               scripts={form.scripts}
               activeIdx={activeScriptIdx}
               validation={validation}

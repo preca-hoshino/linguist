@@ -37,7 +37,7 @@ pub(crate) struct InspectorRequestInput {
     /// Current unbound tab selections (`tabId -> panelId`).
     #[serde(default)]
     pub active_tabs: BTreeMap<String, String>,
-    /// Editor mode hint (`"create"`, `"edit"`, `"preview"`).
+    /// Editor mode hint (`"create"` or `"edit"`).
     #[serde(default = "default_edit_mode")]
     pub mode: String,
 }

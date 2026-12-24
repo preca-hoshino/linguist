@@ -37,10 +37,11 @@ test("scriptHasInspectorSource detects exported onInspector functions and precom
   assert.equal(scriptHasInspectorSource("export const tags = [];", true), true);
 });
 
-test("all 4 locale bundles maintain 100% key parity for scriptInspector", () => {
+test("all 4 locale bundles maintain scriptInspector key parity after preview removal", () => {
   const enKeys = Object.keys(en.scriptInspector).sort();
   assert.deepEqual(Object.keys(zhCN.scriptInspector).sort(), enKeys);
   assert.deepEqual(Object.keys(zhTW.scriptInspector).sort(), enKeys);
   assert.deepEqual(Object.keys(ja.scriptInspector).sort(), enKeys);
-  assert.ok(enKeys.length >= 35);
+  assert.ok(enKeys.includes("tplOnInspector"));
+  assert.ok(!enKeys.some((key) => key.startsWith("preview") || key === "configSnapshot" || key === "noInspectorInScript"));
 });

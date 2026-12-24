@@ -63,7 +63,7 @@ export interface UseScriptInspectorOptions {
   entityId?: string;
   entityDraft?: InspectorEntityDraft;
   script: ScriptDraftItem;
-  mode: "create" | "edit" | "preview";
+  mode: "create" | "edit";
   enabled?: boolean;
   onUpdateScript: (patch: Partial<ScriptDraftItem>) => void;
 }

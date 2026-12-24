@@ -4,7 +4,6 @@ import {
   ChevronDown,
   Code2,
   Download,
-  Eye,
   GripVertical,
   Play,
   Plus,
@@ -21,11 +20,6 @@ import {
   splitScriptSlug,
   uniqueScriptSlug,
 } from "@/features/catalog/script-io";
-import {
-  ScriptInspectorPreviewDrawer,
-  scriptHasInspectorSource,
-  type InspectorEntityDraft,
-} from "@/features/script-inspector";
 import type { ScriptDraftItem, ValidateScriptsResult } from "@/features/catalog/types";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -258,8 +252,6 @@ export async function readMcpUploadedScripts(
 
 interface McpScriptsPaneProps {
   kind: McpScriptKind;
-  entityId?: string;
-  entityDraft?: InspectorEntityDraft;
   scripts: ScriptDraftItem[];
   activeIdx: number;
   validation: ValidateScriptsResult | null;
@@ -277,8 +269,6 @@ interface McpScriptsPaneProps {
 
 export function McpScriptsPane({
   kind,
-  entityId,
-  entityDraft,
   scripts,
   activeIdx,
   validation,
@@ -298,12 +288,8 @@ export function McpScriptsPane({
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [dropIdx, setDropIdx] = useState<number | null>(null);
   const [fileDragOver, setFileDragOver] = useState(false);
-  const [previewOpen, setPreviewOpen] = useState(false);
 
   const activeScript = scripts[activeIdx] ?? null;
-  const activeHasInspector = activeScript
-    ? scriptHasInspectorSource(activeScript.code, activeScript.hasInspector)
-    : false;
   const activeSlugParts = activeScript
     ? splitScriptSlug(activeScript.slug)
     : { base: "", ext: ".ts" as const, hasExplicitExt: false };
@@ -659,23 +645,6 @@ export function McpScriptsPane({
 
                 <Button
                   type="button"
-                  variant={previewOpen ? "default" : "outline"}
-                  size="sm"
-                  className="h-8 gap-1.5 px-2.5"
-                  title={t("scriptInspector.previewToggle")}
-                  onClick={() => {
-                    setPreviewOpen((v) => !v);
-                  }}
-                >
-                  <Eye className="size-3.5" />
-                  <span className="hidden sm:inline">{t("scriptInspector.previewBtn")}</span>
-                  {activeHasInspector && !previewOpen ? (
-                    <span className="size-1.5 rounded-full bg-emerald-500" />
-                  ) : null}
-                </Button>
-
-                <Button
-                  type="button"
                   variant="secondary"
                   size="sm"
                   className="h-8 gap-1.5 px-3"
@@ -745,20 +714,6 @@ export function McpScriptsPane({
         )}
       </section>
 
-      {previewOpen && activeScript ? (
-        <ScriptInspectorPreviewDrawer
-          scope={kind}
-          entityId={entityId}
-          entityDraft={entityDraft}
-          script={activeScript}
-          onUpdateScript={(patch) => {
-            onUpdateScript(activeIdx, patch);
-          }}
-          onClose={() => {
-            setPreviewOpen(false);
-          }}
-        />
-      ) : null}
     </div>
   );
 }

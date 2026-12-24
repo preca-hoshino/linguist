@@ -1592,8 +1592,6 @@ export function McpServerEditorDialog({
           ) : (
             <McpScriptsPane
               kind="mcpServer"
-              entityId={serverId}
-              entityDraft={{ id: serverId, slug, name, icon, enabled }}
               scripts={scripts}
               activeIdx={activeScriptIdx}
               validation={validation}
@@ -2318,8 +2316,6 @@ export function McpEndpointEditorDialog({
           ) : (
             <McpScriptsPane
               kind="mcpEndpoint"
-              entityId={endpointId}
-              entityDraft={{ id: endpointId, slug, name, icon, enabled }}
               scripts={scripts}
               activeIdx={activeScriptIdx}
               validation={validation}

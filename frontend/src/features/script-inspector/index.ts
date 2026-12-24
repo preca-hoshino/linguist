@@ -1,6 +1,5 @@
 export {
   EntityScriptsInspectorSection,
-  ScriptInspectorPreviewDrawer,
   ScriptInspectorRenderer,
 } from "./inspector-renderer";
 export { scriptHasInspectorSource } from "./path-utils";

@@ -613,8 +613,6 @@ export function McpRouteEditorDialog({
           ) : (
             <McpScriptsPane
               kind="mcpRoute"
-              entityId={routeId}
-              entityDraft={{ id: routeId, slug, name, icon, enabled }}
               scripts={scripts}
               activeIdx={activeScriptIdx}
               validation={validation}

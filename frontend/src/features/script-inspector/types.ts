@@ -326,7 +326,7 @@ export interface InspectorBaseRequest {
   script: ScriptItem;
   uiState?: JsonObject;
   activeTabs?: Record<string, string>;
-  mode?: "create" | "edit" | "preview";
+  mode?: "create" | "edit";
 }
 
 export interface InspectorEventRequest extends InspectorBaseRequest {

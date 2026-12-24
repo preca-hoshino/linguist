@@ -9,7 +9,6 @@ import {
   ChevronRight,
   ClipboardCopy,
   Code2,
-  Eye,
   Info,
   MoreVertical,
   Plus,
@@ -18,7 +17,6 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Trash2,
-  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -881,7 +879,7 @@ export function ScriptInspectorRenderer({
   entityId?: string;
   entityDraft?: InspectorEntityDraft;
   script: ScriptDraftItem;
-  mode: "create" | "edit" | "preview";
+  mode: "create" | "edit";
   compactHeader?: boolean;
   onUpdateScript: (patch: Partial<ScriptDraftItem>) => void;
   onEditScript?: () => void;
@@ -1107,95 +1105,5 @@ export function EntityScriptsInspectorSection({
         />
       ))}
     </div>
-  );
-}
-
-/**
- * Collapsible right-side Live Inspector Preview drawer embedded in Scripts workspaces.
- */
-export function ScriptInspectorPreviewDrawer({
-  scope,
-  entityId,
-  entityDraft,
-  script,
-  onUpdateScript,
-  onClose,
-}: {
-  scope: ScriptScope;
-  entityId?: string;
-  entityDraft?: InspectorEntityDraft;
-  script: ScriptDraftItem;
-  onUpdateScript: (patch: Partial<ScriptDraftItem>) => void;
-  onClose: () => void;
-}) {
-  const { t } = useTranslation();
-  const [showJson, setShowJson] = useState(false);
-  const hasInspector = scriptHasInspectorSource(script.code, script.hasInspector);
-
-  return (
-    <aside className="flex min-h-0 w-full shrink-0 flex-col border-t border-border/80 bg-muted/15 lg:w-[370px] lg:border-s lg:border-t-0">
-      <div className="flex items-center justify-between gap-2 border-b border-border/70 px-3.5 py-2.5">
-        <div className="flex items-center gap-2">
-          <Eye className="size-3.5 text-primary" />
-          <span className="text-xs font-semibold text-foreground">
-            {t("scriptInspector.previewTitle")}
-          </span>
-        </div>
-        <div className="flex items-center gap-1">
-          <Button
-            type="button"
-            variant={showJson ? "secondary" : "ghost"}
-            size="sm"
-            className="h-7 px-2 text-[11px]"
-            onClick={() => {
-              setShowJson((v) => !v);
-            }}
-          >
-            JSON
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="size-7 text-muted-foreground hover:text-foreground"
-            aria-label={t("common.close")}
-            onClick={onClose}
-          >
-            <X className="size-3.5" />
-          </Button>
-        </div>
-      </div>
-
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3.5">
-        {!hasInspector ? (
-          <div className="rounded-xl border border-dashed border-border/80 bg-background/50 p-5 text-center text-xs text-muted-foreground">
-            {t("scriptInspector.noInspectorInScript")}
-          </div>
-        ) : (
-          <>
-            <ScriptInspectorRenderer
-              key={`${script.clientKey}:preview`}
-              scope={scope}
-              entityId={entityId}
-              entityDraft={entityDraft}
-              script={script}
-              mode="preview"
-              onUpdateScript={onUpdateScript}
-            />
-            {showJson ? (
-              <div className="space-y-1.5 rounded-xl border border-border/80 bg-background/70 p-3">
-                <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
-                  <span>{t("scriptInspector.configSnapshot")}</span>
-                  <span className="mono">v{script.configVersion ?? 1}</span>
-                </div>
-                <pre className="mono max-h-48 overflow-auto text-[11px] text-foreground">
-                  {JSON.stringify(script.config ?? {}, null, 2)}
-                </pre>
-              </div>
-            ) : null}
-          </>
-        )}
-      </div>
-    </aside>
   );
 }
