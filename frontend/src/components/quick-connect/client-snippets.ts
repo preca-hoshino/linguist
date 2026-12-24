@@ -6,13 +6,6 @@ import {
 } from "@/features/catalog/model-types";
 import type { ModelType } from "@/features/catalog/types";
 
-export interface SnippetField {
-  label: string;
-  value: string;
-  mono?: boolean;
-  secret?: boolean;
-}
-
 export interface ClientSnippet {
   id: string;
   name: string;
@@ -22,7 +15,6 @@ export interface ClientSnippet {
   language?: string;
   filename?: string;
   code?: string;
-  fields?: SnippetField[];
   steps?: string[];
 }
 
@@ -36,7 +28,6 @@ export interface ModelSnippetParams {
 
 export interface McpSnippetParams {
   endpointSlug: string;
-  endpointName: string;
   apiKey: string;
   authMode: "bearer" | "query";
   t: TFunction;
@@ -157,12 +148,6 @@ export function getModelClientSnippets({
   const endpointUrl = buildProjectEndpointUrl(projectSlug, modelType);
   const bodyJson = JSON.stringify(MODEL_TYPE_META[modelType].sampleBody(modelSlug), null, 2);
   const providerHost = baseUrl.replace(/\/v1$/, "");
-  const commonFields: SnippetField[] = [
-    { label: "Base URL", value: baseUrl, mono: true },
-    { label: "API Key", value: apiKey, mono: true, secret: true },
-    { label: t("quickConnect.fields.modelId"), value: modelSlug, mono: true },
-  ];
-
   const list: ClientSnippet[] = [
     {
       id: "curl",
@@ -203,7 +188,6 @@ export function getModelClientSnippets({
         iconSlug: "cherrystudio-color",
         iconKind: "lobe",
         mode: "steps",
-        fields: commonFields,
         steps: [
           t("quickConnect.modelSteps.cherry1"),
           t("quickConnect.modelSteps.cherry2"),
@@ -216,7 +200,6 @@ export function getModelClientSnippets({
         iconSlug: "lobehub-color",
         iconKind: "lobe",
         mode: "steps",
-        fields: commonFields,
         steps: [
           t("quickConnect.modelSteps.lobe1"),
           t("quickConnect.modelSteps.lobe2"),
@@ -228,7 +211,6 @@ export function getModelClientSnippets({
         name: "ChatBox",
         iconKind: "chatbox",
         mode: "steps",
-        fields: commonFields,
         steps: [
           t("quickConnect.modelSteps.chatbox1"),
           t("quickConnect.modelSteps.chatbox2"),
@@ -241,7 +223,6 @@ export function getModelClientSnippets({
         iconSlug: "cursor",
         iconKind: "lobe",
         mode: "steps",
-        fields: commonFields,
         steps: [
           t("quickConnect.modelSteps.cursor1"),
           t("quickConnect.modelSteps.cursor2"),
@@ -254,7 +235,6 @@ export function getModelClientSnippets({
         iconSlug: "cline",
         iconKind: "lobe",
         mode: "steps",
-        fields: commonFields,
         steps: [
           t("quickConnect.modelSteps.cline1"),
           t("quickConnect.modelSteps.cline2"),
@@ -303,10 +283,6 @@ claude --model "${modelSlug}"`,
         iconSlug: "dify-color",
         iconKind: "lobe",
         mode: "steps",
-        fields: [
-          { label: t("quickConnect.fields.endpointUrl"), value: endpointUrl, mono: true },
-          ...commonFields,
-        ],
         steps: [
           t("quickConnect.modelSteps.dify1"),
           t("quickConnect.modelSteps.dify2", { type: modelType }),
@@ -359,7 +335,6 @@ export function getMcpEndpointUrl(endpointSlug: string, authMode: "bearer" | "qu
 
 export function getMcpClientSnippets({
   endpointSlug,
-  endpointName,
   apiKey,
   authMode,
   t,
@@ -422,14 +397,6 @@ url = "${effectiveUrl}"`;
     authMode === "bearer"
       ? `curl -X POST "${rawUrl}" \\\n  -H "Authorization: Bearer ${apiKey}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'`
       : `curl -X POST "${effectiveUrl}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'`;
-
-  const mcpFields: SnippetField[] = [
-    { label: t("quickConnect.fields.mcpName"), value: endpointName || nameKey, mono: false },
-    { label: t("quickConnect.fields.mcpUrl"), value: effectiveUrl, mono: true },
-    ...(authMode === "bearer"
-      ? [{ label: "Authorization", value: `Bearer ${apiKey}`, mono: true, secret: true }]
-      : []),
-  ];
 
   return [
     {
@@ -496,7 +463,6 @@ url = "${effectiveUrl}"`;
       iconSlug: "cherrystudio-color",
       iconKind: "lobe",
       mode: "steps",
-      fields: mcpFields,
       steps: [
         t("quickConnect.mcpSteps.cherry1"),
         t("quickConnect.mcpSteps.cherry2"),
