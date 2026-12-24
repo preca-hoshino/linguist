@@ -483,6 +483,24 @@ export function QuickConnectDrawer({
     [mcpEndpoints, t],
   );
 
+  const mcpAuthOptions = useMemo<SearchableSelectOption[]>(
+    () => [
+      {
+        value: "bearer",
+        label: t("quickConnect.mcp.authModeBearer"),
+      },
+      ...(mcpAllowQueryToken
+        ? [
+            {
+              value: "query",
+              label: t("quickConnect.mcp.authModeQuery"),
+            },
+          ]
+        : []),
+    ],
+    [mcpAllowQueryToken, t],
+  );
+
   const effectiveModelType: ModelType = normalizeModelType(selectedCallModel?.modelType);
   const displayedProjectKey = projectApiKey
     ? revealKey
@@ -744,28 +762,17 @@ export function QuickConnectDrawer({
                 active={Boolean(selectedMcpEndpoint)}
               >
                 {selectedMcpEndpoint ? (
-                  mcpAllowQueryToken ? (
-                    <SearchableSelect
-                      ariaLabel={t("quickConnect.mcp.step2Title")}
-                      value={mcpAuthMode}
-                      options={[
-                        {
-                          value: "bearer",
-                          label: t("quickConnect.mcp.authModeBearer"),
-                        },
-                        {
-                          value: "query",
-                          label: t("quickConnect.mcp.authModeQuery"),
-                        },
-                      ]}
-                      onSelect={(value) => {
-                        setMcpAuthMode(value as "bearer" | "query");
-                      }}
-                      placeholder={t("quickConnect.mcp.step2Title")}
-                      searchPlaceholder={t("quickConnect.searchPlaceholder")}
-                      emptyText={t("quickConnect.emptyOptions")}
-                    />
-                  ) : null
+                  <SearchableSelect
+                    ariaLabel={t("quickConnect.mcp.step2Title")}
+                    value={mcpAuthMode}
+                    options={mcpAuthOptions}
+                    onSelect={(value) => {
+                      setMcpAuthMode(value as "bearer" | "query");
+                    }}
+                    placeholder={t("quickConnect.mcp.step2Title")}
+                    searchPlaceholder={t("quickConnect.searchPlaceholder")}
+                    emptyText={t("quickConnect.emptyOptions")}
+                  />
                 ) : (
                   <div className="rounded-xl border border-dashed border-border/80 bg-muted/15 px-4 py-4 text-xs text-muted-foreground">
                     {t("quickConnect.mcp.selectEndpointHint")}
