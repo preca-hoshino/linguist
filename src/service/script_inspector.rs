@@ -26,7 +26,7 @@ pub(crate) struct InspectorRequestInput {
     /// Optional owning entity ID (blank when creating a new unsaved entity).
     #[serde(default)]
     pub entity_id: Option<String>,
-    /// Optional unsaved entity display metadata for preview context.
+    /// Optional unsaved entity display metadata for the Inspector context.
     #[serde(default)]
     pub entity_draft: Option<Value>,
     /// Script being inspected (may be saved or unsaved draft code).

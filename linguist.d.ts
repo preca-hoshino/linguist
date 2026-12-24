@@ -944,7 +944,7 @@ interface InspectorEntityContext extends EntityInfo {
 
 interface InspectorContext {
   readonly scope: ScriptScope;
-  readonly mode: "create" | "edit" | "preview";
+  readonly mode: "create" | "edit" | "compile";
   readonly entity: InspectorEntityContext;
   readonly script: {
     readonly id: string;
