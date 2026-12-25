@@ -41,7 +41,6 @@ import {
   type CatalogResource,
   type ListItems,
 } from "../types";
-import { MODEL_TYPE_LIST, MODEL_TYPE_META, normalizeModelType } from "../model-types";
 import { AvailabilityAction, CircuitBadge, HealthBar } from "./health-history";
 import { CatalogCard } from "./catalog-card";
 import { ModelTypeBadge } from "./model-type-tabs";
@@ -180,15 +179,7 @@ function buildColumns<K extends CatalogResource>({
         ),
         cell: ({ row }) => {
           const item = row.original as ListItems["project-models"];
-          const mt = normalizeModelType(item.modelType);
-          return (
-            <div className="flex flex-col items-start gap-1">
-              <ModelTypeBadge type={mt} />
-              <code className="mono text-[10px] text-muted-foreground">
-                {MODEL_TYPE_META[mt].endpointSuffix}
-              </code>
-            </div>
-          );
+          return <ModelTypeBadge type={item.modelType} />;
         },
       },
       {
@@ -290,31 +281,18 @@ function buildColumns<K extends CatalogResource>({
           resource === "providers"
             ? catalogPath("provider-models", { provider_id: item.id })
             : catalogPath("project-models", { project_id: item.id });
-        const coveredTypes =
-          resource === "projects"
-            ? MODEL_TYPE_LIST.filter((mt) => (item.modelTypes?.[mt] ?? 0) > 0)
-            : [];
         return (
-          <div className="flex flex-col items-start gap-1">
-            <Button
-              variant="ghost"
-              size="sm"
-              className="-ms-2 h-7 gap-1.5 px-2 text-xs font-medium text-primary hover:bg-muted/80"
-              asChild
-            >
-              <Link to={target}>
-                <Boxes className="size-3.5" />
-                <span>{t("catalog.modelCount", { count: item.modelCount })}</span>
-              </Link>
-            </Button>
-            {coveredTypes.length > 0 ? (
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
-                {coveredTypes.map((mt) => (
-                  <ModelTypeBadge key={mt} type={mt} compact />
-                ))}
-              </div>
-            ) : null}
-          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="-ms-2 h-7 gap-1.5 px-2 text-xs font-medium text-primary hover:bg-muted/80"
+            asChild
+          >
+            <Link to={target}>
+              <Boxes className="size-3.5" />
+              <span>{t("catalog.modelCount", { count: item.modelCount })}</span>
+            </Link>
+          </Button>
         );
       },
     });

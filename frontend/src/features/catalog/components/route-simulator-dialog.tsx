@@ -13,6 +13,7 @@ import {
   Play,
   RotateCcw,
   SkipForward,
+  X,
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -28,6 +29,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import {
   Sheet,
+  SheetClose,
   SheetContent,
   SheetDescription,
   SheetFooter,
@@ -355,10 +357,11 @@ export function RouteSimulatorDialog({
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
         side="right"
+        showCloseButton={false}
         className="flex h-full w-full flex-col gap-0 p-0 sm:max-w-xl md:max-w-[640px]"
       >
         <SheetHeader className="border-b border-border/75 px-5 py-4 text-start">
-          <div className="flex items-center gap-3 pe-8">
+          <div className="flex items-center gap-3">
             <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-primary/25 bg-primary/10 text-primary">
               <FlaskConical className="size-4.5" />
             </div>
@@ -370,6 +373,15 @@ export function RouteSimulatorDialog({
                 {t("catalogExtras.simulator.desc")}
               </SheetDescription>
             </div>
+            <SheetClose asChild>
+              <button
+                type="button"
+                aria-label={t("common.close")}
+                className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border/80 bg-muted/20 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                <X className="size-4" />
+              </button>
+            </SheetClose>
           </div>
         </SheetHeader>
 
