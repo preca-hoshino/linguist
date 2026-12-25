@@ -224,8 +224,8 @@ const McpLogsHeader = memo(function McpLogsHeader() {
     <Header fixed>
       <Search className="me-auto min-w-0" />
       <div className="flex items-center gap-2">
-        <QuickConnectButton />
         <RealtimeStatusBadge />
+        <QuickConnectButton />
         <GithubLink />
         <LanguageSwitch />
         <ThemeSwitch />

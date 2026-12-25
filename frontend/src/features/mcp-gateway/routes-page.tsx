@@ -507,8 +507,8 @@ export function McpRoutesPage() {
       <Header fixed>
         <Search className="me-auto" />
         <div className="flex items-center gap-2">
-          <QuickConnectButton />
           <RealtimeStatusBadge />
+          <QuickConnectButton />
           <GithubLink />
           <LanguageSwitch />
           <ThemeSwitch />

@@ -233,7 +233,7 @@ export function ScriptLogsPage() {
     lastDroppedRef.current = dropped;
   }, [dropped, t]);
 
-  return <><Header fixed><Search className="me-auto min-w-0" /><div className="flex items-center gap-2"><QuickConnectButton /><RealtimeStatusBadge /><GithubLink /><LanguageSwitch /><ThemeSwitch /><ProfileDropdown /></div></Header>
+  return <><Header fixed><Search className="me-auto min-w-0" /><div className="flex items-center gap-2"><RealtimeStatusBadge /><QuickConnectButton /><GithubLink /><LanguageSwitch /><ThemeSwitch /><ProfileDropdown /></div></Header>
     <Main className="flex min-w-0 flex-1 flex-col gap-4 sm:gap-6">
       <div><h1 className="text-2xl font-bold tracking-tight">{t("scriptLogs.title")}</h1><p className="text-sm text-muted-foreground">{t("scriptLogs.subtitle")}</p></div>
       <DataTable columns={columns} data={rows} isLoading={loading && !data && rows.length === 0} searchValue={search} onSearchChange={(q) => { update({ q }); }} searchPlaceholder={t("scriptLogs.search")} filters={filters}

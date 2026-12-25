@@ -562,8 +562,8 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
       <Header fixed>
         <Search className="me-auto" />
         <div className="flex items-center gap-2">
-          <QuickConnectButton />
           <RealtimeStatusBadge />
+          <QuickConnectButton />
           <GithubLink />
           <LanguageSwitch />
           <ThemeSwitch />

@@ -13,16 +13,16 @@ export function QuickConnectButton() {
       <TooltipTrigger asChild>
         <Button
           type="button"
-          variant="outline"
-          size="sm"
-          className="h-8 gap-1.5 px-2.5 text-xs font-medium"
+          variant="ghost"
+          size="icon"
+          className="rounded-full"
           aria-label={t("quickConnect.trigger")}
           onClick={() => {
             openQuickConnect();
           }}
         >
-          <Zap className="size-3.5 text-primary" />
-          <span className="hidden lg:inline">{t("quickConnect.trigger")}</span>
+          <Zap className="size-[1.15rem]" />
+          <span className="sr-only">{t("quickConnect.trigger")}</span>
         </Button>
       </TooltipTrigger>
       <TooltipContent>{t("quickConnect.triggerTooltip")}</TooltipContent>
