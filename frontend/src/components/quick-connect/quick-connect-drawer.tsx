@@ -17,7 +17,6 @@ import {
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { getCatalogDetails, listCatalog } from "@/features/catalog/api";
-import { CatalogStatusBadge } from "@/features/catalog/components/catalog-cells";
 import { normalizeModelType } from "@/features/catalog/model-types";
 import { catalogPath } from "@/features/catalog/navigation";
 import type { ParentItem, ProjectModel } from "@/features/catalog/types";
@@ -219,13 +218,11 @@ function ClientIntegrationPanel({
   );
 }
 
-function ConnectionStatus({
-  enabled,
+function KeyVisibilityButton({
   apiKey,
   revealed,
   onToggle,
 }: {
-  enabled: boolean;
   apiKey: string | null | undefined;
   revealed: boolean;
   onToggle: () => void;
@@ -242,32 +239,19 @@ function ConnectionStatus({
         : t("quickConnect.noKeyHint");
 
   return (
-    <div className="flex min-w-0 items-center gap-2 sm:max-w-[55%]">
-      <CatalogStatusBadge enabled={enabled} />
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className="h-auto min-h-8 min-w-0 shrink gap-1.5 px-2 py-1 text-xs"
-        aria-label={label}
-        title={label}
-        aria-pressed={revealed}
-        disabled={!apiKey}
-        onClick={onToggle}
-      >
-        {revealed ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-        {apiKey ? (
-          <>
-            <span className="shrink-0">API Key</span>
-            <span className="mono min-w-0 break-all text-start whitespace-normal">
-              {revealed ? apiKey : "••••••••••••"}
-            </span>
-          </>
-        ) : (
-          <span className="text-start whitespace-normal">{label}</span>
-        )}
-      </Button>
-    </div>
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-lg"
+      className="shrink-0"
+      aria-label={label}
+      title={label}
+      aria-pressed={revealed}
+      disabled={!apiKey}
+      onClick={onToggle}
+    >
+      {revealed ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+    </Button>
   );
 }
 
@@ -351,7 +335,7 @@ export function QuickConnectDrawer({
         if (controller.signal.aborted) return;
         setProjects(res.items);
         setProjectId((prev) =>
-          prev && res.items.some((p) => p.id === prev) ? prev : (res.items[0]?.id ?? ""),
+          prev && res.items.some((p) => p.id === prev) ? prev : "",
         );
       })
       .catch(() => {})
@@ -387,9 +371,7 @@ export function QuickConnectDrawer({
         if (signal.aborted) return;
         setProjectModels(modelsRes.items);
         setCallModelId((prev) =>
-          prev && modelsRes.items.some((m) => m.id === prev)
-            ? prev
-            : (modelsRes.items.find((m) => m.enabled)?.id ?? modelsRes.items[0]?.id ?? ""),
+          prev && modelsRes.items.some((m) => m.id === prev) ? prev : "",
         );
       })
       .catch(() => {})
@@ -630,6 +612,7 @@ export function QuickConnectDrawer({
                 title={t("quickConnect.model.step1Title")}
                 done={Boolean(selectedProject)}
                 active={!selectedProject}
+                isLast={!selectedProject}
                 action={
                   <StepJump
                     to={catalogPath("projects", selectedProject ? { edit: selectedProject.id } : {})}
@@ -651,18 +634,19 @@ export function QuickConnectDrawer({
                     loading={loadingProjects}
                   />
                   {selectedProject ? (
-                    <ConnectionStatus enabled={selectedProject.enabled} apiKey={projectApiKey} revealed={revealKey} onToggle={toggleKey} />
+                    <KeyVisibilityButton apiKey={projectApiKey} revealed={revealKey} onToggle={toggleKey} />
                   ) : null}
                 </div>
               </TimelineStep>
 
-              <TimelineStep
-                step={2}
-                title={t("quickConnect.model.step2Title")}
-                done={Boolean(selectedCallModel)}
-                active={Boolean(selectedProject) && !selectedCallModel}
-                action={
-                  selectedProject ? (
+              {selectedProject ? (
+                <TimelineStep
+                  step={2}
+                  title={t("quickConnect.model.step2Title")}
+                  done={Boolean(selectedCallModel)}
+                  active={!selectedCallModel}
+                  isLast={!selectedCallModel}
+                  action={
                     <StepJump
                       to={catalogPath("project-models", {
                         project_id: selectedProject.id,
@@ -671,38 +655,39 @@ export function QuickConnectDrawer({
                       destination={t("catalog.titles.project-models")}
                       onJump={closeDrawer}
                     />
-                  ) : null
-                }
-              >
-                <SearchableSelect
-                  ariaLabel={t("quickConnect.model.step2Title")}
-                  value={selectedCallModel?.id ?? ""}
-                  options={modelOptions}
-                  onSelect={setCallModelId}
-                  placeholder={t("quickConnect.model.selectModel")}
-                  searchPlaceholder={t("quickConnect.searchPlaceholder")}
-                  emptyText={t("quickConnect.model.noModels")}
-                  loading={loadingModels}
-                  disabled={!selectedProject}
-                />
-              </TimelineStep>
+                  }
+                >
+                  <SearchableSelect
+                    ariaLabel={t("quickConnect.model.step2Title")}
+                    value={selectedCallModel?.id ?? ""}
+                    options={modelOptions}
+                    onSelect={setCallModelId}
+                    placeholder={t("quickConnect.model.selectModel")}
+                    searchPlaceholder={t("quickConnect.searchPlaceholder")}
+                    emptyText={t("quickConnect.model.noModels")}
+                    loading={loadingModels}
+                  />
+                </TimelineStep>
+              ) : null}
 
-              <TimelineStep
-                step={3}
-                title={t("quickConnect.model.step3Title")}
-                done={false}
-                active={Boolean(selectedProject && selectedCallModel)}
-                isLast
-              >
-                <ClientIntegrationPanel
-                  snippets={modelSnippets}
-                  activeClientId={modelClientId}
-                  onSelectClient={setModelClientId}
-                  copiedId={copiedId}
-                  onCopyText={copyText}
-                  emptyHint={t("quickConnect.model.completeStepsHint")}
-                />
-              </TimelineStep>
+              {selectedCallModel ? (
+                <TimelineStep
+                  step={3}
+                  title={t("quickConnect.model.step3Title")}
+                  done={false}
+                  active
+                  isLast
+                >
+                  <ClientIntegrationPanel
+                    snippets={modelSnippets}
+                    activeClientId={modelClientId}
+                    onSelectClient={setModelClientId}
+                    copiedId={copiedId}
+                    onCopyText={copyText}
+                    emptyHint={t("quickConnect.model.completeStepsHint")}
+                  />
+                </TimelineStep>
+              ) : null}
             </div>
           ) : (
             <div>
@@ -732,7 +717,7 @@ export function QuickConnectDrawer({
                     loading={loadingMcp}
                   />
                   {selectedMcpEndpoint ? (
-                    <ConnectionStatus enabled={selectedMcpEndpoint.enabled} apiKey={mcpApiKey} revealed={revealKey} onToggle={toggleKey} />
+                    <KeyVisibilityButton apiKey={mcpApiKey} revealed={revealKey} onToggle={toggleKey} />
                   ) : null}
                 </div>
               </TimelineStep>
