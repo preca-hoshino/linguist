@@ -414,23 +414,24 @@ pub(super) fn transform_sse_events(
 }
 
 /// Returns whether one parsed SSE value is eligible for `onStreamEvent` transforms.
-fn stream_event_eligible(value: &Value) -> bool {
+fn stream_event_eligible(value: &Value, response_state: &Map<String, Value>) -> bool {
     let Some(choices) = value.get("choices").and_then(Value::as_array) else {
         return false;
     };
     if choices.len() != 1 {
         return false;
     }
-    let Some(delta) = choices
-        .first()
-        .and_then(|choice| choice.get("delta"))
-        .and_then(Value::as_object)
-    else {
+    let Some(choice) = choices.first() else {
         return false;
     };
-    !delta.contains_key("tool_calls")
-        && !delta.contains_key("function_call")
-        && delta.get("content").is_some_and(Value::is_string)
+    let Some(delta) = choice.get("delta").and_then(Value::as_object) else {
+        return false;
+    };
+    if delta.contains_key("tool_calls") || delta.contains_key("function_call") {
+        return false;
+    }
+    delta.get("content").is_some_and(Value::is_string)
+        || (choice.get("finish_reason").is_some_and(Value::is_string) && !response_state.is_empty())
 }
 
 /// Expands one script `emitDeltas` action into cloned SSE event values.
@@ -559,14 +560,14 @@ async fn transform_sse_frame(
     if payload.trim() == "[DONE]" || parsed.get("error").is_some() {
         return Ok(vec![frame]);
     }
-    if !stream_event_eligible(&parsed) {
+    if !stream_event_eligible(&parsed, response_state) {
         return Ok(vec![frame]);
     }
     let mut items: Vec<(Value, bool)> = vec![(parsed, false)];
     for unit in units {
         let mut next_items = Vec::new();
         for (mut value, touched) in items {
-            if !stream_event_eligible(&value) {
+            if !stream_event_eligible(&value, response_state) {
                 next_items.push((value, touched));
                 continue;
             }

@@ -131,22 +131,40 @@ async fn provider_script_restores_thinking_tags_in_stream_and_json() {
                 .get("stream")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
+            let plain = body["messages"][0]["content"]
+                .as_str()
+                .is_some_and(|text| text.contains("plain"));
             if stream {
-                let chunks = vec![
-                    Ok::<_, std::io::Error>(Bytes::from_static(
-                        b"data: {\"id\":\"t\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"<thi\"},\"finish_reason\":null}]}\n\n",
-                    )),
-                    Ok(Bytes::from_static(
-                        b"data: {\"id\":\"t\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"nking>plan\"},\"finish_reason\":null}]}\n\n",
-                    )),
-                    Ok(Bytes::from_static(
-                        b"data: {\"id\":\"t\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"</thinking>answer\"},\"finish_reason\":null}]}\n\n",
-                    )),
-                    Ok(Bytes::from_static(
-                        b"data: {\"id\":\"t\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"!\"},\"finish_reason\":\"stop\"}]}\n\n",
-                    )),
-                    Ok(Bytes::from_static(b"data: [DONE]\n\n")),
-                ];
+                let chunks = if plain {
+                    vec![
+                        Ok::<_, std::io::Error>(Bytes::from_static(
+                            b"data: {\"id\":\"t\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello \"},\"finish_reason\":null}]}\n\n",
+                        )),
+                        Ok(Bytes::from_static(
+                            b"data: {\"id\":\"t\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"<\"},\"finish_reason\":null}]}\n\n",
+                        )),
+                        Ok(Bytes::from_static(
+                            b"data: {\"id\":\"t\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+                        )),
+                        Ok(Bytes::from_static(b"data: [DONE]\n\n")),
+                    ]
+                } else {
+                    vec![
+                        Ok::<_, std::io::Error>(Bytes::from_static(
+                            b"data: {\"id\":\"t\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"<thi\"},\"finish_reason\":null}]}\n\n",
+                        )),
+                        Ok(Bytes::from_static(
+                            b"data: {\"id\":\"t\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"nking>plan\"},\"finish_reason\":null}]}\n\n",
+                        )),
+                        Ok(Bytes::from_static(
+                            b"data: {\"id\":\"t\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"</thinking>answer\"},\"finish_reason\":null}]}\n\n",
+                        )),
+                        Ok(Bytes::from_static(
+                            b"data: {\"id\":\"t\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"!\"},\"finish_reason\":\"stop\"}]}\n\n",
+                        )),
+                        Ok(Bytes::from_static(b"data: [DONE]\n\n")),
+                    ]
+                };
                 let mut headers = axum::http::HeaderMap::new();
                 headers.insert(
                     axum::http::header::CONTENT_TYPE,
@@ -169,7 +187,11 @@ async fn provider_script_restores_thinking_tags_in_stream_and_json() {
                             "index": 0,
                             "message": {
                                 "role": "assistant",
-                                "content": "<thinking>plan</thinking>answer"
+                                "content": if plain {
+                                    "Use <thinking> for tags"
+                                } else {
+                                    "<thinking>plan</thinking>answer"
+                                }
                             },
                             "finish_reason": "stop"
                         }]
@@ -214,7 +236,7 @@ async fn provider_script_restores_thinking_tags_in_stream_and_json() {
 
     let response = post_chat(
         &client,
-        url,
+        url.clone(),
         Some("lin-proj-coding-secret"),
         "smart-coder",
         false,
@@ -226,6 +248,54 @@ async fn provider_script_restores_thinking_tags_in_stream_and_json() {
     assert_eq!(
         json["choices"][0]["message"]["reasoning_content"],
         json!("plan")
+    );
+
+    let plain_stream = client
+        .post(&url)
+        .bearer_auth("lin-proj-coding-secret")
+        .json(&json!({
+            "model": "smart-coder",
+            "stream": true,
+            "messages": [{"role": "user", "content": "plain"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    let plain_body = plain_stream.text().await.unwrap();
+    assert!(!plain_body.contains("reasoning_content"), "{plain_body:?}");
+    let mut plain_text = String::new();
+    for line in plain_body.lines() {
+        if let Some(payload) = line.strip_prefix("data: ")
+            && payload != "[DONE]"
+        {
+            let value: Value = serde_json::from_str(payload).unwrap();
+            if let Some(content) = value["choices"][0]["delta"]["content"].as_str() {
+                plain_text.push_str(content);
+            }
+        }
+    }
+    assert_eq!(plain_text, "hello <", "{plain_body:?}");
+
+    let plain_json = client
+        .post(&url)
+        .bearer_auth("lin-proj-coding-secret")
+        .json(&json!({
+            "model": "smart-coder",
+            "stream": false,
+            "messages": [{"role": "user", "content": "plain"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    let plain_json: Value = plain_json.json().await.unwrap();
+    assert_eq!(
+        plain_json["choices"][0]["message"]["content"],
+        json!("Use <thinking> for tags")
+    );
+    assert!(
+        plain_json["choices"][0]["message"]
+            .get("reasoning_content")
+            .is_none()
     );
     upstream_task.abort();
 }

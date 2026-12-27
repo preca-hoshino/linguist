@@ -1,12 +1,17 @@
 // Restore <thinking>...</thinking> blocks leaked by relay stations into standard
 // OpenAI reasoning fields without touching responses that contain no such tags.
 //
-// - Non-streaming: onResponse moves tagged text to message.reasoning_content.
-// - Streaming: onStreamEvent emits reasoning_content/content deltas and keeps a
-//   small cross-chunk buffer in responseState so split tags are still recognized.
+// - Non-streaming: onResponse only transforms content whose first non-whitespace
+//   characters are exactly <thinking>.
+// - Streaming: onStreamEvent only recognizes a leading <thinking> block. Once
+//   normal answer content starts, later content is passed through untouched.
 
 const OPEN_TAG = "<thinking>";
 const CLOSE_TAG = "</thinking>";
+
+function isWhitespace(ch) {
+  return ch === " " || ch === "\t" || ch === "\n" || ch === "\r";
+}
 
 function suffixPrefixLength(text, tag) {
   const max = Math.min(text.length, tag.length - 1);
@@ -26,6 +31,12 @@ function pushDelta(deltas, key, text) {
     delta[key] = text;
     deltas.push(delta);
   }
+}
+
+function firstNonWhitespaceIndex(text) {
+  let i = 0;
+  while (i < text.length && isWhitespace(text.charAt(i))) i++;
+  return i;
 }
 
 function splitTaggedContent(text) {
@@ -71,7 +82,7 @@ export function onResponse(ctx) {
     let existing = typeof msg.reasoning_content === "string" ? msg.reasoning_content : "";
     let extracted = "";
     let choiceChanged = false;
-    if (content !== null && (content.includes(OPEN_TAG) || content.includes(CLOSE_TAG))) {
+    if (content !== null && content.startsWith(OPEN_TAG, firstNonWhitespaceIndex(content))) {
       const parsed = splitTaggedContent(content);
       if (parsed.found) {
         content = parsed.content;
@@ -110,8 +121,12 @@ export function onStreamEvent(ctx) {
   const content = typeof delta.content === "string" ? delta.content : "";
   const finish = choice.finish_reason !== null && choice.finish_reason !== undefined;
   const state = ctx.responseState || {};
-  let pending = typeof state.pending === "string" ? state.pending : "";
-  let inThinking = state.inThinking === true;
+  const initialPending = typeof state.pending === "string" ? state.pending : "";
+  const initialInThinking = state.inThinking === true;
+  const initialStarted = state.started === true;
+  let pending = initialPending;
+  let inThinking = initialInThinking;
+  let started = initialStarted;
   if (!content && !finish) return { kind: "continue" };
   if (!content && finish) {
     if (!pending) return { kind: "continue" };
@@ -120,8 +135,11 @@ export function onStreamEvent(ctx) {
     return {
       kind: "emitDeltas",
       deltas: flushed,
-      statePatch: { pending: "", inThinking: false },
+      statePatch: { pending: "", inThinking: inThinking, started: started || !inThinking },
     };
+  }
+  if (!inThinking && started) {
+    return { kind: "continue" };
   }
 
   const hadPending = pending.length > 0;
@@ -131,28 +149,14 @@ export function onStreamEvent(ctx) {
   pending = "";
 
   while (rest.length > 0) {
-    if (!inThinking) {
-      const idx = rest.indexOf(OPEN_TAG);
-      if (idx !== -1) {
-        changed = true;
-        if (idx > 0) pushDelta(deltas, "content", rest.slice(0, idx));
-        rest = rest.slice(idx + OPEN_TAG.length);
-        inThinking = true;
-        continue;
-      }
-      const hold = suffixPrefixLength(rest, OPEN_TAG);
-      if (hold > 0) changed = true;
-      const emit = rest.slice(0, rest.length - hold);
-      if (emit) pushDelta(deltas, "content", emit);
-      pending = rest.slice(rest.length - hold);
-      rest = "";
-    } else {
+    if (inThinking) {
       const idx = rest.indexOf(CLOSE_TAG);
       if (idx !== -1) {
         changed = true;
         if (idx > 0) pushDelta(deltas, "reasoningContent", rest.slice(0, idx));
         rest = rest.slice(idx + CLOSE_TAG.length);
         inThinking = false;
+        started = true;
         continue;
       }
       const hold = suffixPrefixLength(rest, CLOSE_TAG);
@@ -160,20 +164,54 @@ export function onStreamEvent(ctx) {
       if (emit) pushDelta(deltas, "reasoningContent", emit);
       pending = rest.slice(rest.length - hold);
       rest = "";
+    } else if (!started) {
+      let i = 0;
+      while (i < rest.length && isWhitespace(rest.charAt(i))) i++;
+      if (i > 0) {
+        pushDelta(deltas, "content", rest.slice(0, i));
+        rest = rest.slice(i);
+        if (!rest.length) break;
+      }
+      if (rest.indexOf(OPEN_TAG) === 0) {
+        changed = true;
+        rest = rest.slice(OPEN_TAG.length);
+        inThinking = true;
+        continue;
+      }
+      if (OPEN_TAG.startsWith(rest)) {
+        changed = true;
+        pending = rest;
+        rest = "";
+        break;
+      }
+      started = true;
+      pushDelta(deltas, "content", rest);
+      rest = "";
+    } else {
+      pushDelta(deltas, "content", rest);
+      rest = "";
     }
   }
+
   if (finish && pending) {
     pushDelta(deltas, inThinking ? "reasoningContent" : "content", pending);
     pending = "";
     changed = true;
   }
-  if (!changed && !inThinking && !pending) return { kind: "continue" };
+
+  const stateChanged =
+    pending !== initialPending || inThinking !== initialInThinking || started !== initialStarted;
+  const nextState = { pending: pending, inThinking: inThinking, started: started };
+  if (!changed) {
+    if (!stateChanged) return { kind: "continue" };
+    return { kind: "continue", statePatch: nextState };
+  }
   if (deltas.length === 0) {
-    return { kind: "dropDelta", statePatch: { pending: pending, inThinking: inThinking } };
+    return { kind: "dropDelta", statePatch: nextState };
   }
   return {
     kind: "emitDeltas",
     deltas: deltas,
-    statePatch: { pending: pending, inThinking: inThinking },
+    statePatch: nextState,
   };
 }
