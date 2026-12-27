@@ -220,9 +220,17 @@ interface StreamEventContext {
   readonly responseState: Readonly<Record<string, JsonValue>>;
 }
 
+interface StreamDeltaEmit {
+  /** Ordinary assistant content text. */
+  readonly content?: string;
+  /** Reasoning/thinking text mapped to `delta.reasoning_content`. */
+  readonly reasoningContent?: string;
+}
+
 type StreamEventDecision =
   | { readonly kind: "continue"; readonly statePatch?: Readonly<Record<string, JsonValue>> }
   | { readonly kind: "replaceDelta"; readonly delta: string; readonly statePatch?: Readonly<Record<string, JsonValue>> }
+  | { readonly kind: "emitDeltas"; readonly deltas: readonly StreamDeltaEmit[]; readonly statePatch?: Readonly<Record<string, JsonValue>> }
   | { readonly kind: "dropDelta"; readonly statePatch?: Readonly<Record<string, JsonValue>> };
 
 interface UpstreamErrorContext {

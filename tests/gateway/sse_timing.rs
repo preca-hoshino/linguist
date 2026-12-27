@@ -115,3 +115,117 @@ async fn transformed_sse_delivers_first_event_before_upstream_continues() {
     .expect("stream must finish once the upstream tail is released");
     upstream_task.abort();
 }
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn provider_script_restores_thinking_tags_in_stream_and_json() {
+    use axum::Json;
+    use axum::response::IntoResponse;
+    use axum::routing::post;
+    use serde_json::{Value, json};
+
+    let upstream = Router::new().route(
+        "/primary/v1/chat/completions",
+        post(move |Json(body): Json<Value>| async move {
+            let stream = body
+                .get("stream")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            if stream {
+                let chunks = vec![
+                    Ok::<_, std::io::Error>(Bytes::from_static(
+                        b"data: {\"id\":\"t\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"<thi\"},\"finish_reason\":null}]}\n\n",
+                    )),
+                    Ok(Bytes::from_static(
+                        b"data: {\"id\":\"t\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"nking>plan\"},\"finish_reason\":null}]}\n\n",
+                    )),
+                    Ok(Bytes::from_static(
+                        b"data: {\"id\":\"t\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"</thinking>answer\"},\"finish_reason\":null}]}\n\n",
+                    )),
+                    Ok(Bytes::from_static(
+                        b"data: {\"id\":\"t\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"!\"},\"finish_reason\":\"stop\"}]}\n\n",
+                    )),
+                    Ok(Bytes::from_static(b"data: [DONE]\n\n")),
+                ];
+                let mut headers = axum::http::HeaderMap::new();
+                headers.insert(
+                    axum::http::header::CONTENT_TYPE,
+                    axum::http::HeaderValue::from_static("text/event-stream"),
+                );
+                (
+                    StatusCode::OK,
+                    headers,
+                    Body::from_stream(futures::stream::iter(chunks)),
+                )
+                    .into_response()
+            } else {
+                (
+                    StatusCode::OK,
+                    Json(json!({
+                        "id": "json-1",
+                        "object": "chat.completion",
+                        "model": "m-primary",
+                        "choices": [{
+                            "index": 0,
+                            "message": {
+                                "role": "assistant",
+                                "content": "<thinking>plan</thinking>answer"
+                            },
+                            "finish_reason": "stop"
+                        }]
+                    })),
+                )
+                    .into_response()
+            }
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_url = format!("http://{}", listener.local_addr().unwrap());
+    let upstream_task = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+    let engine = ScriptEngine::new(ScriptEngineConfig::default());
+    let mut providers = e2e_providers(&engine, &upstream_url);
+    let (scripts, compiled) = compile_code(
+        &engine,
+        "restore-thinking-tags",
+        include_str!("../../scripts/restore-thinking-tags.js"),
+        ScriptScope::Provider,
+    );
+    providers[0].scripts = scripts;
+    providers[0].compiled = compiled;
+    let catalog = RuntimeCatalog::new(providers, e2e_projects(&engine), e2e_routes(&engine));
+    let gateway = spawn_gateway_with_catalog(catalog).await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let url = format!("{gateway}/model/coding/v1/chat/completions");
+
+    let response = post_chat(
+        &client,
+        url.clone(),
+        Some("lin-proj-coding-secret"),
+        "smart-coder",
+        true,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.text().await.unwrap();
+    assert!(body.contains(r#""reasoning_content":"plan""#), "{body:?}");
+    assert!(body.contains(r#""content":"answer""#), "{body:?}");
+    assert!(body.contains(r#""content":"!""#), "{body:?}");
+    assert!(!body.contains("thinking>"), "{body:?}");
+
+    let response = post_chat(
+        &client,
+        url,
+        Some("lin-proj-coding-secret"),
+        "smart-coder",
+        false,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let json: Value = response.json().await.unwrap();
+    assert_eq!(json["choices"][0]["message"]["content"], json!("answer"));
+    assert_eq!(
+        json["choices"][0]["message"]["reasoning_content"],
+        json!("plan")
+    );
+    upstream_task.abort();
+}

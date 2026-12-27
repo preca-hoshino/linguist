@@ -310,7 +310,8 @@ impl ScriptRuntimePool {
                 }
                 "onResponseHeaders" => &["continue", "configureResponse"],
                 "onResponse" | "onMcpResponse" => &["continue", "replaceJson"],
-                "onStreamEvent" | "onMcpStreamEvent" => &["continue", "replaceDelta", "dropDelta"],
+                "onStreamEvent" => &["continue", "replaceDelta", "emitDeltas", "dropDelta"],
+                "onMcpStreamEvent" => &["continue", "replaceDelta", "dropDelta"],
                 "onUpstreamError" => &[
                     "continue",
                     "passThrough",

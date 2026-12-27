@@ -248,6 +248,18 @@ pub(super) async fn collect_bounded_sse(
     Ok(bytes::Bytes::from(body))
 }
 
+/// One content or reasoning delta emitted by an `onStreamEvent` script.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct StreamDeltaEmit {
+    /// Ordinary assistant content text.
+    #[serde(default)]
+    pub(crate) content: Option<String>,
+    /// Reasoning/thinking text mapped to `delta.reasoning_content`.
+    #[serde(default, alias = "reasoning_content")]
+    pub(crate) reasoning_content: Option<String>,
+}
+
 /// Structured SSE delta action returned by `onStreamEvent`.
 #[derive(Debug, Deserialize)]
 #[serde(
@@ -267,6 +279,14 @@ pub(crate) enum StreamEventDecision {
     ReplaceDelta {
         /// Replacement delta content string.
         delta: String,
+        /// Optional per-attempt response state patch.
+        #[serde(default)]
+        state_patch: Option<Map<String, Value>>,
+    },
+    /// Replace the event with one or more content/reasoning delta chunks.
+    EmitDeltas {
+        /// Ordered delta payloads cloned from the original event metadata.
+        deltas: Vec<StreamDeltaEmit>,
         /// Optional per-attempt response state patch.
         #[serde(default)]
         state_patch: Option<Map<String, Value>>,
@@ -332,7 +352,7 @@ pub(super) fn transform_sse_events(
                 }
                 if state.ended {
                     if let Some(frame) = state.framer.finish() {
-                        let result = transform_sse_frame(
+                        match transform_sse_frame(
                             &state.state,
                             &state.ctx,
                             &state.upstream,
@@ -340,8 +360,18 @@ pub(super) fn transform_sse_events(
                             &state.units,
                             bytes::Bytes::from(frame),
                         )
-                        .await;
-                        return Some((result, state));
+                        .await
+                        {
+                            Ok(frames) => {
+                                for frame in frames {
+                                    if !frame.is_empty() {
+                                        state.pending.push_back(frame);
+                                    }
+                                }
+                            }
+                            Err(error) => return Some((Err(error), state)),
+                        }
+                        continue;
                     }
                     return None;
                 }
@@ -359,10 +389,13 @@ pub(super) fn transform_sse_events(
                                 )
                                 .await
                                 {
-                                    Ok(bytes) if !bytes.is_empty() => {
-                                        state.pending.push_back(bytes);
+                                    Ok(frames) => {
+                                        for frame in frames {
+                                            if !frame.is_empty() {
+                                                state.pending.push_back(frame);
+                                            }
+                                        }
                                     }
-                                    Ok(_) => {}
                                     Err(error) => return Some((Err(error), state)),
                                 }
                             }
@@ -380,116 +413,99 @@ pub(super) fn transform_sse_events(
     ))
 }
 
-/// Applies lifecycle transforms to one complete bounded SSE event.
-#[allow(clippy::too_many_lines)]
-async fn transform_sse_frame(
-    state: &AppState,
-    ctx: &ScriptContext,
-    upstream: &Value,
-    response_state: &mut Map<String, Value>,
-    units: &[CompiledScriptUnit],
-    frame: bytes::Bytes,
-) -> Result<bytes::Bytes, std::io::Error> {
-    let Ok(frame_text) = std::str::from_utf8(&frame) else {
-        return Ok(frame);
-    };
-    let mut event_name = None;
-    let mut data_lines = Vec::new();
-    for line in frame_text.split_inclusive(['\r', '\n']) {
-        if let Some(value) = line.strip_prefix("event:") {
-            event_name = Some(value.trim());
-        }
-        if let Some(value) = line.strip_prefix("data:") {
-            data_lines.push(value.strip_prefix(' ').unwrap_or(value));
-        }
-    }
-    if data_lines.is_empty() {
-        return Ok(frame);
-    }
-    let payload = data_lines.join("\n");
-    let Ok(mut value) = serde_json::from_str::<Value>(&payload) else {
-        return Ok(frame);
-    };
-    if payload.trim() == "[DONE]" || value.get("error").is_some() {
-        return Ok(frame);
-    }
-    let Some(choices) = value.get_mut("choices").and_then(Value::as_array_mut) else {
-        return Ok(frame);
+/// Returns whether one parsed SSE value is eligible for `onStreamEvent` transforms.
+fn stream_event_eligible(value: &Value) -> bool {
+    let Some(choices) = value.get("choices").and_then(Value::as_array) else {
+        return false;
     };
     if choices.len() != 1 {
-        return Ok(frame);
+        return false;
     }
-    let Some(delta) = choices[0].get_mut("delta").and_then(Value::as_object_mut) else {
-        return Ok(frame);
+    let Some(delta) = choices
+        .first()
+        .and_then(|choice| choice.get("delta"))
+        .and_then(Value::as_object)
+    else {
+        return false;
     };
-    if delta.contains_key("tool_calls")
-        || delta.contains_key("function_call")
-        || !delta.get("content").is_some_and(Value::is_string)
-    {
-        return Ok(frame);
+    !delta.contains_key("tool_calls")
+        && !delta.contains_key("function_call")
+        && delta.get("content").is_some_and(Value::is_string)
+}
+
+/// Expands one script `emitDeltas` action into cloned SSE event values.
+fn expand_emitted_deltas(
+    original: &Value,
+    deltas: &[StreamDeltaEmit],
+) -> Result<Vec<Value>, std::io::Error> {
+    const MAX_EMITTED_DELTAS: usize = 64;
+    const MAX_EMITTED_BYTES: usize = 4 * 1024 * 1024;
+    if deltas.is_empty() || deltas.len() > MAX_EMITTED_DELTAS {
+        return Err(std::io::Error::other(format!(
+            "emitDeltas must contain 1..={MAX_EMITTED_DELTAS} deltas"
+        )));
     }
-    let mut touched = false;
-    for unit in units {
-        let event_data = serde_json::to_string(&value).unwrap_or_default();
-        let input = json!({
-            "request": { "requestId": ctx.request.uid, "attemptId": format!("{}:{}", ctx.request.uid, ctx.request.attempt), "attempt": ctx.request.attempt, "isStream": true, "project": &ctx.project, "callModel": &ctx.call_model },
-            "upstream": upstream,
-            "event": { "event": event_name, "data": event_data },
-            "responseState": &*response_state,
-        });
-        let output = state
-            .engine
-            .execute_lifecycle_hook(unit, "onStreamEvent", &input)
-            .await
-            .map_err(|err| {
-                std::io::Error::other(format!(
-                    "script '{}' ('{}'), hook onStreamEvent failed: {err:#}",
-                    unit.name, unit.id
-                ))
-            })?;
-        let Some(output) = output else { continue };
-        let decision: StreamEventDecision = serde_json::from_value(output).map_err(|err| {
-            std::io::Error::other(format!(
-                "script '{}' ('{}'), hook onStreamEvent returned invalid action: {err}",
-                unit.name, unit.id
-            ))
-        })?;
-        match decision {
-            StreamEventDecision::Continue { state_patch } => {
-                if let Some(patch) = state_patch {
-                    response_state.extend(patch);
-                }
-            }
-            StreamEventDecision::ReplaceDelta {
-                delta: replacement,
-                state_patch,
-            } => {
-                if replacement.len() > 1_048_576 {
-                    return Err(std::io::Error::other(format!(
-                        "script '{}' ('{}'), hook onStreamEvent replacement exceeds 1 MiB",
-                        unit.name, unit.id
-                    )));
-                }
-                value["choices"][0]["delta"]["content"] = Value::String(replacement);
-                if let Some(patch) = state_patch {
-                    response_state.extend(patch);
-                }
-                touched = true;
-            }
-            StreamEventDecision::DropDelta { state_patch } => {
-                if let Some(patch) = state_patch {
-                    response_state.extend(patch);
-                }
-                // This hook is offered only ordinary content deltas. Drop the complete SSE
-                // event so no empty chunk or event metadata leaks as a substitute delta.
-                return Ok(bytes::Bytes::new());
+    let original_delta = original
+        .get("choices")
+        .and_then(|choices| choices.get(0))
+        .and_then(|choice| choice.get("delta"))
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let mut total_bytes = 0usize;
+    let mut emitted = Vec::with_capacity(deltas.len());
+    for (index, item) in deltas.iter().enumerate() {
+        if item.content.is_none() && item.reasoning_content.is_none() {
+            return Err(std::io::Error::other(
+                "emitDeltas entry must include content or reasoningContent",
+            ));
+        }
+        total_bytes = total_bytes
+            .saturating_add(item.content.as_ref().map_or(0, String::len))
+            .saturating_add(item.reasoning_content.as_ref().map_or(0, String::len));
+        if total_bytes > MAX_EMITTED_BYTES {
+            return Err(std::io::Error::other(
+                "emitDeltas total replacement exceeds 4 MiB",
+            ));
+        }
+        let mut event = original.clone();
+        let mut delta = original_delta.clone();
+        if index > 0 {
+            delta.remove("role");
+        }
+        delta.remove("reasoning_content");
+        if let Some(content) = &item.content {
+            delta.insert("content".to_string(), Value::String(content.clone()));
+        } else {
+            delta.insert("content".to_string(), Value::Null);
+        }
+        if let Some(reasoning) = &item.reasoning_content {
+            delta.insert(
+                "reasoning_content".to_string(),
+                Value::String(reasoning.clone()),
+            );
+        }
+        let Some(choices) = event.get_mut("choices").and_then(Value::as_array_mut) else {
+            return Err(std::io::Error::other("emitDeltas requires choices"));
+        };
+        let Some(choice) = choices.first_mut() else {
+            return Err(std::io::Error::other("emitDeltas requires choices[0]"));
+        };
+        choice["delta"] = Value::Object(delta);
+        if index + 1 < deltas.len() {
+            choice["finish_reason"] = Value::Null;
+            if let Some(object) = event.as_object_mut() {
+                object.remove("usage");
             }
         }
+        emitted.push(event);
     }
-    if !touched {
-        return Ok(frame);
-    }
-    let serialized = serde_json::to_string(&value).map_err(std::io::Error::other)?;
+    Ok(emitted)
+}
+
+/// Renders one transformed JSON event using the original frame's SSE line layout.
+fn render_sse_frame(frame_text: &str, value: &Value) -> Result<bytes::Bytes, std::io::Error> {
+    let serialized = serde_json::to_string(value).map_err(std::io::Error::other)?;
     let mut output = String::new();
     let mut inserted_data = false;
     for line in frame_text.split_inclusive(['\r', '\n']) {
@@ -508,4 +524,139 @@ async fn transform_sse_frame(
         }
     }
     Ok(bytes::Bytes::from(output))
+}
+
+/// Applies lifecycle transforms to one complete bounded SSE event.
+#[allow(clippy::too_many_lines)]
+async fn transform_sse_frame(
+    state: &AppState,
+    ctx: &ScriptContext,
+    upstream: &Value,
+    response_state: &mut Map<String, Value>,
+    units: &[CompiledScriptUnit],
+    frame: bytes::Bytes,
+) -> Result<Vec<bytes::Bytes>, std::io::Error> {
+    let Ok(frame_text) = std::str::from_utf8(&frame) else {
+        return Ok(vec![frame]);
+    };
+    let mut event_name = None;
+    let mut data_lines = Vec::new();
+    for line in frame_text.split_inclusive(['\r', '\n']) {
+        if let Some(value) = line.strip_prefix("event:") {
+            event_name = Some(value.trim());
+        }
+        if let Some(value) = line.strip_prefix("data:") {
+            data_lines.push(value.strip_prefix(' ').unwrap_or(value));
+        }
+    }
+    if data_lines.is_empty() {
+        return Ok(vec![frame]);
+    }
+    let payload = data_lines.join("\n");
+    let Ok(parsed) = serde_json::from_str::<Value>(&payload) else {
+        return Ok(vec![frame]);
+    };
+    if payload.trim() == "[DONE]" || parsed.get("error").is_some() {
+        return Ok(vec![frame]);
+    }
+    if !stream_event_eligible(&parsed) {
+        return Ok(vec![frame]);
+    }
+    let mut items: Vec<(Value, bool)> = vec![(parsed, false)];
+    for unit in units {
+        let mut next_items = Vec::new();
+        for (mut value, touched) in items {
+            if !stream_event_eligible(&value) {
+                next_items.push((value, touched));
+                continue;
+            }
+            let event_data = serde_json::to_string(&value).unwrap_or_default();
+            let input = json!({
+                "request": { "requestId": ctx.request.uid, "attemptId": format!("{}:{}", ctx.request.uid, ctx.request.attempt), "attempt": ctx.request.attempt, "isStream": true, "project": &ctx.project, "callModel": &ctx.call_model },
+                "upstream": upstream,
+                "event": { "event": event_name, "data": event_data },
+                "responseState": &*response_state,
+            });
+            let output = state
+                .engine
+                .execute_lifecycle_hook(unit, "onStreamEvent", &input)
+                .await
+                .map_err(|err| {
+                    std::io::Error::other(format!(
+                        "script '{}' ('{}'), hook onStreamEvent failed: {err:#}",
+                        unit.name, unit.id
+                    ))
+                })?;
+            let Some(output) = output else {
+                next_items.push((value, touched));
+                continue;
+            };
+            let decision: StreamEventDecision = serde_json::from_value(output).map_err(|err| {
+                std::io::Error::other(format!(
+                    "script '{}' ('{}'), hook onStreamEvent returned invalid action: {err}",
+                    unit.name, unit.id
+                ))
+            })?;
+            match decision {
+                StreamEventDecision::Continue { state_patch } => {
+                    if let Some(patch) = state_patch {
+                        response_state.extend(patch);
+                    }
+                    next_items.push((value, touched));
+                }
+                StreamEventDecision::ReplaceDelta {
+                    delta: replacement,
+                    state_patch,
+                } => {
+                    if replacement.len() > 1_048_576 {
+                        return Err(std::io::Error::other(format!(
+                            "script '{}' ('{}'), hook onStreamEvent replacement exceeds 1 MiB",
+                            unit.name, unit.id
+                        )));
+                    }
+                    value["choices"][0]["delta"]["content"] = Value::String(replacement);
+                    if let Some(patch) = state_patch {
+                        response_state.extend(patch);
+                    }
+                    next_items.push((value, true));
+                }
+                StreamEventDecision::EmitDeltas {
+                    deltas,
+                    state_patch,
+                } => {
+                    let expanded = expand_emitted_deltas(&value, &deltas).map_err(|err| {
+                        std::io::Error::other(format!(
+                            "script '{}' ('{}'), hook onStreamEvent emitDeltas failed: {err}",
+                            unit.name, unit.id
+                        ))
+                    })?;
+                    if let Some(patch) = state_patch {
+                        response_state.extend(patch);
+                    }
+                    for event in expanded {
+                        next_items.push((event, true));
+                    }
+                }
+                StreamEventDecision::DropDelta { state_patch } => {
+                    if let Some(patch) = state_patch {
+                        response_state.extend(patch);
+                    }
+                    // Drop the complete SSE event so no empty chunk or event metadata leaks.
+                }
+            }
+        }
+        items = next_items;
+        if items.is_empty() {
+            return Ok(Vec::new());
+        }
+    }
+    let mut output = Vec::with_capacity(items.len());
+    for (value, touched) in items {
+        if touched {
+            output.push(render_sse_frame(frame_text, &value)?);
+        } else {
+            output.push(frame.clone());
+        }
+    }
+    Ok(output)
 }
