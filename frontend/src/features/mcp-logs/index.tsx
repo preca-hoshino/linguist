@@ -406,7 +406,7 @@ export function McpLogsPage() {
             <Link
               to={`/mcp-endpoints?edit=${encodeURIComponent(item.mcpEndpointId)}`}
               onClick={(event) => { event.stopPropagation(); }}
-              className="-ms-2 block max-w-48 rounded-md px-2 py-1 hover:bg-muted/80"
+              className="-ms-2 block max-w-32 rounded-md px-2 py-1 hover:bg-muted/80 2xl:max-w-48"
             >
               <EntityDisplay
                 id={item.mcpEndpointSlug || item.mcpEndpointId}
@@ -431,7 +431,7 @@ export function McpLogsPage() {
             <Link
               to={`/mcp-servers?edit=${encodeURIComponent(item.mcpServerId)}`}
               onClick={(event) => { event.stopPropagation(); }}
-              className="-ms-2 block max-w-48 rounded-md px-2 py-1 hover:bg-muted/80"
+              className="-ms-2 block max-w-32 rounded-md px-2 py-1 hover:bg-muted/80 2xl:max-w-48"
             >
               <EntityDisplay
                 id={item.mcpServerSlug || item.mcpServerId}
@@ -451,7 +451,7 @@ export function McpLogsPage() {
         meta: { label: t("mcpLogs.columns.tool") },
         header: () => t("mcpLogs.columns.tool"),
         cell: ({ row: { original: item } }) => (
-          <div className="min-w-0 max-w-56">
+          <div className="min-w-0 max-w-36 2xl:max-w-56">
             <div className="mono truncate text-xs font-semibold text-foreground">
               {item.toolName || "—"}
             </div>
@@ -482,7 +482,7 @@ export function McpLogsPage() {
         meta: { label: t("mcpLogs.columns.transport") },
         header: () => t("mcpLogs.columns.transport"),
         cell: ({ row: { original: item } }) => (
-          <McpTransportLabel type={item.transportType} />
+          <McpTransportLabel type={item.transportType} compact />
         ),
       },
       {
