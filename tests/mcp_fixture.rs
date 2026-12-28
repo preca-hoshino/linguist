@@ -243,7 +243,7 @@ mod task_fixture_contract {
         let binding_ids: std::collections::HashSet<&str> =
             bindings.keys().map(String::as_str).collect();
         assert_eq!(case_ids, binding_ids);
-        assert_eq!(cases.len(), 24);
+        assert_eq!(cases.len(), 28);
         for case in cases {
             assert!(
                 case["task"]
