@@ -15,7 +15,6 @@ import { LogEntity } from "@/components/detail-page/log-entity";
 import { useAuth } from "@/context/auth-provider";
 import { usePageTitle } from "@/hooks/use-page-title";
 import { mcpTransportLabel } from "@/features/mcp-gateway/mcp-transport";
-import { catalogDetailPath } from "@/features/catalog/navigation";
 import type { McpLogRow } from "./index";
 
 class McpLogNotFoundError extends Error {
@@ -84,7 +83,11 @@ function McpLogTopology({ row, backTo }: { readonly row: McpLogRow; readonly bac
               slug={row.mcpRouteSlug}
               name={row.mcpRouteName || row.mcpRouteSlug || row.mcpRouteId}
               icon={row.mcpRouteIcon || "route"}
-              to={catalogDetailPath("routes", row.mcpRouteId)}
+              to={
+                row.mcpRouteDeleted
+                  ? undefined
+                  : `/mcp-routes/${encodeURIComponent(row.mcpRouteId)}`
+              }
               parent
             />
           ) : undefined,

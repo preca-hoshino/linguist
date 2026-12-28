@@ -1801,12 +1801,9 @@ pub(crate) async fn query_recent_mcp_logs_value(
             };
             let route_id = r.get::<Option<String>, _>("mcp_route_id");
             let (srv_slug, srv_name, srv_icon, _) = catalog.directory.mcp_server_display(&srv_id);
-            let (route_slug, route_name, route_icon) = route_id
+            let (route_slug, route_name, route_icon, route_deleted) = route_id
                 .as_deref()
-                .and_then(|id| catalog.mcp_routes.iter().find(|route| route.id == id))
-                .map_or_default(|route| {
-                    (route.slug.clone(), route.name.clone(), route.icon.clone())
-                });
+                .map_or_default(|id| catalog.directory.mcp_route_display(id));
             json!({
                 "requestUid": r.get::<uuid::Uuid, _>("request_uid"),
                 "parentRequestUid": r.get::<Option<uuid::Uuid>, _>("parent_request_uid"),
@@ -1822,6 +1819,7 @@ pub(crate) async fn query_recent_mcp_logs_value(
                 "mcpRouteSlug": route_slug,
                 "mcpRouteName": route_name,
                 "mcpRouteIcon": route_icon,
+                "mcpRouteDeleted": route_deleted,
                 "mcpServerSlug": srv_slug,
                 "mcpServerName": srv_name,
                 "mcpServerIcon": srv_icon,

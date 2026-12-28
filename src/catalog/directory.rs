@@ -307,6 +307,21 @@ impl EntityDirectory {
         }
     }
 
+    /// Resolves `(slug, name, icon, is_deleted)` for an MCP route short-hash ID.
+    #[must_use]
+    pub fn mcp_route_display(&self, id: &str) -> (String, String, String, bool) {
+        if let Some(entry) = self.mcp_routes.get(id) {
+            (
+                entry.slug.clone(),
+                entry.name.clone(),
+                entry.icon.clone(),
+                entry.is_deleted,
+            )
+        } else {
+            (id.to_string(), id.to_string(), "route".to_string(), false)
+        }
+    }
+
     /// Resolves `(slug, name, icon, is_deleted)` for an MCP tool override short-hash ID.
     #[must_use]
     pub fn mcp_tool_display(&self, id: &str) -> (String, String, String, bool) {

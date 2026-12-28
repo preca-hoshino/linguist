@@ -77,6 +77,7 @@ export interface McpLogRow {
   mcpRouteSlug: string;
   mcpRouteName: string;
   mcpRouteIcon: string;
+  mcpRouteDeleted: boolean;
   mcpServerId: string;
   mcpServerSlug: string;
   mcpServerName: string;
@@ -341,6 +342,7 @@ export function McpLogsPage() {
     mcpRouteSlug: "",
     mcpRouteName: "",
     mcpRouteIcon: "",
+    mcpRouteDeleted: false,
     statusCode: item.statusCode ?? 0,
     rpcErrorCode: null,
     toolIsError: item.errorLayer === "tool",
