@@ -1804,8 +1804,9 @@ pub(crate) async fn query_recent_mcp_logs_value(
             let (route_slug, route_name, route_icon) = route_id
                 .as_deref()
                 .and_then(|id| catalog.mcp_routes.iter().find(|route| route.id == id))
-                .map(|route| (route.slug.clone(), route.name.clone(), route.icon.clone()))
-                .unwrap_or_default();
+                .map_or_default(|route| {
+                    (route.slug.clone(), route.name.clone(), route.icon.clone())
+                });
             json!({
                 "requestUid": r.get::<uuid::Uuid, _>("request_uid"),
                 "parentRequestUid": r.get::<Option<uuid::Uuid>, _>("parent_request_uid"),
