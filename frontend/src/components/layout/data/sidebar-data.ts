@@ -61,12 +61,12 @@ export function getSidebarData(t: TFunction): { navGroups: NavGroupData[] } {
             items: [
               {
                 title: t("nav.items.providers"),
-                url: "/providers",
+                url: "/model-providers",
                 icon: Server,
               },
               {
                 title: t("nav.items.providerModels"),
-                url: "/provider-models",
+                url: "/model-provider-models",
                 icon: Bot,
               },
             ],
@@ -77,19 +77,19 @@ export function getSidebarData(t: TFunction): { navGroups: NavGroupData[] } {
             items: [
               {
                 title: t("nav.items.projects"),
-                url: "/projects",
+                url: "/model-projects",
                 icon: FolderKanban,
               },
               {
                 title: t("nav.items.projectModels"),
-                url: "/project-models",
+                url: "/model-project-models",
                 icon: Boxes,
               },
             ],
           },
           {
             title: t("nav.items.routes"),
-            url: "/routes",
+            url: "/model-routes",
             icon: GitBranch,
           },
           {

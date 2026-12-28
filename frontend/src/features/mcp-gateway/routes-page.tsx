@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useSearchParams } from "react-router";
+import { Link, useLocation, useSearchParams } from "react-router";
 import type { ColumnDef, SortingState } from "@tanstack/react-table";
 import {
   ArrowDown,
@@ -29,6 +29,7 @@ import {
   type DataTableFilterConfig,
 } from "@/components/data-table";
 import { EntityDisplay } from "@/components/entity-display";
+import { listStateFor } from "@/components/detail-page/use-detail-back";
 import { GithubLink } from "@/components/github-link";
 import { LanguageSwitch } from "@/components/language-switch";
 import { Header } from "@/components/layout/header";
@@ -57,6 +58,7 @@ export function McpRoutesPage() {
   const { csrfToken } = useAuth();
   const { onEvent } = useRealtime();
   const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
   const [items, setItems] = useState<McpRouteListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -310,18 +312,21 @@ export function McpRoutesPage() {
               variant="ghost"
               size="sm"
               className="-ms-2 h-auto min-w-0 max-w-full justify-start px-2 py-1 text-start font-normal hover:bg-muted/80"
-              onClick={() => {
-                setEditorState({ mode: "edit", routeId: item.id, initialTab: "properties" });
-              }}
-            >
-              <EntityDisplay
+              asChild
+          >
+                <Link
+                  state={listStateFor(location.search)}
+                  to={`/mcp-routes/${encodeURIComponent(item.id)}`}
+                >
+                  <EntityDisplay
                 id={item.id}
                 slug={item.slug}
                 name={item.name}
                 icon={item.icon || "mcp"}
                 subtitle={item.slug}
                 size={20}
-              />
+                  />
+                </Link>
             </Button>
           );
         },
@@ -499,7 +504,7 @@ export function McpRoutesPage() {
         },
       },
     ],
-    [busyId, canReorder, handleDelete, handleMove, handleToggleEnabled, items, t],
+    [busyId, canReorder, handleDelete, handleMove, handleToggleEnabled, items, location.search, t],
   );
 
   return (

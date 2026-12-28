@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
-import { catalogPath } from "@/features/catalog/navigation";
+import { catalogDetailPath, catalogPath } from "@/features/catalog/navigation";
 import { StackedBarChart } from "@/features/monitoring/components/charts/stacked-bar-chart";
 import { LobeIcon } from "@/components/lobe-icon";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -204,7 +204,7 @@ export function TokenStackedChart({
 
                   <div className="hidden min-w-0 sm:flex sm:flex-1">
                     <Link
-                      to={catalogPath("providers", { edit: s.providerId })}
+                      to={catalogDetailPath("providers", s.providerId)}
                       className="-mx-2 -my-1 inline-flex w-fit max-w-[calc(100%+1rem)] min-w-0 items-center gap-1.5 rounded-md px-2 py-1 transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <LobeIcon slug={s.providerIcon} label={s.providerName} size={16} />

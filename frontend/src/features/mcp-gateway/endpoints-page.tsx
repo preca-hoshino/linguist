@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useSearchParams } from "react-router";
+import { Link, useLocation, useSearchParams } from "react-router";
 import type { ColumnDef, SortingState } from "@tanstack/react-table";
 import {
   Ban,
@@ -36,6 +36,7 @@ import {
 } from "@/components/data-table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { EntityDisplay } from "@/components/entity-display";
+import { listStateFor } from "@/components/detail-page/use-detail-back";
 import { GithubLink } from "@/components/github-link";
 import { LanguageSwitch } from "@/components/language-switch";
 import { Header } from "@/components/layout/header";
@@ -65,6 +66,7 @@ export function McpEndpointsPage() {
   const { csrfToken } = useAuth();
   const { onEvent } = useRealtime();
   const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
   const [items, setItems] = useState<McpEndpointListItem[]>([]);
   const [revision, setRevision] = useState<number>(0);
   const [loading, setLoading] = useState(true);
@@ -296,17 +298,21 @@ export function McpEndpointsPage() {
               variant="ghost"
               size="sm"
               className="-ms-2 h-auto max-w-64 justify-start gap-2.5 px-2 py-1 text-start font-normal hover:bg-muted/80"
-              onClick={() => { setEditorState({ mode: "edit", endpointId: ep.id, initialTab: "properties" }); }
-              }
-            >
-              <EntityDisplay
+              asChild
+          >
+                <Link
+                  state={listStateFor(location.search)}
+                  to={`/mcp-endpoints/${encodeURIComponent(ep.id)}`}
+                >
+                  <EntityDisplay
                 id={ep.id}
                 slug={ep.slug}
                 name={ep.name}
                 icon={ep.icon}
                 subtitle={ep.slug || ep.id}
                 size={24}
-              />
+                  />
+                </Link>
             </Button>
           );
         },
@@ -525,7 +531,7 @@ export function McpEndpointsPage() {
         },
       },
     ],
-    [busyId, handleDelete, handleRotateKey, handleToggleEnabled, origin, t],
+    [busyId, handleDelete, handleRotateKey, handleToggleEnabled, location.search, origin, t],
   );
 
   return (

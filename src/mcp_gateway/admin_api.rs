@@ -1749,7 +1749,7 @@ pub(crate) async fn query_recent_mcp_logs_value(
 
     let rows = sqlx::query(
         "SELECT request_uid, parent_request_uid, attempt_index, is_fallback, created_at, \
-                mcp_endpoint_id, mcp_server_id, call_kind, transport_type, is_stream, \
+                mcp_endpoint_id, mcp_route_id, mcp_server_id, call_kind, transport_type, is_stream, \
                 rpc_method, tool_name, upstream_tool_name, status_code, rpc_error_code, \
                 tool_is_error, error_layer, request_bytes, response_bytes, total_duration_ms, \
                 gateway_overhead_ms, session_init_ms, billing_amount::DOUBLE PRECISION AS billing_amount, \
@@ -1799,7 +1799,13 @@ pub(crate) async fn query_recent_mcp_logs_value(
                 let (s, n, i, _) = catalog.directory.mcp_endpoint_display(&ep_id);
                 (s, n, i)
             };
+            let route_id = r.get::<Option<String>, _>("mcp_route_id");
             let (srv_slug, srv_name, srv_icon, _) = catalog.directory.mcp_server_display(&srv_id);
+            let (route_slug, route_name, route_icon) = route_id
+                .as_deref()
+                .and_then(|id| catalog.mcp_routes.iter().find(|route| route.id == id))
+                .map(|route| (route.slug.clone(), route.name.clone(), route.icon.clone()))
+                .unwrap_or_default();
             json!({
                 "requestUid": r.get::<uuid::Uuid, _>("request_uid"),
                 "parentRequestUid": r.get::<Option<uuid::Uuid>, _>("parent_request_uid"),
@@ -1811,6 +1817,10 @@ pub(crate) async fn query_recent_mcp_logs_value(
                 "mcpEndpointName": ep_name,
                 "mcpEndpointIcon": ep_icon,
                 "mcpServerId": srv_id,
+                "mcpRouteId": route_id,
+                "mcpRouteSlug": route_slug,
+                "mcpRouteName": route_name,
+                "mcpRouteIcon": route_icon,
                 "mcpServerSlug": srv_slug,
                 "mcpServerName": srv_name,
                 "mcpServerIcon": srv_icon,

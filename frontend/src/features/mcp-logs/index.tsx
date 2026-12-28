@@ -1,11 +1,11 @@
 import { memo, useCallback, useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useLocation, useSearchParams } from "react-router";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
   AlertTriangle,
   CircleCheck,
   CircleX,
-  FileText,
+  Eye,
   Cpu,
   MoreVertical,
   Plug,
@@ -16,6 +16,7 @@ import { useTranslation } from "react-i18next";
 import { usePreferences } from "@/context/preferences-provider";
 import { useRealtime } from "@/context/realtime-provider";
 import { useRealtimeSubscription } from "@/hooks/use-realtime-subscription";
+import { listStateFor } from "@/components/detail-page/use-detail-back";
 import { PHASE_ICONS } from "@/features/logs/components/phase-icons";
 import { RequestRowDecoration } from "@/features/logs/components/request-row-decoration";
 import { isActivePhase, type RequestPhase } from "@/features/logs/lifecycle";
@@ -55,14 +56,14 @@ import {
 } from "@/components/ui/sheet";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
-interface McpFilterEntity {
+export interface McpFilterEntity {
   id: string;
   slug: string;
   name: string;
   icon: string;
 }
 
-interface McpLogRow {
+export interface McpLogRow {
   requestUid: string;
   parentRequestUid: string | null;
   attemptIndex: number;
@@ -72,6 +73,10 @@ interface McpLogRow {
   mcpEndpointSlug: string;
   mcpEndpointName: string;
   mcpEndpointIcon: string;
+  mcpRouteId: string | null;
+  mcpRouteSlug: string;
+  mcpRouteName: string;
+  mcpRouteIcon: string;
   mcpServerId: string;
   mcpServerSlug: string;
   mcpServerName: string;
@@ -98,7 +103,7 @@ interface McpLogRow {
   liveRoot?: string;
 }
 
-interface McpLogsResponse {
+export interface McpLogsResponse {
   items: McpLogRow[];
   page: number;
   pageSize: number;
@@ -239,6 +244,7 @@ export function McpLogsPage() {
   const { t, i18n } = useTranslation();
   const { preferences } = usePreferences();
   const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
   const formatters = useMemo(() => makeTimeFormatters(i18n.language), [i18n.language]);
 
   const selectedEndpoint = searchParams.get("endpoint") ?? "";
@@ -331,6 +337,10 @@ export function McpLogsPage() {
     ...item,
     requestUid: item.attemptUid ?? item.requestUid,
     parentRequestUid: item.requestUid,
+    mcpRouteId: null,
+    mcpRouteSlug: "",
+    mcpRouteName: "",
+    mcpRouteIcon: "",
     statusCode: item.statusCode ?? 0,
     rpcErrorCode: null,
     toolIsError: item.errorLayer === "tool",
@@ -567,7 +577,7 @@ export function McpLogsPage() {
         cell: ({ row: { original: item } }) => (
           <div className="flex items-center justify-end gap-1">
             <McpLogTime iso={item.createdAt} formatters={formatters} />
-            {!item.livePhase && <DropdownMenu modal={false}>
+            <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <Button
                   type="button"
@@ -580,21 +590,27 @@ export function McpLogsPage() {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem
-                  onSelect={() => {
-                    setSelectedRow(item);
-                  }}
-                >
-                  <FileText className="size-4" />
-                  {t("mcpLogs.viewDetails")}
-                </DropdownMenuItem>
+                {item.livePhase ? (
+                  <DropdownMenuItem onSelect={() => { setSelectedRow(item); }}>
+                    <Eye className="size-4" />
+                    {t("mcpLogs.viewDetails")}
+                  </DropdownMenuItem>
+                ) : <DropdownMenuItem asChild>
+                  <Link
+                    to={`/mcp-logs/${encodeURIComponent(item.requestUid)}`}
+                    state={listStateFor(location.search)}
+                  >
+                    <Eye className="size-4" />
+                    {t("mcpLogs.viewDetails")}
+                  </Link>
+                </DropdownMenuItem>}
               </DropdownMenuContent>
-            </DropdownMenu>}
+            </DropdownMenu>
           </div>
         ),
       },
     ],
-    [formatters, t],
+    [formatters, location.search, t],
   );
 
   const filters = useMemo<ReadonlyArray<DataTableFilterConfig>>(
@@ -768,9 +784,6 @@ export function McpLogsPage() {
           }}
           renderRowDecoration={(row) => <RequestRowDecoration rowVersion={row.original} active={isActivePhase(row.original.livePhase)} />}
           getRowProps={(row) => ({ className: isActivePhase(row.original.livePhase) ? "logs-request-row logs-active-row bg-primary/[0.035]" : "logs-request-row" })}
-          onRowClick={(row) => {
-            if (!row.original.livePhase) setSelectedRow(row.original);
-          }}
         />
       </Main>
 

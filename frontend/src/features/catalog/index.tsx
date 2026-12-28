@@ -36,6 +36,7 @@ import { CatalogTable } from "./components/catalog-table";
 import { isModelType, MODEL_TYPE_LIST, MODEL_TYPE_META } from "./model-types";
 import { cn } from "@/lib/utils";
 import {
+  catalogDetailPath,
   catalogPath,
   useCatalogQuery,
   type CatalogBatchAction,
@@ -631,6 +632,7 @@ export function CatalogPage<K extends CatalogResource>({ resource }: CatalogPage
               setParameters(next);
             }}
             editPath={editPath}
+            detailPath={(item) => catalogDetailPath(resource, item.id)}
             itemKey={(item) => JSON.stringify([ownerId(item), item.id])}
             canReorder={canReorder}
             onMove={(item, delta) => {

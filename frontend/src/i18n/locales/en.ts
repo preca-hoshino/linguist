@@ -94,6 +94,17 @@ export const en = {
       health: "Health Checks",
     },
   },
+  detail: {
+    backToList: "Back to list",
+    viewDetail: "View details",
+    copyIdTitle: "Click to copy ID: {{id}}",
+    copiedId: "Copied ID: {{id}}",
+    copyFailed: "Copy failed, please copy manually",
+    loadFailed: "Failed to load details",
+    notFound: "Item not found",
+    notFoundDesc: "It may have been deleted, or the link is no longer valid.",
+    editBtn: "Edit configuration",
+  },
   search: {
     placeholder: "Search pages or commands…",
     title: "Command Menu",

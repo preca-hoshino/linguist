@@ -36,6 +36,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
+  catalogDetailPath,
   catalogPath,
   type CatalogBatchAction,
   type CatalogResource,
@@ -56,6 +57,7 @@ interface BuildColumnsOptions<K extends CatalogResource> {
   resource: K;
   t: TFunction;
   editPath: (item: ListItems[K], tab?: "properties" | "scripts") => string;
+  detailPath: (item: ListItems[K]) => string;
   canReorder: boolean;
   isBusy: boolean;
   onMove?: (item: ListItems[K], delta: -1 | 1) => void;
@@ -67,6 +69,7 @@ function buildColumns<K extends CatalogResource>({
   resource,
   t,
   editPath,
+  detailPath,
   canReorder,
   isBusy,
   onMove,
@@ -124,7 +127,7 @@ function buildColumns<K extends CatalogResource>({
           slug={row.original.slug}
           name={row.original.name}
           icon={row.original.icon}
-          editTo={editPath(row.original)}
+          detailTo={detailPath(row.original)}
         />
       ),
     },
@@ -160,7 +163,7 @@ function buildColumns<K extends CatalogResource>({
               slug={item.providerSlug}
               name={item.providerName}
               icon={item.providerIcon}
-              to={catalogPath("providers", { edit: item.providerId })}
+              to={catalogDetailPath("providers", item.providerId)}
             />
           );
         },
@@ -198,7 +201,7 @@ function buildColumns<K extends CatalogResource>({
               slug={item.projectSlug}
               name={item.projectName}
               icon={item.projectIcon}
-              to={catalogPath("projects", { edit: item.projectId })}
+              to={catalogDetailPath("projects", item.projectId)}
             />
           );
         },
@@ -431,6 +434,7 @@ interface CatalogTableProps<K extends CatalogResource> {
   totalRows: number;
   onPaginationChange: (next: PaginationState) => void;
   editPath: (item: ListItems[K], tab?: "properties" | "scripts") => string;
+  detailPath: (item: ListItems[K]) => string;
   itemKey: (item: ListItems[K]) => string;
   canReorder: boolean;
   onMove?: (item: ListItems[K], delta: -1 | 1) => void;
@@ -460,6 +464,7 @@ export function CatalogTable<K extends CatalogResource>({
   totalRows,
   onPaginationChange,
   editPath,
+  detailPath,
   itemKey,
   canReorder,
   onMove,
@@ -482,13 +487,14 @@ export function CatalogTable<K extends CatalogResource>({
         resource,
         t,
         editPath,
+        detailPath,
         canReorder: canReorderActive,
         isBusy,
         onMove,
         onToggleEnabled,
         onRequestDelete,
       }),
-    [resource, t, editPath, canReorderActive, isBusy, onMove, onToggleEnabled, onRequestDelete],
+    [resource, t, editPath, detailPath, canReorderActive, isBusy, onMove, onToggleEnabled, onRequestDelete],
   );
 
   const pageCount = Math.max(1, Math.ceil(totalRows / Math.max(1, pageSize)));
@@ -604,6 +610,7 @@ export function CatalogTable<K extends CatalogResource>({
           <CatalogCard
             resource={resource}
             item={item}
+            detailTo={detailPath(item)}
             editTo={editPath(item)}
             editScriptsTo={editPath(item, "scripts")}
             selected={row.getIsSelected()}

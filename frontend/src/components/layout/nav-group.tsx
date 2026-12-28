@@ -39,7 +39,12 @@ function checkIsActive(pathname: string, search: string, item: NavItem, mainNav 
       return true;
     }
     if (item.url === "/") return pathname === "/";
-    return pathname === targetPath || fullHref === item.url;
+    if (!targetPath) return false;
+    return (
+      pathname === targetPath ||
+      pathname.startsWith(`${targetPath}/`) ||
+      fullHref === item.url
+    );
   }
 
   const subItems = item.items;

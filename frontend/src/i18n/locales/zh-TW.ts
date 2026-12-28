@@ -94,6 +94,17 @@ export const zhTW = {
       health: "健康監測",
     },
   },
+  detail: {
+    backToList: "返回列表",
+    viewDetail: "查看詳情",
+    copyIdTitle: "點擊複製 ID：{{id}}",
+    copiedId: "已複製 ID：{{id}}",
+    copyFailed: "複製失敗，請手動複製",
+    loadFailed: "載入詳情失敗",
+    notFound: "找不到該項目",
+    notFoundDesc: "它可能已被刪除，或連結已失效。",
+    editBtn: "編輯設定",
+  },
   search: {
     placeholder: "搜尋頁面或命令…",
     title: "全域導覽",

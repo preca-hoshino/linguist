@@ -94,6 +94,17 @@ export const ja = {
       health: "ヘルスチェック",
     },
   },
+  detail: {
+    backToList: "一覧に戻る",
+    viewDetail: "詳細を表示",
+    copyIdTitle: "クリックで ID をコピー：{{id}}",
+    copiedId: "ID をコピーしました：{{id}}",
+    copyFailed: "コピーに失敗しました。手動でコピーしてください",
+    loadFailed: "詳細の読み込みに失敗しました",
+    notFound: "項目が見つかりません",
+    notFoundDesc: "削除されたか、リンクが無効になっている可能性があります。",
+    editBtn: "設定を編集",
+  },
   search: {
     placeholder: "ページやコマンドを検索…",
     title: "コマンドメニュー",

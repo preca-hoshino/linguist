@@ -1,8 +1,9 @@
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 import { Code2, Copy } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { EntityDisplay } from "@/components/entity-display";
+import { listStateFor } from "@/components/detail-page/use-detail-back";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -32,15 +33,16 @@ export function CatalogEntityCell({
   slug,
   name,
   icon,
-  editTo,
+  detailTo,
 }: {
   id: string;
   slug: string;
   name: string;
   icon: string;
-  editTo: string;
+  detailTo: string;
 }) {
   const displayName = name || slug || id;
+  const location = useLocation();
   return (
     <Button
       variant="ghost"
@@ -48,7 +50,11 @@ export function CatalogEntityCell({
       className="-ms-2 h-auto max-w-60 justify-start gap-2.5 px-2 py-1 text-start font-normal hover:bg-muted/80"
       asChild
     >
-      <Link state="catalog-row" to={editTo} title={`${displayName} (${slug || id})`}>
+      <Link
+        state={listStateFor(location.search)}
+        to={detailTo}
+        title={`${displayName} (${slug || id})`}
+      >
         <EntityDisplay id={id} slug={slug} name={name} icon={icon} subtitle={slug || id} size={24} />
       </Link>
     </Button>
@@ -69,6 +75,7 @@ export function ParentEntityLinkCell({
   to: string;
 }) {
   const displayName = name || slug || id;
+  const location = useLocation();
   return (
     <Button
       variant="ghost"
@@ -76,7 +83,7 @@ export function ParentEntityLinkCell({
       className="-ms-2 h-8 max-w-52 justify-start gap-2 px-2 font-normal text-foreground hover:bg-muted/80"
       asChild
     >
-      <Link to={to} state="catalog-row" title={`${displayName} (${slug || id})`}>
+      <Link to={to} state={listStateFor(location.search)} title={`${displayName} (${slug || id})`}>
         <EntityDisplay id={id} slug={slug} name={name} icon={icon} size={18} />
       </Link>
     </Button>

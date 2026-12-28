@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
-import { catalogPath } from "@/features/catalog/navigation";
+import { catalogDetailPath } from "@/features/catalog/navigation";
 import type { FilterEntityItem } from "@/features/dashboard/types";
 import { RankedModelInfo } from "@/features/dashboard/components/ranked-model-info";
 import { LobeIcon } from "@/components/lobe-icon";
@@ -56,7 +56,7 @@ export function useMonitoringDirectory(meta?: MonitoringMeta) {
         slug,
         name,
         icon,
-        to: item ? catalogPath("providers", { edit: id }) : undefined,
+        to: item ? catalogDetailPath("providers", id) : undefined,
       };
     };
 
@@ -78,7 +78,7 @@ export function useMonitoringDirectory(meta?: MonitoringMeta) {
         slug,
         name,
         icon,
-        to: item ? catalogPath("projects", { edit: id }) : undefined,
+        to: item ? catalogDetailPath("projects", id) : undefined,
       };
     };
 
@@ -103,10 +103,7 @@ export function useMonitoringDirectory(meta?: MonitoringMeta) {
         icon,
         parentId: providerId,
         parentIcon: provider?.icon ?? "",
-        to:
-          item && providerId
-            ? catalogPath("provider-models", { provider_id: providerId, edit: modelId })
-            : undefined,
+        to: item && providerId ? catalogDetailPath("provider-models", modelId) : undefined,
       };
     };
 
@@ -134,10 +131,7 @@ export function useMonitoringDirectory(meta?: MonitoringMeta) {
         icon,
         parentId: projectId,
         parentIcon: project?.icon ?? "",
-        to:
-          item && projectId
-            ? catalogPath("project-models", { project_id: projectId, edit: id })
-            : undefined,
+        to: item && projectId ? catalogDetailPath("project-models", id) : undefined,
       };
     };
 
@@ -152,7 +146,7 @@ export function useMonitoringDirectory(meta?: MonitoringMeta) {
         slug,
         name,
         icon,
-        to: item ? catalogPath("routes", { edit: item.id }) : undefined,
+        to: item ? catalogDetailPath("routes", item.id) : undefined,
       };
     };
 

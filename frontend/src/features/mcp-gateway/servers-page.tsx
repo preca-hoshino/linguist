@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useSearchParams } from "react-router";
+import { Link, useLocation, useSearchParams } from "react-router";
 import type { ColumnDef, SortingState } from "@tanstack/react-table";
 import {
   Ban,
@@ -36,6 +36,7 @@ import {
 } from "@/components/data-table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { EntityDisplay } from "@/components/entity-display";
+import { listStateFor } from "@/components/detail-page/use-detail-back";
 import { GithubLink } from "@/components/github-link";
 import { LanguageSwitch } from "@/components/language-switch";
 import { Header } from "@/components/layout/header";
@@ -78,6 +79,7 @@ export function McpServersPage() {
   const { csrfToken } = useAuth();
   const { onEvent } = useRealtime();
   const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
   const [items, setItems] = useState<McpServerListItem[]>([]);
   const [revision, setRevision] = useState<number>(0);
   const [loading, setLoading] = useState(true);
@@ -315,16 +317,21 @@ export function McpServersPage() {
               variant="ghost"
               size="sm"
               className="-ms-2 h-auto max-w-64 justify-start gap-2.5 px-2 py-1 text-start font-normal hover:bg-muted/80"
-              onClick={() => { setEditorState({ mode: "edit", serverId: item.id, initialTab: "properties" }); }}
-            >
-              <EntityDisplay
+              asChild
+          >
+                <Link
+                  state={listStateFor(location.search)}
+                  to={`/mcp-servers/${encodeURIComponent(item.id)}`}
+                >
+                  <EntityDisplay
                 id={item.id}
                 slug={item.slug}
                 name={item.name}
                 icon={item.icon}
                 subtitle={item.slug}
                 size={24}
-              />
+                  />
+                </Link>
             </Button>
           );
         },
@@ -533,7 +540,7 @@ export function McpServersPage() {
         },
       },
     ],
-    [busyId, handleDelete, handleTest, handleToggleEnabled, t],
+    [busyId, handleDelete, handleTest, handleToggleEnabled, location.search, t],
   );
 
   return (

@@ -94,6 +94,17 @@ export const zhCN = {
       health: "健康监测",
     },
   },
+  detail: {
+    backToList: "返回列表",
+    viewDetail: "查看详情",
+    copyIdTitle: "点击复制 ID：{{id}}",
+    copiedId: "已复制 ID：{{id}}",
+    copyFailed: "复制失败，请手动复制",
+    loadFailed: "加载详情失败",
+    notFound: "未找到该条目",
+    notFoundDesc: "它可能已被删除，或链接已失效。",
+    editBtn: "编辑配置",
+  },
   search: {
     placeholder: "搜索页面或命令…",
     title: "全局导航",

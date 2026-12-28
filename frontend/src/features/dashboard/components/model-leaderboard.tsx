@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { LayoutGrid, List } from "lucide-react";
-import { catalogPath } from "@/features/catalog/navigation";
+import { catalogDetailPath, catalogPath } from "@/features/catalog/navigation";
 import type { ModelType } from "@/features/catalog/types";
 import { ModelTypeFilterSelect } from "@/features/monitoring/components/model-type-filter-select";
 import { LobeIcon } from "@/components/lobe-icon";
@@ -347,7 +347,7 @@ export function ModelLeaderboard({
 
                   <div className="flex items-center justify-between gap-2 border-y border-border/50 py-1.5">
                     <Link
-                      to={catalogPath("providers", { edit: item.providerId })}
+                      to={catalogDetailPath("providers", item.providerId)}
                       className="-mx-1.5 -my-0.5 inline-flex w-fit max-w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 py-0.5 transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <LobeIcon slug={item.providerIcon} label={item.providerName} size={16} />
@@ -453,7 +453,7 @@ export function ModelLeaderboard({
 
                   <div className="hidden min-w-0 sm:flex">
                     <Link
-                      to={catalogPath("providers", { edit: item.providerId })}
+                      to={catalogDetailPath("providers", item.providerId)}
                       className="-mx-2 -my-1 inline-flex w-fit max-w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-md px-2 py-1 transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <LobeIcon slug={item.providerIcon} label={item.providerName} size={18} />

@@ -284,5 +284,11 @@ export interface ScriptDraftItem extends ScriptItem {
   clientKey: string;
 }
 
-export { CATALOG_RESOURCES, catalogPath, getCatalogTitle } from "./navigation";
+export {
+  CATALOG_RESOURCES,
+  catalogDetailPath,
+  catalogListPath,
+  catalogPath,
+  getCatalogTitle,
+} from "./navigation";
 export { useCatalogQuery, useCatalogRequest } from "./use-catalog-request";

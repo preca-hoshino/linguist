@@ -25,7 +25,7 @@ import {
   MODEL_TYPE_META,
   normalizeModelType,
 } from "../model-types";
-import { catalogPath, type ModelType, type NamedItem } from "../types";
+import { catalogDetailPath, catalogPath, type ModelType, type NamedItem } from "../types";
 import { ModelTypeBadge } from "./model-type-tabs";
 
 interface ProjectEndpointsCardProps {
@@ -35,7 +35,9 @@ interface ProjectEndpointsCardProps {
   apiKey: string;
   callModels: NamedItem[];
   allowedModelTypes: ModelType[];
-  onChangeAllowedTypes: (next: ModelType[]) => void;
+  onChangeAllowedTypes?: (next: ModelType[]) => void;
+  /** Hides edit-only affordances when rendered on a read-only detail page. */
+  readOnly?: boolean;
 }
 
 export function ProjectEndpointsCard({
@@ -45,7 +47,8 @@ export function ProjectEndpointsCard({
   apiKey,
   callModels,
   allowedModelTypes,
-  onChangeAllowedTypes,
+  onChangeAllowedTypes = () => {},
+  readOnly = false,
 }: ProjectEndpointsCardProps) {
   const { t } = useTranslation();
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -91,6 +94,7 @@ export function ProjectEndpointsCard({
   }
 
   function toggleAllowedType(mt: ModelType) {
+    if (readOnly) return;
     const next = allowedModelTypes.includes(mt)
       ? allowedModelTypes.filter((x) => x !== mt)
       : [...allowedModelTypes, mt];
@@ -148,7 +152,7 @@ export function ProjectEndpointsCard({
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-medium text-muted-foreground">
-            {mode === "edit" && activeTypes.length > 0
+            {mode === "edit" && !readOnly && activeTypes.length > 0
               ? t("catalogExtras.endpoints.activeEndpointsTitle", { count: activeTypes.length })
               : t("catalogExtras.endpoints.allEndpointsPreviewTitle")}
           </span>
@@ -250,8 +254,7 @@ export function ProjectEndpointsCard({
                     {models.slice(0, 6).map((cm) => (
                       <Link
                         key={cm.id}
-                        to={catalogPath("project-models", { edit: cm.id })}
-                        state="catalog-row"
+                        to={catalogDetailPath("project-models", cm.id)}
                         className="mono rounded-md border border-border/70 bg-muted/40 px-1.5 py-0.5 text-[10px] text-foreground transition-colors hover:border-primary/40 hover:bg-accent"
                       >
                         {cm.slug}
@@ -273,7 +276,7 @@ export function ProjectEndpointsCard({
         </div>
 
         {/* Unconfigured types collapsible shelf (edit mode) */}
-        {mode === "edit" && activeTypes.length > 0 && unconfiguredTypes.length > 0 ? (
+        {mode === "edit" && !readOnly && activeTypes.length > 0 && unconfiguredTypes.length > 0 ? (
           <div className="rounded-xl border border-dashed border-border/80 bg-muted/20 px-3 py-2">
             <button
               type="button"
@@ -365,7 +368,7 @@ export function ProjectEndpointsCard({
           <button
             type="button"
             onClick={() => {
-              onChangeAllowedTypes([]);
+              if (!readOnly) onChangeAllowedTypes([]);
             }}
             className={cn(
               "rounded-md border px-2 py-1 text-[11px] font-medium transition-colors",
@@ -387,11 +390,14 @@ export function ProjectEndpointsCard({
                 onClick={() => {
                   toggleAllowedType(mt);
                 }}
+                aria-pressed={active}
+                disabled={readOnly}
                 className={cn(
                   "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors",
                   active
                     ? meta.activeTabClass
                     : "border-border/75 bg-background text-muted-foreground hover:text-foreground",
+                  readOnly && "cursor-default",
                 )}
               >
                 <Icon className="size-3" />

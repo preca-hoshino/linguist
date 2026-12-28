@@ -1,13 +1,14 @@
 import { memo, useMemo } from "react";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 import type { ColumnDef, Row } from "@tanstack/react-table";
-import { Cpu, MoreVertical, Receipt } from "lucide-react";
+import { Cpu, Eye, MoreVertical, Receipt } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { formatShortDateTime } from "@/lib/utils";
 import { currencyFlag, formatCompactCurrencyAmount } from "@/lib/currency";
 import { ModelTypeBadge } from "@/features/catalog/components/model-type-tabs";
 import { isModelType, MODEL_TYPE_LIST, MODEL_TYPE_META, normalizeModelType } from "@/features/catalog/model-types";
-import { catalogPath } from "@/features/catalog/navigation";
+import { catalogDetailPath } from "@/features/catalog/navigation";
+import { listStateFor } from "@/components/detail-page/use-detail-back";
 import type { CatalogResource, ModelType } from "@/features/catalog/types";
 import { formatInteger } from "@/features/dashboard/api";
 import type { FilterEntityItem, RecentRequestItem } from "@/features/dashboard/types";
@@ -111,6 +112,7 @@ function RequestEntityLink({ entity, to, subtitle }: {
   to?: string;
   subtitle?: string;
 }) {
+  const location = useLocation();
   const content = (
     <EntityDisplay
       id={entity.slug ?? ""}
@@ -129,7 +131,7 @@ function RequestEntityLink({ entity, to, subtitle }: {
       className="-mx-1 -my-1 h-auto min-w-0 max-w-full justify-start px-1 py-1 text-start font-normal hover:bg-muted/80"
       asChild
     >
-      <Link to={to} state="catalog-row">
+      <Link to={to} state={listStateFor(location.search)}>
         {content}
       </Link>
     </Button>
@@ -156,10 +158,9 @@ function RequestModelCell({
   if (!ownerName && !modelName) return <span className="text-muted-foreground">—</span>;
 
   const modelResource: CatalogResource = ownerResource === "projects" ? "project-models" : "provider-models";
-  const parentKey = ownerResource === "projects" ? "project_id" : "provider_id";
-  const ownerTo = ownerAvailable && owner.id ? catalogPath(ownerResource, { edit: owner.id }) : undefined;
+  const ownerTo = ownerAvailable && owner.id ? catalogDetailPath(ownerResource, owner.id) : undefined;
   const modelTo = modelAvailable && owner.id && model.id && modelName
-    ? catalogPath(modelResource, { [parentKey]: owner.id, edit: model.id })
+    ? catalogDetailPath(modelResource, model.id)
     : undefined;
 
   return (
@@ -263,6 +264,7 @@ export function RequestsTable({
   onSelectBilling,
 }: RequestsTableProps) {
   const { t, i18n } = useTranslation();
+  const location = useLocation();
   const formatters = useMemo(() => makeTimeFormatters(i18n.language), [i18n.language]);
 
   const rows = useMemo<RequestRow[]>(() => [
@@ -323,7 +325,7 @@ export function RequestsTable({
             <div className="max-w-44" title={item.routeRuleName || id}>
               <RequestEntityLink
                 entity={{ id, name: item.routeRuleName || id, icon: item.routeRuleIcon ?? "" }}
-                to={item.routeRuleUnavailable ? undefined : catalogPath("routes", { edit: id })}
+                to={item.routeRuleUnavailable ? undefined : catalogDetailPath("routes", id)}
               />
             </div>
           );
@@ -515,6 +517,15 @@ export function RequestsTable({
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
+                  <DropdownMenuItem asChild>
+                    <Link
+                      to={`/model-logs/${encodeURIComponent(item.requestUid)}`}
+                      state={listStateFor(location.search)}
+                    >
+                      <Eye className="size-4" />
+                      {t("detail.viewDetail")}
+                    </Link>
+                  </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => { onSelectBilling(item.requestUid); }}>
                     <Receipt className="size-4" />
                     {t(item.probe ? "logs.viewProbe" : "logs.viewBilling")}
@@ -526,7 +537,7 @@ export function RequestsTable({
         ),
       },
     ],
-    [formatters, models, onSelectBilling, projects, providers, t],
+    [formatters, location.search, models, onSelectBilling, projects, providers, t],
   );
 
   const filters = useMemo<ReadonlyArray<DataTableFilterConfig>>(

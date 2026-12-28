@@ -34,6 +34,7 @@ import {
   normalizeModelType,
 } from "../model-types";
 import {
+  catalogDetailPath,
   catalogPath,
   type CatalogResource,
   type ModelType,
@@ -846,15 +847,14 @@ export function CatalogPropertiesPane({
                     child.name,
                     effectiveIcon,
                   );
-                const targetTo = catalogPath(
+                const targetTo = catalogDetailPath(
                   resource === "providers" ? "provider-models" : "project-models",
-                  { edit: child.id },
+                  child.id,
                 );
                 return (
                   <Link
                     key={child.id || child.slug}
                     to={targetTo}
-                    state="catalog-row"
                     title={`${displayName} (${child.slug || child.id})`}
                     className="flex min-w-0 items-center gap-2.5 rounded-lg border border-border/70 bg-background/70 px-3 py-2 text-start transition-colors hover:border-primary/40 hover:bg-muted/60"
                   >

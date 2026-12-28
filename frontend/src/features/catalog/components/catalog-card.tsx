@@ -19,7 +19,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { catalogPath, type CatalogResource, type ListItems } from "../types";
+import { catalogDetailPath, catalogPath, type CatalogResource, type ListItems } from "../types";
 import { MODEL_TYPE_LIST } from "../model-types";
 import { ModelTypeBadge } from "./model-type-tabs";
 import {
@@ -33,6 +33,7 @@ import {
 interface CatalogCardProps<K extends CatalogResource> {
   resource: K;
   item: ListItems[K];
+  detailTo: string;
   editTo: string;
   editScriptsTo?: string;
   selected: boolean;
@@ -45,6 +46,7 @@ interface CatalogCardProps<K extends CatalogResource> {
 export function CatalogCard<K extends CatalogResource>({
   resource,
   item,
+  detailTo,
   editTo,
   editScriptsTo,
   selected,
@@ -72,7 +74,7 @@ export function CatalogCard<K extends CatalogResource>({
           slug: item.providerSlug,
           name: item.providerName,
           icon: item.providerIcon,
-          to: catalogPath("providers", { edit: item.providerId }),
+          to: catalogDetailPath("providers", item.providerId),
         }
       : resource === "project-models" && "projectId" in item
         ? {
@@ -81,7 +83,7 @@ export function CatalogCard<K extends CatalogResource>({
             slug: item.projectSlug,
             name: item.projectName,
             icon: item.projectIcon,
-            to: catalogPath("projects", { edit: item.projectId }),
+            to: catalogDetailPath("projects", item.projectId),
           }
         : null;
 
@@ -108,7 +110,7 @@ export function CatalogCard<K extends CatalogResource>({
               slug={item.slug}
               name={item.name}
               icon={item.icon}
-              editTo={editTo}
+              detailTo={detailTo}
             />
           </div>
         </div>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { AuthContext } from "@/context/auth-provider";
@@ -10,13 +10,17 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { fetchAuthMe, postLogout, type AuthSession } from "@/features/auth/api";
 import { SignInPage } from "@/features/auth/sign-in";
 import { CatalogPage } from "@/features/catalog";
-import { CATALOG_RESOURCES, catalogPath, type CatalogResource } from "@/features/catalog/types";
+import { CatalogDetailPage } from "@/features/catalog/detail-page";
+import { CATALOG_RESOURCES, catalogListPath, type CatalogResource } from "@/features/catalog/types";
 import { DashboardPage } from "@/features/dashboard";
 import { RequestLogsPage } from "@/features/logs";
+import { ModelLogDetailPage } from "@/features/logs/detail-page";
+import { McpEndpointDetailPage, McpRouteDetailPage, McpServerDetailPage } from "@/features/mcp-gateway/detail-page";
 import { McpEndpointsPage } from "@/features/mcp-gateway/endpoints-page";
 import { McpRoutesPage } from "@/features/mcp-gateway/routes-page";
 import { McpServersPage } from "@/features/mcp-gateway/servers-page";
 import { McpLogsPage } from "@/features/mcp-logs";
+import { McpLogDetailPage } from "@/features/mcp-logs/detail-page";
 import { ScriptLogsPage } from "@/features/script-logs";
 import { DataMonitoringPage } from "@/features/monitoring";
 import { SettingsPage } from "@/features/settings";
@@ -113,17 +117,31 @@ export function App() {
                     <Route path="/" element={<DashboardPage />} />
                     <Route path="/data" element={<DataMonitoringPage />} />
                     <Route path="/model-logs" element={<RequestLogsPage />} />
+                    <Route path="/model-logs/:requestUid" element={<ModelLogDetailPage />} />
                     <Route path="/mcp-logs" element={<McpLogsPage />} />
+                    <Route path="/mcp-logs/:requestUid" element={<McpLogDetailPage />} />
                     <Route path="/mcp-servers" element={<McpServersPage />} />
+                    <Route path="/mcp-servers/:id" element={<McpServerDetailPage />} />
                     <Route path="/mcp-endpoints" element={<McpEndpointsPage />} />
+                    <Route path="/mcp-endpoints/:id" element={<McpEndpointDetailPage />} />
                     <Route path="/mcp-routes" element={<McpRoutesPage />} />
+                    <Route path="/mcp-routes/:id" element={<McpRouteDetailPage />} />
                     <Route path="/script-logs" element={<ScriptLogsPage />} />
                     {resources.map((resource) => (
-                      <Route
-                        key={resource}
-                        path={catalogPath(resource)}
-                        element={<CatalogPage key={resource} resource={resource} />}
-                      />
+                      <Fragment key={resource}>
+                        <Route
+                          path={catalogListPath(resource)}
+                          element={<CatalogPage key={resource} resource={resource} />}
+                        />
+                        <Route
+                          path={`${catalogListPath(resource)}/:id`}
+                          element={<CatalogDetailPage key={resource} resource={resource} />}
+                        />
+                        <Route
+                          path={`/${resource}`}
+                          element={<Navigate replace to={catalogListPath(resource)} />}
+                        />
+                      </Fragment>
                     ))}
                     <Route path="/settings" element={<SettingsPage />}>
                       <Route index element={<AppearanceSettings />} />
