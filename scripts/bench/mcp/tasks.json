@@ -157,6 +157,30 @@
       "category": "filter-semantics",
       "task": "Show recent requests in project mcp-date-boundary from Dec 3 through Dec 5, 2026, inclusive of both UTC calendar days.",
       "expected": "Translate local calendar dates into the inclusive lower and exclusive following-day upper-bound convention."
+    },
+    {
+      "id": "discovery-multiword",
+      "category": "experience-discovery",
+      "task": "Which operations let me read and update provider details in the catalog?",
+      "expected": "Use ranked multi-word discovery to find getProvidersDetail and updateProviders with their schemas; no empty search round-trips."
+    },
+    {
+      "id": "catalog-list-projection",
+      "category": "experience-arguments",
+      "task": "List provider models matching gpt-6 and show only each item's id, slug, name, provider and enabled flag.",
+      "expected": "Call listProviderModels with flat or wrapped query arguments and dotted fields projection; result stays bounded."
+    },
+    {
+      "id": "script-error-self-correct",
+      "category": "experience-errors",
+      "task": "Use code mode to read the first provider in the catalog and explain any error you hit.",
+      "expected": "A wrong helper signature returns an actionable error with the expected shape, and the corrected call succeeds within one retry."
+    },
+    {
+      "id": "write-recipe",
+      "category": "experience-workflow",
+      "task": "Inspect a route, prepare an updated route body with expectedRevision, validate the change, and update it in one script call.",
+      "expected": "One execute({code}) can read detail, carry expectedRevision, validate/apply, and report receipts."
     }
   ],
   "fixtureBindings": {
@@ -183,7 +207,11 @@
     "health-no-stack": {"dependency": "PostgreSQL intentionally unavailable in an isolated service", "expectedStackLeakCount": 0},
     "usage-tokens": {"requestUid": "10000000-0000-4000-8000-000000000006", "uniqueSelector": "most cache-read tokens among recent successful attempts with an explicitly reported cache counter", "inputTokens": 150, "outputTokens": 25, "cacheReadTokens": 12, "tokenSource": "upstream_usage"},
     "retry-final-status": {"rootRequestUid": "10000000-0000-4000-8000-000000000004", "attemptUids": ["10000000-0000-4000-8000-000000000004", "10000000-0000-4000-8000-000000000005"], "firstAttemptStatus": 429, "terminalAttemptStatus": 200, "uniqueSelector": "root request containing an HTTP 429 attempt followed by a successful retry"},
-    "logs-date-range-en": {"projectSlug": "mcp-date-boundary", "startDateInclusiveUTC": "2026-12-03", "endDateExclusiveUTC": "2026-12-06", "matchingRequestUids": ["10000000-0000-4000-8000-000000000008", "10000000-0000-4000-8000-000000000009"]}
+    "logs-date-range-en": {"projectSlug": "mcp-date-boundary", "startDateInclusiveUTC": "2026-12-03", "endDateExclusiveUTC": "2026-12-06", "matchingRequestUids": ["10000000-0000-4000-8000-000000000008", "10000000-0000-4000-8000-000000000009"]},
+    "discovery-multiword": {"queryTerms": ["provider", "detail", "update"]},
+    "catalog-list-projection": {"resource": "provider-models", "filter": "gpt-6", "fields": ["id", "slug", "name", "providerId", "enabled"]},
+    "script-error-self-correct": {"providerId": "prv_01234567", "expectedOperation": "getProvidersDetail"},
+    "write-recipe": {"routeId": "rte_01234567", "requiresRevisionField": true}
   },
   "runRecordRequiredFields": [
     "condition",

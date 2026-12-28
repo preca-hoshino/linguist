@@ -1442,3 +1442,158 @@ async fn builtin_system_mcp_endpoint_works_without_routes_or_scripts() {
     assert_eq!(st_exec, StatusCode::OK);
     assert_eq!(exec_resp["result"]["isError"], false);
 }
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn mcp_ranked_search_flat_arguments_code_helpers_and_actionable_errors() {
+    let app = build_mcp_router(McpConfig::default());
+
+    // Multi-word discovery returns both matching operations with schemas/examples.
+    let (_, search) = post_mcp(
+        &app,
+        "/mcp",
+        Some(TEST_TOKEN),
+        json!({"jsonrpc":"2.0","id":100,"method":"tools/call","params":{
+            "name":"search",
+            "arguments":{"q":"getProvidersDetail updateProviders","detail":true,"limit":5}
+        }}),
+    )
+    .await;
+    let operations = search["result"]["structuredContent"]["data"]["operations"]
+        .as_array()
+        .unwrap();
+    assert!(
+        operations
+            .iter()
+            .any(|item| item["op"] == "getProvidersDetail")
+    );
+    let update = operations
+        .iter()
+        .find(|item| item["op"] == "updateProviders")
+        .unwrap();
+    assert!(update.get("bodySchema").is_some());
+    assert!(update.get("example").is_some());
+
+    // Flat request-body arguments are accepted for catalog routes.
+    let health_code = "export const tags = [\"mcp\"]; export async function onIngress() { return { kind: \"continue\" }; }";
+    let (_, validate) = post_mcp(
+        &app,
+        "/mcp",
+        Some(TEST_TOKEN),
+        json!({"jsonrpc":"2.0","id":101,"method":"tools/call","params":{
+            "name":"execute",
+            "arguments":{"op":"validateCatalogScripts","args":{
+                "scope":"project",
+                "scripts":[{"id":"","slug":"demo","name":"Demo","enabled":true,"code":health_code}]
+            }}
+        }}),
+    )
+    .await;
+    assert_eq!(validate["result"]["isError"], false, "{validate}");
+    assert_eq!(validate["result"]["structuredContent"]["ok"], true);
+
+    // Flat query arguments reach the catalog service instead of failing schema validation.
+    let (_, flat_list) = post_mcp(
+        &app,
+        "/mcp",
+        Some(TEST_TOKEN),
+        json!({"jsonrpc":"2.0","id":102,"method":"tools/call","params":{
+            "name":"execute",
+            "arguments":{"op":"listProviders","args":{"q":"x","pageSize":5}}
+        }}),
+    )
+    .await;
+    assert_eq!(
+        flat_list["result"]["structuredContent"]["error"]["code"],
+        "catalog_unavailable"
+    );
+
+    // Code Mode exposes codemode.* discovery helpers and linguist.* execution helpers.
+    let (_, helpers) = post_mcp(
+        &app,
+        "/mcp",
+        Some(TEST_TOKEN),
+        json!({"jsonrpc":"2.0","id":103,"method":"tools/call","params":{
+            "name":"execute",
+            "arguments":{"code":r"async () => {
+                const doc = await codemode.describe('system.health');
+                const hits = await codemode.search('logs recent', {limit: 2});
+                const spec = await codemode.spec();
+                const h = await linguist.op('system.health');
+                const r = await linguist.request({method: 'GET', path: '/healthz', throwOnError: false});
+                return {
+                    docOk: !!doc && doc.op === 'system.health',
+                    hitCount: hits.operations.length,
+                    hasPaths: !!spec.paths,
+                    status: h.status,
+                    rOk: r.ok === true,
+                    rStatus: r.status
+                };
+            }"}
+        }}),
+    )
+    .await;
+    assert_eq!(helpers["result"]["isError"], false, "{helpers}");
+    let data = &helpers["result"]["structuredContent"]["data"];
+    assert_eq!(data["docOk"], true);
+    assert!(data["hitCount"].as_u64().unwrap() >= 1);
+    assert_eq!(data["hasPaths"], true);
+    assert_eq!(data["status"], "ok");
+    assert_eq!(data["rOk"], true);
+    assert_eq!(data["rStatus"], 200);
+
+    // Helper misuse returns the real cause, hint, and request correlation ID.
+    let (_, bad_request) = post_mcp(
+        &app,
+        "/mcp",
+        Some(TEST_TOKEN),
+        json!({"jsonrpc":"2.0","id":104,"method":"tools/call","params":{
+            "name":"execute",
+            "arguments":{"code":"async () => await linguist.request({path: '/healthz'})"}
+        }}),
+    )
+    .await;
+    assert_eq!(bad_request["result"]["isError"], true);
+    let error = &bad_request["result"]["structuredContent"]["error"];
+    assert_eq!(error["code"], "invalid_arguments");
+    assert!(error["message"].as_str().unwrap().contains("method"));
+    assert!(error["hint"].as_str().is_some());
+    assert!(error["requestId"].as_str().is_some());
+
+    // Task-level read operations run under the same policy and budget.
+    let (_, batch) = post_mcp(
+        &app,
+        "/mcp",
+        Some(TEST_TOKEN),
+        json!({"jsonrpc":"2.0","id":105,"method":"tools/call","params":{
+            "name":"execute",
+            "arguments":{"op":"read.batch","args":{"operations":[
+                {"op":"system.health"},
+                {"op":"logs.recent","args":{"limit":1}}
+            ]}}
+        }}),
+    )
+    .await;
+    assert_eq!(batch["result"]["isError"], false, "{batch}");
+    let results = batch["result"]["structuredContent"]["data"]["results"]
+        .as_array()
+        .unwrap();
+    assert_eq!(results.len(), 2);
+    assert!(results.iter().all(|item| item["ok"] == true));
+
+    let (_, investigate) = post_mcp(
+        &app,
+        "/mcp",
+        Some(TEST_TOKEN),
+        json!({"jsonrpc":"2.0","id":106,"method":"tools/call","params":{
+            "name":"execute",
+            "arguments":{"op":"logs.investigate","args":{"range":"1h","limit":2}}
+        }}),
+    )
+    .await;
+    assert_eq!(investigate["result"]["isError"], false, "{investigate}");
+    assert_eq!(
+        investigate["result"]["structuredContent"]["data"]["window"]["range"],
+        "1h"
+    );
+}

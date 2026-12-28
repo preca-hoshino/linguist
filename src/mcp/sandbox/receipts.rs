@@ -53,6 +53,33 @@ impl Receipts {
         Some((index, write))
     }
 
+    /// Records an admitted typed operation call before execution.
+    pub(in crate::mcp) fn start_typed(
+        &self,
+        operation: &str,
+        write: bool,
+    ) -> Option<(usize, bool)> {
+        let mut state = self.0.lock().ok()?;
+        if state.closed {
+            return None;
+        }
+        state.calls += 1;
+        let index = state.calls;
+        let entry = json!({
+            "index": index,
+            "operation": operation,
+            "method": "OP",
+            "path": operation,
+            "outcome": "unknown",
+        });
+        if state.entries.len() < MAX_RECEIPTS {
+            state.entries.push(entry);
+        } else {
+            state.omitted += 1;
+        }
+        Some((index, write))
+    }
+
     /// Records the observed API response for a retained request.
     pub(in crate::mcp) fn finish(&self, index: usize, write: bool, response: &McpApiResponse) {
         if let Ok(mut state) = self.0.lock()

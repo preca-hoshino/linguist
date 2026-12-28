@@ -33,3 +33,18 @@ Clients that previously parsed Code Mode's bare success value, or expected an un
 Common typed reads may be called directly; `initialize.instructions` no longer asks clients to search first. Use search when the operation ID or its signature is unknown. No database schema change or additional endpoint is introduced by this contract.
 
 The frozen pre-change wire description remains in [`scripts/bench/mcp/legacy-contract.json`](../scripts/bench/mcp/legacy-contract.json); the current protocol E2E suite checks that the legacy transport, resources, tool names, and Code Mode inputs remain present alongside the new schema.
+
+## Discovery, arguments, and Code Mode helpers
+
+- `search({q, detail?, limit?})` now uses deterministic weighted token ranking across typed operations and catalog routes. `limit` is 1-10 (default 5); `detail:true` returns compact schemas, signatures, and examples for every hit; empty results return nearest operation IDs instead of fixed domain words; responses include `total`, `hasMore`, and `truncated`.
+- `execute({op, args?, view?, fields?})` accepts catalog route query and body fields either flat in `args` or wrapped as `{query?, body?}`. Typed operations also accept a single `{query:{...}}` wrapper. `op` resolves case-insensitively across separators and common singular/plural forms; unknown IDs return nearest suggestions, expected argument summaries, and examples.
+- `fields` supports dotted paths such as `items.id` or `items.slug`; typed operations keep per-operation allowlists. `view:"summary"` omits script source bodies, derived metadata, and long series arrays.
+- Code Mode `search({code})` and `execute({code})` both expose `codemode.spec()`, `codemode.search(query, options)`, `codemode.describe(op)`, and `codemode.run(recipe, args)`. `execute` additionally exposes `linguist.request(options)`, `linguist.op(op, args, options)`, and `codemode.request(options)`. `codemode.spec()` resolves `$ref`s and filters routes by the active policy; the legacy global `spec` object remains available in search snippets.
+- Helper failures return the real sanitized JavaScript or HTTP cause with `requestId`, an actionable `hint`, and `retryable` classification. Failed snippets include captured `console` output and bounded `receipts` with `committed`/`unknown` outcomes. Wall-clock timeouts, CPU limits, memory limits, API call limits, syntax errors, and helper argument errors have distinct public codes.
+- `linguist.request(..., {throwOnError:false})` returns `{ok:true,status,data}` on success and `{ok:false,status,error}` on failure; default behavior returns the parsed body and throws an Error carrying the HTTP status and body on failure.
+
+## Result size and observability
+
+- Results are trimmed structurally instead of being discarded: strings, arrays, and objects are shortened largest-first while staying valid JSON of the same shape, with `--- TRUNCATED ---` markers. Oversized success envelopes remain `ok:true` and carry `meta:{truncated,originalChars,hint}`; `tool_result` keeps text and structured content within one encoded budget.
+- Task-focused typed reads are available under the same permissions: `logs.investigate`, `billing.compare`, and `read.batch` (1-4 independent read/validate operations, bounded concurrency 2). Built-in read-only recipes for `codemode.run` are `health`, `recent-errors`, `provider-models`, and `billing-attempts`.
+- `GET /api/v1/mcp/metrics` (and `mcp.metrics` WebSocket RPC) returns process-local call counts, error-code breakdowns, empty-search/truncation counters, average duration/result size, top operations, and the last 24 hourly buckets. The built-in MCP settings page displays these metrics.

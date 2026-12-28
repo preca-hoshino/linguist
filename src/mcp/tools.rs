@@ -3,6 +3,7 @@
 mod definitions;
 mod execution;
 mod output;
+mod truncate;
 
 /// JSON-RPC `-32602 Invalid params` error payload returned for malformed `tools/call` arguments.
 #[derive(Debug, Clone)]

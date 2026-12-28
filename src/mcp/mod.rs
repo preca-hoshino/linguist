@@ -3,13 +3,16 @@
 
 pub mod auth;
 pub mod dispatcher;
+mod errors;
 pub mod operations;
 pub mod protocol;
 pub mod sandbox;
 pub mod spec;
 pub mod tools;
 
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
 use axum::extract::{DefaultBodyLimit, Extension, State};
@@ -37,6 +40,208 @@ use self::sandbox::McpSandboxPool;
 /// Maximum JSON-RPC request body size accepted by `/mcp` (256 KiB).
 const MAX_MCP_BODY_BYTES: usize = 256 * 1024;
 
+/// One hourly bucket of in-memory MCP tool-call counters.
+#[derive(Debug, Default, Clone, Copy)]
+struct HourBucket {
+    /// Number of tool calls.
+    calls: u64,
+    /// Number of failed tool calls.
+    errors: u64,
+    /// Number of empty search results.
+    empty_searches: u64,
+    /// Number of results trimmed by structural truncation.
+    truncated: u64,
+}
+
+/// Mutable in-memory MCP tool-call metrics.
+#[derive(Debug)]
+struct MetricsState {
+    /// Unix timestamp when the process started collecting metrics.
+    started_at: i64,
+    /// Total tool calls.
+    total_calls: u64,
+    /// Total failed tool calls.
+    error_calls: u64,
+    /// Total searches with zero results.
+    empty_searches: u64,
+    /// Total truncated results.
+    truncated_calls: u64,
+    /// Cumulative duration in milliseconds.
+    total_duration_ms: u64,
+    /// Cumulative serialized result bytes.
+    total_result_bytes: u64,
+    /// Counts by tool name.
+    tool_counts: BTreeMap<String, u64>,
+    /// Counts by operation or search label.
+    operation_counts: BTreeMap<String, u64>,
+    /// Counts by public error code.
+    error_counts: BTreeMap<String, u64>,
+    /// Rolling hourly buckets keyed by Unix hour.
+    hourly: BTreeMap<i64, HourBucket>,
+}
+
+impl Default for MetricsState {
+    fn default() -> Self {
+        Self {
+            started_at: now_secs(),
+            total_calls: 0,
+            error_calls: 0,
+            empty_searches: 0,
+            truncated_calls: 0,
+            total_duration_ms: 0,
+            total_result_bytes: 0,
+            tool_counts: BTreeMap::new(),
+            operation_counts: BTreeMap::new(),
+            error_counts: BTreeMap::new(),
+            hourly: BTreeMap::new(),
+        }
+    }
+}
+
+/// Process-local MCP call metrics exposed to the admin settings page.
+#[derive(Debug, Default)]
+pub struct McpMetrics {
+    /// Protected counters.
+    state: Mutex<MetricsState>,
+}
+
+impl McpMetrics {
+    /// Creates empty call metrics.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            state: Mutex::new(MetricsState::default()),
+        }
+    }
+
+    /// Records one completed tool call.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn record(
+        &self,
+        tool: &str,
+        operation: Option<&str>,
+        duration_ms: u64,
+        is_error: bool,
+        empty_search: bool,
+        truncated: bool,
+        result_bytes: u64,
+        error_code: Option<&str>,
+    ) {
+        let Ok(mut state) = self.state.lock() else {
+            return;
+        };
+        let now = now_secs();
+        let hour = now / 3600;
+        state.total_calls = state.total_calls.saturating_add(1);
+        state.total_duration_ms = state.total_duration_ms.saturating_add(duration_ms);
+        state.total_result_bytes = state.total_result_bytes.saturating_add(result_bytes);
+        *state.tool_counts.entry(tool.to_string()).or_insert(0) += 1;
+        *state
+            .operation_counts
+            .entry(operation.unwrap_or(tool).to_string())
+            .or_insert(0) += 1;
+        if is_error {
+            state.error_calls = state.error_calls.saturating_add(1);
+            if let Some(code) = error_code {
+                *state.error_counts.entry(code.to_string()).or_insert(0) += 1;
+            }
+        }
+        if empty_search {
+            state.empty_searches = state.empty_searches.saturating_add(1);
+        }
+        if truncated {
+            state.truncated_calls = state.truncated_calls.saturating_add(1);
+        }
+        let bucket = state.hourly.entry(hour).or_default();
+        bucket.calls = bucket.calls.saturating_add(1);
+        if is_error {
+            bucket.errors = bucket.errors.saturating_add(1);
+        }
+        if empty_search {
+            bucket.empty_searches = bucket.empty_searches.saturating_add(1);
+        }
+        if truncated {
+            bucket.truncated = bucket.truncated.saturating_add(1);
+        }
+        state.hourly.retain(|hour_key, _| *hour_key >= hour - 24);
+    }
+
+    /// Returns a JSON snapshot with summary, breakdowns, and the last 24 hourly buckets.
+    #[must_use]
+    pub fn snapshot(&self) -> Value {
+        let Ok(state) = self.state.lock() else {
+            return json!({});
+        };
+        let now_hour = now_secs() / 3600;
+        let mut hourly = Vec::with_capacity(24);
+        for offset in (0..24).rev() {
+            let hour = now_hour - offset;
+            let bucket = state.hourly.get(&hour).copied().unwrap_or_default();
+            let label = chrono::DateTime::from_timestamp(hour * 3600, 0)
+                .map_or_else(String::new, |time| {
+                    time.format("%Y-%m-%dT%H:00:00Z").to_string()
+                });
+            hourly.push(json!({
+                "hour": label,
+                "calls": bucket.calls,
+                "errors": bucket.errors,
+                "emptySearches": bucket.empty_searches,
+                "truncated": bucket.truncated,
+            }));
+        }
+        let calls = state.total_calls;
+        let error_rate = if calls == 0 {
+            0.0
+        } else {
+            f64::from(u32::try_from(state.error_calls).unwrap_or(u32::MAX))
+                / f64::from(u32::try_from(calls).unwrap_or(u32::MAX))
+        };
+        let empty_rate = if calls == 0 {
+            0.0
+        } else {
+            f64::from(u32::try_from(state.empty_searches).unwrap_or(u32::MAX))
+                / f64::from(u32::try_from(calls).unwrap_or(u32::MAX))
+        };
+        json!({
+            "summary": {
+                "calls": state.total_calls,
+                "errors": state.error_calls,
+                "errorRate": error_rate,
+                "emptySearches": state.empty_searches,
+                "emptySearchRate": empty_rate,
+                "truncated": state.truncated_calls,
+                "avgDurationMs": state.total_duration_ms.checked_div(calls).unwrap_or(0),
+                "avgResultBytes": state.total_result_bytes.checked_div(calls).unwrap_or(0),
+                "startedAt": state.started_at,
+            },
+            "tools": state.tool_counts,
+            "operations": top_map(&state.operation_counts, 20),
+            "errorsByCode": state.error_counts,
+            "hourly": hourly,
+        })
+    }
+}
+
+/// Returns the current Unix timestamp in seconds.
+fn now_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| {
+            i64::try_from(duration.as_secs()).unwrap_or(i64::MAX)
+        })
+}
+
+/// Keeps only the highest-count entries in a counter map.
+fn top_map(map: &BTreeMap<String, u64>, limit: usize) -> BTreeMap<String, u64> {
+    let mut entries = map.iter().collect::<Vec<_>>();
+    entries.sort_by(|left, right| right.1.cmp(left.1).then_with(|| left.0.cmp(right.0)));
+    entries
+        .into_iter()
+        .take(limit)
+        .map(|(key, value)| (key.clone(), *value))
+        .collect()
+}
+
 /// Shared MCP runtime holding config, temporary token store, and isolated Boa sandbox pool.
 #[derive(Debug)]
 pub struct McpRuntime {
@@ -50,6 +255,8 @@ pub struct McpRuntime {
     state: AppState,
     /// One request concurrency budget shared by typed operations and Boa sandbox calls.
     operation_semaphore: Arc<Semaphore>,
+    /// Process-local MCP tool-call metrics.
+    metrics: McpMetrics,
 }
 
 impl McpRuntime {
@@ -80,6 +287,7 @@ impl McpRuntime {
             sandbox,
             state,
             operation_semaphore,
+            metrics: McpMetrics::new(),
         })
     }
 
@@ -109,6 +317,7 @@ impl McpRuntime {
             sandbox,
             state: state.clone(),
             operation_semaphore,
+            metrics: McpMetrics::new(),
         }
     }
 
@@ -134,6 +343,12 @@ impl McpRuntime {
     #[must_use]
     pub fn app_state(&self) -> &AppState {
         &self.state
+    }
+
+    /// Returns process-local MCP tool-call metrics.
+    #[must_use]
+    pub fn metrics(&self) -> &McpMetrics {
+        &self.metrics
     }
 
     /// Waits briefly for the shared read-operation concurrency budget.
@@ -182,6 +397,7 @@ pub fn mcp_router(state: AppState, config: &McpConfig) -> Router<AppState> {
 pub fn admin_router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/mcp/info", get(get_mcp_info_handler))
+        .route("/api/v1/mcp/metrics", get(get_mcp_metrics_handler))
         .route("/api/v1/mcp/token/rotate", post(rotate_mcp_token_handler))
 }
 
@@ -265,6 +481,25 @@ pub(crate) async fn rotate_mcp_token_value(state: &AppState) -> Result<Value, Ap
     }
 
     Ok(query_mcp_info_value(state))
+}
+
+/// `GET /api/v1/mcp/metrics` handler returning process-local call metrics.
+async fn get_mcp_metrics_handler(State(state): State<AppState>) -> Response {
+    let snapshot = query_mcp_metrics_value(&state);
+    let mut resp = Json(snapshot).into_response();
+    resp.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store"),
+    );
+    resp
+}
+
+/// Builds the process-local MCP call metrics payload for HTTP and WebSocket RPC channels.
+pub(crate) fn query_mcp_metrics_value(state: &AppState) -> Value {
+    state.mcp.as_ref().map_or_else(
+        || McpMetrics::new().snapshot(),
+        |mcp| mcp.metrics().snapshot(),
+    )
 }
 
 /// `GET /api/v1/mcp/info` handler.

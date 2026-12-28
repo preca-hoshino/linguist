@@ -221,6 +221,39 @@ pub const TYPED_OPERATIONS: &[TypedOperation] = &[
         scope_mask: SCOPE_CATALOG_RESOLVE,
         side_effect: READ,
     },
+    TypedOperation {
+        id: "logs.investigate",
+        method: "OP",
+        path: "logs.investigate",
+        summary: "Investigate recent failed requests with bounded retry grouping and optional billing attempts.",
+        keywords: "logs investigate failures errors retry attempts billing recent 日志 调查 失败 错误 重试 根请求 故障",
+        arguments: "range? (1h|6h|24h|7d|30d; default 24h), status? (all|success|error; default error), projectId?, providerId?, limit? (1..10; default 5)",
+        example: "{\"op\":\"logs.investigate\",\"args\":{\"range\":\"24h\",\"limit\":5}}",
+        scope_mask: SCOPE_MODEL_TELEMETRY,
+        side_effect: READ,
+    },
+    TypedOperation {
+        id: "billing.compare",
+        method: "OP",
+        path: "billing.compare",
+        summary: "Aggregate original-currency billing totals and attempt counts for one bounded period.",
+        keywords: "billing compare cost report totals currencies period 账单 对比 费用 成本 币种 期间 汇总",
+        arguments: "from? (YYYY-MM-DD; default 7 days ago), to? (YYYY-MM-DD; default today), projectId?, providerId?, modelId?",
+        example: "{\"op\":\"billing.compare\",\"args\":{\"from\":\"2026-01-01\",\"to\":\"2026-01-07\"}}",
+        scope_mask: SCOPE_BILLING,
+        side_effect: READ,
+    },
+    TypedOperation {
+        id: "read.batch",
+        method: "OP",
+        path: "read.batch",
+        summary: "Run up to four independent read-only operations in one call, bounded and with a shared budget.",
+        keywords: "batch read multiple operations parallel combine 批量 并行 多个 只读 组合",
+        arguments: "operations: array (1..4 of {op, args?, view?, fields?}); only read/validate operations",
+        example: "{\"op\":\"read.batch\",\"args\":{\"operations\":[{\"op\":\"system.health\"},{\"op\":\"logs.recent\",\"args\":{\"limit\":2}}]}}",
+        scope_mask: crate::mcp::auth::McpScopeSet::ALL_MASK,
+        side_effect: READ,
+    },
 ];
 
 /// Explicit MCP route aliases. Catalog resource templates are expanded by [`lookup`].
@@ -574,6 +607,60 @@ pub const OPERATIONS: &[OperationDescriptor] = &[
 #[must_use]
 pub fn lookup_id(id: &str) -> Option<&'static TypedOperation> {
     TYPED_OPERATIONS.iter().find(|operation| operation.id == id)
+}
+
+/// Resolves an operation name case-insensitively and across common separators/plural forms.
+///
+/// Returns the canonical identifier only when it resolves to one policy-allowed operation.
+#[must_use]
+pub fn resolve_operation_name(policy: McpAccessPolicy, name: &str) -> Option<String> {
+    let trimmed = name.trim();
+    if let Some(operation) = TYPED_OPERATIONS
+        .iter()
+        .find(|operation| operation.id.eq_ignore_ascii_case(trimmed))
+    {
+        return policy
+            .allows_typed(operation)
+            .then(|| operation.id.to_string());
+    }
+    if let Some(route) =
+        catalog_api::catalog_operations().find(|route| route.id.eq_ignore_ascii_case(trimmed))
+    {
+        return policy
+            .allows_operation(&route.descriptor)
+            .then(|| route.id.to_string());
+    }
+    let normalized = normalize_operation_key(trimmed);
+    if normalized.is_empty() {
+        return None;
+    }
+    let candidates = TYPED_OPERATIONS
+        .iter()
+        .filter(|operation| policy.allows_typed(operation))
+        .map(|operation| (normalize_operation_key(operation.id), operation.id))
+        .chain(
+            catalog_api::catalog_operations()
+                .filter(|route| policy.allows_operation(&route.descriptor))
+                .map(|route| (normalize_operation_key(route.id), route.id)),
+        )
+        .filter(|(candidate, _)| {
+            *candidate == normalized
+                || *candidate == format!("{normalized}s")
+                || normalized == format!("{candidate}s")
+        })
+        .collect::<Vec<_>>();
+    if candidates.len() == 1 {
+        return candidates.first().map(|(_, id)| (*id).to_string());
+    }
+    None
+}
+
+/// Normalizes an operation identifier for case-insensitive separator-insensitive matching.
+fn normalize_operation_key(name: &str) -> String {
+    name.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect::<String>()
+        .to_ascii_lowercase()
 }
 
 /// Matches parameterized `POST` routes using `(prefix, suffix, descriptor)` tuples.

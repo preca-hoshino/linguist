@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
-import { ExternalLink, Save } from "lucide-react";
+import { ExternalLink, RefreshCw, Save } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/auth-provider";
 import { Badge } from "@/components/ui/badge";
@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { ContentSection } from "../components/content-section";
+import { fetchMcpMetrics, type McpMetrics } from "./api";
 
 interface AdminSettings {
   enabled: boolean;
@@ -108,6 +109,8 @@ export function McpSettings() {
   const [builtinEndpoint, setBuiltinEndpoint] = useState<BuiltinEndpoint | null>(null);
   const [boundEndpoints, setBoundEndpoints] = useState<BoundEndpoint[]>([]);
   const [saving, setSaving] = useState(false);
+  const [metrics, setMetrics] = useState<McpMetrics | null>(null);
+  const [metricsLoading, setMetricsLoading] = useState(false);
 
   const load = useCallback(async () => {
     const res = await fetch("/api/v1/mcp-admin/settings", { credentials: "same-origin" });
@@ -123,9 +126,21 @@ export function McpSettings() {
     }
   }, []);
 
+  const loadMetrics = useCallback(async () => {
+    setMetricsLoading(true);
+    try {
+      setMetrics(await fetchMcpMetrics());
+    } catch {
+      setMetrics(null);
+    } finally {
+      setMetricsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     void load();
-  }, [load]);
+    void loadMetrics();
+  }, [load, loadMetrics]);
 
   const handleSave = async () => {
     if (!settings) return;
@@ -364,6 +379,140 @@ export function McpSettings() {
             </Card>
           </form>
         ) : null}
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">{t("settings.mcp.quickPromptTitle")}</CardTitle>
+            <CardDescription className="text-xs">
+              {t("settings.mcp.quickPromptDesc")}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-wrap items-start justify-between gap-3">
+            <pre className="min-w-0 flex-1 whitespace-pre-wrap rounded-md bg-muted px-3 py-2 text-xs">
+              {t("settings.mcp.quickPromptBody")}
+            </pre>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                void navigator.clipboard
+                  .writeText(t("settings.mcp.quickPromptBody"))
+                  .then(() => toast.success(t("settings.mcp.quickPromptCopied")));
+              }}
+            >
+              {t("settings.mcp.quickPromptCopy")}
+            </Button>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between">
+            <div>
+              <CardTitle className="text-base">{t("settings.mcp.metricsTitle")}</CardTitle>
+              <CardDescription className="text-xs">
+                {t("settings.mcp.metricsDesc")}
+              </CardDescription>
+            </div>
+            <Button variant="outline" size="sm" onClick={() => void loadMetrics()} disabled={metricsLoading}>
+              <RefreshCw className="size-3.5" />
+              {t("settings.mcp.metricsRefresh")}
+            </Button>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {metrics && metrics.summary.calls > 0 ? (
+              <>
+                <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                  {[
+                    [t("settings.mcp.metricsCalls"), String(metrics.summary.calls)],
+                    [t("settings.mcp.metricsErrors"), String(metrics.summary.errors)],
+                    [
+                      t("settings.mcp.metricsErrorRate"),
+                      `${(metrics.summary.errorRate * 100).toFixed(1)}%`,
+                    ],
+                    [
+                      t("settings.mcp.metricsEmptySearches"),
+                      String(metrics.summary.emptySearches),
+                    ],
+                    [
+                      t("settings.mcp.metricsTruncated"),
+                      String(metrics.summary.truncated),
+                    ],
+                    [
+                      t("settings.mcp.metricsAvgDuration"),
+                      `${metrics.summary.avgDurationMs} ms`,
+                    ],
+                    [
+                      t("settings.mcp.metricsAvgResult"),
+                      `${metrics.summary.avgResultBytes} B`,
+                    ],
+                  ].map(([label, value]) => (
+                    <div key={label} className="rounded-lg border px-3 py-2">
+                      <div className="text-xs text-muted-foreground">{label}</div>
+                      <div className="text-lg font-semibold">{value}</div>
+                    </div>
+                  ))}
+                </div>
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <div className="space-y-2">
+                    <div className="text-xs font-medium text-muted-foreground">
+                      {t("settings.mcp.metricsTopOperations")}
+                    </div>
+                    <div className="space-y-1">
+                      {Object.entries(metrics.operations)
+                        .slice(0, 8)
+                        .map(([op, count]) => (
+                          <div key={op} className="flex justify-between text-xs">
+                            <span className="mono truncate">{op}</span>
+                            <span className="text-muted-foreground">{count}</span>
+                          </div>
+                        ))}
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    <div className="text-xs font-medium text-muted-foreground">
+                      {t("settings.mcp.metricsErrorCodes")}
+                    </div>
+                    <div className="space-y-1">
+                      {Object.entries(metrics.errorsByCode)
+                        .slice(0, 8)
+                        .map(([code, count]) => (
+                          <div key={code} className="flex justify-between text-xs">
+                            <span className="mono truncate">{code}</span>
+                            <span className="text-muted-foreground">{count}</span>
+                          </div>
+                        ))}
+                    </div>
+                  </div>
+                </div>
+                <div className="space-y-1">
+                  <div className="text-xs font-medium text-muted-foreground">
+                    {t("settings.mcp.metricsHourly")}
+                  </div>
+                  <div className="flex h-16 items-end gap-1">
+                    {metrics.hourly.map((bucket) => {
+                      const maxCalls = Math.max(
+                        1,
+                        ...metrics.hourly.map((item) => item.calls),
+                      );
+                      return (
+                        <div
+                          key={bucket.hour}
+                          title={`${bucket.hour}: ${bucket.calls} calls, ${bucket.errors} errors`}
+                          className={`flex-1 rounded-sm ${bucket.errors > 0 ? "bg-destructive/70" : "bg-primary/60"}`}
+                          style={{
+                            height: `${Math.max(2, (bucket.calls / maxCalls) * 100)}%`,
+                          }}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
+            ) : (
+              <p className="text-xs text-muted-foreground">{t("settings.mcp.metricsNoData")}</p>
+            )}
+          </CardContent>
+        </Card>
 
         <Card>
           <CardHeader className="flex flex-row items-center justify-between">

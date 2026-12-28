@@ -16,7 +16,7 @@ use crate::state::AppState;
 /// Supported MCP protocol versions (newest preferred).
 const SUPPORTED_PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
-/// Resource URI for `linguist.d.ts` v2 script authoring contract.
+/// Resource URI for the `linguist.d.ts` script authoring contract.
 const RESOURCE_DTS_URI: &str = "linguist://contract/linguist.d.ts";
 
 /// Resource URI for compact `OpenAPI` endpoint summary.
@@ -204,7 +204,7 @@ fn handle_initialize(params: &Value) -> Value {
             "name": "linguist-api-mcp",
             "version": env!("CARGO_PKG_VERSION")
         },
-        "instructions": "For common reads, call `execute` directly with `{op:'system.health'}`, `{op:'core.runtime'}`, `{op:'logs.recent',args:{...}}`, `{op:'mcp.logs.recent',args:{...}}`, `{op:'mcp.overview',args:{days:30}}`, `{op:'billing.attempts',args:{requestUid:'...'}}`, or `{op:'catalog.resolve',args:{id:'...'}}`; do not search first. Use `execute({op:'scripts.logs',args:{status:'failed'}})` to inspect safe script failure diagnostics. Use `search({q,detail?,limit?})` to discover operations, including Model and MCP catalog CRUD, probing (`mcp.server.test`), and health settings. Code Mode `{code}` may be enabled/disabled per Admin MCP permissions. Typed results use `{ok,data}` or `{ok:false,error}`. Catalog script writes must still be validated via POST /api/v1/catalog/scripts/validate; read resource `linguist://contract/linguist.d.ts` for v2 script authoring types."
+        "instructions": "For common reads, call `execute` directly with `{op:'system.health'}`, `{op:'core.runtime'}`, `{op:'logs.recent',args:{...}}`, `{op:'logs.investigate',args:{range:'24h'}}`, `{op:'mcp.logs.recent',args:{...}}`, `{op:'billing.attempts',args:{requestUid:'...'}}`, `{op:'billing.compare',args:{...}}`, `{op:'catalog.resolve',args:{id:'...'}}`, or `{op:'read.batch',args:{operations:[...]}}`; do not search first. Use `search({q,detail:true,limit?})` when the operation ID or query shape is unknown. Execute accepts flat catalog query/body fields or `{query?,body?}`; `fields` supports dotted paths; `view:'summary'` trims heavy fields. Code Mode `{code}` may be enabled/disabled per Admin MCP permissions and provides `codemode.spec()/search()/describe()/run()` plus `linguist.request()/op()`; both search and execute snippets can discover operations inside the script. Typed results use `{ok,data}` with optional `meta` or `{ok:false,error:{code,message,hint?,retryable?,requestId?}}`. Catalog script writes must still be validated via POST /api/v1/catalog/scripts/validate; read resource `linguist://contract/linguist.d.ts` for script authoring types."
     })
 }
 
@@ -237,7 +237,7 @@ fn handle_resources_list() -> Value {
             {
                 "uri": RESOURCE_DTS_URI,
                 "name": "linguist.d.ts",
-                "description": "Linguist v2 TypeScript/JavaScript lifecycle hook and billing authoring contract",
+                "description": "Linguist TypeScript/JavaScript lifecycle hook and billing authoring contract",
                 "mimeType": "text/typescript"
             },
             {

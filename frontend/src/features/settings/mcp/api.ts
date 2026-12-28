@@ -74,6 +74,44 @@ export function fetchMcpInfo(signal?: AbortSignal): Promise<McpInfo> {
   });
 }
 
+export interface McpHourlyBucket {
+  hour: string;
+  calls: number;
+  errors: number;
+  emptySearches: number;
+  truncated: number;
+}
+
+export interface McpMetrics {
+  summary: {
+    calls: number;
+    errors: number;
+    errorRate: number;
+    emptySearches: number;
+    emptySearchRate: number;
+    truncated: number;
+    avgDurationMs: number;
+    avgResultBytes: number;
+    startedAt: number;
+  };
+  tools: Record<string, number>;
+  operations: Record<string, number>;
+  errorsByCode: Record<string, number>;
+  hourly: McpHourlyBucket[];
+}
+
+export function fetchMcpMetrics(signal?: AbortSignal): Promise<McpMetrics> {
+  return mcpTransport<McpMetrics>({
+    method: "mcp.metrics",
+    signal,
+    httpFallback: (s) =>
+      requestJson<McpMetrics>("/api/v1/mcp/metrics", {
+        method: "GET",
+        signal: s,
+      }),
+  });
+}
+
 export function rotateMcpToken(csrfToken: string): Promise<McpInfo> {
   return mcpTransport<McpInfo>({
     method: "mcp.token.rotate",

@@ -209,6 +209,7 @@ async fn dispatch_read_rpc(
             })
         }
         "mcp.info" => Some(Ok(crate::mcp::query_mcp_info_value(state))),
+        "mcp.metrics" => Some(Ok(crate::mcp::query_mcp_metrics_value(state))),
         _ => None,
     }
 }
