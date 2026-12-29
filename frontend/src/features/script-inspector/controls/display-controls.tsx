@@ -57,7 +57,7 @@ export function TextControl({
         : node.variant === "mono"
           ? "mono text-xs text-foreground"
           : node.variant === "code"
-            ? "mono rounded-md border border-border/70 bg-muted/50 px-2 py-1 text-xs text-foreground"
+            ? "mono rounded-md border border-border bg-muted/50 px-2 py-1 text-xs text-foreground"
             : "text-xs text-foreground";
 
   return (
@@ -105,7 +105,7 @@ export function StatControl({
   node: Extract<UiControlNode, { kind: "stat" }>;
 }) {
   return (
-    <div className="flex min-w-0 flex-col rounded-lg border border-border/70 bg-background/70 px-3 py-2">
+    <div className="flex min-w-0 flex-col rounded-lg border border-border bg-background/70 px-3 py-2">
       <span className="truncate text-[11px] font-medium text-muted-foreground">{node.title}</span>
       <div className="mt-0.5 flex items-baseline gap-1">
         <span className="mono truncate text-sm font-semibold text-foreground">{node.value}</span>
@@ -114,7 +114,7 @@ export function StatControl({
         ) : null}
       </div>
       {node.hint ? (
-        <span className="mt-0.5 truncate text-[10px] text-muted-foreground/85">{node.hint}</span>
+        <span className="mt-0.5 truncate text-[10px] text-muted-foreground">{node.hint}</span>
       ) : null}
     </div>
   );

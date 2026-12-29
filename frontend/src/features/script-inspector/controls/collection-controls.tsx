@@ -71,7 +71,7 @@ export function TagsInputControl({
     <div className="w-full space-y-1.5">
       <div
         className={cn(
-          "flex min-h-9 w-full flex-wrap items-center gap-1.5 rounded-lg border bg-background/85 px-2.5 py-1.5 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20",
+          "flex min-h-9 w-full flex-wrap items-center gap-1.5 rounded-lg border bg-background/85 px-2.5 py-1.5 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/70",
           hasError ? "border-destructive" : "border-input",
           disabled && "opacity-60",
         )}
@@ -113,7 +113,7 @@ export function TagsInputControl({
           onBlur={() => {
             if (input.trim()) addTag(input);
           }}
-          className="min-w-[90px] flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground/70 focus:outline-none disabled:cursor-not-allowed"
+          className="min-w-[90px] flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed"
         />
       </div>
       {availableSuggestions.length > 0 && !disabled ? (
@@ -125,7 +125,7 @@ export function TagsInputControl({
               onClick={() => {
                 addTag(s);
               }}
-              className="mono rounded-md border border-dashed border-border/80 bg-muted/30 px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground"
+              className="mono rounded-md border border-dashed border-border bg-muted/30 px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground"
             >
               + {s}
             </button>
@@ -456,7 +456,7 @@ export function EntityPickerControl({
       </PopoverTrigger>
       <PopoverContent
         align="start"
-        className="w-(--radix-popover-trigger-width) min-w-[260px] rounded-xl border border-border/80 bg-popover p-1.5 shadow-xl"
+        className="w-(--radix-popover-trigger-width) min-w-[260px] rounded-xl border border-border bg-popover p-1.5 shadow-xl"
       >
         <div className="mb-1.5 flex items-center gap-1.5 rounded-md border border-input bg-background/80 px-2">
           <Search className="size-3.5 text-muted-foreground" />

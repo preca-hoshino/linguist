@@ -18,7 +18,7 @@ export function RealtimeStatusBadge() {
             size="sm"
             className="hidden h-8 gap-1.5 px-2 text-xs font-normal text-muted-foreground sm:inline-flex"
           >
-            <Radio className="size-3.5 text-sky-500" />
+            <Radio className="size-3.5 text-sky-600 dark:text-sky-400" />
             <span>HTTP</span>
           </Button>
         </TooltipTrigger>
@@ -37,12 +37,12 @@ export function RealtimeStatusBadge() {
             size="sm"
             className="hidden h-8 gap-1.5 px-2 text-xs font-normal sm:inline-flex"
           >
-            <Wifi className="size-3.5 text-emerald-500" />
+            <Wifi className="size-3.5 text-emerald-600 dark:text-emerald-400" />
             <span className="text-emerald-700 dark:text-emerald-400">
               {t("realtime.connected")}
             </span>
             {rttMs !== null ? (
-              <span className="mono rounded bg-emerald-500/10 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+              <span className="mono rounded bg-emerald-500/10 px-1.5 py-0.5 text-[11px] font-medium text-emerald-800 dark:text-emerald-400">
                 {rttMs}ms
               </span>
             ) : null}
@@ -82,7 +82,7 @@ export function RealtimeStatusBadge() {
           type="button"
           variant="ghost"
           size="sm"
-          className="hidden h-8 gap-1.5 px-2 text-xs font-normal text-amber-600 dark:text-amber-400 sm:inline-flex"
+          className="hidden h-8 gap-1.5 px-2 text-xs font-normal text-amber-700 dark:text-amber-400 sm:inline-flex"
         >
           {isReconnecting ? (
             <RefreshCw className="size-3.5 animate-spin" />

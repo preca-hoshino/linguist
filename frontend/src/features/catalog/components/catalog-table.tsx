@@ -515,7 +515,7 @@ export function CatalogTable<K extends CatalogResource>({
             onRequestBatch(selectedIds, "enable", resetSelection);
           }}
         >
-          <CheckCircle2 className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+          <CheckCircle2 className="size-3.5 text-emerald-700 dark:text-emerald-400" />
           <span>{t("catalog.bulkEnable")}</span>
         </Button>
 
@@ -528,7 +528,7 @@ export function CatalogTable<K extends CatalogResource>({
             onRequestBatch(selectedIds, "disable", resetSelection);
           }}
         >
-          <Ban className="size-3.5 text-amber-600 dark:text-amber-400" />
+          <Ban className="size-3.5 text-amber-700 dark:text-amber-400" />
           <span>{t("catalog.bulkDisable")}</span>
         </Button>
 

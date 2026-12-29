@@ -793,7 +793,7 @@ export function CatalogDialog<K extends CatalogResource>({
         <DialogContent
           showCloseButton={false}
           className={cn(
-            "flex w-[94vw] max-w-[94vw] flex-col gap-0 overflow-hidden rounded-2xl border-border/80 bg-background/98 p-0 shadow-2xl",
+            "flex w-[94vw] max-w-[94vw] flex-col gap-0 overflow-hidden rounded-2xl border-border bg-background/98 p-0 shadow-2xl",
             mode === "create"
               ? "max-h-[86vh] sm:max-w-3xl"
               : "h-[86vh] max-h-[820px] sm:max-w-[92vw] lg:max-w-5xl",
@@ -837,7 +837,7 @@ export function CatalogDialog<K extends CatalogResource>({
           }}
         >
           {/* Custom Header matching reference style */}
-          <DialogHeader className="flex-row flex-wrap items-center justify-between gap-3 border-b border-border/75 px-5 py-4 text-start">
+          <DialogHeader className="flex-row flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4 text-start">
             <div className="flex min-w-0 flex-1 items-center gap-3">
               <ResourceHeaderIcon resource={resource} />
               <div className="min-w-0 flex-1 space-y-0.5">
@@ -857,8 +857,8 @@ export function CatalogDialog<K extends CatalogResource>({
             {/* Right Controls: Unsaved Badge + Edit-only Mode Switcher + Square Close Button */}
             <div className="flex shrink-0 items-center gap-2.5">
               {mode === "edit" && isDirty ? (
-                <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-600 dark:text-amber-400">
-                  <span className="size-1.5 rounded-full bg-amber-500" />
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-800 dark:text-amber-400">
+                  <span className="size-1.5 rounded-full bg-amber-600" />
                   {t("catalogExtras.dialog.unsaved")}
                 </span>
               ) : null}
@@ -1020,7 +1020,7 @@ export function CatalogDialog<K extends CatalogResource>({
 
           {/* Remote Conflict Banner (no internal revision numbers shown) */}
           {remoteConflict ? (
-            <div className="flex items-center justify-between gap-2 border-t border-border/75 bg-amber-500/10 px-5 py-2 text-xs text-amber-700 dark:text-amber-300">
+            <div className="flex items-center justify-between gap-2 border-t border-border bg-amber-500/10 px-5 py-2 text-xs text-amber-800 dark:text-amber-300">
               <span>{t("catalogExtras.dialog.conflictBanner")}</span>
               <Button
                 type="button"
@@ -1038,13 +1038,13 @@ export function CatalogDialog<K extends CatalogResource>({
           ) : null}
 
           {errorMsg ? (
-            <div className="border-t border-border/75 bg-destructive/5 px-5 py-2 text-xs text-destructive">
+            <div className="border-t border-border bg-destructive/5 px-5 py-2 text-xs text-destructive">
               {errorMsg}
             </div>
           ) : null}
 
           {/* Clean Footer */}
-          <DialogFooter className="flex-row items-center justify-between border-t border-border/75 px-5 py-3 sm:justify-between">
+          <DialogFooter className="flex-row items-center justify-between border-t border-border px-5 py-3 sm:justify-between">
             <div>
               {mode === "edit" ? (
                 <Button

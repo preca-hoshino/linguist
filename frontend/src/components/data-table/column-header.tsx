@@ -51,7 +51,7 @@ export function DataTableColumnHeader<TData, TValue>({
               column.toggleSorting(false);
             }}
           >
-            <ArrowUp className="size-3.5 text-muted-foreground/70" />
+            <ArrowUp className="size-3.5 text-muted-foreground" />
             <span>{t("table.sortAsc")}</span>
           </DropdownMenuItem>
           <DropdownMenuItem
@@ -59,7 +59,7 @@ export function DataTableColumnHeader<TData, TValue>({
               column.toggleSorting(true);
             }}
           >
-            <ArrowDown className="size-3.5 text-muted-foreground/70" />
+            <ArrowDown className="size-3.5 text-muted-foreground" />
             <span>{t("table.sortDesc")}</span>
           </DropdownMenuItem>
           {column.getCanHide() ? (
@@ -70,7 +70,7 @@ export function DataTableColumnHeader<TData, TValue>({
                   column.toggleVisibility(false);
                 }}
               >
-                <EyeOff className="size-3.5 text-muted-foreground/70" />
+                <EyeOff className="size-3.5 text-muted-foreground" />
                 <span>{t("table.hideColumn")}</span>
               </DropdownMenuItem>
             </>

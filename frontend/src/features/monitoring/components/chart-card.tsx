@@ -74,7 +74,7 @@ export function ChartCard({
                   <TooltipTrigger asChild>
                     <button
                       type="button"
-                      className="shrink-0 text-muted-foreground/75 transition-colors hover:text-foreground"
+                      className="shrink-0 text-muted-foreground transition-colors hover:text-foreground"
                       aria-label={tip}
                     >
                       <HelpCircle className="size-3.5" />
@@ -134,7 +134,7 @@ export function ChartCard({
             showCloseButton={false}
             className="flex max-h-[90dvh] w-[94vw] max-w-[94vw] flex-col gap-0 overflow-hidden rounded-2xl p-0 sm:max-w-5xl"
           >
-            <DialogHeader className="flex-row flex-wrap items-center justify-between gap-3 border-b border-border/75 px-5 py-4 text-start">
+            <DialogHeader className="flex-row flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4 text-start">
               <div className="flex min-w-0 flex-1 items-center gap-3">
                 <BarChart3 aria-hidden="true" className="size-5 shrink-0 text-primary" />
                 <div className="min-w-0 space-y-0.5">

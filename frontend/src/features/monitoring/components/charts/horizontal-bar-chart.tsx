@@ -22,15 +22,15 @@ interface HorizontalBarChartProps {
 
 function rankBadgeClass(idx: number): string {
   if (idx === 0) {
-    return "border-amber-500/40 bg-amber-500/12 text-amber-600 dark:text-amber-400";
+    return "border-amber-500/40 bg-amber-500/12 text-amber-800 dark:text-amber-400";
   }
   if (idx === 1) {
     return "border-slate-400/40 bg-slate-500/12 text-slate-600 dark:text-slate-300";
   }
   if (idx === 2) {
-    return "border-orange-500/35 bg-orange-500/10 text-orange-600 dark:text-orange-400";
+    return "border-orange-500/35 bg-orange-500/10 text-orange-800 dark:text-orange-400";
   }
-  return "border-border/70 bg-muted/60 text-muted-foreground";
+  return "border-border bg-muted/60 text-muted-foreground";
 }
 
 function RankBadge({ index, compact = false }: { index: number; compact?: boolean }) {

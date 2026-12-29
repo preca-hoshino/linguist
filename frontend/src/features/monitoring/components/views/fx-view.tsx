@@ -107,7 +107,7 @@ export function FxView({ queryParams }: { queryParams: MonitoringQueryParams }) 
           return { label: point.date, values };
         })} series={[{ key: "rate", label: `${base} / ${quote}`, color: colors.token("blue") }]} formatValue={(value) => value.toFixed(6)} />
       </ChartCard>
-      {data && data.missingDays > 0 ? <p className="text-xs text-amber-600 dark:text-amber-400">{t("monitoring.fx.missing", { count: data.missingDays })}</p> : null}
+      {data && data.missingDays > 0 ? <p className="text-xs text-amber-700 dark:text-amber-400">{t("monitoring.fx.missing", { count: data.missingDays })}</p> : null}
       <FxComparison base={base} quote={quote} from={from} to={to} primary={data} primaryLoading={loading} reload={reload} refresh={refresh} options={options} />
     </div>
   );
@@ -195,8 +195,8 @@ function FxComparison({ base, quote, from, to, primary, primaryLoading, reload, 
       <ChartCard fullWidth title={t("monitoring.fx.comparisonChart")} description={t("monitoring.fx.comparisonDescription")} loading={(primaryLoading && !primary) || (quotes.length > 0 && loading && !comparison)} empty={chartSeries.length === 0} emptyText={t("monitoring.fx.pending")}>
         <LineAreaChart key={chartSeries.map((item) => item.key).join(",")} data={normalized.points} series={chartSeries} formatValue={(value) => value.toFixed(2)} yDomain={["auto", "auto"]} referenceLines={[{ y: 100 }]} />
       </ChartCard>
-      {normalized.unavailable.length ? <p role="status" className="text-xs text-amber-600 dark:text-amber-400">{t("monitoring.fx.comparisonNoBaseline", { pairs: normalized.unavailable.join(", "), date: from })}</p> : null}
-      {missing.length ? <p role="status" className="text-xs text-amber-600 dark:text-amber-400">{t("monitoring.fx.comparisonMissing", { pairs: missing.join(", ") })}</p> : null}
+      {normalized.unavailable.length ? <p role="status" className="text-xs text-amber-700 dark:text-amber-400">{t("monitoring.fx.comparisonNoBaseline", { pairs: normalized.unavailable.join(", "), date: from })}</p> : null}
+      {missing.length ? <p role="status" className="text-xs text-amber-700 dark:text-amber-400">{t("monitoring.fx.comparisonMissing", { pairs: missing.join(", ") })}</p> : null}
     </div>
   );
 }

@@ -185,7 +185,7 @@ function ParentSearchCombobox({
         <PopoverAnchor asChild>
           <div
             className={cn(
-              "flex h-9 w-full items-center gap-2 rounded-lg border bg-background/85 px-3 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20",
+              "flex h-9 w-full items-center gap-2 rounded-lg border bg-background/85 px-3 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/70",
               error ? "border-destructive" : "border-input",
             )}
           >
@@ -238,7 +238,7 @@ function ParentSearchCombobox({
                   }
                 }
               }}
-              className="min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground/70 focus:outline-none"
+              className="min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
             />
 
             {selected && !open ? (
@@ -280,7 +280,7 @@ function ParentSearchCombobox({
               e.preventDefault();
             }
           }}
-          className="max-h-56 w-(--radix-popover-trigger-width) overflow-y-auto rounded-xl border border-border/80 bg-popover p-1 shadow-xl"
+          className="max-h-56 w-(--radix-popover-trigger-width) overflow-y-auto rounded-xl border border-border bg-popover p-1 shadow-xl"
         >
           <div role="listbox">
             {filtered.length === 0 ? (
@@ -434,7 +434,7 @@ export function CatalogPropertiesPane({
                   label={form.name || form.slug || "M"}
                   size={28}
                 />
-                <span className="absolute end-1 bottom-1 flex size-4 items-center justify-center rounded-md bg-background/90 text-muted-foreground opacity-0 ring-1 ring-border/70 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+                <span className="absolute end-1 bottom-1 flex size-4 items-center justify-center rounded-md bg-background/90 text-muted-foreground opacity-0 ring-1 ring-border transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
                   <Pencil className="size-2.5" />
                 </span>
               </button>
@@ -448,8 +448,8 @@ export function CatalogPropertiesPane({
           {/* Box 2: Display Name */}
           <div
             className={cn(
-              "flex flex-col justify-center rounded-xl border bg-background/85 px-3 py-1.5 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20",
-              errors.name ? "border-destructive/80" : "border-border/80",
+              "flex flex-col justify-center rounded-xl border bg-background/85 px-3 py-1.5 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/70",
+              errors.name ? "border-destructive/80" : "border-border",
             )}
           >
             <Label
@@ -467,7 +467,7 @@ export function CatalogPropertiesPane({
               onChange={(e) => {
                 onChange({ name: e.target.value });
               }}
-              className="mt-0.5 w-full bg-transparent text-sm font-medium text-foreground placeholder:text-muted-foreground/60 focus:outline-none"
+              className="mt-0.5 w-full bg-transparent text-sm font-medium text-foreground placeholder:text-muted-foreground focus:outline-none"
             />
             {errors.name ? (
               <p className="mt-0.5 text-[11px] text-destructive">{errors.name}</p>
@@ -477,8 +477,8 @@ export function CatalogPropertiesPane({
           {/* Box 3: Slug */}
           <div
             className={cn(
-              "flex flex-col justify-center rounded-xl border bg-background/85 px-3 py-1.5 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20",
-              errors.slug ? "border-destructive/80" : "border-border/80",
+              "flex flex-col justify-center rounded-xl border bg-background/85 px-3 py-1.5 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/70",
+              errors.slug ? "border-destructive/80" : "border-border",
             )}
           >
             <Label
@@ -496,7 +496,7 @@ export function CatalogPropertiesPane({
               onChange={(e) => {
                 onChange({ slug: e.target.value });
               }}
-              className="mono mt-0.5 w-full bg-transparent text-sm text-foreground placeholder:text-muted-foreground/60 focus:outline-none"
+              className="mono mt-0.5 w-full bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
             />
             {errors.slug ? (
               <p className="mt-0.5 text-[11px] text-destructive">{errors.slug}</p>
@@ -519,7 +519,7 @@ export function CatalogPropertiesPane({
             }}
           />
           {resource === "project-models" ? (
-            <div className="rounded-lg border border-border/70 bg-background/75 p-2.5">
+            <div className="rounded-lg border border-border bg-background/75 p-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-1.5">
                   <Badge variant="outline" className="mono px-1.5 py-0 text-[10px] font-semibold">
@@ -549,7 +549,7 @@ export function CatalogPropertiesPane({
                     }}
                   >
                     {copiedModelEndpoint === "url" ? (
-                      <Check className="size-3 text-emerald-500" />
+                      <Check className="size-3 text-emerald-600 dark:text-emerald-400" />
                     ) : (
                       <Copy className="size-3" />
                     )}
@@ -579,7 +579,7 @@ export function CatalogPropertiesPane({
                     }}
                   >
                     {copiedModelEndpoint === "curl" ? (
-                      <Check className="size-3 text-emerald-500" />
+                      <Check className="size-3 text-emerald-600 dark:text-emerald-400" />
                     ) : (
                       <Terminal className="size-3" />
                     )}
@@ -615,7 +615,7 @@ export function CatalogPropertiesPane({
               }}
             />
           ) : (
-            <div className="flex items-center gap-3 rounded-lg border border-border/70 bg-background/70 px-3 py-2">
+            <div className="flex items-center gap-3 rounded-lg border border-border bg-background/70 px-3 py-2">
               <LobeIcon
                 slug={parentSummary?.icon || selectedParent?.icon || ""}
                 label={parentSummary?.name || selectedParent?.name || form.parentId}
@@ -688,7 +688,7 @@ export function CatalogPropertiesPane({
             }}
           />
 
-          <div className="space-y-1.5 border-t border-border/70 pt-3.5">
+          <div className="space-y-1.5 border-t border-border pt-3.5">
             <div className="flex items-center justify-between">
               <Label htmlFor="catalog-project-key" className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
                 <KeyRound className="size-3.5" />
@@ -808,7 +808,7 @@ export function CatalogPropertiesPane({
                     "rounded-md border px-2 py-0.5 text-[10px] font-medium transition-colors",
                     childTypeFilter === ""
                       ? "border-primary/40 bg-primary/10 text-primary"
-                      : "border-border/70 bg-background/60 text-muted-foreground hover:text-foreground",
+                      : "border-border bg-background/60 text-muted-foreground hover:text-foreground",
                   )}
                 >
                   {t("catalogExtras.modelTypes.all")} ({childItems.length})
@@ -824,7 +824,7 @@ export function CatalogPropertiesPane({
                       "rounded-md border px-2 py-0.5 text-[10px] font-medium transition-colors",
                       childTypeFilter === type
                         ? MODEL_TYPE_META[type].activeTabClass
-                        : "border-border/70 bg-background/60 text-muted-foreground hover:text-foreground",
+                        : "border-border bg-background/60 text-muted-foreground hover:text-foreground",
                     )}
                   >
                     {t(`catalogExtras.modelTypes.short.${type}` as never)} ({count})
@@ -856,7 +856,7 @@ export function CatalogPropertiesPane({
                     key={child.id || child.slug}
                     to={targetTo}
                     title={`${displayName} (${child.slug || child.id})`}
-                    className="flex min-w-0 items-center gap-3 rounded-lg border border-border/60 bg-background/60 px-3 py-2.5 text-start transition-colors hover:bg-muted/50"
+                    className="flex min-w-0 items-center gap-3 rounded-lg border border-border bg-background/60 px-3 py-2.5 text-start transition-colors hover:bg-muted/50"
                   >
                     <LobeIcon
                       key={`${child.id}:${childIcon}`}
@@ -890,7 +890,7 @@ export function CatalogPropertiesPane({
                       ? { provider_id: form.id, ...(childTypeFilter ? { model_type: childTypeFilter } : {}) }
                       : { project_id: form.id, ...(childTypeFilter ? { model_type: childTypeFilter } : {}) },
                   )}
-                  className="flex items-center justify-center rounded-lg border border-dashed border-border/70 px-3 py-2 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+                  className="flex items-center justify-center rounded-lg border border-dashed border-border px-3 py-2 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
                 >
                   {t("catalogExtras.properties.viewAllModels", { count: filteredChildItems.length })}
                 </Link>
@@ -974,7 +974,7 @@ export function CatalogPropertiesPane({
           />
           <p className="text-xs text-muted-foreground">{t("catalogExtras.properties.healthDesc")}</p>
           {!hasEnabledChatModel ? (
-            <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-700 dark:text-amber-300">
+            <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-800 dark:text-amber-300">
               {t("catalogExtras.properties.healthRequiresChatModel")}
             </p>
           ) : null}

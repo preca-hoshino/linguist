@@ -367,7 +367,7 @@ export function McpEndpointsPage() {
               <Button
                 variant="ghost"
                 size="sm"
-                className="-ms-2 h-7 gap-1.5 px-2 text-xs font-medium text-emerald-600 hover:bg-muted/80 dark:text-emerald-400"
+                className="-ms-2 h-7 gap-1.5 px-2 text-xs font-medium text-emerald-700 hover:bg-muted/80 dark:text-emerald-400"
                 asChild
               >
                 <Link to="/settings/mcp">
@@ -439,7 +439,7 @@ export function McpEndpointsPage() {
                   </div>
                 ))}
                 {hooks.length > 0 ? (
-                  <div className="mono border-t border-border/40 pt-1 text-[11px] opacity-80">
+                  <div className="mono border-t border-border pt-1 text-[11px] opacity-80">
                     {hooks.join(", ")}
                   </div>
                 ) : null}
@@ -502,12 +502,12 @@ export function McpEndpointsPage() {
                   <DropdownMenuItem onSelect={() => void handleToggleEnabled(ep)}>
                     {ep.enabled ? (
                       <>
-                        <Ban className="size-4 text-amber-600 dark:text-amber-400" />
+                        <Ban className="size-4 text-amber-700 dark:text-amber-400" />
                         <span>{t("catalog.actions.disable")}</span>
                       </>
                     ) : (
                       <>
-                        <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400" />
+                        <CheckCircle2 className="size-4 text-emerald-700 dark:text-emerald-400" />
                         <span>{t("catalog.actions.enable")}</span>
                       </>
                     )}

@@ -318,7 +318,7 @@ export function McpRouteEditorDialog({
         <DialogContent
           showCloseButton={false}
           className={cn(
-            "flex w-[94vw] max-w-[94vw] flex-col gap-0 overflow-hidden rounded-2xl border-border/80 bg-background/98 p-0 shadow-2xl",
+            "flex w-[94vw] max-w-[94vw] flex-col gap-0 overflow-hidden rounded-2xl border-border bg-background/98 p-0 shadow-2xl",
             mode === "create"
               ? "max-h-[86vh] sm:max-w-3xl"
               : "h-[86vh] max-h-[820px] sm:max-w-[92vw] lg:max-w-5xl",
@@ -358,7 +358,7 @@ export function McpRouteEditorDialog({
             }
           }}
         >
-          <DialogHeader className="flex-row flex-wrap items-center justify-between gap-3 border-b border-border/75 px-5 py-4 text-start">
+          <DialogHeader className="flex-row flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4 text-start">
             <div className="flex min-w-0 flex-1 items-center gap-3">
               <GitBranch className="size-5 shrink-0 text-primary" />
               <div className="min-w-0 flex-1 space-y-0.5">
@@ -378,8 +378,8 @@ export function McpRouteEditorDialog({
 
             <div className="flex shrink-0 items-center gap-2.5">
               {mode === "edit" && isDirty ? (
-                <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-600 dark:text-amber-400">
-                  <span className="size-1.5 rounded-full bg-amber-500" />
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-800 dark:text-amber-400">
+                  <span className="size-1.5 rounded-full bg-amber-600" />
                   {t("mcpGateway.common.unsaved")}
                 </span>
               ) : null}
@@ -469,7 +469,7 @@ export function McpRouteEditorDialog({
                 />
 
                 {mode === "edit" && position !== null ? (
-                  <section className="flex items-center justify-between gap-3 rounded-xl border border-border/80 bg-card/40 px-4 py-3">
+                  <section className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card/40 px-4 py-3">
                     <div className="flex items-center gap-2 text-xs text-muted-foreground">
                       <RouteIcon className="size-4" />
                       <span>{t("catalogExtras.properties.routeOrderHint")}</span>
@@ -481,7 +481,7 @@ export function McpRouteEditorDialog({
                 ) : null}
 
                 {mode === "edit" ? (
-                  <section className="space-y-3 rounded-xl border border-border/80 bg-card/40 p-4">
+                  <section className="space-y-3 rounded-xl border border-border bg-card/40 p-4">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <GitCompareArrows className="size-4 text-muted-foreground" />
@@ -503,7 +503,7 @@ export function McpRouteEditorDialog({
                         {derivedBindings.map((b, idx) => (
                           <div
                             key={`${b.server}-${idx}`}
-                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-background/70 px-3 py-2 text-xs"
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-background/70 px-3 py-2 text-xs"
                           >
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="mono font-medium text-foreground">
@@ -537,7 +537,7 @@ export function McpRouteEditorDialog({
                 ) : null}
 
                 {mode === "edit" ? (
-                  <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-card/40 p-4">
+                  <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/40 p-4">
                     <div className="min-w-0 flex-1 space-y-1.5">
                       <div className="flex items-center gap-2">
                         <Code2 className="size-4 text-muted-foreground" />
@@ -645,12 +645,12 @@ export function McpRouteEditorDialog({
           )}
 
           {errorMsg ? (
-            <div className="border-t border-border/75 bg-destructive/5 px-5 py-2 text-xs text-destructive">
+            <div className="border-t border-border bg-destructive/5 px-5 py-2 text-xs text-destructive">
               {errorMsg}
             </div>
           ) : null}
 
-          <DialogFooter className="flex-row items-center justify-between border-t border-border/75 px-5 py-3 sm:justify-between">
+          <DialogFooter className="flex-row items-center justify-between border-t border-border px-5 py-3 sm:justify-between">
             <div>
               {mode === "edit" ? (
                 <Button

@@ -402,7 +402,7 @@ export function McpRoutesPage() {
                   </div>
                 ))}
                 {hooks.length > 0 ? (
-                  <div className="mono border-t border-border/40 pt-1 text-[11px] opacity-80">
+                  <div className="mono border-t border-border pt-1 text-[11px] opacity-80">
                     {hooks.join(", ")}
                   </div>
                 ) : null}

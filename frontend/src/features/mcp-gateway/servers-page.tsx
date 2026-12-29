@@ -457,7 +457,7 @@ export function McpServersPage() {
                   </div>
                 ))}
                 {hooks.length > 0 ? (
-                  <div className="mono border-t border-border/40 pt-1 text-[11px] opacity-80">
+                  <div className="mono border-t border-border pt-1 text-[11px] opacity-80">
                     {hooks.join(", ")}
                   </div>
                 ) : null}
@@ -511,12 +511,12 @@ export function McpServersPage() {
                   <DropdownMenuItem onSelect={() => void handleToggleEnabled(item)}>
                     {item.enabled ? (
                       <>
-                        <Ban className="size-4 text-amber-600 dark:text-amber-400" />
+                        <Ban className="size-4 text-amber-700 dark:text-amber-400" />
                         <span>{t("catalog.actions.disable")}</span>
                       </>
                     ) : (
                       <>
-                        <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400" />
+                        <CheckCircle2 className="size-4 text-emerald-700 dark:text-emerald-400" />
                         <span>{t("catalog.actions.enable")}</span>
                       </>
                     )}

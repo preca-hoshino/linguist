@@ -139,9 +139,9 @@ const RPC_METHODS = [
 ];
 
 function latencyColorClass(ms: number): string {
-  if (ms <= 150) return "text-emerald-600 dark:text-emerald-400";
-  if (ms <= 600) return "text-amber-600 dark:text-amber-400";
-  return "text-red-600 dark:text-red-400";
+  if (ms <= 150) return "text-emerald-700 dark:text-emerald-400";
+  if (ms <= 600) return "text-amber-700 dark:text-amber-400";
+  return "text-red-700 dark:text-red-400";
 }
 
 function formatLogAmount(amount: number): string {
@@ -385,7 +385,7 @@ export function McpLogsPage() {
         cell: ({ row: { original: item } }) =>
           item.attemptIndex > 1 || item.isFallback ? (
             <div className="text-center">
-              <span className="mono inline-block rounded bg-violet-500/10 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-violet-700 dark:text-violet-300">
+              <span className="mono inline-block rounded bg-violet-500/10 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-violet-800 dark:text-violet-300">
                 {item.isFallback ? `FB #${item.attemptIndex}` : `#${item.attemptIndex}`}
               </span>
             </div>
@@ -503,10 +503,10 @@ export function McpLogsPage() {
                     {formatBytesCompact(totalBytes)}
                   </span>
                   <span className="mono flex flex-col text-[10px] leading-3.5 text-muted-foreground">
-                    <span className="text-sky-600 dark:text-sky-400">
+                    <span className="text-sky-700 dark:text-sky-400">
                       ↑ {formatBytesCompact(item.requestBytes)}
                     </span>
-                    <span className="text-emerald-600 dark:text-emerald-400">
+                    <span className="text-emerald-700 dark:text-emerald-400">
                       ↓ {formatBytesCompact(item.responseBytes)}
                     </span>
                   </span>

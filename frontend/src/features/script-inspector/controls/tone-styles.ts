@@ -3,15 +3,15 @@ import type { UiTone } from "../types";
 export function badgeToneClasses(tone: UiTone): string {
   switch (tone) {
     case "info":
-      return "border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-300";
+      return "border-sky-500/35 bg-sky-500/10 text-sky-800 dark:text-sky-300";
     case "success":
-      return "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300";
+      return "border-emerald-500/35 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300";
     case "warning":
-      return "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300";
+      return "border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-300";
     case "danger":
       return "border-destructive/40 bg-destructive/10 text-destructive";
     default:
-      return "border-border/80 bg-muted/60 text-muted-foreground";
+      return "border-border bg-muted/60 text-muted-foreground";
   }
 }
 
@@ -26,20 +26,20 @@ export function helpBoxToneClasses(tone: UiTone): string {
     case "danger":
       return "border-destructive/40 bg-destructive/8 text-destructive";
     default:
-      return "border-border/80 bg-muted/40 text-muted-foreground";
+      return "border-border bg-muted/40 text-muted-foreground";
   }
 }
 
 export function progressBarToneClasses(tone: UiTone): string {
   switch (tone) {
     case "success":
-      return "bg-emerald-500";
+      return "bg-emerald-600";
     case "warning":
-      return "bg-amber-500";
+      return "bg-amber-600";
     case "danger":
       return "bg-destructive";
     case "info":
-      return "bg-sky-500";
+      return "bg-sky-600";
     default:
       return "bg-primary";
   }

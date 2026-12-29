@@ -47,7 +47,7 @@ export function CopyableId({ id, className }: CopyableIdProps) {
     >
       <span className="truncate">{id}</span>
       {copied ? (
-        <Check className="size-3 shrink-0 text-emerald-500" />
+        <Check className="size-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
       ) : (
         <Copy className="size-3 shrink-0 opacity-60 transition-opacity group-hover:opacity-100" />
       )}

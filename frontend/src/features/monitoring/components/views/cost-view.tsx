@@ -83,7 +83,7 @@ export function CostView({
   return (
     <div className="space-y-6">
       {data && !data.fxComplete ? (
-        <div role="alert" className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-700 dark:text-amber-300">
+        <div role="alert" className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-300">
           {t("monitoring.fx.partialCost", { amounts: data.fxMissing.map((item) => formatMoney(item.amount, item.currency)).join(" · ") || "—" })}
         </div>
       ) : null}

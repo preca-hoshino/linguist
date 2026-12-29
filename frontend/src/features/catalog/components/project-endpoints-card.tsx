@@ -119,10 +119,10 @@ export function ProjectEndpointsCard({
                 t("catalogExtras.endpoints.copiedDiscovery"),
               );
             }}
-            className="mono inline-flex items-center gap-1 rounded-md border border-border/70 bg-background/70 px-2 py-0.5 text-[10px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+            className="mono inline-flex items-center gap-1 rounded-md border border-border bg-background/70 px-2 py-0.5 text-[10px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
           >
             {copiedId === "models-discovery" ? (
-              <Check className="size-2.5 text-emerald-500" />
+              <Check className="size-2.5 text-emerald-600 dark:text-emerald-400" />
             ) : (
               <Copy className="size-2.5" />
             )}
@@ -176,8 +176,8 @@ export function ProjectEndpointsCard({
                 className={cn(
                   "rounded-xl border bg-background/75 p-2.5 transition-colors",
                   blockedByWhitelist
-                    ? "border-border/60 opacity-60"
-                    : "border-border/80 hover:border-primary/30",
+                    ? "border-border opacity-60"
+                    : "border-border hover:border-primary/30",
                 )}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -187,7 +187,7 @@ export function ProjectEndpointsCard({
                       {t(`catalogExtras.modelTypes.full.${mt}` as never)}
                     </span>
                     {blockedByWhitelist ? (
-                      <Badge variant="outline" className="px-1.5 py-0 text-[10px] text-amber-600 dark:text-amber-400">
+                      <Badge variant="outline" className="px-1.5 py-0 text-[10px] text-amber-700 dark:text-amber-400">
                         {t("catalogExtras.endpoints.restricted")}
                       </Badge>
                     ) : null}
@@ -212,7 +212,7 @@ export function ProjectEndpointsCard({
                       }}
                     >
                       {copiedId === `url:${mt}` ? (
-                        <Check className="size-3 text-emerald-500" />
+                        <Check className="size-3 text-emerald-600 dark:text-emerald-400" />
                       ) : (
                         <Copy className="size-3" />
                       )}
@@ -235,7 +235,7 @@ export function ProjectEndpointsCard({
                       }}
                     >
                       {copiedId === `curl:${mt}` ? (
-                        <Check className="size-3 text-emerald-500" />
+                        <Check className="size-3 text-emerald-600 dark:text-emerald-400" />
                       ) : (
                         <Terminal className="size-3" />
                       )}
@@ -244,7 +244,7 @@ export function ProjectEndpointsCard({
                   </div>
                 </div>
 
-                <div className="mt-1.5 flex items-center gap-1.5 rounded-md border border-border/60 bg-muted/35 px-2 py-1">
+                <div className="mt-1.5 flex items-center gap-1.5 rounded-md border border-border bg-muted/35 px-2 py-1">
                   <span className="mono text-[10px] font-semibold text-primary">POST</span>
                   <code className="mono truncate text-[11px] text-foreground">{path}</code>
                 </div>
@@ -255,7 +255,7 @@ export function ProjectEndpointsCard({
                       <Link
                         key={cm.id}
                         to={catalogDetailPath("project-models", cm.id)}
-                        className="mono rounded-md border border-border/70 bg-muted/40 px-1.5 py-0.5 text-[10px] text-foreground transition-colors hover:border-primary/40 hover:bg-accent"
+                        className="mono rounded-md border border-border bg-muted/40 px-1.5 py-0.5 text-[10px] text-foreground transition-colors hover:border-primary/40 hover:bg-accent"
                       >
                         {cm.slug}
                       </Link>
@@ -277,7 +277,7 @@ export function ProjectEndpointsCard({
 
         {/* Unconfigured types collapsible shelf (edit mode) */}
         {mode === "edit" && !readOnly && activeTypes.length > 0 && unconfiguredTypes.length > 0 ? (
-          <div className="rounded-xl border border-dashed border-border/80 bg-muted/20 px-3 py-2">
+          <div className="rounded-xl border border-dashed border-border bg-muted/20 px-3 py-2">
             <button
               type="button"
               onClick={() => {
@@ -308,13 +308,13 @@ export function ProjectEndpointsCard({
             </button>
 
             {showUnconfigured ? (
-              <div className="mt-2.5 space-y-1.5 border-t border-border/60 pt-2.5">
+              <div className="mt-2.5 space-y-1.5 border-t border-border pt-2.5">
                 {unconfiguredTypes.map((mt) => {
                   const path = buildProjectEndpointPath(projectSlug, mt);
                   return (
                     <div
                       key={mt}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-background/60 px-2.5 py-1.5"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-background/60 px-2.5 py-1.5"
                     >
                       <div className="flex min-w-0 items-center gap-2">
                         <ModelTypeBadge type={mt} compact />
@@ -350,7 +350,7 @@ export function ProjectEndpointsCard({
       </div>
 
       {/* Allowed Model Types Whitelist Guard */}
-      <div className="space-y-1.5 rounded-xl border border-border/70 bg-background/50 p-3">
+      <div className="space-y-1.5 rounded-xl border border-border bg-background/50 p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Label className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
             <Shield className="size-3.5" />
@@ -374,7 +374,7 @@ export function ProjectEndpointsCard({
               "rounded-md border px-2 py-1 text-[11px] font-medium transition-colors",
               allowedModelTypes.length === 0
                 ? "border-primary/40 bg-primary/10 text-primary"
-                : "border-border/75 bg-background text-muted-foreground hover:text-foreground",
+                : "border-border bg-background text-muted-foreground hover:text-foreground",
             )}
           >
             {t("catalogExtras.modelTypes.all")}
@@ -396,7 +396,7 @@ export function ProjectEndpointsCard({
                   "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors",
                   active
                     ? meta.activeTabClass
-                    : "border-border/75 bg-background text-muted-foreground hover:text-foreground",
+                    : "border-border bg-background text-muted-foreground hover:text-foreground",
                   readOnly && "cursor-default",
                 )}
               >

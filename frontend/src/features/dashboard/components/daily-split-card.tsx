@@ -26,7 +26,7 @@ export function DailySplitCard({
   return (
     <Card className="overflow-hidden py-0">
       <div className="grid lg:grid-cols-7">
-        <section className="flex min-w-0 flex-col gap-4 border-b border-border/70 py-5 lg:col-span-4 lg:border-e lg:border-b-0">
+        <section className="flex min-w-0 flex-col gap-4 border-b border-border py-5 lg:col-span-4 lg:border-e lg:border-b-0">
           <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 px-5 py-0">
             <div className="min-w-0 space-y-1">
               <CardTitle className="text-base font-semibold">{leftTitle}</CardTitle>
