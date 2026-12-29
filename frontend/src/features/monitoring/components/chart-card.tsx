@@ -91,15 +91,15 @@ export function ChartCard({
               <Button
                 type="button"
                 variant="ghost"
-                size="icon"
-                className="rounded-lg text-muted-foreground transition-opacity [@media(hover:hover)]:opacity-0 group-hover/chart:opacity-100 focus-visible:opacity-100"
+                size="icon-xs"
+                className="text-muted-foreground transition-opacity [@media(hover:hover)]:opacity-0 group-hover/chart:opacity-100 focus-visible:opacity-100"
                 title={t("monitoring.expandChart")}
                 aria-label={`${t("monitoring.expandChart")} ${title}`}
                 onClick={() => {
                   setExpanded(true);
                 }}
               >
-                <Maximize2 className="size-4" />
+                <Maximize2 className="size-3.5" />
               </Button>
             ) : null}
           </div>
