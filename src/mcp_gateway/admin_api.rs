@@ -68,9 +68,14 @@ fn to_resp(res: Result<Value, ApiError>) -> Response {
     }
 }
 
-/// Internal server error helper.
+/// Internal server error helper; logs details server-side and returns a safe generic message.
 fn err_internal(msg: impl Into<String>) -> ApiError {
-    ApiError::with_message(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", msg)
+    tracing::error!(detail = %msg.into(), "mcp gateway internal error");
+    ApiError::with_message(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "internal_error",
+        "Internal server error",
+    )
 }
 
 /// Bad request error helper.

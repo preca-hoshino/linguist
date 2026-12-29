@@ -16,6 +16,7 @@ use crate::auth::session::{
     create_login_transaction, extract_session_cookie, load_valid_admin_session, revoke_session,
     sanitize_return_to, upsert_identity_and_create_session,
 };
+use crate::service::api_error::ApiError;
 use crate::state::AppState;
 
 /// Registers `/auth/login`, `/auth/callback`, and `/auth/logout`.
@@ -305,10 +306,9 @@ async fn logout_handler(State(state): State<AppState>, request: Request) -> Resp
 
 /// Returns a JSON error response with `Cache-Control: no-store`.
 fn json_error(status: StatusCode, code: &'static str) -> Response {
-    (
-        status,
-        [(header::CACHE_CONTROL, "no-store")],
-        Json(json!({ "error": code })),
-    )
-        .into_response()
+    let mut response = ApiError::new(status, code).into_response();
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
 }

@@ -65,6 +65,12 @@ pub(crate) async fn create(pool: &PgPool, id: &str, bytes: &[u8]) -> Result<(), 
             StatusCode::BAD_REQUEST,
             "invalid_icon_id",
             "Icon ID must contain lowercase letters, numbers and single hyphens",
+        )
+        .with_param("id")
+        .with_detail(
+            crate::service::api_error::ErrorDetail::new("invalid_format")
+                .with_field("id")
+                .with_message("expected lowercase letters, numbers and single hyphens"),
         ));
     }
     let (data, width, height) = sanitize_webp(bytes)?;
@@ -75,7 +81,14 @@ pub(crate) async fn create(pool: &PgPool, id: &str, bytes: &[u8]) -> Result<(), 
         .bind(i32::try_from(height).unwrap_or(128))
         .execute(pool)
         .await
-        .map_err(|e| ApiError::with_message(StatusCode::INTERNAL_SERVER_ERROR, "database_error", e.to_string()))?;
+        .map_err(|e| {
+            tracing::error!(error = %e, "custom icon insert failed");
+            ApiError::with_message(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "database_error",
+                "Internal server error",
+            )
+        })?;
     if result.rows_affected() == 0 {
         return Err(ApiError::with_message(
             StatusCode::CONFLICT,
@@ -94,10 +107,11 @@ pub(crate) async fn catalog(pool: Option<&PgPool>) -> Result<Value, ApiError> {
             .fetch_all(pool)
             .await
             .map_err(|e| {
+                tracing::error!(error = %e, "custom icon catalog query failed");
                 ApiError::with_message(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "database_error",
-                    e.to_string(),
+                    "Internal server error",
                 )
             })?
     } else {

@@ -110,9 +110,14 @@ fn to_resp(res: Result<Value, ApiError>) -> Response {
     }
 }
 
-/// Internal error helper.
+/// Internal error helper; logs details server-side and returns a safe generic message.
 fn err_internal(msg: impl Into<String>) -> ApiError {
-    ApiError::with_message(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", msg)
+    tracing::error!(detail = %msg.into(), "mcp stats internal error");
+    ApiError::with_message(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "internal_error",
+        "Internal server error",
+    )
 }
 
 /// Extracts the configured PostgreSQL pool or returns 503 `service_unavailable`.

@@ -123,10 +123,12 @@ pub(super) fn to_api_value<T: Serialize>(resp: T) -> Result<Value, ApiError> {
     })
 }
 
-/// Formats a database query error as an `ApiError` (HTTP 500).
+/// Logs a database query failure and returns a safe, non-revealing `ApiError` (HTTP 500).
 pub(super) fn db_api_error(err: &anyhow::Error) -> ApiError {
-    ApiError::new(
+    tracing::error!(error = %err, "statistics database query failed");
+    ApiError::with_message(
         StatusCode::INTERNAL_SERVER_ERROR,
-        format!("database query error: {err}"),
+        "internal_error",
+        "Internal server error",
     )
 }

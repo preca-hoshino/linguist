@@ -3,6 +3,7 @@
 mod admin_routes;
 pub(crate) mod api_error;
 pub(crate) mod auth_api;
+pub(crate) mod batch_api;
 pub(crate) mod billing_api;
 pub(crate) mod catalog_api;
 pub(crate) mod health_api;
@@ -13,12 +14,27 @@ mod ws_api;
 
 use axum::Router;
 use axum::extract::Request;
-use axum::middleware::from_fn_with_state;
+use axum::http::HeaderName;
+use axum::middleware::{Next, from_fn, from_fn_with_state};
+use axum::response::Response;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 
 use crate::proxy;
+use crate::service::api_error::{REQUEST_ID_HEADER, new_request_id, request_id_header_value};
 use crate::state::AppState;
+
+/// Ensures every HTTP response carries an `x-request-id` correlation header.
+async fn request_id_middleware(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    let name = HeaderName::from_static(REQUEST_ID_HEADER);
+    if !response.headers().contains_key(&name)
+        && let Some(value) = request_id_header_value(&new_request_id())
+    {
+        response.headers_mut().insert(name, value);
+    }
+    response
+}
 
 /// Builds the full Linguist router from public, administrative, MCP and frontend adapters.
 pub fn build_router(state: AppState) -> Router {
@@ -50,6 +66,7 @@ pub fn build_router(state: AppState) -> Router {
             state.clone(),
             crate::runtime_metrics::inbound_http_middleware,
         ))
+        .layer(from_fn(request_id_middleware))
         .layer(trace_layer)
         .with_state(state)
 }
