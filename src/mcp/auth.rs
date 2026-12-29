@@ -306,12 +306,9 @@ impl McpAccessPolicy {
     #[must_use]
     pub fn redacts_secrets_for_path(self, path: &str) -> bool {
         if path.starts_with("/api/v1/catalog/") {
-            !self.secret_read_scopes.allows(McpScope::ModelCatalog)
-        } else if path.starts_with("/api/v1/mcp/") {
-            !self.secret_read_scopes.allows(McpScope::McpCatalog)
-        } else {
-            false
+            return !self.secret_read_scopes.allows(McpScope::ModelCatalog);
         }
+        path.starts_with("/api/v1/mcp/") && !self.secret_read_scopes.allows(McpScope::McpCatalog)
     }
 }
 
