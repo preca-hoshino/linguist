@@ -36,7 +36,7 @@ pub async fn query_errors_monitoring(
             COUNT(*) FILTER (WHERE status_code >= 400 AND status_code < 500 AND status_code <> 429)::BIGINT AS status_4xx_other,
             COUNT(*) FILTER (WHERE status_code = 502)::BIGINT AS status_502,
             COUNT(*) FILTER (WHERE (status_code >= 500 AND status_code <> 502) OR status_code < 200)::BIGINT AS status_5xx_other,
-            COALESCE(AVG(total_duration_ms) FILTER (WHERE status_code >= 400 OR status_code < 200), 0)::DOUBLE PRECISION AS avg_error_duration_ms,
+            AVG(total_duration_ms) FILTER (WHERE status_code >= 400 OR status_code < 200)::DOUBLE PRECISION AS avg_error_duration_ms,
             COUNT(*) FILTER (WHERE attempt_index > 1 AND status_code >= 200 AND status_code < 400)::BIGINT AS retry_recovered,
             COUNT(*) FILTER (WHERE status_code >= 400 OR status_code < 200)::BIGINT AS final_error,
             COUNT(*) FILTER (WHERE is_stream AND (status_code >= 400 OR token_source = 'fallback_estimated'))::BIGINT AS sse_interrupted
@@ -93,9 +93,9 @@ pub async fn query_errors_monitoring(
 
         #[allow(clippy::cast_precision_loss)]
         let error_rate = if tot > 0 {
-            (err as f64) * 100.0 / (tot as f64)
+            Some((err as f64) * 100.0 / (tot as f64))
         } else {
-            0.0
+            None
         };
 
         map.insert(
@@ -128,12 +128,12 @@ pub async fn query_errors_monitoring(
                 label,
                 total_requests: 0,
                 error_count: 0,
-                error_rate: 0.0,
+                error_rate: None,
                 status_429: 0,
                 status_4xx_other: 0,
                 status_502: 0,
                 status_5xx_other: 0,
-                avg_error_duration_ms: 0.0,
+                avg_error_duration_ms: None,
                 retry_recovered: 0,
                 final_error: 0,
             },

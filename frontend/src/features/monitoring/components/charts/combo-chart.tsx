@@ -12,7 +12,7 @@ import {
 export interface ComboPoint {
   label: string;
   barValue: number;
-  lineValue: number;
+  lineValue: number | null | undefined;
 }
 
 interface ComboChartProps {
@@ -122,7 +122,9 @@ export function ComboChart({
               const rows: TooltipRowItem[] = [];
               for (const item of payload) {
                 const key = String(item.dataKey ?? item.name ?? "");
-                const num = typeof item.value === "number" ? item.value : Number(item.value);
+                const raw: unknown = item.value;
+                if (raw === null || raw === undefined || raw === "") continue;
+                const num = typeof raw === "number" ? raw : Number(raw);
                 if (!Number.isFinite(num)) continue;
                 if (key === "barValue") {
                   rows.push({
@@ -169,6 +171,7 @@ export function ComboChart({
               stroke={lineColor}
               strokeOpacity={hoveredKey === "barValue" ? 0.25 : 1}
               strokeWidth={hoveredKey === "lineValue" ? 2.8 : 2.2}
+              connectNulls={false}
               dot={data.length <= 1 ? { r: 3.5, fill: lineColor, strokeWidth: 0 } : false}
               activeDot={{ r: 4, fill: lineColor, stroke: "var(--card)", strokeWidth: 2 }}
               isAnimationActive={false}

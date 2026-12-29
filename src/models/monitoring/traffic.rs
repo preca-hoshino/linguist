@@ -9,6 +9,8 @@ use serde::Serialize;
 pub struct TrafficBucket {
     /// Formatted bucket timestamp label.
     pub label: String,
+    /// Whether at least one request was observed in this bucket.
+    pub has_data: bool,
     /// Total requests in this bucket.
     pub total_requests: i64,
     /// Successful requests (`200..400`).
@@ -31,8 +33,8 @@ pub struct TrafficBucket {
     pub reasoning_tokens: i64,
     /// Sum of extra token counters.
     pub extra_tokens_total: i64,
-    /// Cache hit rate percentage (`0.0..=100.0`).
-    pub cache_hit_rate: f64,
+    /// Cache hit rate percentage (`0.0..=100.0`), absent when no valid cache counters exist.
+    pub cache_hit_rate: Option<f64>,
     /// Average input tokens per request.
     pub avg_input_tokens: f64,
     /// Median (P50) input tokens per request.
@@ -91,8 +93,8 @@ pub struct TrafficSummaryTotals {
     pub reasoning_tokens: i64,
     /// Total extra tokens.
     pub extra_tokens: i64,
-    /// Overall cache hit rate percentage.
-    pub cache_hit_rate: f64,
+    /// Overall cache hit rate percentage, absent when no valid cache counters exist.
+    pub cache_hit_rate: Option<f64>,
 }
 
 /// Aggregated usage slice for donut / bar distribution charts.

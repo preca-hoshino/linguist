@@ -396,7 +396,7 @@ export const en = {
         cacheHitRate: "Cache Hit Rate",
         extra: "Extra",
         cacheReadShort: "Read",
-        cacheHitRateHelp: "Cache read tokens / (input tokens + cache read tokens)",
+        cacheHitRateHelp: "Cache read tokens / input tokens (input tokens already include cached tokens)",
       },
       heroTitle: "Token Trend",
       heroHelp: "Input, output, and total tokens per minute (TPM) or per-bucket volume",

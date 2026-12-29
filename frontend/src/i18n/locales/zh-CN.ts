@@ -396,7 +396,7 @@ export const zhCN = {
         cacheHitRate: "缓存命中率",
         extra: "扩展",
         cacheReadShort: "命中",
-        cacheHitRateHelp: "缓存读取 Token / (输入 Token + 缓存读取 Token)",
+        cacheHitRateHelp: "缓存读取 Token / 输入 Token（输入 Token 已包含缓存读取）",
       },
       heroTitle: "Token 趋势",
       heroHelp: "按时间分桶展示输入、输出与总 Token 的每分钟速率 (TPM) 或总量",

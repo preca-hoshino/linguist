@@ -37,7 +37,7 @@ pub struct ErrorBucket {
     /// Total failed requests.
     pub error_count: i64,
     /// Error rate percentage.
-    pub error_rate: f64,
+    pub error_rate: Option<f64>,
     /// HTTP 429 count.
     pub status_429: i64,
     /// Other 4xx count.
@@ -47,7 +47,7 @@ pub struct ErrorBucket {
     /// Other 5xx count.
     pub status_5xx_other: i64,
     /// Mean duration of failed requests in milliseconds.
-    pub avg_error_duration_ms: f64,
+    pub avg_error_duration_ms: Option<f64>,
     /// Fallback/retry recovered successes.
     pub retry_recovered: i64,
     /// Final failed requests.

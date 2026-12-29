@@ -57,6 +57,18 @@ pub async fn query_traffic_monitoring(
             COALESCE(SUM(input_tokens), 0)::BIGINT AS input_tokens,
             COALESCE(SUM(output_tokens), 0)::BIGINT AS output_tokens,
             COALESCE(SUM(cache_read_tokens), 0)::BIGINT AS cache_read_tokens,
+            COALESCE(SUM(input_tokens) FILTER (
+                WHERE (cache_read_reported IS TRUE OR (cache_read_reported IS NULL AND cache_read_tokens > 0))
+                  AND input_tokens > 0
+                  AND cache_read_tokens >= 0
+                  AND cache_read_tokens <= input_tokens
+            ), 0)::BIGINT AS cache_reported_input_tokens,
+            COALESCE(SUM(cache_read_tokens) FILTER (
+                WHERE (cache_read_reported IS TRUE OR (cache_read_reported IS NULL AND cache_read_tokens > 0))
+                  AND input_tokens > 0
+                  AND cache_read_tokens >= 0
+                  AND cache_read_tokens <= input_tokens
+            ), 0)::BIGINT AS cache_reported_read_tokens,
             COALESCE(SUM(cache_creation_tokens), 0)::BIGINT AS cache_creation_tokens,
             COALESCE(SUM(reasoning_tokens), 0)::BIGINT AS reasoning_tokens,
             COALESCE(SUM((SELECT COALESCE(SUM(val::BIGINT), 0) FROM jsonb_each_text(extra_tokens) AS kv(k, val) WHERE k NOT IN ('images', 'results', 'embeddings', 'decisions', 'search_units'))), 0)::BIGINT AS extra_tokens_total,
@@ -97,6 +109,8 @@ pub async fn query_traffic_monitoring(
     .await?;
 
     let mut totals = TrafficSummaryTotals::default();
+    let mut cache_reported_input_total = 0_i64;
+    let mut cache_reported_read_total = 0_i64;
     let mut map: HashMap<NaiveDateTime, TrafficBucket> = HashMap::with_capacity(rows.len());
     for row in rows {
         let bucket_dt: NaiveDateTime = row.try_get("bucket")?;
@@ -105,6 +119,8 @@ pub async fn query_traffic_monitoring(
         let input_tokens: i64 = row.try_get("input_tokens")?;
         let output_tokens: i64 = row.try_get("output_tokens")?;
         let cache_read_tokens: i64 = row.try_get("cache_read_tokens")?;
+        let cache_reported_input_tokens: i64 = row.try_get("cache_reported_input_tokens")?;
+        let cache_reported_read_tokens: i64 = row.try_get("cache_reported_read_tokens")?;
         let cache_creation_tokens: i64 = row.try_get("cache_creation_tokens")?;
         let reasoning_tokens: i64 = row.try_get("reasoning_tokens")?;
         let extra_tokens_total: i64 = row.try_get("extra_tokens_total")?;
@@ -113,18 +129,15 @@ pub async fn query_traffic_monitoring(
         totals.input_tokens += input_tokens;
         totals.output_tokens += output_tokens;
         totals.cache_read_tokens += cache_read_tokens;
+        cache_reported_input_total += cache_reported_input_tokens;
+        cache_reported_read_total += cache_reported_read_tokens;
         totals.cache_creation_tokens += cache_creation_tokens;
         totals.reasoning_tokens += reasoning_tokens;
         totals.extra_tokens += extra_tokens_total;
         totals.total_tokens += input_tokens + output_tokens;
 
-        let denom = input_tokens + cache_read_tokens;
-        #[allow(clippy::cast_precision_loss)]
-        let cache_hit_rate = if denom > 0 {
-            ((cache_read_tokens as f64) * 100.0 / (denom as f64)).min(100.0)
-        } else {
-            0.0
-        };
+        let cache_hit_rate =
+            cache_hit_rate_percent(cache_reported_input_tokens, cache_reported_read_tokens);
         #[allow(clippy::cast_precision_loss)]
         let error_rate = if total_requests > 0 {
             (error_requests as f64) * 100.0 / (total_requests as f64)
@@ -144,6 +157,7 @@ pub async fn query_traffic_monitoring(
             bucket_dt,
             TrafficBucket {
                 label: String::new(),
+                has_data: true,
                 total_requests,
                 success_requests: row.try_get("success_requests")?,
                 error_requests,
@@ -182,12 +196,8 @@ pub async fn query_traffic_monitoring(
     #[allow(clippy::cast_precision_loss)]
     {
         totals.avg_rpm = totals.total_requests as f64 / total_window_mins;
-        let tot_denom = totals.input_tokens + totals.cache_read_tokens;
-        totals.cache_hit_rate = if tot_denom > 0 {
-            ((totals.cache_read_tokens as f64) * 100.0 / (tot_denom as f64)).min(100.0)
-        } else {
-            0.0
-        };
+        totals.cache_hit_rate =
+            cache_hit_rate_percent(cache_reported_input_total, cache_reported_read_total);
     }
 
     let buckets = win
@@ -200,6 +210,7 @@ pub async fn query_traffic_monitoring(
             }
             None => TrafficBucket {
                 label,
+                has_data: false,
                 total_requests: 0,
                 success_requests: 0,
                 error_requests: 0,
@@ -211,7 +222,7 @@ pub async fn query_traffic_monitoring(
                 cache_creation_tokens: 0,
                 reasoning_tokens: 0,
                 extra_tokens_total: 0,
-                cache_hit_rate: 0.0,
+                cache_hit_rate: None,
                 avg_input_tokens: 0.0,
                 p50_input_tokens: 0.0,
                 p90_input_tokens: 0.0,
@@ -281,6 +292,16 @@ pub async fn query_traffic_monitoring(
     })
 }
 
+/// Computes cache-read percentage from prompt tokens that include cached tokens.
+///
+/// Returns `None` when no valid cache counters establish a denominator, or when
+/// the cached count exceeds its inclusive prompt-token total.
+#[allow(clippy::cast_precision_loss)]
+pub(super) fn cache_hit_rate_percent(input_tokens: i64, cache_read_tokens: i64) -> Option<f64> {
+    (input_tokens > 0 && cache_read_tokens >= 0 && cache_read_tokens <= input_tokens)
+        .then_some((cache_read_tokens as f64) * 100.0 / (input_tokens as f64))
+}
+
 /// Shared helper querying `UsageSlice` breakdowns by an entity short-hash ID column.
 async fn query_usage_slices(
     pool: &PgPool,
@@ -328,4 +349,19 @@ async fn query_usage_slices(
         });
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    //! Unit tests for traffic monitoring helpers.
+
+    use super::cache_hit_rate_percent;
+
+    #[test]
+    fn cache_hit_rate_uses_inclusive_prompt_tokens_without_double_counting() {
+        assert_eq!(cache_hit_rate_percent(100, 80), Some(80.0));
+        assert_eq!(cache_hit_rate_percent(100, 0), Some(0.0));
+        assert_eq!(cache_hit_rate_percent(0, 0), None);
+        assert_eq!(cache_hit_rate_percent(100, 101), None);
+    }
 }

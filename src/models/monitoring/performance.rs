@@ -11,61 +11,61 @@ pub struct PerformanceBucket {
     /// Formatted bucket timestamp label.
     pub label: String,
     /// Median TTFT in milliseconds.
-    pub ttft_p50: f64,
+    pub ttft_p50: Option<f64>,
     /// P90 TTFT in milliseconds.
-    pub ttft_p90: f64,
+    pub ttft_p90: Option<f64>,
     /// P99 TTFT in milliseconds.
-    pub ttft_p99: f64,
+    pub ttft_p99: Option<f64>,
     /// Mean decode throughput (tokens/sec).
-    pub decode_tps_avg: f64,
+    pub decode_tps_avg: Option<f64>,
     /// Median decode throughput (tokens/sec).
-    pub decode_tps_p50: f64,
+    pub decode_tps_p50: Option<f64>,
     /// P90 decode throughput (tokens/sec).
-    pub decode_tps_p90: f64,
+    pub decode_tps_p90: Option<f64>,
     /// P99 decode throughput (tokens/sec).
-    pub decode_tps_p99: f64,
+    pub decode_tps_p99: Option<f64>,
     /// Mean TTFT in milliseconds.
-    pub avg_ttft_ms: f64,
+    pub avg_ttft_ms: Option<f64>,
     /// Mean generation duration in milliseconds.
-    pub avg_generation_ms: f64,
+    pub avg_generation_ms: Option<f64>,
     /// Mean total request duration in milliseconds.
-    pub avg_total_duration_ms: f64,
+    pub avg_total_duration_ms: Option<f64>,
     /// Median total request duration in milliseconds.
-    pub duration_p50: f64,
+    pub duration_p50: Option<f64>,
     /// P90 total request duration in milliseconds.
-    pub duration_p90: f64,
+    pub duration_p90: Option<f64>,
     /// P99 total request duration in milliseconds.
-    pub duration_p99: f64,
+    pub duration_p99: Option<f64>,
     /// Mean end-to-end throughput (tokens/sec).
-    pub avg_e2e_tps: f64,
+    pub avg_e2e_tps: Option<f64>,
     /// Median end-to-end throughput (tokens/sec).
-    pub e2e_tps_p50: f64,
+    pub e2e_tps_p50: Option<f64>,
     /// P90 end-to-end throughput (tokens/sec).
-    pub e2e_tps_p90: f64,
+    pub e2e_tps_p90: Option<f64>,
     /// P99 end-to-end throughput (tokens/sec).
-    pub e2e_tps_p99: f64,
+    pub e2e_tps_p99: Option<f64>,
     /// Mean inter-token latency (TPOT, ms/token).
-    pub tpot_avg: f64,
+    pub tpot_avg: Option<f64>,
     /// Median TPOT (ms/token).
-    pub tpot_p50: f64,
+    pub tpot_p50: Option<f64>,
     /// P90 TPOT (ms/token).
-    pub tpot_p90: f64,
+    pub tpot_p90: Option<f64>,
     /// P99 TPOT (ms/token).
-    pub tpot_p99: f64,
+    pub tpot_p99: Option<f64>,
     /// Mean gateway internal pre-send overhead in milliseconds.
-    pub avg_gateway_overhead_ms: f64,
+    pub avg_gateway_overhead_ms: Option<f64>,
     /// P50 gateway internal overhead in milliseconds.
-    pub p50_gateway_overhead_ms: f64,
+    pub p50_gateway_overhead_ms: Option<f64>,
     /// P90 gateway internal overhead in milliseconds.
-    pub p90_gateway_overhead_ms: f64,
+    pub p90_gateway_overhead_ms: Option<f64>,
     /// P99 gateway internal overhead in milliseconds.
-    pub p99_gateway_overhead_ms: f64,
+    pub p99_gateway_overhead_ms: Option<f64>,
     /// Mean routing stage duration in milliseconds.
-    pub avg_routing_ms: f64,
+    pub avg_routing_ms: Option<f64>,
     /// Mean attempt preparation duration in milliseconds.
-    pub avg_attempt_prep_ms: f64,
+    pub avg_attempt_prep_ms: Option<f64>,
     /// Mean upstream HTTP response header latency in milliseconds.
-    pub avg_upstream_header_ms: f64,
+    pub avg_upstream_header_ms: Option<f64>,
 }
 
 /// Summary KPIs for the `performance` tab.

@@ -53,17 +53,17 @@ pub struct ScriptBucket {
     /// Failed invocations in bucket.
     pub failed: i64,
     /// Failure percentage in bucket (`0..=100`).
-    pub error_rate: f64,
+    pub error_rate: Option<f64>,
     /// Invocation counts per hook name in bucket.
     pub hook_counts: BTreeMap<String, i64>,
     /// Mean execution duration (ms).
-    pub avg_duration_ms: f64,
+    pub avg_duration_ms: Option<f64>,
     /// P50 execution duration (ms).
-    pub duration_p50: f64,
+    pub duration_p50: Option<f64>,
     /// P90 execution duration (ms).
-    pub duration_p90: f64,
+    pub duration_p90: Option<f64>,
     /// P99 execution duration (ms).
-    pub duration_p99: f64,
+    pub duration_p99: Option<f64>,
 }
 
 /// Per-script invocation and latency summary row.

@@ -43,9 +43,9 @@ pub struct CostBucket {
     /// Other/storage/flat cost component.
     pub other_amount: f64,
     /// Effective unit cost per 1M total tokens.
-    pub cost_per_1m_tokens: f64,
+    pub cost_per_1m_tokens: Option<f64>,
     /// Average cost per priced request.
-    pub avg_cost_per_request: f64,
+    pub avg_cost_per_request: Option<f64>,
 }
 
 /// Ranked project, provider, or model cost summary item.

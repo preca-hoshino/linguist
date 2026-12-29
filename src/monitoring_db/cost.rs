@@ -345,8 +345,8 @@ pub async fn query_cost_monitoring(
                     cache_read_amount: 0.0,
                     cache_write_amount: 0.0,
                     other_amount: 0.0,
-                    cost_per_1m_tokens: 0.0,
-                    avg_cost_per_request: 0.0,
+                    cost_per_1m_tokens: None,
+                    avg_cost_per_request: None,
                 };
             };
             let total_amount = convert_decimal_map(&acc.total_currencies, target_currency);
@@ -354,17 +354,11 @@ pub async fn query_cost_monitoring(
             let by_project =
                 helpers::fold_cost_series(acc.by_project, &top_proj_keys, target_currency);
             #[allow(clippy::cast_precision_loss)]
-            let cost_per_1m_tokens = if acc.priced_tokens > 0 {
-                total_amount * 1_000_000.0 / (acc.priced_tokens as f64)
-            } else {
-                0.0
-            };
+            let cost_per_1m_tokens = (acc.priced_tokens > 0)
+                .then_some(total_amount * 1_000_000.0 / (acc.priced_tokens as f64));
             #[allow(clippy::cast_precision_loss)]
-            let avg_cost_per_request = if acc.priced_requests > 0 {
-                total_amount / (acc.priced_requests as f64)
-            } else {
-                0.0
-            };
+            let avg_cost_per_request =
+                (acc.priced_requests > 0).then_some(total_amount / (acc.priced_requests as f64));
             CostBucket {
                 label,
                 total_amount,

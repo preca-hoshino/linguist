@@ -396,7 +396,7 @@ export const ja = {
         cacheHitRate: "キャッシュヒット率",
         extra: "拡張",
         cacheReadShort: "ヒット",
-        cacheHitRateHelp: "キャッシュ読込トークン / (入力トークン + キャッシュ読込トークン)",
+        cacheHitRateHelp: "キャッシュ読込トークン / 入力トークン（入力トークンにキャッシュ読込分を含む）",
       },
       heroTitle: "トークン推移",
       heroHelp: "時間バケットごとに入力・出力・合計トークンの毎分レート (TPM) または総量を表示",

@@ -396,7 +396,7 @@ export const zhTW = {
         cacheHitRate: "快取命中率",
         extra: "擴充",
         cacheReadShort: "命中",
-        cacheHitRateHelp: "快取讀取 Token / (輸入 Token + 快取讀取 Token)",
+        cacheHitRateHelp: "快取讀取 Token / 輸入 Token（輸入 Token 已包含快取讀取）",
       },
       heroTitle: "Token 趨勢",
       heroHelp: "依時間分桶展示輸入、輸出與總 Token 的每分鐘速率 (TPM) 或總量",

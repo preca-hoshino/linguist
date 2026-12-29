@@ -27,7 +27,7 @@ export interface LineSeriesDef {
 
 export interface LinePoint {
   label: string;
-  values: Record<string, number>;
+  values: Record<string, number | null | undefined>;
 }
 
 export interface LineReferenceDef {
@@ -182,7 +182,9 @@ export function LineAreaChart({
                 const key = String(item.dataKey ?? item.name ?? "");
                 const s = series.find((def) => def.key === key);
                 if (!s) continue;
-                const num = typeof item.value === "number" ? item.value : Number(item.value);
+                const raw: unknown = item.value;
+                if (raw === null || raw === undefined || raw === "") continue;
+                const num = typeof raw === "number" ? raw : Number(raw);
                 if (!Number.isFinite(num)) continue;
                 rows.push({
                   key: s.key,
@@ -192,6 +194,7 @@ export function LineAreaChart({
                   formatted: formatValue(num),
                 });
               }
+              if (rows.length === 0) return null;
               const sum = rows.reduce((acc, r) => acc + r.value, 0);
               return (
                 <MonitoringTooltipCard
@@ -221,6 +224,7 @@ export function LineAreaChart({
                 fillOpacity={dimmed ? 0.25 : 1}
                 strokeWidth={strokeWidth}
                 strokeDasharray={s.dashed ? "5 4" : undefined}
+                connectNulls={false}
                 dot={singlePoint ? { r: 3.5, fill: s.color, strokeWidth: 0 } : false}
                 activeDot={{ r: 4, fill: s.color, stroke: "var(--card)", strokeWidth: 2 }}
                 isAnimationActive={false}
@@ -235,6 +239,7 @@ export function LineAreaChart({
                 strokeOpacity={strokeOpacity}
                 strokeWidth={strokeWidth}
                 strokeDasharray={s.dashed ? "5 4" : undefined}
+                connectNulls={false}
                 dot={singlePoint ? { r: 3.5, fill: s.color, strokeWidth: 0 } : false}
                 activeDot={{ r: 4, fill: s.color, stroke: "var(--card)", strokeWidth: 2 }}
                 isAnimationActive={false}

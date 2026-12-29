@@ -49,10 +49,10 @@ pub async fn query_scripts_monitoring(
             COUNT(*)::BIGINT AS executions,
             COUNT(*) FILTER (WHERE status = 'completed')::BIGINT AS completed,
             COUNT(*) FILTER (WHERE status = 'failed')::BIGINT AS failed,
-            COALESCE(AVG(duration_ms) FILTER (WHERE duration_ms IS NOT NULL), 0)::DOUBLE PRECISION AS avg_duration_ms,
-            COALESCE(PERCENTILE_CONT(0.50) WITHIN GROUP (ORDER BY duration_ms) FILTER (WHERE duration_ms IS NOT NULL), 0)::DOUBLE PRECISION AS duration_p50,
-            COALESCE(PERCENTILE_CONT(0.90) WITHIN GROUP (ORDER BY duration_ms) FILTER (WHERE duration_ms IS NOT NULL), 0)::DOUBLE PRECISION AS duration_p90,
-            COALESCE(PERCENTILE_CONT(0.99) WITHIN GROUP (ORDER BY duration_ms) FILTER (WHERE duration_ms IS NOT NULL), 0)::DOUBLE PRECISION AS duration_p99
+            AVG(duration_ms) FILTER (WHERE duration_ms IS NOT NULL)::DOUBLE PRECISION AS avg_duration_ms,
+            PERCENTILE_CONT(0.50) WITHIN GROUP (ORDER BY duration_ms) FILTER (WHERE duration_ms IS NOT NULL)::DOUBLE PRECISION AS duration_p50,
+            PERCENTILE_CONT(0.90) WITHIN GROUP (ORDER BY duration_ms) FILTER (WHERE duration_ms IS NOT NULL)::DOUBLE PRECISION AS duration_p90,
+            PERCENTILE_CONT(0.99) WITHIN GROUP (ORDER BY duration_ms) FILTER (WHERE duration_ms IS NOT NULL)::DOUBLE PRECISION AS duration_p99
         FROM script_execution_logs
         WHERE started_at >= $3
           AND ($4::TIMESTAMPTZ IS NULL OR started_at < $4)
@@ -66,7 +66,6 @@ pub async fn query_scripts_monitoring(
     .bind(win.end_utc)
     .fetch_all(pool)
     .await?;
-
     let mut bucket_map: HashMap<NaiveDateTime, ScriptBucket> =
         HashMap::with_capacity(bucket_rows.len());
     for row in bucket_rows {
@@ -75,9 +74,9 @@ pub async fn query_scripts_monitoring(
         let completed: i64 = row.try_get("completed")?;
         let failed: i64 = row.try_get("failed")?;
         let error_rate = if executions > 0 {
-            (failed as f64) * 100.0 / (executions as f64)
+            Some((failed as f64) * 100.0 / (executions as f64))
         } else {
-            0.0
+            None
         };
         bucket_map.insert(
             dt,

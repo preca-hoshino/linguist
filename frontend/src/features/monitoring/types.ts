@@ -29,6 +29,7 @@ export interface MonitoringMeta {
 
 export interface TrafficBucket {
   label: string;
+  hasData?: boolean;
   totalRequests: number;
   successRequests: number;
   errorRequests: number;
@@ -40,7 +41,7 @@ export interface TrafficBucket {
   cacheCreationTokens: number;
   reasoningTokens: number;
   extraTokensTotal: number;
-  cacheHitRate: number;
+  cacheHitRate: number | null;
   avgInputTokens: number;
   p50InputTokens: number;
   p90InputTokens: number;
@@ -70,7 +71,7 @@ export interface TrafficSummaryTotals {
   cacheCreationTokens: number;
   reasoningTokens: number;
   extraTokens: number;
-  cacheHitRate: number;
+  cacheHitRate: number | null;
 }
 
 export interface UsageSlice {
@@ -92,34 +93,34 @@ export interface TrafficMonitoringResponse {
 
 export interface PerformanceBucket {
   label: string;
-  ttftP50: number;
-  ttftP90: number;
-  ttftP99: number;
-  decodeTpsAvg: number;
-  decodeTpsP50: number;
-  decodeTpsP90: number;
-  decodeTpsP99?: number;
-  avgTtftMs: number;
-  avgGenerationMs: number;
-  avgTotalDurationMs: number;
-  durationP50: number;
-  durationP90: number;
-  durationP99: number;
-  avgE2eTps: number;
-  e2eTpsP50?: number;
-  e2eTpsP90?: number;
-  e2eTpsP99?: number;
-  tpotAvg: number;
-  tpotP50: number;
-  tpotP90: number;
-  tpotP99: number;
-  avgGatewayOverheadMs: number;
-  p50GatewayOverheadMs: number;
-  p90GatewayOverheadMs: number;
-  p99GatewayOverheadMs: number;
-  avgRoutingMs: number;
-  avgAttemptPrepMs: number;
-  avgUpstreamHeaderMs: number;
+  ttftP50: number | null;
+  ttftP90: number | null;
+  ttftP99: number | null;
+  decodeTpsAvg: number | null;
+  decodeTpsP50: number | null;
+  decodeTpsP90: number | null;
+  decodeTpsP99: number | null;
+  avgTtftMs: number | null;
+  avgGenerationMs: number | null;
+  avgTotalDurationMs: number | null;
+  durationP50: number | null;
+  durationP90: number | null;
+  durationP99: number | null;
+  avgE2eTps: number | null;
+  e2eTpsP50: number | null;
+  e2eTpsP90: number | null;
+  e2eTpsP99: number | null;
+  tpotAvg: number | null;
+  tpotP50: number | null;
+  tpotP90: number | null;
+  tpotP99: number | null;
+  avgGatewayOverheadMs: number | null;
+  p50GatewayOverheadMs: number | null;
+  p90GatewayOverheadMs: number | null;
+  p99GatewayOverheadMs: number | null;
+  avgRoutingMs: number | null;
+  avgAttemptPrepMs: number | null;
+  avgUpstreamHeaderMs: number | null;
 }
 
 export interface PerformanceSummary {
@@ -257,12 +258,12 @@ export interface ErrorBucket {
   label: string;
   totalRequests: number;
   errorCount: number;
-  errorRate: number;
+  errorRate: number | null;
   status429: number;
   status4xxOther: number;
   status502: number;
   status5xxOther: number;
-  avgErrorDurationMs: number;
+  avgErrorDurationMs: number | null;
   retryRecovered: number;
   finalError: number;
 }
@@ -316,8 +317,8 @@ export interface CostBucket {
   cacheReadAmount: number;
   cacheWriteAmount: number;
   otherAmount: number;
-  costPer1mTokens: number;
-  avgCostPerRequest: number;
+  costPer1mTokens: number | null;
+  avgCostPerRequest: number | null;
 }
 
 export interface CostRankItem {
@@ -406,12 +407,12 @@ export interface ScriptBucket {
   executions: number;
   completed: number;
   failed: number;
-  errorRate: number;
+  errorRate: number | null;
   hookCounts: Record<string, number>;
-  avgDurationMs: number;
-  durationP50: number;
-  durationP90: number;
-  durationP99: number;
+  avgDurationMs: number | null;
+  durationP50: number | null;
+  durationP90: number | null;
+  durationP99: number | null;
 }
 
 export interface ScriptRankItem {
@@ -451,6 +452,7 @@ export interface ScriptsMonitoringResponse {
 export interface RuntimeSample {
   timestamp?: string;
   label: string;
+  hasData?: boolean;
   rssMb: number;
   peakRssMb: number;
   cgroupMb: number | null;

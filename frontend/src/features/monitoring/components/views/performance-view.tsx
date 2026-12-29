@@ -72,11 +72,20 @@ export function PerformanceView({
   const quadrant = data?.modelQuadrant ?? [];
   const histogram = data?.ttftHistogram ?? [];
   const providerBench = data?.providerBenchmarks ?? [];
-  const hasPerf = buckets.some((b) => b.ttftP50 > 0 || b.decodeTpsAvg > 0 || b.durationP50 > 0);
-  const hasHeroPerf = heroBuckets.some(
-    (b) => b.ttftP50 > 0 || b.decodeTpsAvg > 0 || b.durationP50 > 0 || b.avgUpstreamHeaderMs > 0,
+  const isPositive = (value: number | null | undefined) => value != null && value > 0;
+  const hasPerf = buckets.some(
+    (b) => isPositive(b.ttftP50) || isPositive(b.decodeTpsAvg) || isPositive(b.durationP50),
   );
-  const hasDurationPerf = durationBuckets.some((b) => b.durationP50 > 0 || b.avgTotalDurationMs > 0);
+  const hasHeroPerf = heroBuckets.some(
+    (b) =>
+      isPositive(b.ttftP50) ||
+      isPositive(b.decodeTpsAvg) ||
+      isPositive(b.durationP50) ||
+      isPositive(b.avgUpstreamHeaderMs),
+  );
+  const hasDurationPerf = durationBuckets.some(
+    (b) => isPositive(b.durationP50) || isPositive(b.avgTotalDurationMs),
+  );
 
   return (
     <div className="space-y-6">
@@ -153,21 +162,23 @@ export function PerformanceView({
           height={250}
           syncId={SYNC_ID}
           data={heroBuckets.map((b) => {
-            const ttftWait = Math.max(0, b.avgTtftMs - b.avgUpstreamHeaderMs);
+            const ttft = b.avgTtftMs ?? 0;
+            const upstreamHeader = b.avgUpstreamHeaderMs ?? 0;
+            const ttftWait = Math.max(0, ttft - upstreamHeader);
             const values: Record<string, number> =
               heroScope === "gateway"
-                ? { routing: b.avgRoutingMs, prep: b.avgAttemptPrepMs }
+                ? { routing: b.avgRoutingMs ?? 0, prep: b.avgAttemptPrepMs ?? 0 }
                 : heroScope === "pre_first"
                   ? {
-                      gateway: b.avgGatewayOverheadMs,
-                      header: b.avgUpstreamHeaderMs,
+                      gateway: b.avgGatewayOverheadMs ?? 0,
+                      header: upstreamHeader,
                       wait: ttftWait,
                     }
                   : {
-                      gateway: b.avgGatewayOverheadMs,
-                      header: b.avgUpstreamHeaderMs,
+                      gateway: b.avgGatewayOverheadMs ?? 0,
+                      header: upstreamHeader,
                       wait: ttftWait,
-                      gen: b.avgGenerationMs,
+                      gen: b.avgGenerationMs ?? 0,
                     };
             return { label: b.label, values };
           })}
@@ -295,7 +306,7 @@ export function PerformanceView({
             data={buckets.map((b) => ({
               label: b.label,
               values: {
-                p99: b.decodeTpsP99 ?? 0,
+                p99: b.decodeTpsP99,
                 p90: b.decodeTpsP90,
                 p50: b.decodeTpsP50,
                 avg: b.decodeTpsAvg,
@@ -322,9 +333,9 @@ export function PerformanceView({
             data={buckets.map((b) => ({
               label: b.label,
               values: {
-                p99: b.e2eTpsP99 ?? 0,
-                p90: b.e2eTpsP90 ?? 0,
-                p50: b.e2eTpsP50 ?? 0,
+                p99: b.e2eTpsP99,
+                p90: b.e2eTpsP90,
+                p50: b.e2eTpsP50,
                 avg: b.avgE2eTps,
               },
             }))}

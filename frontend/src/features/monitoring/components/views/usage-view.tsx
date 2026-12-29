@@ -72,7 +72,7 @@ export function UsageView({
   const distLoading = distScoped.loading;
   const totals = data?.totals;
   const hasTraffic = buckets.some((b) => b.totalRequests > 0);
-  const cacheHitRate = totals?.cacheHitRate ?? 0;
+  const cacheHitRate = totals?.cacheHitRate ?? null;
 
   const tokenMixSlices = [
     {
@@ -166,14 +166,26 @@ export function UsageView({
         <StatKpiCard
           loading={loading}
           title={t("monitoring.usage.kpi.cacheHitRate")}
-          value={cacheHitRate.toFixed(1)}
-          unit="%"
-          progress={{
-            value: cacheHitRate,
-            tone: "green",
-            leftLabel: `${t("monitoring.usage.kpi.extra")}: ${formatCompactNumber(totals?.extraTokens ?? 0)}`,
-            rightLabel: `${t("monitoring.usage.kpi.cacheReadShort")} ${formatCompactNumber(totals?.cacheReadTokens ?? 0)}`,
-          }}
+          value={cacheHitRate === null ? "—" : cacheHitRate.toFixed(1)}
+          unit={cacheHitRate === null ? undefined : "%"}
+          progress={
+            cacheHitRate === null
+              ? undefined
+              : {
+                  value: cacheHitRate,
+                  tone: "green",
+                  leftLabel: `${t("monitoring.usage.kpi.extra")}: ${formatCompactNumber(totals?.extraTokens ?? 0)}`,
+                  rightLabel: `${t("monitoring.usage.kpi.cacheReadShort")} ${formatCompactNumber(totals?.cacheReadTokens ?? 0)}`,
+                }
+          }
+          splitItems={
+            cacheHitRate === null
+              ? [
+                  { label: t("monitoring.usage.kpi.extra"), value: formatCompactNumber(totals?.extraTokens ?? 0) },
+                  { label: t("monitoring.usage.kpi.cacheReadShort"), value: formatCompactNumber(totals?.cacheReadTokens ?? 0) },
+                ]
+              : undefined
+          }
           helpText={t("monitoring.usage.kpi.cacheHitRateHelp")}
           icon={<Cpu className="size-4" />}
         />
@@ -208,8 +220,9 @@ export function UsageView({
           syncId={SYNC_ID}
           data={buckets.map((b) => ({
             label: b.label,
-            values:
-              heroMode === "tpm"
+            values: b.hasData === false
+              ? { total: null, input: null, output: null }
+              : heroMode === "tpm"
                 ? { total: b.tpmTotal, input: b.tpmIn, output: b.tpmOut }
                 : {
                     total: b.inputTokens + b.outputTokens,
@@ -242,7 +255,7 @@ export function UsageView({
             data={buckets.map((b) => ({
               label: b.label,
               barValue: b.totalRequests,
-              lineValue: b.rpm,
+              lineValue: b.hasData !== false ? b.rpm : null,
             }))}
             barLabel={t("monitoring.usage.series.requests")}
             lineLabel="RPM"
@@ -314,12 +327,14 @@ export function UsageView({
             syncId={SYNC_ID}
             data={inputBuckets.map((b) => ({
               label: b.label,
-              values: {
-                p99: b.p99InputTokens,
-                p90: b.p90InputTokens,
-                p50: b.p50InputTokens,
-                avg: b.avgInputTokens,
-              },
+              values: b.hasData !== false
+                ? {
+                    p99: b.p99InputTokens,
+                    p90: b.p90InputTokens,
+                    p50: b.p50InputTokens,
+                    avg: b.avgInputTokens,
+                  }
+                : { p99: null, p90: null, p50: null, avg: null },
             }))}
             series={[
               { key: "p99", label: "P99", color: colors.token("rose"), dashed: true },
@@ -341,12 +356,14 @@ export function UsageView({
             syncId={SYNC_ID}
             data={buckets.map((b) => ({
               label: b.label,
-              values: {
-                p99: b.p99OutputTokens,
-                p90: b.p90OutputTokens,
-                p50: b.p50OutputTokens,
-                avg: b.avgOutputTokens,
-              },
+              values: b.hasData !== false
+                ? {
+                    p99: b.p99OutputTokens,
+                    p90: b.p90OutputTokens,
+                    p50: b.p50OutputTokens,
+                    avg: b.avgOutputTokens,
+                  }
+                : { p99: null, p90: null, p50: null, avg: null },
             }))}
             series={[
               { key: "p99", label: "P99", color: colors.token("amber"), dashed: true },
