@@ -1,7 +1,6 @@
 import { lazy, Suspense, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  ChevronDown,
   Code2,
   Download,
   GripVertical,
@@ -10,23 +9,19 @@ import {
   Trash2,
   Upload,
   X,
+  Power,
+  PowerOff,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ScriptLangIcon } from "@/components/script-lang-icon";
 import { scriptHookIcon } from "../script-hook-icon";
+import { hooksForCatalogResource } from "../script-hooks";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { HookTemplateMenu } from "./hook-template-menu";
 import {
   detectPrimaryScriptHook,
   downloadScriptFile,
@@ -199,92 +194,16 @@ export function CatalogScriptsPane({
               >
                 <Plus className="size-3.5" />
               </Button>
-              <DropdownMenu modal={false}>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="h-7 w-5 rounded-s-none border-s border-border/70"
-                    title={t("catalogExtras.scriptsPane.chooseTemplate")}
-                    aria-label={t("catalogExtras.scriptsPane.chooseTemplate")}
-                  >
-                    <ChevronDown className="size-3" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-44 text-xs">
-                  <DropdownMenuItem
-                    onClick={() => {
-                      onAddScript("default");
-                    }}
-                  >
-                    {t("catalogExtras.scriptsPane.tplDefault")}
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    onClick={() => {
-                      onAddScript("onIngress");
-                    }}
-                  >
-                    {t("catalogExtras.scriptsPane.tplOnIngress")}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => {
-                      onAddScript("onRoute");
-                    }}
-                  >
-                    {t("catalogExtras.scriptsPane.tplOnRoute")}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => {
-                      onAddScript("onPrepareAttempt");
-                    }}
-                  >
-                    {t("catalogExtras.scriptsPane.tplOnPrepareAttempt")}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => {
-                      onAddScript("onResponse");
-                    }}
-                  >
-                    {t("catalogExtras.scriptsPane.tplOnResponse")}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => {
-                      onAddScript("onStreamEvent");
-                    }}
-                  >
-                    {t("catalogExtras.scriptsPane.tplOnStreamEvent")}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => {
-                      onAddScript("onBilling");
-                    }}
-                  >
-                    {t("catalogExtras.scriptsPane.tplOnBilling")}
-                  </DropdownMenuItem>
-                  {resource === "providers" && (
-                    <DropdownMenuItem onClick={() => { onAddScript("onHealthCheck"); }}>
-                      {t("catalogExtras.scriptsPane.tplOnHealthCheck")}
-                    </DropdownMenuItem>
-                  )}
-                  <DropdownMenuItem
-                    onClick={() => {
-                      onAddScript("onInspector");
-                    }}
-                  >
-                    {t("scriptInspector.tplOnInspector")}
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    onClick={() => {
-                      onAddScript("blank");
-                    }}
-                  >
-                    {t("catalogExtras.scriptsPane.tplBlank")}
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+              <HookTemplateMenu
+                hooks={hooksForCatalogResource(resource)}
+                onSelect={(template) => {
+                  onAddScript(template);
+                }}
+                defaultLabel={t("catalogExtras.scriptsPane.tplDefault")}
+                blankLabel={t("catalogExtras.scriptsPane.tplBlank")}
+                searchPlaceholder={t("catalogExtras.scriptsPane.searchTemplate")}
+                triggerTitle={t("catalogExtras.scriptsPane.chooseTemplate")}
+              />
             </div>
 
             <Button
@@ -359,10 +278,10 @@ export function CatalogScriptsPane({
                   role="button"
                   tabIndex={0}
                   className={cn(
-                    "group relative flex cursor-pointer items-center gap-2.5 rounded-lg border px-2.5 py-2 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    "group relative flex cursor-pointer items-center gap-2.5 rounded-lg border border-transparent px-2.5 py-2 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     isActive
-                      ? "border-primary/40 bg-background text-foreground shadow-xs"
-                      : "border-transparent text-foreground/85 hover:bg-background/60",
+                      ? "bg-accent text-foreground shadow-xs"
+                      : "text-foreground/85 hover:bg-accent/60 hover:text-foreground",
                     hasError && "border-destructive/70",
                     !unit.enabled && "opacity-55",
                     dragIdx === idx && "opacity-40",
@@ -382,7 +301,7 @@ export function CatalogScriptsPane({
                       <ScriptSemanticIcon code={unit.code} enabled={unit.enabled} />
                     </div>
                     <div
-                      className="absolute inset-0 flex cursor-grab items-center justify-center rounded-lg border border-border/60 bg-background/90 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 active:cursor-grabbing"
+                      className="absolute inset-0 flex cursor-grab items-center justify-center rounded-lg bg-background text-muted-foreground opacity-0 shadow-xs transition-opacity group-hover:opacity-100 active:cursor-grabbing"
                       title={t("catalogExtras.scriptsPane.dragHint")}
                     >
                       <GripVertical className="size-3.5" />
@@ -497,28 +416,30 @@ export function CatalogScriptsPane({
                     onUpdateScript(activeIdx, { name: e.target.value });
                   }}
                 />
-                <div
-                  className={cn(
-                    "flex h-8 min-w-[160px] flex-1 max-w-[250px] items-center gap-1.5 rounded-md border bg-background/85 px-2 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20",
-                    activeError?.slug ? "border-destructive" : "border-input",
-                  )}
-                >
-                  <ScriptLangIcon ext={activeSlugParts.ext} size={16} />
-                  <input
-                    type="text"
-                    className="mono min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
-                    aria-label={t("catalogExtras.scriptsPane.scriptSlugLabel")}
-                    placeholder="script-slug"
-                    title={activeError?.slug}
-                    value={activeSlugParts.base}
-                    onChange={(e) => {
-                      const nextBase = e.target.value;
-                      const nextSlug = activeSlugParts.hasExplicitExt
-                        ? `${nextBase}${activeSlugParts.ext}`
-                        : nextBase;
-                      onUpdateScript(activeIdx, { slug: nextSlug });
-                    }}
-                  />
+                <div className="flex h-8 min-w-[160px] max-w-[270px] flex-1 items-center gap-1.5">
+                  <div
+                    className={cn(
+                      "flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md border bg-background/85 px-2 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20",
+                      activeError?.slug ? "border-destructive" : "border-input",
+                    )}
+                  >
+                    <ScriptLangIcon ext={activeSlugParts.ext} size={16} />
+                    <input
+                      type="text"
+                      className="mono min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
+                      aria-label={t("catalogExtras.scriptsPane.scriptSlugLabel")}
+                      placeholder="script-slug"
+                      title={activeError?.slug}
+                      value={activeSlugParts.base}
+                      onChange={(e) => {
+                        const nextBase = e.target.value;
+                        const nextSlug = activeSlugParts.hasExplicitExt
+                          ? `${nextBase}${activeSlugParts.ext}`
+                          : nextBase;
+                        onUpdateScript(activeIdx, { slug: nextSlug });
+                      }}
+                    />
+                  </div>
                   <button
                     type="button"
                     title={t("catalogExtras.scriptsPane.toggleExtTitle")}
@@ -527,7 +448,7 @@ export function CatalogScriptsPane({
                       const base = activeSlugParts.base || "script";
                       onUpdateScript(activeIdx, { slug: `${base}${nextExt}` });
                     }}
-                    className="mono shrink-0 rounded border border-border/80 bg-muted/60 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                    className="mono h-8 shrink-0 rounded-md px-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                   >
                     {activeSlugParts.ext}
                   </button>
@@ -538,29 +459,60 @@ export function CatalogScriptsPane({
               </div>
 
               <div className="flex shrink-0 items-center gap-2">
-                <label className="flex h-8 cursor-pointer items-center gap-2 rounded-md border border-border/70 bg-background/70 px-2.5 text-xs select-none">
-                  <Switch
+                <div className="flex items-center gap-0.5" role="group" aria-label={t("catalogExtras.scriptsPane.enableGroupAria")}>
+                  <Button
+                    type="button"
+                    variant="ghost"
                     size="sm"
-                    checked={activeScript.enabled}
-                    onCheckedChange={(checked) => {
-                      onUpdateScript(activeIdx, { enabled: checked });
+                    className={cn(
+                      "h-8 gap-1.5 px-2 text-xs shadow-none",
+                      activeScript.enabled
+                        ? "bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/15 hover:text-emerald-600 dark:text-emerald-400 dark:hover:text-emerald-400"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                    aria-pressed={activeScript.enabled}
+                    onClick={() => {
+                      if (!activeScript.enabled) {
+                        onUpdateScript(activeIdx, { enabled: true });
+                      }
                     }}
-                  />
-                  <span className="text-muted-foreground">
-                    {activeScript.enabled ? t("common.enabled") : t("common.disabled")}
-                  </span>
-                </label>
+                  >
+                    <Power className="size-3.5" />
+                    <span>{t("catalogExtras.scriptsPane.enableAction")}</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className={cn(
+                      "h-8 gap-1.5 px-2 text-xs shadow-none",
+                      !activeScript.enabled
+                        ? "text-foreground hover:bg-accent"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                    aria-pressed={!activeScript.enabled}
+                    onClick={() => {
+                      if (activeScript.enabled) {
+                        onUpdateScript(activeIdx, { enabled: false });
+                      }
+                    }}
+                  >
+                    <PowerOff className="size-3.5" />
+                    <span>{t("catalogExtras.scriptsPane.disableAction")}</span>
+                  </Button>
+                </div>
 
                 <Button
                   type="button"
-                  variant="secondary"
-                  size="sm"
-                  className="h-8 gap-1.5 px-3"
+                  variant="ghost"
+                  size="icon"
+                  className="size-8 text-muted-foreground hover:text-foreground"
                   disabled={validating}
                   onClick={onValidate}
+                  aria-label={validating ? t("catalogExtras.scriptsPane.validatingBtn") : t("catalogExtras.scriptsPane.validateBtn")}
+                  title={validating ? t("catalogExtras.scriptsPane.validatingBtn") : t("catalogExtras.scriptsPane.validateBtn")}
                 >
-                  <Play className="size-3" />
-                  <span>{validating ? t("catalogExtras.scriptsPane.validatingBtn") : t("catalogExtras.scriptsPane.validateBtn")}</span>
+                  <Play className="size-3.5" />
                 </Button>
               </div>
             </div>

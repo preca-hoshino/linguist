@@ -1,21 +1,12 @@
 import { i18n } from "@/i18n";
 import type { CatalogResource, ScriptDraftItem, ScriptItem } from "./types";
+import type { ConfigHookName, ScriptHookName } from "./script-hooks";
 
 export const MAX_SCRIPT_FILE_BYTES = 512 * 1024;
 
-export type ScriptHookTemplateId =
-  | "default"
-  | "onIngress"
-  | "onRoute"
-  | "onPrepareAttempt"
-  | "onResponse"
-  | "onStreamEvent"
-  | "onHealthCheck"
-  | "onBilling"
-  | "onInspector"
-  | "blank";
+export type ScriptHookTemplateId = "default" | "blank" | ScriptHookName;
 
-const DEFAULT_HOOK_BY_RESOURCE: Record<CatalogResource, string> = {
+const DEFAULT_HOOK_BY_RESOURCE: Record<CatalogResource, ScriptHookName> = {
   providers: "onPrepareAttempt",
   "provider-models": "onPrepareAttempt",
   projects: "onIngress",
@@ -23,34 +14,15 @@ const DEFAULT_HOOK_BY_RESOURCE: Record<CatalogResource, string> = {
   routes: "onRoute",
 };
 
-export function createScriptTemplate(
-  resource: CatalogResource,
-  template: ScriptHookTemplateId = "default",
-): string {
-  const hook = template === "default" ? DEFAULT_HOOK_BY_RESOURCE[resource] : template;
+/** Shared templates for the config / inspector lifecycle hooks (all scopes). */
+export function createConfigHookTemplate(hook: ConfigHookName): string {
   switch (hook) {
-    case "onIngress":
-      return `export const tags = [];\n\nexport async function onIngress(ctx: IngressContext): Promise<IngressDecision> {\n  return { kind: "continue" };\n}\n`;
-    case "onRoute":
-      return `export const tags = [];\n\nexport async function onRoute(ctx: RouteContext): Promise<RouteDecision | undefined> {\n  const first = ctx.candidates[0];\n  if (!first) return undefined;\n  return {\n    kind: "selectRoute",\n    target: { providerId: first.provider.id, modelId: first.model.id, maxAttempts: 2 },\n    fallbacks: ctx.candidates.slice(1, 3).map((c) => ({ providerId: c.provider.id, modelId: c.model.id })),\n    reason: "custom_script_route",\n  };\n}\n`;
-    case "onPrepareAttempt":
-      return `export const tags = [];\n\nexport async function onPrepareAttempt(ctx: PrepareAttemptContext): Promise<PrepareAttemptDecision> {\n  return { kind: "continue" };\n}\n`;
-    case "onResponse":
-      return `export function onResponse(ctx: ResponseContext): ResponseDecision {\n  return { kind: "continue" };\n}\n`;
-    case "onStreamEvent":
-      return `export function onStreamEvent(ctx) {\n  return { action: "continue" };\n}\n`;
-    case "onHealthCheck":
-      return `export async function onHealthCheck(ctx: HealthCheckContext): Promise<HealthCheckDecision> {
-  if (!ctx.availability.suspended && ctx.streak.error >= 3) {
-    return { kind: "suspend", reason: ${JSON.stringify(i18n.t("catalogExtras.scriptsPane.healthSuspendReason"))} };
-  }
-  if (ctx.availability.suspended && ctx.streak.healthy >= 2) {
-    return { kind: "resume", reason: ${JSON.stringify(i18n.t("catalogExtras.scriptsPane.healthResumeReason"))} };
-  }
-  return { kind: "continue" };
-}`;
-    case "onBilling":
-      return `export async function onBilling(ctx) {\n  return {\n    status: "unpriced",\n  };\n}\n`;
+    case "onConfigMigrate":
+      return `export function onConfigMigrate(ctx: ConfigMigrateContext): UiConfig | undefined {\n  if (ctx.fromVersion >= ctx.toVersion) return undefined;\n  return ctx.config;\n}\n`;
+    case "onValidate":
+      return `export function onValidate(config: Readonly<UiConfig>): ValidateResult {\n  return { valid: true };\n}\n`;
+    case "onInspectorInit":
+      return `export async function onInspectorInit(ctx: InspectorInitContext, ui: UiBuilder): Promise<void> {\n  void ctx;\n  void ui;\n}\n`;
     case "onInspector":
       return `export const configVersion = 1;
 
@@ -88,10 +60,99 @@ export function onValidate(config: Readonly<UiConfig>): ValidateResult {
   return { valid: true };
 }
 `;
-    case "blank":
-      return `export const tags = [];\nexport const meta = {};\n`;
+    case "onInspectorReset":
+      return `export function onInspectorReset(ctx: InspectorContext): UiConfig | undefined {\n  void ctx;\n  return undefined;\n}\n`;
+    case "onScriptEnable":
+      return `export async function onScriptEnable(ctx: ScriptLifecycleContext): Promise<void> {\n  void ctx;\n}\n`;
+    case "onScriptDisable":
+      return `export async function onScriptDisable(ctx: ScriptLifecycleContext): Promise<void> {\n  void ctx;\n}\n`;
     default:
-      return `export async function ${hook}(ctx) {\n  return { action: "continue" };\n}\n`;
+      return "";
+  }
+}
+
+export function createScriptTemplate(
+  resource: CatalogResource,
+  template: ScriptHookTemplateId = "default",
+): string {
+  if (template === "blank") {
+    return `export const tags = [];\nexport const meta = {};\n`;
+  }
+  const hook: ScriptHookName = template === "default" ? DEFAULT_HOOK_BY_RESOURCE[resource] : template;
+  switch (hook) {
+    case "onIngress":
+      return `export const tags = [];
+
+export async function onIngress(ctx: IngressContext): Promise<IngressDecision> {
+  return { kind: "continue" };
+}
+`;
+    case "onRoute":
+      return `export const tags = [];
+
+export async function onRoute(ctx: RouteContext): Promise<RouteDecision | undefined> {
+  const first = ctx.candidates[0];
+  if (!first) return undefined;
+  return {
+    kind: "selectRoute",
+    target: { providerId: first.provider.id, modelId: first.model.id, maxAttempts: 2 },
+    fallbacks: ctx.candidates.slice(1, 3).map((c) => ({ providerId: c.provider.id, modelId: c.model.id })),
+    reason: "custom_script_route",
+  };
+}
+`;
+    case "onPrepareAttempt":
+      return `export const tags = [];
+
+export async function onPrepareAttempt(ctx: PrepareAttemptContext): Promise<PrepareAttemptDecision> {
+  return { kind: "continue" };
+}
+`;
+    case "onResponseHeaders":
+      return `export function onResponseHeaders(ctx: ResponseHeadersContext): ResponseHeadersDecision {\n  return { kind: "continue" };\n}\n`;
+    case "onResponse":
+      return `export function onResponse(ctx: ResponseContext): ResponseDecision {\n  return { kind: "continue" };\n}\n`;
+    case "onStreamEvent":
+      return `export function onStreamEvent(ctx: StreamEventContext): StreamEventDecision {\n  return { kind: "continue" };\n}\n`;
+    case "onUpstreamError":
+      return `export async function onUpstreamError(ctx: UpstreamErrorContext): Promise<UpstreamErrorDecision> {\n  return { kind: "continue" };\n}\n`;
+    case "onFinalize":
+      return `export async function onFinalize(ctx: FinalizeContext): Promise<FinalizeDecision> {\n  return { kind: "continue" };\n}\n`;
+    case "onHealthCheck":
+      return `export async function onHealthCheck(ctx: HealthCheckContext): Promise<HealthCheckDecision> {
+  if (!ctx.availability.suspended && ctx.streak.error >= 3) {
+    return { kind: "suspend", reason: ${JSON.stringify(i18n.t("catalogExtras.scriptsPane.healthSuspendReason"))} };
+  }
+  if (ctx.availability.suspended && ctx.streak.healthy >= 2) {
+    return { kind: "resume", reason: ${JSON.stringify(i18n.t("catalogExtras.scriptsPane.healthResumeReason"))} };
+  }
+  return { kind: "continue" };
+}
+`;
+    case "onBilling":
+      return `export async function onBilling(b: BillingContext) {\n  b.draft.setStatus("unpriced");\n}\n`;
+    case "onMcpIngress":
+      return `export const tags = [];\n\nexport async function onMcpIngress(ctx: McpIngressContext): Promise<McpIngressDecision> {\n  return { kind: "continue" };\n}\n`;
+    case "onMcpListTools":
+      return `export async function onMcpListTools(ctx: McpListToolsContext): Promise<McpListToolsDecision> {\n  return { kind: "continue" };\n}\n`;
+    case "onMcpRoute":
+      return `export async function onMcpRoute(ctx: McpRouteContext): Promise<McpRouteDecision> {\n  return { kind: "continue" };\n}\n`;
+    case "onMcpPrepareAttempt":
+      return `export async function onMcpPrepareAttempt(ctx: McpPrepareAttemptContext): Promise<McpPrepareAttemptDecision> {\n  return { kind: "continue" };\n}\n`;
+    case "onMcpResponse":
+      return `export function onMcpResponse(ctx: McpResponseContext): McpResponseDecision {\n  return { kind: "continue" };\n}\n`;
+    case "onMcpStreamEvent":
+      return `export function onMcpStreamEvent(ctx: McpStreamEventContext): McpStreamEventDecision {\n  return { kind: "continue" };\n}\n`;
+    case "onMcpUpstreamError":
+      return `export async function onMcpUpstreamError(ctx: McpUpstreamErrorContext): Promise<McpUpstreamErrorDecision> {\n  return { kind: "continue" };\n}\n`;
+    case "onMcpBilling":
+      return `export async function onMcpBilling(ctx: McpBillingContext): Promise<McpBillingResult> {\n  return { status: "unpriced" };\n}\n`;
+    case "onMcpFinalize":
+      return `export async function onMcpFinalize(ctx: McpFinalizeContext): Promise<McpFinalizeDecision> {\n  return { kind: "continue" };\n}\n`;
+    case "onMcpHealthCheck":
+      return `export async function onMcpHealthCheck(ctx: McpHealthCheckContext): Promise<HealthCheckDecision> {\n  return { kind: "continue" };\n}\n`;
+    default:
+      return createConfigHookTemplate(hook);
   }
 }
 
@@ -107,7 +168,23 @@ export function detectPrimaryScriptHook(code: string): string | null {
     "onResponseHeaders",
     "onUpstreamError",
     "onFinalize",
+    "onConfigMigrate",
+    "onInspectorInit",
+    "onInspectorReset",
     "onInspector",
+    "onValidate",
+    "onScriptEnable",
+    "onScriptDisable",
+    "onMcpHealthCheck",
+    "onMcpBilling",
+    "onMcpRoute",
+    "onMcpListTools",
+    "onMcpIngress",
+    "onMcpPrepareAttempt",
+    "onMcpStreamEvent",
+    "onMcpResponse",
+    "onMcpUpstreamError",
+    "onMcpFinalize",
   ];
   for (const hook of hooks) {
     const pattern = new RegExp(`export\\s+(?:async\\s+)?function\\s+${hook}\\b`);

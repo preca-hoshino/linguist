@@ -1,7 +1,6 @@
 import { lazy, Suspense, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  ChevronDown,
   Code2,
   Download,
   GripVertical,
@@ -10,12 +9,17 @@ import {
   Trash2,
   Upload,
   X,
+  Power,
+  PowerOff,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ScriptLangIcon } from "@/components/script-lang-icon";
 import { scriptHookIcon } from "@/features/catalog/script-hook-icon";
+import { hooksForMcpKind, type ScriptHookName } from "@/features/catalog/script-hooks";
+import { HookTemplateMenu } from "@/features/catalog/components/hook-template-menu";
 import {
   createClientKey,
+  createConfigHookTemplate,
   downloadScriptFile,
   splitScriptSlug,
   uniqueScriptSlug,
@@ -24,15 +28,7 @@ import type { ScriptDraftItem, ValidateScriptsResult } from "@/features/catalog/
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 
 function PlainCode({
@@ -65,26 +61,16 @@ const CodeEditor = lazy(() =>
 
 export type McpScriptKind = "mcpServer" | "mcpEndpoint" | "mcpRoute";
 
-export type McpHookTemplateId =
-  | "default"
-  | "onMcpIngress"
-  | "onMcpListTools"
-  | "onMcpRoute"
-  | "onMcpPrepareAttempt"
-  | "onMcpResponse"
-  | "onMcpStreamEvent"
-  | "onMcpUpstreamError"
-  | "onMcpBilling"
-  | "onMcpFinalize"
-  | "onMcpHealthCheck"
-  | "onInspector"
-  | "blank";
+export type McpHookTemplateId = "default" | "blank" | ScriptHookName;
 
 export function createMcpScriptTemplate(
   kind: McpScriptKind,
   template: McpHookTemplateId = "default",
 ): string {
-  const hook =
+  if (template === "blank") {
+    return `export const tags = [];\nexport const meta = {};\n`;
+  }
+  const hook: ScriptHookName =
     template === "default"
       ? kind === "mcpRoute"
         ? "onMcpRoute"
@@ -181,10 +167,15 @@ export function onValidate(config: Readonly<UiConfig>): ValidateResult {
   return { valid: true };
 }
 `;
-    case "blank":
-      return `export const tags = [];\nexport const meta = {};\n`;
+    case "onConfigMigrate":
+    case "onValidate":
+    case "onInspectorInit":
+    case "onInspectorReset":
+    case "onScriptEnable":
+    case "onScriptDisable":
+      return createConfigHookTemplate(hook);
     default:
-      return `export async function ${String(hook)}(ctx) {\n  return { kind: "continue" };\n}\n`;
+      return createConfigHookTemplate("onInspector");
   }
 }
 
@@ -200,7 +191,13 @@ function detectMcpPrimaryHook(code: string): string | null {
     "onMcpResponse",
     "onMcpUpstreamError",
     "onMcpFinalize",
+    "onConfigMigrate",
+    "onInspectorInit",
+    "onInspectorReset",
     "onInspector",
+    "onValidate",
+    "onScriptEnable",
+    "onScriptDisable",
   ];
   for (const hook of hooks) {
     const pattern = new RegExp(`export\\s+(?:async\\s+)?function\\s+${hook}\\b`);
@@ -362,76 +359,16 @@ export function McpScriptsPane({
               >
                 <Plus className="size-3.5" />
               </Button>
-              <DropdownMenu modal={false}>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="h-7 w-5 rounded-s-none border-s border-border/70"
-                    title={t("mcpGateway.scriptsPane.chooseTemplate")}
-                    aria-label={t("mcpGateway.scriptsPane.chooseTemplate")}
-                  >
-                    <ChevronDown className="size-3" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-52 text-xs">
-                  <DropdownMenuItem onClick={() => { onAddScript("default"); }}>
-                    {t("mcpGateway.scriptsPane.tplDefault")}
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  {kind === "mcpRoute" ? (
-                    <>
-                      <DropdownMenuItem onClick={() => { onAddScript("onMcpRoute"); }}>
-                        {t("mcpGateway.scriptsPane.tplOnMcpRoute")}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => { onAddScript("onMcpListTools"); }}>
-                        {t("mcpGateway.scriptsPane.tplOnMcpListTools")}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => { onAddScript("onMcpFinalize"); }}>
-                        {t("mcpGateway.scriptsPane.tplOnMcpFinalize")}
-                      </DropdownMenuItem>
-                    </>
-                  ) : kind === "mcpEndpoint" ? (
-                    <>
-                      <DropdownMenuItem onClick={() => { onAddScript("onMcpIngress"); }}>
-                        {t("mcpGateway.scriptsPane.tplOnMcpIngress")}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => { onAddScript("onMcpFinalize"); }}>
-                        {t("mcpGateway.scriptsPane.tplOnMcpFinalize")}
-                      </DropdownMenuItem>
-                    </>
-                  ) : (
-                    <>
-                      <DropdownMenuItem onClick={() => { onAddScript("onMcpPrepareAttempt"); }}>
-                        {t("mcpGateway.scriptsPane.tplOnMcpPrepareAttempt")}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => { onAddScript("onMcpBilling"); }}>
-                        {t("mcpGateway.scriptsPane.tplOnMcpBilling")}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => { onAddScript("onMcpHealthCheck"); }}>
-                        {t("mcpGateway.scriptsPane.tplOnMcpHealthCheck")}
-                      </DropdownMenuItem>
-                    </>
-                  )}
-                  <DropdownMenuItem onClick={() => { onAddScript("onMcpResponse"); }}>
-                    {t("mcpGateway.scriptsPane.tplOnMcpResponse")}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => { onAddScript("onMcpStreamEvent"); }}>
-                    {t("mcpGateway.scriptsPane.tplOnMcpStreamEvent")}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => { onAddScript("onMcpUpstreamError"); }}>
-                    {t("mcpGateway.scriptsPane.tplOnMcpUpstreamError")}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => { onAddScript("onInspector"); }}>
-                    {t("scriptInspector.tplOnInspector")}
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={() => { onAddScript("blank"); }}>
-                    {t("mcpGateway.scriptsPane.tplBlank")}
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+              <HookTemplateMenu
+                hooks={hooksForMcpKind(kind)}
+                onSelect={(template) => {
+                  onAddScript(template);
+                }}
+                defaultLabel={t("mcpGateway.scriptsPane.tplDefault")}
+                blankLabel={t("mcpGateway.scriptsPane.tplBlank")}
+                searchPlaceholder={t("mcpGateway.scriptsPane.searchTemplate")}
+                triggerTitle={t("mcpGateway.scriptsPane.chooseTemplate")}
+              />
             </div>
 
             <Button
@@ -489,10 +426,10 @@ export function McpScriptsPane({
                   role="button"
                   tabIndex={0}
                   className={cn(
-                    "group relative flex cursor-pointer items-center gap-2.5 rounded-lg border px-2.5 py-2 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    "group relative flex cursor-pointer items-center gap-2.5 rounded-lg border border-transparent px-2.5 py-2 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     isActive
-                      ? "border-primary/40 bg-background text-foreground shadow-xs"
-                      : "border-transparent text-foreground/85 hover:bg-background/60",
+                      ? "bg-accent text-foreground shadow-xs"
+                      : "text-foreground/85 hover:bg-accent/60 hover:text-foreground",
                     !unit.enabled && "opacity-55",
                     dragIdx === idx && "opacity-40",
                     dropIdx === idx &&
@@ -509,7 +446,7 @@ export function McpScriptsPane({
                     <div className="transition-opacity group-hover:opacity-0">
                       <ScriptSemanticIcon code={unit.code} enabled={unit.enabled} />
                     </div>
-                    <div className="absolute inset-0 flex cursor-grab items-center justify-center rounded-lg border border-border/60 bg-background/90 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100">
+                    <div className="absolute inset-0 flex cursor-grab items-center justify-center rounded-lg bg-background text-muted-foreground opacity-0 shadow-xs transition-opacity group-hover:opacity-100">
                       <GripVertical className="size-3.5" />
                     </div>
                   </div>
@@ -600,22 +537,24 @@ export function McpScriptsPane({
                   value={activeScript.name}
                   onChange={(e) => { onUpdateScript(activeIdx, { name: e.target.value }); }}
                 />
-                <div className="flex h-8 min-w-[160px] max-w-[250px] flex-1 items-center gap-1.5 rounded-md border border-input bg-background/85 px-2 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20">
-                  <ScriptLangIcon ext={activeSlugParts.ext} size={16} />
-                  <input
-                    type="text"
-                    className="mono min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
-                    aria-label={t("mcpGateway.scriptsPane.scriptSlugLabel")}
-                    placeholder="script-slug"
-                    value={activeSlugParts.base}
-                    onChange={(e) => {
-                      const nextBase = e.target.value;
-                      const nextSlug = activeSlugParts.hasExplicitExt
-                        ? `${nextBase}${activeSlugParts.ext}`
-                        : nextBase;
-                      onUpdateScript(activeIdx, { slug: nextSlug });
-                    }}
-                  />
+                <div className="flex h-8 min-w-[160px] max-w-[270px] flex-1 items-center gap-1.5">
+                  <div className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-input bg-background/85 px-2 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20">
+                    <ScriptLangIcon ext={activeSlugParts.ext} size={16} />
+                    <input
+                      type="text"
+                      className="mono min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
+                      aria-label={t("mcpGateway.scriptsPane.scriptSlugLabel")}
+                      placeholder="script-slug"
+                      value={activeSlugParts.base}
+                      onChange={(e) => {
+                        const nextBase = e.target.value;
+                        const nextSlug = activeSlugParts.hasExplicitExt
+                          ? `${nextBase}${activeSlugParts.ext}`
+                          : nextBase;
+                        onUpdateScript(activeIdx, { slug: nextSlug });
+                      }}
+                    />
+                  </div>
                   <button
                     type="button"
                     title={t("mcpGateway.scriptsPane.toggleExtTitle")}
@@ -624,7 +563,7 @@ export function McpScriptsPane({
                       const base = activeSlugParts.base || "script";
                       onUpdateScript(activeIdx, { slug: `${base}${nextExt}` });
                     }}
-                    className="mono shrink-0 rounded border border-border/80 bg-muted/60 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                    className="mono h-8 shrink-0 rounded-md px-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                   >
                     {activeSlugParts.ext}
                   </button>
@@ -632,27 +571,60 @@ export function McpScriptsPane({
               </div>
 
               <div className="flex shrink-0 items-center gap-2">
-                <label className="flex h-8 cursor-pointer items-center gap-2 rounded-md border border-border/70 bg-background/70 px-2.5 text-xs select-none">
-                  <Switch
+                <div className="flex items-center gap-0.5" role="group" aria-label={t("mcpGateway.scriptsPane.enableGroupAria")}>
+                  <Button
+                    type="button"
+                    variant="ghost"
                     size="sm"
-                    checked={activeScript.enabled}
-                    onCheckedChange={(checked) => { onUpdateScript(activeIdx, { enabled: checked }); }}
-                  />
-                  <span className="text-muted-foreground">
-                    {activeScript.enabled ? t("common.enabled") : t("common.disabled")}
-                  </span>
-                </label>
+                    className={cn(
+                      "h-8 gap-1.5 px-2 text-xs shadow-none",
+                      activeScript.enabled
+                        ? "bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/15 hover:text-emerald-600 dark:text-emerald-400 dark:hover:text-emerald-400"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                    aria-pressed={activeScript.enabled}
+                    onClick={() => {
+                      if (!activeScript.enabled) {
+                        onUpdateScript(activeIdx, { enabled: true });
+                      }
+                    }}
+                  >
+                    <Power className="size-3.5" />
+                    <span>{t("mcpGateway.scriptsPane.enableAction")}</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className={cn(
+                      "h-8 gap-1.5 px-2 text-xs shadow-none",
+                      !activeScript.enabled
+                        ? "text-foreground hover:bg-accent"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                    aria-pressed={!activeScript.enabled}
+                    onClick={() => {
+                      if (activeScript.enabled) {
+                        onUpdateScript(activeIdx, { enabled: false });
+                      }
+                    }}
+                  >
+                    <PowerOff className="size-3.5" />
+                    <span>{t("mcpGateway.scriptsPane.disableAction")}</span>
+                  </Button>
+                </div>
 
                 <Button
                   type="button"
-                  variant="secondary"
-                  size="sm"
-                  className="h-8 gap-1.5 px-3"
+                  variant="ghost"
+                  size="icon"
+                  className="size-8 text-muted-foreground hover:text-foreground"
                   disabled={validating}
                   onClick={onValidate}
+                  aria-label={validating ? t("mcpGateway.scriptsPane.validatingBtn") : t("mcpGateway.scriptsPane.validateBtn")}
+                  title={validating ? t("mcpGateway.scriptsPane.validatingBtn") : t("mcpGateway.scriptsPane.validateBtn")}
                 >
-                  <Play className="size-3" />
-                  <span>{validating ? t("mcpGateway.scriptsPane.validatingBtn") : t("mcpGateway.scriptsPane.validateBtn")}</span>
+                  <Play className="size-3.5" />
                 </Button>
               </div>
             </div>

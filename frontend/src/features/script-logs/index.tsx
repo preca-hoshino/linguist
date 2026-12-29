@@ -11,6 +11,7 @@ import { wsClient } from "@/lib/ws-client";
 import { catalogPath } from "@/features/catalog/navigation";
 import { splitScriptSlug } from "@/features/catalog/script-io";
 import { scriptHookIcon } from "@/features/catalog/script-hook-icon";
+import { ALL_HOOK_NAMES } from "@/features/catalog/script-hooks";
 import { REQUEST_PHASES, isActivePhase, parseRequestPhase } from "@/features/logs/lifecycle";
 import { dateRangeBounds, isWithinDateRange, parseLocalDate } from "@/features/logs/date-range";
 import { DateRangeFilter } from "@/features/logs/components/date-range-filter";
@@ -34,12 +35,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { fetchScriptLogs } from "./api";
 import type { ScriptEntity, ScriptLog, ScriptLogsResponse, ScriptOwnerKind } from "./types";
 
-const HOOKS = [
-  "onIngress", "onRoute", "onPrepareAttempt", "onResponseHeaders", "onResponse",
-  "onStreamEvent", "onUpstreamError", "onBilling", "onFinalize", "onHealthCheck",
-  "onMcpIngress", "onMcpListTools", "onMcpRoute", "onMcpPrepareAttempt", "onMcpResponse",
-  "onMcpStreamEvent", "onMcpUpstreamError", "onMcpBilling", "onMcpFinalize", "onMcpHealthCheck",
-];
+const HOOKS = ALL_HOOK_NAMES;
 const EMPTY: ScriptLog[] = [];
 
 function withQuery(path: string, query: Record<string, string>): string {
