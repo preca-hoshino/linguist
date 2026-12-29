@@ -19,16 +19,16 @@ interface ThemeColorPair {
 }
 
 const TOKEN_PAIRS: Record<MonitoringColorToken, ThemeColorPair> = {
-  blue: { light: "oklch(0.55 0.19 258)", dark: "oklch(0.68 0.18 258)" },
-  teal: { light: "oklch(0.58 0.13 185)", dark: "oklch(0.70 0.14 180)" },
-  indigo: { light: "oklch(0.53 0.20 278)", dark: "oklch(0.67 0.20 275)" },
-  amber: { light: "oklch(0.68 0.17 75)", dark: "oklch(0.77 0.16 78)" },
-  emerald: { light: "oklch(0.58 0.16 155)", dark: "oklch(0.70 0.16 158)" },
-  rose: { light: "oklch(0.58 0.21 22)", dark: "oklch(0.68 0.19 22)" },
-  violet: { light: "oklch(0.56 0.20 302)", dark: "oklch(0.69 0.19 302)" },
-  sky: { light: "oklch(0.60 0.15 225)", dark: "oklch(0.72 0.14 222)" },
-  pink: { light: "oklch(0.59 0.20 350)", dark: "oklch(0.70 0.18 350)" },
-  neutral: { light: "oklch(0.62 0.02 255)", dark: "oklch(0.58 0.02 255)" },
+  blue: { light: "oklch(0.52 0.19 258)", dark: "oklch(0.68 0.18 258)" },
+  teal: { light: "oklch(0.52 0.13 185)", dark: "oklch(0.70 0.14 180)" },
+  indigo: { light: "oklch(0.50 0.20 278)", dark: "oklch(0.67 0.20 275)" },
+  amber: { light: "oklch(0.55 0.17 75)", dark: "oklch(0.77 0.16 78)" },
+  emerald: { light: "oklch(0.52 0.16 155)", dark: "oklch(0.70 0.16 158)" },
+  rose: { light: "oklch(0.52 0.21 22)", dark: "oklch(0.68 0.19 22)" },
+  violet: { light: "oklch(0.52 0.20 302)", dark: "oklch(0.69 0.19 302)" },
+  sky: { light: "oklch(0.54 0.15 225)", dark: "oklch(0.72 0.14 222)" },
+  pink: { light: "oklch(0.55 0.20 350)", dark: "oklch(0.70 0.18 350)" },
+  neutral: { light: "oklch(0.54 0.02 255)", dark: "oklch(0.58 0.02 255)" },
 };
 
 const ENTITY_PALETTE: ThemeColorPair[] = [
@@ -41,7 +41,7 @@ const ENTITY_PALETTE: ThemeColorPair[] = [
   TOKEN_PAIRS.emerald,
   TOKEN_PAIRS.violet,
   TOKEN_PAIRS.rose,
-  { light: "oklch(0.60 0.13 205)", dark: "oklch(0.72 0.13 205)" },
+  { light: "oklch(0.54 0.13 205)", dark: "oklch(0.72 0.13 205)" },
 ];
 
 function hashKey(key: string): number {
