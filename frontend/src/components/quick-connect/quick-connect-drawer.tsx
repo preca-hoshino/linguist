@@ -16,7 +16,7 @@ import {
   Zap,
 } from "lucide-react";
 import { toast } from "sonner";
-import { cn } from "@/lib/utils";
+import { cn, CLOSE_BUTTON_CLASS } from "@/lib/utils";
 import { getCatalogDetails, listCatalog } from "@/features/catalog/api";
 import { normalizeModelType } from "@/features/catalog/model-types";
 import { catalogPath } from "@/features/catalog/navigation";
@@ -565,7 +565,7 @@ export function QuickConnectDrawer({
               <button
                 type="button"
                 aria-label={t("common.close")}
-                className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted/40 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                className={CLOSE_BUTTON_CLASS}
               >
                 <X className="size-4" />
               </button>

@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/auth-provider";
-import { cn } from "@/lib/utils";
+import { cn, CLOSE_BUTTON_CLASS } from "@/lib/utils";
 import { prefetchCatalogIcons, validateScripts } from "@/features/catalog/api";
 import {
   createClientKey,
@@ -444,7 +444,7 @@ export function McpRouteEditorDialog({
                 type="button"
                 aria-label={t("mcpGateway.common.closeAria")}
                 onClick={requestClose}
-                className="flex size-10 items-center justify-center rounded-lg bg-muted/40 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                className={CLOSE_BUTTON_CLASS}
               >
                 <X className="size-4" />
               </button>

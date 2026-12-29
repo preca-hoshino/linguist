@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useTranslation } from "react-i18next";
 import { Plus, Search, Sparkles, X } from "lucide-react";
 import { Slot } from "radix-ui";
-import { cn } from "@/lib/utils";
+import { cn, CLOSE_BUTTON_CLASS } from "@/lib/utils";
 import { LobeIcon } from "@/components/lobe-icon";
 import { Button } from "@/components/ui/button";
 import {
@@ -332,17 +332,17 @@ export function IconPickerPopover({
                 </TabsList>
               </Tabs>
 
-              <button type="button" aria-label={t("catalogExtras.iconPicker.uploadTitle")} title={t("catalogExtras.iconPicker.uploadTitle")} onClick={() => { setUploadOpen(true); }} className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted/40 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
-                <Plus className="size-3.5" />
+              <button type="button" aria-label={t("catalogExtras.iconPicker.uploadTitle")} title={t("catalogExtras.iconPicker.uploadTitle")} onClick={() => { setUploadOpen(true); }} className={CLOSE_BUTTON_CLASS}>
+                <Plus className="size-4" />
               </button>
 
               <button
                 type="button"
                 aria-label={t("catalogExtras.iconPicker.closeAria")}
                 onClick={closePicker}
-                className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted/40 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                className={CLOSE_BUTTON_CLASS}
               >
-                <X className="size-3.5" />
+                <X className="size-4" />
               </button>
             </div>
 

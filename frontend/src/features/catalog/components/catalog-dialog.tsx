@@ -14,7 +14,7 @@ import { toast } from "sonner";
 import { useAuth } from "@/context/auth-provider";
 import { useErrorToast } from "@/hooks/use-error-toast";
 import { useRealtime } from "@/context/realtime-provider";
-import { cn } from "@/lib/utils";
+import { cn, CLOSE_BUTTON_CLASS } from "@/lib/utils";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -925,7 +925,7 @@ export function CatalogDialog<K extends CatalogResource>({
                 type="button"
                 aria-label={t("catalogExtras.dialog.closeAria")}
                 onClick={requestClose}
-                className="flex size-10 items-center justify-center rounded-lg bg-muted/40 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                className={CLOSE_BUTTON_CLASS}
               >
                 <X className="size-4" />
               </button>
