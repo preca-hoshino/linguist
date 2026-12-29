@@ -921,12 +921,11 @@ export function CatalogDialog<K extends CatalogResource>({
                 </>
               ) : null}
 
-              {/* Bordered Square Close Button */}
               <button
                 type="button"
                 aria-label={t("catalogExtras.dialog.closeAria")}
                 onClick={requestClose}
-                className="flex size-10 items-center justify-center rounded-lg border border-border/80 bg-muted/20 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                className="flex size-10 items-center justify-center rounded-lg bg-muted/40 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               >
                 <X className="size-4" />
               </button>

@@ -491,7 +491,7 @@ export function IdentityCapsule({
             <button
               type="button"
               title={icon.trim() ? t("mcpGateway.common.iconSelected", { slug: icon.trim() }) : t("mcpGateway.common.iconPick")}
-              className="group relative flex size-[54px] shrink-0 items-center justify-center rounded-xl border border-border/80 bg-background/90 transition-colors hover:border-primary/60 hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              className="group relative flex size-14 shrink-0 items-center justify-center rounded-xl bg-muted/40 transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             >
               <LobeIcon slug={effectiveIcon} label={name || slug || "M"} size={28} />
               <span className="absolute end-1 bottom-1 flex size-4 items-center justify-center rounded-md bg-background/90 text-muted-foreground opacity-0 ring-1 ring-border/70 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
@@ -1140,7 +1140,7 @@ export function McpServerEditorDialog({
                 type="button"
                 aria-label={t("mcpGateway.common.closeAria")}
                 onClick={requestClose}
-                className="flex size-10 items-center justify-center rounded-lg border border-border/80 bg-muted/20 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+                className="flex size-10 items-center justify-center rounded-lg bg-muted/40 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
                 <X className="size-4" />
               </button>
@@ -2073,7 +2073,7 @@ export function McpEndpointEditorDialog({
                 type="button"
                 aria-label={t("mcpGateway.common.closeAria")}
                 onClick={requestClose}
-                className="flex size-10 items-center justify-center rounded-lg border border-border/80 bg-muted/20 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+                className="flex size-10 items-center justify-center rounded-lg bg-muted/40 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
                 <X className="size-4" />
               </button>

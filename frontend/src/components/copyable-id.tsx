@@ -41,7 +41,7 @@ export function CopyableId({ id, className }: CopyableIdProps) {
       aria-label={t("detail.copyIdTitle", { id })}
       onClick={handleCopy}
       className={cn(
-        "group mono inline-flex max-w-full items-center gap-1.5 rounded-md border border-border/50 bg-muted/40 px-2 py-0.5 text-xs text-muted-foreground transition-all hover:bg-muted hover:text-foreground",
+        "group mono inline-flex max-w-full items-center gap-1.5 rounded-lg bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
         className,
       )}
     >

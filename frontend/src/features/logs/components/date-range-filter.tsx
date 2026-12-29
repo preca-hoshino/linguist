@@ -35,7 +35,7 @@ export function DateRangeFilter({ from, to, onChange }: DateRangeFilterProps) {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant="outline" size="sm" className="h-8 border-dashed">
+        <Button variant="outline" size="sm" className="h-9">
           <CalendarDays className="size-3.5" />
           <span>{t("logs.dateRange.label")}</span>
           {label ? <><Separator orientation="vertical" className="mx-1 h-4" /><Badge variant="secondary" className="mono rounded-sm px-1 font-normal">{label}</Badge></> : null}

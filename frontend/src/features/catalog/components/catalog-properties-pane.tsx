@@ -427,7 +427,7 @@ export function CatalogPropertiesPane({
                       ? t("catalogExtras.properties.iconTitleInferred", { slug: previewIcon })
                       : t("catalogExtras.properties.iconSelect")
                 }
-                className="group relative flex size-[54px] shrink-0 items-center justify-center rounded-xl border border-border/80 bg-background/90 transition-colors hover:border-primary/60 hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                className="group relative flex size-14 shrink-0 items-center justify-center rounded-xl bg-muted/40 transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               >
                 <LobeIcon
                   slug={effectiveIcon}

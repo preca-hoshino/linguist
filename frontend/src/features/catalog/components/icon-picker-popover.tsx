@@ -332,7 +332,7 @@ export function IconPickerPopover({
                 </TabsList>
               </Tabs>
 
-              <button type="button" aria-label={t("catalogExtras.iconPicker.uploadTitle")} title={t("catalogExtras.iconPicker.uploadTitle")} onClick={() => { setUploadOpen(true); }} className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border/70 bg-background/60 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
+              <button type="button" aria-label={t("catalogExtras.iconPicker.uploadTitle")} title={t("catalogExtras.iconPicker.uploadTitle")} onClick={() => { setUploadOpen(true); }} className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted/40 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
                 <Plus className="size-3.5" />
               </button>
 
@@ -340,7 +340,7 @@ export function IconPickerPopover({
                 type="button"
                 aria-label={t("catalogExtras.iconPicker.closeAria")}
                 onClick={closePicker}
-                className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border/70 bg-background/60 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted/40 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
                 <X className="size-3.5" />
               </button>
