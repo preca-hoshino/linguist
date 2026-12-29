@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import {
   HeartPulse,
+  KeyRound,
   ArrowRight,
   Boxes,
   Check,
@@ -25,6 +26,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { inferPreviewIcon } from "../icon-utils";
+import { scriptHookIcon } from "../script-hook-icon";
 import {
   buildCurlExample,
   buildProjectEndpointPath,
@@ -403,12 +405,9 @@ export function CatalogPropertiesPane({
   );
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-4">
+    <div className="mx-auto w-full max-w-3xl space-y-5">
       {/* Top Identity Capsule: Icon + Name + Slug */}
-      <section
-        aria-label={t("catalogExtras.properties.identityAria")}
-        className="rounded-xl border border-border/80 bg-card/60 p-3.5 shadow-xs"
-      >
+      <section aria-label={t("catalogExtras.properties.identityAria")} className="px-0.5">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-[auto_1fr_1fr] sm:items-stretch">
           {/* Box 1: Icon Trigger */}
           <div className="flex items-center gap-3 sm:block">
@@ -508,7 +507,7 @@ export function CatalogPropertiesPane({
 
       {/* Model Type Horizontal Tabs (provider-models / project-models) */}
       {(resource === "provider-models" || resource === "project-models") && (
-        <section className="space-y-2.5 rounded-xl border border-border/80 bg-card/40 p-4">
+        <section className="space-y-2.5">
           <Label className="text-xs font-medium text-muted-foreground">
             {t("catalog.columns.modelType")}
           </Label>
@@ -595,7 +594,7 @@ export function CatalogPropertiesPane({
 
       {/* Parent Selection Card (provider-models / project-models) */}
       {(resource === "provider-models" || resource === "project-models") && (
-        <section className="space-y-2 rounded-xl border border-border/80 bg-card/40 p-4">
+        <section className="space-y-2">
           <Label htmlFor="catalog-prop-parent" className="text-xs font-medium text-muted-foreground">
             {resource === "provider-models" ? t("catalogExtras.properties.parentProvider") : t("catalogExtras.properties.parentProject")}
           </Label>
@@ -637,9 +636,9 @@ export function CatalogPropertiesPane({
 
       {/* Provider Credentials Card (Plaintext editable, unified style) */}
       {resource === "providers" && (
-        <section className="space-y-2 rounded-xl border border-border/80 bg-card/40 p-4">
-          <Label htmlFor="catalog-provider-key" className="text-xs font-medium text-muted-foreground">
-            API Key
+        <section className="space-y-2">
+          <Label htmlFor="catalog-provider-key" className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+            <KeyRound className="size-3.5" />API Key
           </Label>
           <div className="flex items-center gap-2">
             <Input
@@ -676,7 +675,7 @@ export function CatalogPropertiesPane({
 
       {/* Project Multi-Model Gateway Endpoints & API Key Card */}
       {resource === "projects" && (
-        <section className="space-y-4 rounded-xl border border-border/80 bg-card/40 p-4">
+        <section className="space-y-4">
           <ProjectEndpointsCard
             mode={mode}
             projectId={form.id}
@@ -691,7 +690,8 @@ export function CatalogPropertiesPane({
 
           <div className="space-y-1.5 border-t border-border/70 pt-3.5">
             <div className="flex items-center justify-between">
-              <Label htmlFor="catalog-project-key" className="text-xs font-medium text-muted-foreground">
+              <Label htmlFor="catalog-project-key" className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                <KeyRound className="size-3.5" />
                 API Key
               </Label>
               {errors.apiKey ? (
@@ -754,7 +754,7 @@ export function CatalogPropertiesPane({
 
       {/* Route Model Type Scope */}
       {resource === "routes" && (
-        <section className="space-y-2.5 rounded-xl border border-border/80 bg-card/40 p-4">
+        <section className="space-y-2.5">
           <Label className="text-xs font-medium text-muted-foreground">
             {t("catalogExtras.routeScope.label")}
           </Label>
@@ -773,7 +773,7 @@ export function CatalogPropertiesPane({
 
       {/* Route Order Info Card */}
       {resource === "routes" && mode === "edit" && position !== null && (
-        <section className="flex items-center justify-between gap-3 rounded-xl border border-border/80 bg-card/40 px-4 py-3">
+        <section className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <RouteIcon className="size-4" />
             <span>{t("catalogExtras.properties.routeOrderHint")}</span>
@@ -786,7 +786,7 @@ export function CatalogPropertiesPane({
 
       {/* Child Models Overview (edit mode for providers / projects) */}
       {mode === "edit" && (resource === "providers" || resource === "projects") && (
-        <section className="rounded-xl border border-border/80 bg-card/40 p-4">
+        <section>
           <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Boxes className="size-4 text-muted-foreground" />
@@ -856,7 +856,7 @@ export function CatalogPropertiesPane({
                     key={child.id || child.slug}
                     to={targetTo}
                     title={`${displayName} (${child.slug || child.id})`}
-                    className="flex min-w-0 items-center gap-2.5 rounded-lg border border-border/70 bg-background/70 px-3 py-2 text-start transition-colors hover:border-primary/40 hover:bg-muted/60"
+                    className="flex min-w-0 items-center gap-3 rounded-lg border border-border/60 bg-background/60 px-3 py-2.5 text-start transition-colors hover:bg-muted/50"
                   >
                     <LobeIcon
                       key={`${child.id}:${childIcon}`}
@@ -864,19 +864,21 @@ export function CatalogPropertiesPane({
                       label={displayName}
                       size={24}
                     />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="truncate text-sm font-medium text-foreground">
-                          {displayName}
-                        </span>
-                        {child.modelType ? (
-                          <ModelTypeBadge type={child.modelType} compact className="shrink-0" />
-                        ) : null}
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="truncate text-sm font-medium text-foreground">
+                        {displayName}
                       </div>
                       <div className="mono truncate text-xs text-muted-foreground">
                         {child.slug || child.id}
                       </div>
                     </div>
+                    {child.modelType ? (
+                      <ModelTypeBadge
+                        type={child.modelType}
+                        compact
+                        className="shrink-0 self-center"
+                      />
+                    ) : null}
                   </Link>
                 );
               })}
@@ -900,7 +902,7 @@ export function CatalogPropertiesPane({
 
       {/* Derived Script Summary Card (edit mode only) */}
       {mode === "edit" ? (
-        <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-card/40 p-4">
+        <section className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0 flex-1 space-y-1.5">
             <div className="flex items-center gap-2">
               <Code2 className="size-4 text-muted-foreground" />
@@ -911,11 +913,15 @@ export function CatalogPropertiesPane({
             </div>
             {derivedHooks.length > 0 || derivedTags.length > 0 ? (
               <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                {derivedHooks.map((hook) => (
-                  <Badge key={hook} variant="outline" className="mono text-[10px] font-normal">
-                    {hook}
-                  </Badge>
-                ))}
+                {derivedHooks.map((hook) => {
+                  const HookIcon = scriptHookIcon(hook);
+                  return (
+                    <Badge key={hook} variant="outline" className="mono gap-1 text-[10px] font-normal">
+                      <HookIcon className="size-3" />
+                      {hook}
+                    </Badge>
+                  );
+                })}
                 {derivedTags.map((tag) => (
                   <Badge key={tag} variant="secondary" className="mono text-[10px] font-normal">
                     {tag}
@@ -939,7 +945,7 @@ export function CatalogPropertiesPane({
         </section>
       ) : null}
       {mode === "edit" && resource === "providers" && (
-        <section className="space-y-3 rounded-xl border border-border/80 bg-card/40 p-4">
+        <section className="space-y-3">
           <div className="flex items-center justify-between">
             <Label htmlFor="provider-probe" className="text-xs text-muted-foreground"><HeartPulse className="size-4" />{t("catalogExtras.properties.healthCheck")}</Label>
             <Switch

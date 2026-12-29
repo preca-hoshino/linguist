@@ -7,6 +7,8 @@ import {
   GitCompareArrows,
   Route as RouteIcon,
   X,
+  FileCode2,
+  SlidersHorizontal,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/auth-provider";
@@ -37,7 +39,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Switch } from "@/components/ui/switch";
 import {
   createMcpScriptTemplate,
   McpScriptsPane,
@@ -390,7 +391,7 @@ export function McpRouteEditorDialog({
                   <div
                     role="tablist"
                     aria-label={t("mcpGateway.common.modeSwitchAria")}
-                    className="inline-flex h-9 items-center rounded-lg border border-border/80 bg-muted/40 p-0.5"
+                    className="inline-flex items-center gap-1"
                   >
                     <button
                       type="button"
@@ -400,13 +401,14 @@ export function McpRouteEditorDialog({
                         setActiveTab("properties");
                       }}
                       className={cn(
-                        "inline-flex h-7.5 items-center rounded-md px-3 text-xs font-medium transition-all",
+                        "inline-flex h-10 items-center gap-2 rounded-lg px-4 text-sm font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:px-6",
                         activeTab === "properties"
-                          ? "bg-background text-foreground shadow-xs"
-                          : "text-muted-foreground hover:text-foreground",
+                          ? "bg-muted text-foreground"
+                          : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
                       )}
                     >
-                      {t("mcpGateway.common.properties")}
+                      <SlidersHorizontal className="size-4 shrink-0" />
+                        <span>{t("mcpGateway.common.properties")}</span>
                     </button>
                     <button
                       type="button"
@@ -416,16 +418,17 @@ export function McpRouteEditorDialog({
                         setActiveTab("scripts");
                       }}
                       className={cn(
-                        "inline-flex h-7.5 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-all",
+                        "inline-flex h-10 items-center gap-2 rounded-lg px-4 text-sm font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:px-6",
                         activeTab === "scripts"
-                          ? "bg-background text-foreground shadow-xs"
-                          : "text-muted-foreground hover:text-foreground",
+                          ? "bg-muted text-foreground"
+                          : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
                       )}
                     >
-                      <span>{t("mcpGateway.common.scripts")}</span>
+                      <FileCode2 className="size-4 shrink-0" />
+                        <span>{t("mcpGateway.common.scripts")}</span>
                       <Badge
-                        variant={activeTab === "scripts" ? "secondary" : "outline"}
-                        className="mono h-4 px-1.5 text-[10px] font-normal"
+                        variant="secondary"
+                        className="mono h-5 border-0 px-2 text-[11px] font-normal tabular-nums"
                       >
                         {scripts.length}
                       </Badge>
@@ -434,19 +437,6 @@ export function McpRouteEditorDialog({
                       ) : null}
                     </button>
                   </div>
-
-                  <label className="flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-border/80 bg-muted/25 px-3 text-xs select-none">
-                    <span
-                      className={cn(
-                        "size-1.5 rounded-full",
-                        enabled ? "bg-emerald-500" : "bg-muted-foreground/50",
-                      )}
-                    />
-                    <span className="hidden font-medium text-foreground/90 sm:inline">
-                      {enabled ? t("common.enabled") : t("common.disabled")}
-                    </span>
-                    <Switch size="sm" checked={enabled} onCheckedChange={setEnabled} />
-                  </label>
                 </>
               ) : null}
 
@@ -454,7 +444,7 @@ export function McpRouteEditorDialog({
                 type="button"
                 aria-label={t("mcpGateway.common.closeAria")}
                 onClick={requestClose}
-                className="flex size-9 items-center justify-center rounded-lg border border-border/80 bg-muted/20 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                className="flex size-10 items-center justify-center rounded-lg border border-border/80 bg-muted/20 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               >
                 <X className="size-4" />
               </button>

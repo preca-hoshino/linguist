@@ -505,12 +505,7 @@ function TabsBlock({ node, rctx }: { node: UiTabsNode; rctx: RenderContext }) {
       </div>
 
       {activePanel ? (
-        <div
-          className={cn(
-            "space-y-3",
-            node.variant === "boxed" && "rounded-xl border border-border/70 bg-background/50 p-3.5",
-          )}
-        >
+        <div className="space-y-3">
           {activePanel.children.map((child, idx) => (
             <BlockRenderer key={`${activePanel.id}-${idx}`} block={child} rctx={rctx} />
           ))}
@@ -739,7 +734,7 @@ function InspectorGroupCard({
   const bodyContent = (
     <div
       className={cn(
-        "space-y-3 border-t border-border/60 px-4 py-3.5",
+        "space-y-3 pt-1",
         group.toggleKey && group.toggleValue === false && "opacity-60",
       )}
     >
@@ -758,8 +753,8 @@ function InspectorGroupCard({
   if (group.collapsible) {
     return (
       <Collapsible open={open} onOpenChange={setOpen}>
-        <div className="overflow-hidden rounded-xl border border-border/80 bg-card/50 shadow-xs">
-          <div className="flex items-center justify-between gap-3 px-4 py-2.5">
+        <div className="space-y-1">
+          <div className="flex items-center justify-between gap-3 py-1">
             <CollapsibleTrigger asChild>
               <button
                 type="button"
@@ -789,8 +784,8 @@ function InspectorGroupCard({
   }
 
   return (
-    <div className="overflow-hidden rounded-xl border border-border/80 bg-card/50 shadow-xs">
-      <div className="flex items-center justify-between gap-3 px-4 py-2.5">
+    <div className="space-y-1">
+      <div className="flex items-center justify-between gap-3 py-1">
         {headerInner}
         {group.toggleKey ? (
           <Switch
