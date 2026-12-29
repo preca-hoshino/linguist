@@ -61,9 +61,9 @@ export function ChartCard({
 
   return (
     <>
-      <Card className={cn("group min-w-0 gap-4 overflow-hidden py-5", spanClass, className)}>
-        <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2 px-5 py-0">
-          <div className="min-w-0 space-y-1">
+      <Card className={cn("group/chart min-w-0 gap-4 overflow-hidden py-5", spanClass, className)}>
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 px-5 py-0">
+          <div className="min-w-0">
             <div className="flex items-center gap-1.5">
               <CardTitle className={cn("font-semibold", fullWidth ? "text-base" : "text-sm")}>
                 {title}
@@ -83,9 +83,6 @@ export function ChartCard({
                 </Tooltip>
               ) : null}
             </div>
-            {description ? (
-              <CardDescription className="text-xs">{description}</CardDescription>
-            ) : null}
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
@@ -95,7 +92,7 @@ export function ChartCard({
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="rounded-lg text-muted-foreground"
+                className="rounded-lg text-muted-foreground transition-opacity [@media(hover:hover)]:opacity-0 group-hover/chart:opacity-100 focus-visible:opacity-100"
                 title={t("monitoring.expandChart")}
                 aria-label={`${t("monitoring.expandChart")} ${title}`}
                 onClick={() => {
@@ -106,6 +103,9 @@ export function ChartCard({
               </Button>
             ) : null}
           </div>
+          {description ? (
+            <CardDescription className="w-full text-xs">{description}</CardDescription>
+          ) : null}
         </CardHeader>
 
         <CardContent className="px-5 py-0">
