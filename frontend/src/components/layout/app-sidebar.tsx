@@ -26,7 +26,7 @@ export function AppSidebar() {
           <NavGroup key={props.id} {...props} />
         ))}
       </SidebarContent>
-      <SidebarFooter>
+      <SidebarFooter className="border-t border-sidebar-border/70">
         <NavUser />
       </SidebarFooter>
       <SidebarRail />

@@ -33,10 +33,10 @@ export function ProfileDropdown() {
     <>
       <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" className="relative h-8 w-8 rounded-full">
-            <Avatar className="h-8 w-8">
+          <Button variant="ghost" className="relative h-8 w-8 rounded-lg">
+            <Avatar className="h-8 w-8 rounded-lg">
               {user?.avatarUrl ? <AvatarImage src={user.avatarUrl} alt={displayName} /> : null}
-              <AvatarFallback className="text-xs font-semibold">
+              <AvatarFallback className="rounded-lg text-xs font-semibold">
                 {userInitials(displayName)}
               </AvatarFallback>
             </Avatar>

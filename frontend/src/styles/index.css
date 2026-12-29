@@ -33,6 +33,11 @@
     overflow: unset !important;
   }
 
+  /* Consistent rhythm between page titles and their subtitles */
+  #content h1 + p {
+    margin-top: 0.25rem;
+  }
+
   button:not(:disabled),
   [role="button"]:not(:disabled) {
     cursor: pointer;

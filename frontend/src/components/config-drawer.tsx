@@ -37,7 +37,7 @@ export function ConfigDrawer() {
           size="icon"
           variant="ghost"
           aria-label={t("configDrawer.openAria")}
-          className="rounded-full"
+          className="rounded-lg"
         >
           <Settings2 aria-hidden="true" className="size-4" />
         </Button>

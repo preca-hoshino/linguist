@@ -52,7 +52,7 @@ function TopologyEdge({ label, error = false }: { readonly label?: ReactNode; re
         )}
       />
       {label ? (
-        <span className="z-10 rounded-full border bg-background px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground shadow-sm">
+        <span className="z-10 rounded-md border bg-background px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground shadow-sm">
           {label}
         </span>
       ) : null}

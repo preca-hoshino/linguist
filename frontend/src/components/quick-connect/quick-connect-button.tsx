@@ -15,7 +15,7 @@ export function QuickConnectButton() {
           type="button"
           variant="ghost"
           size="icon"
-          className="rounded-full"
+          className="rounded-lg"
           aria-label={t("quickConnect.trigger")}
           onClick={() => {
             openQuickConnect();

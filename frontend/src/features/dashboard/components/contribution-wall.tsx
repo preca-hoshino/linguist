@@ -28,8 +28,8 @@ interface GridCell {
   data: ContributionDayCell | null;
 }
 
-const LIGHT_WALL_COLORS = ["#EEF2F6", "#BFDBFE", "#60A5FA", "#4B7FFF", "#1E40AF"] as const;
-const DARK_WALL_COLORS = ["#1E293B", "#1E3A8A", "#1D4ED8", "#3B82F6", "#60A5FA"] as const;
+const LIGHT_WALL_COLORS = ["#F1F5F9", "#CBD5E1", "#94A3B8", "#475569", "#1E293B"] as const;
+const DARK_WALL_COLORS = ["#1E293B", "#334155", "#64748B", "#94A3B8", "#E2E8F0"] as const;
 
 function toIsoDate(d: Date): string {
   const y = d.getFullYear();
@@ -44,12 +44,12 @@ function metricValue(cell: ContributionDayCell | null, metric: Exclude<WallMetri
 }
 
 function quantileColor(value: number, maxVal: number, palette: readonly string[]): string {
-  if (value <= 0 || maxVal <= 0) return palette[0] ?? "#EEF2F6";
+  if (value <= 0 || maxVal <= 0) return palette[0] ?? "#F1F5F9";
   const ratio = value / maxVal;
-  if (ratio < 0.2) return palette[1] ?? "#BFDBFE";
-  if (ratio < 0.45) return palette[2] ?? "#60A5FA";
-  if (ratio < 0.75) return palette[3] ?? "#4B7FFF";
-  return palette[4] ?? "#1E40AF";
+  if (ratio < 0.2) return palette[1] ?? "#CBD5E1";
+  if (ratio < 0.45) return palette[2] ?? "#94A3B8";
+  if (ratio < 0.75) return palette[3] ?? "#475569";
+  return palette[4] ?? "#1E293B";
 }
 
 export function ContributionWall({
@@ -153,8 +153,8 @@ export function ContributionWall({
 
   return (
     <div>
-      <Card className="gap-4 py-5">
-        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 px-5 py-0">
+      <Card className="gap-4 py-4 sm:py-5">
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 px-4 py-0 sm:px-6">
           <div>
             <CardTitle className="text-base font-semibold">{t("dashboard.wall.title")}</CardTitle>
             <CardDescription className="text-xs">{wallDesc[metric]}</CardDescription>
@@ -181,7 +181,7 @@ export function ContributionWall({
           </div>
         </CardHeader>
 
-        <CardContent className="px-5 py-0">
+        <CardContent className="px-4 py-0 sm:px-6">
           {loading ? (
             <Skeleton className="h-[154px] w-full rounded-lg" />
           ) : (

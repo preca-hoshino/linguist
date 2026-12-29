@@ -12,7 +12,7 @@ export function ThemeSwitch() {
     <Button
       variant="ghost"
       size="icon"
-      className="rounded-full"
+      className="rounded-lg"
       aria-label={t("theme.toggleAria")}
       title={t("theme.toggleAria")}
       onClick={(e) => {

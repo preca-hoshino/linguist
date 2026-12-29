@@ -65,7 +65,7 @@ function checkIsActive(pathname: string, search: string, item: NavItem, mainNav 
 }
 
 function NavBadge({ children }: { children: ReactNode }) {
-  return <Badge className="rounded-full px-1.5 py-0 text-[10px]">{children}</Badge>;
+  return <Badge className="rounded-md px-1.5 py-0 text-[10px]">{children}</Badge>;
 }
 
 function SidebarMenuLink({

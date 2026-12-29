@@ -121,6 +121,8 @@ function formatBytesCompact(bytes: number): string {
   return `${Math.round(bytes)} B`;
 }
 
+const MOBILE_COLUMN_VISIBILITY = { attempt: false, method: false, transport: false, payload: false } as const;
+
 const RPC_METHODS = [
   "tools/call",
   "tools/list",
@@ -724,6 +726,7 @@ export function McpLogsPage() {
         <DataTable
           columns={columns}
           initialColumnVisibility={{ billing: false }}
+          mobileColumnVisibility={MOBILE_COLUMN_VISIBILITY}
           data={items}
           isLoading={isRefreshing && !resp}
           isFetching={isRefreshing && Boolean(resp)}

@@ -521,7 +521,7 @@ export function McpRoutesPage() {
         </div>
       </Header>
 
-      <Main className="flex flex-1 flex-col gap-5">
+      <Main className="flex min-w-0 flex-1 flex-col gap-4 sm:gap-6">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold tracking-tight">{t("mcpGateway.routes.title")}</h1>

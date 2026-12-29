@@ -314,12 +314,12 @@ export function IconPickerPopover({
                 onValueChange={(pack) => { setActivePackId(pack); setUploadOpen(false); }}
                 className="min-w-0 flex-1 gap-0"
               >
-                <TabsList variant="line" className="h-8 max-w-full overflow-x-auto p-0">
+                <TabsList variant="line" className="no-scrollbar h-9 max-w-full overflow-x-auto overflow-y-hidden p-0">
                   {tabPacks.map((pack) => (
                     <TabsTrigger
                       key={pack.id}
                       value={pack.id}
-                      className="h-8 flex-none px-3 text-xs after:bottom-[-6px]"
+                      className="h-9 flex-none px-3 text-xs after:bottom-0"
                     >
                       <span>{pack.id === "custom" ? t("catalogExtras.iconPicker.customPack") : pack.label}</span>
                       {pack.icons.length > 0 ? (

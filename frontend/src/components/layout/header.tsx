@@ -32,7 +32,7 @@ export function Header({ className, fixed = false, children, ...props }: HeaderP
     >
       <div
         className={cn(
-          "relative flex h-full items-center gap-3 px-4 sm:gap-4 sm:px-6",
+          "relative flex h-full min-w-0 items-center gap-2 px-4 sm:gap-3 sm:px-6",
           offset > 10 &&
             fixed &&
             "after:absolute after:inset-0 after:-z-10 after:bg-background/80 after:backdrop-blur-md",

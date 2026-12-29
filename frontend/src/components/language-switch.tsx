@@ -31,7 +31,7 @@ export function LanguageSwitch() {
         <Button
           variant="ghost"
           size="icon"
-          className="rounded-full"
+          className="rounded-lg"
           aria-label={t("language.toggleAria")}
           title={t("language.toggleAria")}
         >

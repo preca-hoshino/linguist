@@ -29,6 +29,15 @@ import "./requests-table.css";
 
 type RequestRow = RecentRequestItem & { livePhase?: RequestPhase; live?: boolean; errorCategory?: string | null };
 
+const MOBILE_COLUMN_VISIBILITY = {
+  retry: false,
+  modelType: false,
+  responseMode: false,
+  cacheRate: false,
+  billing: false,
+  speed: false,
+} as const;
+
 const liveRowCache = new WeakMap<LiveRequest, RequestRow>();
 const retriedRowCache = new WeakMap<RecentRequestItem, RequestRow>();
 
@@ -164,7 +173,7 @@ function RequestModelCell({
     : undefined;
 
   return (
-    <div className="grid w-full min-w-30 max-w-64 grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] items-center gap-2">
+    <div className="grid w-full min-w-44 max-w-72 grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)] items-center gap-3">
       {modelName ? (
         <RequestEntityLink entity={{ ...model, slug: modelSlug, name: modelName }} to={modelTo} subtitle={modelSlug} />
       ) : <span className="text-muted-foreground">—</span>}
@@ -652,6 +661,7 @@ export function RequestsTable({
     <DataTable
       columns={columns}
       initialColumnVisibility={{ route: false, ttft: false }}
+      mobileColumnVisibility={MOBILE_COLUMN_VISIBILITY}
       data={rows}
       isLoading={isLoading}
       isFetching={isFetching}

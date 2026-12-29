@@ -1,4 +1,4 @@
-import { Fragment, memo, useState, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useState, type ReactNode } from "react";
 import {
   flexRender,
   getCoreRowModel,
@@ -78,6 +78,8 @@ interface DataTableProps<TData, TValue> {
   renderBulkActions?: (table: ReactTable<TData>) => ReactNode;
   renderCard?: (row: Row<TData>, table: ReactTable<TData>) => ReactNode;
   initialColumnVisibility?: VisibilityState;
+  /** Extra columns hidden on small viewports while keeping them re-enableable. */
+  mobileColumnVisibility?: VisibilityState;
   defaultViewMode?: DataTableViewMode;
   viewModeStorageKey?: string;
   cardGridClassName?: string;
@@ -147,6 +149,7 @@ export function DataTable<TData, TValue>({
   renderBulkActions,
   renderCard,
   initialColumnVisibility = {},
+  mobileColumnVisibility,
   defaultViewMode = "table",
   viewModeStorageKey,
   cardGridClassName = "grid gap-4 sm:grid-cols-2 xl:grid-cols-3",
@@ -160,7 +163,28 @@ export function DataTable<TData, TValue>({
   const [internalSorting, setInternalSorting] = useState<SortingState>(initialSorting);
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
   const [globalFilter, setGlobalFilter] = useState("");
-  const [columnVisibility, setColumnVisibility] = useState<VisibilityState>(initialColumnVisibility);
+  const [columnVisibility, setColumnVisibility] = useState<VisibilityState>(() => ({
+    ...initialColumnVisibility,
+    ...(mobileColumnVisibility &&
+    typeof window !== "undefined" &&
+    window.matchMedia("(max-width: 639px)").matches
+      ? mobileColumnVisibility
+      : {}),
+  }));
+
+  useEffect(() => {
+    if (!mobileColumnVisibility) return;
+    const query = window.matchMedia("(max-width: 639px)");
+    const apply = () => {
+      if (query.matches) {
+        setColumnVisibility((prev) => ({ ...prev, ...mobileColumnVisibility }));
+      }
+    };
+    query.addEventListener("change", apply);
+    return () => {
+      query.removeEventListener("change", apply);
+    };
+  }, [mobileColumnVisibility]);
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
   const [viewMode, setViewMode] = useState<DataTableViewMode>(() =>
     readStoredViewMode(viewModeStorageKey, defaultViewMode),
@@ -278,7 +302,7 @@ export function DataTable<TData, TValue>({
       ) : (
         <div
           className={cn(
-            "overflow-hidden rounded-md border",
+            "overflow-hidden rounded-xl border bg-card",
             isFetching && !isLoading && "opacity-75 transition-opacity",
           )}
         >

@@ -67,12 +67,12 @@ export function StatKpiCard({
 }: StatKpiCardProps) {
   if (loading) {
     return (
-      <Card className="gap-4 py-5">
-        <CardHeader className="flex flex-row items-center justify-between space-y-0 px-5 py-0">
+      <Card className="gap-4 py-4 sm:py-5">
+        <CardHeader className="flex flex-row items-center justify-between space-y-0 px-4 py-0 sm:px-6">
           <CardTitle className="text-sm font-medium text-muted-foreground">{title}</CardTitle>
           {icon}
         </CardHeader>
-        <CardContent className="px-5 py-0">
+        <CardContent className="px-4 py-0 sm:px-6">
           <Skeleton className="h-9 w-28" />
           <Skeleton className="mt-4 h-5 w-44" />
         </CardContent>
@@ -92,14 +92,14 @@ export function StatKpiCard({
         {value}
       </span>
       {unit ? (
-        <span className="mono text-lg font-semibold text-muted-foreground">{unit}</span>
+        <span className="mono text-lg font-medium text-muted-foreground">{unit}</span>
       ) : null}
     </div>
   );
 
   return (
-    <Card className="gap-4 py-5">
-      <CardHeader className="flex flex-row items-center justify-between space-y-0 px-5 py-0">
+    <Card className="gap-4 py-4 sm:py-5">
+      <CardHeader className="flex flex-row items-center justify-between space-y-0 px-4 py-0 sm:px-6">
         <div className="flex min-w-0 items-center gap-1.5">
           <CardTitle className="truncate text-sm font-medium text-muted-foreground">
             {title}
@@ -122,7 +122,7 @@ export function StatKpiCard({
         {icon ? <span className="shrink-0 text-muted-foreground">{icon}</span> : null}
       </CardHeader>
 
-      <CardContent className="px-5 py-0">
+      <CardContent className="px-4 py-0 sm:px-6">
         {exactValue ? (
           <Tooltip>
             <TooltipTrigger asChild>
@@ -141,7 +141,7 @@ export function StatKpiCard({
                 {idx > 0 ? <div className="h-6 w-px shrink-0 bg-border" /> : null}
                 <div className="flex min-w-0 flex-col gap-0.5 leading-tight" title={item.title}>
                   <span className="truncate text-[10px] text-muted-foreground">{item.label}</span>
-                  <span className="mono truncate text-sm font-bold tabular-nums">{item.value}</span>
+                  <span className="mono truncate text-sm font-medium tabular-nums">{item.value}</span>
                 </div>
               </div>
             ))}

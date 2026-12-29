@@ -19,7 +19,7 @@ export function GithubLink({ href }: GithubLinkProps) {
       variant="ghost"
       size="icon"
       asChild
-      className="rounded-full"
+      className="hidden rounded-lg lg:inline-flex"
       aria-label={t("common.repository")}
       title={t("common.repository")}
     >
