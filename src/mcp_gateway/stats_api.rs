@@ -1,6 +1,6 @@
 //! Dual-domain overview, Core 5-dim monitoring, and MCP 6-dim monitoring HTTP APIs.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
@@ -794,6 +794,78 @@ async fn mcp_usage_handler(State(state): State<AppState>, Query(q): Query<RangeQ
     to_resp(query_mcp_usage(&state, &q).await)
 }
 
+/// Floors a UTC timestamp to the start of its minute, hour, or day bucket.
+fn floor_mcp_bucket(ts: DateTime<Utc>, unit: &str) -> DateTime<Utc> {
+    let unit_secs = match unit {
+        "minute" => 60,
+        "hour" => 3_600,
+        _ => 86_400,
+    };
+    let floored = ts.timestamp().div_euclid(unit_secs) * unit_secs;
+    DateTime::from_timestamp(floored, 0).unwrap_or(ts)
+}
+
+/// Expands sparse MCP performance rows into continuous buckets with null gaps.
+fn expand_mcp_performance_buckets(
+    rows: Vec<sqlx::postgres::PgRow>,
+    start_utc: DateTime<Utc>,
+    end_utc: DateTime<Utc>,
+    unit: &str,
+) -> Vec<Value> {
+    let mut observed: BTreeMap<DateTime<Utc>, Value> = BTreeMap::new();
+    for r in rows {
+        let ts = floor_mcp_bucket(r.get("bucket"), unit);
+        observed.insert(
+            ts,
+            json!({
+                "avgMs": r.get::<f64, _>("avg_ms"),
+                "p50Ms": r.get::<f64, _>("p50"),
+                "p90Ms": r.get::<f64, _>("p90"),
+                "p95Ms": r.get::<f64, _>("p95"),
+                "p99Ms": r.get::<f64, _>("p99"),
+                "sessionInitMs": r.get::<f64, _>("init_ms"),
+                "gatewayOverheadMs": r.get::<f64, _>("gw_ms"),
+                "upstreamFirstByteMs": r.get::<f64, _>("fb_ms"),
+            }),
+        );
+    }
+    let step = match unit {
+        "minute" => Duration::minutes(1),
+        "hour" => Duration::hours(1),
+        _ => Duration::days(1),
+    };
+    let mut buckets = Vec::new();
+    let mut cursor = floor_mcp_bucket(start_utc, unit);
+    let last = floor_mcp_bucket(end_utc, unit);
+    while cursor <= last {
+        let label = cursor
+            .format(if unit == "day" {
+                "%m-%d"
+            } else {
+                "%m-%d %H:%M"
+            })
+            .to_string();
+        let mut point = observed.remove(&cursor).unwrap_or_else(|| {
+            json!({
+                "avgMs": null,
+                "p50Ms": null,
+                "p90Ms": null,
+                "p95Ms": null,
+                "p99Ms": null,
+                "sessionInitMs": null,
+                "gatewayOverheadMs": null,
+                "upstreamFirstByteMs": null,
+            })
+        });
+        if let Value::Object(map) = &mut point {
+            map.insert("label".to_string(), Value::String(label));
+        }
+        buckets.push(point);
+        cursor += step;
+    }
+    buckets
+}
+
 /// `GET /api/v1/stats/monitoring/mcp/performance`: Latency percentiles & stage breakdown.
 pub(crate) async fn query_mcp_performance(
     state: &AppState,
@@ -823,23 +895,7 @@ pub(crate) async fn query_mcp_performance(
         .await
         .map_err(|e| err_internal(e.to_string()))?;
 
-        let buckets: Vec<Value> = rows
-            .into_iter()
-            .map(|r| {
-                let ts: DateTime<Utc> = r.get("bucket");
-                json!({
-                    "label": ts.format(if unit == "day" { "%m-%d" } else { "%m-%d %H:%M" }).to_string(),
-                    "avgMs": r.get::<f64, _>("avg_ms"),
-                    "p50Ms": r.get::<f64, _>("p50"),
-                    "p90Ms": r.get::<f64, _>("p90"),
-                    "p95Ms": r.get::<f64, _>("p95"),
-                    "p99Ms": r.get::<f64, _>("p99"),
-                    "sessionInitMs": r.get::<f64, _>("init_ms"),
-                    "gatewayOverheadMs": r.get::<f64, _>("gw_ms"),
-                    "upstreamFirstByteMs": r.get::<f64, _>("fb_ms"),
-                })
-            })
-            .collect();
+        let buckets = expand_mcp_performance_buckets(rows, start_utc, end_utc, unit);
 
         let by_server = sqlx::query(
             "SELECT mcp_server_id, COUNT(*)::BIGINT AS cnt, \

@@ -345,13 +345,14 @@ export function McpUsageView({ queryParams }: { queryParams: MonitoringQueryPara
 interface McpPerformanceResponse {
   buckets: {
     label: string;
-    avgMs?: number;
-    p50Ms: number;
-    p90Ms?: number;
-    p95Ms: number;
-    p99Ms?: number;
-    sessionInitMs: number;
-    gatewayOverheadMs: number;
+    avgMs: number | null;
+    p50Ms: number | null;
+    p90Ms: number | null;
+    p95Ms: number | null;
+    p99Ms: number | null;
+    sessionInitMs: number | null;
+    gatewayOverheadMs: number | null;
+    upstreamFirstByteMs: number | null;
   }[];
   byServer: {
     serverId: string;
@@ -423,11 +424,13 @@ export function McpPerformanceForwardingView({
   }, [queryParams]);
 
   const { avgP50, avgP95, avgOverhead } = useMemo(() => {
-    const valid = (perf?.buckets ?? []).filter((b) => b.p50Ms > 0 || b.p95Ms > 0);
+    const valid = (perf?.buckets ?? []).filter(
+      (b) => (b.p50Ms ?? 0) > 0 || (b.p95Ms ?? 0) > 0,
+    );
     if (valid.length === 0) return { avgP50: 0, avgP95: 0, avgOverhead: 0 };
-    const p50 = valid.reduce((a, b) => a + b.p50Ms, 0) / valid.length;
-    const p95 = valid.reduce((a, b) => a + b.p95Ms, 0) / valid.length;
-    const oh = valid.reduce((a, b) => a + b.gatewayOverheadMs, 0) / valid.length;
+    const p50 = valid.reduce((a, b) => a + (b.p50Ms ?? 0), 0) / valid.length;
+    const p95 = valid.reduce((a, b) => a + (b.p95Ms ?? 0), 0) / valid.length;
+    const oh = valid.reduce((a, b) => a + (b.gatewayOverheadMs ?? 0), 0) / valid.length;
     return { avgP50: p50, avgP95: p95, avgOverhead: oh };
   }, [perf]);
 
@@ -436,14 +439,17 @@ export function McpPerformanceForwardingView({
       (perf?.buckets ?? []).map((b) => ({
         label: b.label,
         values: {
-          p99: b.p99Ms ?? b.p95Ms,
+          p99: b.p99Ms,
           p95: b.p95Ms,
-          p90: b.p90Ms ?? b.p95Ms,
+          p90: b.p90Ms,
           p50: b.p50Ms,
-          avg: b.avgMs ?? b.p50Ms,
+          avg: b.avgMs,
         },
       })),
     [perf],
+  );
+  const hasLatencyData = latencyLinePoints.some(
+    (point) => point.values.p50 != null || point.values.p95 != null,
   );
 
   const overheadPoints = useMemo(
@@ -451,8 +457,8 @@ export function McpPerformanceForwardingView({
       (perf?.buckets ?? []).map((b) => ({
         label: b.label,
         values: {
-          gatewayOverhead: b.gatewayOverheadMs,
-          sessionInit: b.sessionInitMs,
+          gatewayOverhead: b.gatewayOverheadMs ?? 0,
+          sessionInit: b.sessionInitMs ?? 0,
         },
       })),
     [perf],
@@ -592,7 +598,7 @@ export function McpPerformanceForwardingView({
           title={t("monitoring.mcp.perf.chartLatencyTitle")}
           helpText={t("monitoring.mcp.perf.chartLatencyDesc")}
           loading={loading && !perf}
-          empty={latencyLinePoints.length === 0}
+          empty={!hasLatencyData}
         >
           <LineAreaChart
             data={latencyLinePoints}
