@@ -244,6 +244,9 @@ async fn route_dispatch(
             };
             result_to_response(validate_scripts_value(state, &input))
         }
+        ("POST", "/api/v1/batch:read") => {
+            result_to_response(crate::service::batch::execute_batch_rpc(state, body).await)
+        }
         ("GET", "/api/v1/stats/overview") => {
             let q: OverviewQuery = match parse_query_map(query) {
                 Ok(v) => v,
@@ -908,12 +911,10 @@ fn result_to_response(res: Result<Value, ApiError>) -> McpApiResponse {
     }
 }
 
-/// Converts an [`ApiError`] into [`McpApiResponse`].
+/// Converts an [`ApiError`] into [`McpApiResponse`] using the shared error envelope.
+#[allow(clippy::needless_pass_by_value)]
 fn api_error_response(err: ApiError) -> McpApiResponse {
-    let body = match err.message {
-        Some(msg) => json!({ "error": err.code, "message": msg }),
-        None => json!({ "error": err.code }),
-    };
+    let (_, body) = err.error_body();
     McpApiResponse {
         status: err.status.as_u16(),
         body,
@@ -998,7 +999,9 @@ mod tests {
                 let is_safe_post = method.eq_ignore_ascii_case("post")
                     && matches!(
                         path.as_str(),
-                        "/api/v1/catalog/scripts/validate" | "/api/v1/stats/billing"
+                        "/api/v1/catalog/scripts/validate"
+                            | "/api/v1/stats/billing"
+                            | "/api/v1/batch:read"
                     );
                 let expected_write = !method.eq_ignore_ascii_case("get") && !is_safe_post;
                 let actual_write = is_write_operation(&method.to_ascii_uppercase(), path);

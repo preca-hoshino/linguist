@@ -285,6 +285,16 @@ pub const OPERATIONS: &[OperationDescriptor] = &[
         side_effect: VALIDATE,
     },
     OperationDescriptor {
+        id: "batch.read",
+        method: "POST",
+        path: "/api/v1/batch:read",
+        scope_mask: SCOPE_MODEL_TELEMETRY
+            | SCOPE_MCP_TELEMETRY
+            | SCOPE_CORE_MONITORING
+            | SCOPE_BILLING,
+        side_effect: READ,
+    },
+    OperationDescriptor {
         id: "stats.overview",
         method: "GET",
         path: "/api/v1/stats/overview",

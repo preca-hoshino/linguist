@@ -6,6 +6,21 @@ use serde_json::{Map, Value, json};
 /// Adds this domain's paths to the shared specification.
 #[allow(clippy::too_many_lines)]
 pub(super) fn add_paths(paths: &mut Map<String, Value>) {
+    // 0. Batched read endpoint (read-only POST, safe for read-only policies)
+    paths.insert(
+        "/api/v1/batch:read".to_string(),
+        json!({
+            "post": {
+                "tags": ["stats"],
+                "operationId": "batchRead",
+                "summary": "Execute 1..12 allowlisted read operations in one request, optionally streaming NDJSON results",
+                "responses": {
+                    "200": { "description": "Buffered responses array or newline-delimited per-operation results" },
+                    "400": { "description": "Invalid batch envelope" }
+                }
+            }
+        }),
+    );
     // 4. Stats endpoints
     paths.insert(
         "/api/v1/stats/overview".to_string(),

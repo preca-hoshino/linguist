@@ -2,6 +2,7 @@
 
 pub(crate) mod api_error;
 pub(crate) mod auth;
+pub(crate) mod batch;
 pub(crate) mod billing;
 pub(crate) mod catalog;
 pub(crate) mod custom_icons;

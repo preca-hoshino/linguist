@@ -1,5 +1,9 @@
 //! WebSocket RPC method dispatcher and topic snapshot/delta evaluator.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex as StdMutex, OnceLock};
+use std::time::{Duration, Instant};
+
 use axum::http::StatusCode;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -208,6 +212,7 @@ async fn dispatch_read_rpc(
                 Err(err) => Err(err),
             })
         }
+        "batch.read" => Some(crate::service::batch::execute_batch_rpc(state, params.clone()).await),
         "mcp.info" => Some(Ok(crate::mcp::query_mcp_info_value(state))),
         "mcp.metrics" => Some(Ok(crate::mcp::query_mcp_metrics_value(state))),
         _ => None,
@@ -363,43 +368,85 @@ pub(super) fn validate_subscription(topic: &str, params: &Value) -> Result<(), A
     }
 }
 
-/// Computes a topic push payload (`snapshot` on initial subscribe, or `delta` for runtime updates).
-pub(super) async fn evaluate_topic_push(
+/// Time window during which repeated subscription refreshes reuse one evaluation result.
+const TOPIC_COALESCE_WINDOW: Duration = Duration::from_millis(1_000);
+
+/// Cached topic evaluation used to coalesce frequent subscription refreshes.
+#[derive(Clone)]
+struct CoalescedTopicResult {
+    /// Time the evaluation finished.
+    produced_at: Instant,
+    /// Serialized topic payload.
+    data: Value,
+}
+
+/// Returns the per-`(topic, params)` async lock preventing duplicate concurrent evaluations.
+fn topic_lock(key: &str) -> Arc<tokio::sync::Mutex<()>> {
+    /// Registry of per-key locks.
+    static LOCKS: OnceLock<StdMutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
+        OnceLock::new();
+    let map = LOCKS.get_or_init(|| StdMutex::new(HashMap::new()));
+    let mut guard = map
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    guard
+        .entry(key.to_string())
+        .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+        .clone()
+}
+
+/// Short-lived process cache for non-initial subscription topic refreshes.
+fn topic_cache() -> &'static StdMutex<HashMap<String, CoalescedTopicResult>> {
+    /// Shared coalescing cache.
+    static CACHE: OnceLock<StdMutex<HashMap<String, CoalescedTopicResult>>> = OnceLock::new();
+    CACHE.get_or_init(|| StdMutex::new(HashMap::new()))
+}
+
+/// Evaluates a non-lifecycle subscription topic, coalescing refreshes across subscribers.
+async fn evaluate_coalesced_topic(
     state: &AppState,
     topic: &str,
     params: &Value,
     is_initial: bool,
-) -> Result<(PushMode, Value), ApiError> {
-    if topic == "monitoring.runtime" {
-        return evaluate_runtime_topic(state, params, is_initial).await;
+) -> Result<Value, ApiError> {
+    if is_initial {
+        return compute_topic_snapshot(state, topic, params, false).await;
     }
-    if topic == "stats.scriptLogLifecycle" {
-        let items = state
-            .engine
-            .script_logs()
-            .map_or_else(Vec::new, crate::script_logs::ScriptLogSink::snapshot);
-        let dropped = state
-            .engine
-            .script_logs()
-            .map_or(0, crate::script_logs::ScriptLogSink::dropped);
-        return Ok((
-            PushMode::Snapshot,
-            json!({"items": items, "dropped": dropped}),
-        ));
+    let key = format!("{topic}:{params}");
+    let lock = topic_lock(&key);
+    let _guard = lock.lock().await;
+    let cached = topic_cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&key)
+        .cloned();
+    if let Some(cached) = cached
+        && cached.produced_at.elapsed() < TOPIC_COALESCE_WINDOW
+    {
+        return Ok(cached.data);
     }
-    if topic == "stats.mcpRequestLifecycle" {
-        return Ok((
-            PushMode::Snapshot,
-            json!({ "items": state.realtime.mcp_request_snapshot() }),
-        ));
-    }
-    if topic == "stats.requestLifecycle" {
-        return Ok((
-            PushMode::Snapshot,
-            json!({ "items": state.realtime.live_requests() }),
-        ));
-    }
-    let bypass_cache = !is_initial;
+    let data = compute_topic_snapshot(state, topic, params, true).await?;
+    topic_cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(
+            key,
+            CoalescedTopicResult {
+                produced_at: Instant::now(),
+                data: data.clone(),
+            },
+        );
+    Ok(data)
+}
+
+/// Computes the snapshot payload for a non-lifecycle subscription topic.
+#[allow(clippy::too_many_lines)]
+async fn compute_topic_snapshot(
+    state: &AppState,
+    topic: &str,
+    params: &Value,
+    bypass_cache: bool,
+) -> Result<Value, ApiError> {
     let val = match topic {
         "stats.overview" => {
             let query: OverviewQuery = parse_params(params.clone())?;
@@ -460,6 +507,46 @@ pub(super) async fn evaluate_topic_push(
         }
         _ => return Err(ApiError::new(StatusCode::NOT_FOUND, "unknown_topic")),
     };
+    Ok(val)
+}
+
+/// Computes a topic push payload (`snapshot` on initial subscribe, or `delta` for runtime updates).
+pub(super) async fn evaluate_topic_push(
+    state: &AppState,
+    topic: &str,
+    params: &Value,
+    is_initial: bool,
+) -> Result<(PushMode, Value), ApiError> {
+    if topic == "monitoring.runtime" {
+        return evaluate_runtime_topic(state, params, is_initial).await;
+    }
+    if topic == "stats.scriptLogLifecycle" {
+        let items = state
+            .engine
+            .script_logs()
+            .map_or_else(Vec::new, crate::script_logs::ScriptLogSink::snapshot);
+        let dropped = state
+            .engine
+            .script_logs()
+            .map_or(0, crate::script_logs::ScriptLogSink::dropped);
+        return Ok((
+            PushMode::Snapshot,
+            json!({"items": items, "dropped": dropped}),
+        ));
+    }
+    if topic == "stats.mcpRequestLifecycle" {
+        return Ok((
+            PushMode::Snapshot,
+            json!({ "items": state.realtime.mcp_request_snapshot() }),
+        ));
+    }
+    if topic == "stats.requestLifecycle" {
+        return Ok((
+            PushMode::Snapshot,
+            json!({ "items": state.realtime.live_requests() }),
+        ));
+    }
+    let val = evaluate_coalesced_topic(state, topic, params, is_initial).await?;
     Ok((PushMode::Snapshot, val))
 }
 
