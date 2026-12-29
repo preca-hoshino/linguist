@@ -1,7 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
-import { ExternalLink, RefreshCw, Save } from "lucide-react";
+import {
+  Activity,
+  Coins,
+  ExternalLink,
+  KeyRound,
+  Plug,
+  RefreshCw,
+  Save,
+  ScrollText,
+  Server,
+} from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/auth-provider";
 import { Badge } from "@/components/ui/badge";
@@ -13,18 +23,30 @@ import { Switch } from "@/components/ui/switch";
 import { ContentSection } from "../components/content-section";
 import { fetchMcpMetrics, type McpMetrics } from "./api";
 
+type DomainAccess = "off" | "read" | "write";
+
+type DomainAccessKey =
+  | "modelCatalogAccess"
+  | "mcpCatalogAccess"
+  | "modelTelemetryAccess"
+  | "mcpTelemetryAccess"
+  | "coreMonitoringAccess"
+  | "billingAccess";
+
 interface AdminSettings {
   enabled: boolean;
-  redactSecrets: boolean;
-  allowWriteOperations: boolean;
   allowDestructiveOperations: boolean;
   allowCodeMode: boolean;
-  allowModelCatalog: boolean;
-  allowMcpCatalog: boolean;
-  allowModelTelemetry: boolean;
-  allowMcpTelemetry: boolean;
-  allowCoreMonitoring: boolean;
-  allowBilling: boolean;
+  modelCatalogAccess: DomainAccess;
+  mcpCatalogAccess: DomainAccess;
+  modelTelemetryAccess: DomainAccess;
+  mcpTelemetryAccess: DomainAccess;
+  coreMonitoringAccess: DomainAccess;
+  billingAccess: DomainAccess;
+  modelSecretRead: boolean;
+  modelSecretWrite: boolean;
+  mcpSecretRead: boolean;
+  mcpSecretWrite: boolean;
   maxConcurrency: number;
   cpuTimeoutMs: number;
   wallTimeoutMs: number;
@@ -33,6 +55,7 @@ interface AdminSettings {
   maxApiCalls: number;
   maxOutputChars: number;
 }
+
 
 interface BuiltinEndpoint {
   id: string;
@@ -55,52 +78,77 @@ const SCOPE_GROUPS = [
   {
     id: "core",
     titleKey: "settings.mcp.scopeGroupCore",
+    icon: Activity,
     items: [
       {
-        key: "allowCoreMonitoring",
+        accessKey: "coreMonitoringAccess" as DomainAccessKey,
         labelKey: "settings.mcp.scopeCoreMonitoring",
         descKey: "settings.mcp.scopeCoreMonitoringDesc",
+        icon: Activity,
       },
       {
-        key: "allowBilling",
+        accessKey: "billingAccess" as DomainAccessKey,
         labelKey: "settings.mcp.scopeBilling",
         descKey: "settings.mcp.scopeBillingDesc",
+        icon: Coins,
       },
     ],
   },
   {
     id: "model-gateway",
     titleKey: "nav.groups.modelGateway",
+    icon: Server,
     items: [
       {
-        key: "allowModelCatalog",
+        accessKey: "modelCatalogAccess" as DomainAccessKey,
         labelKey: "settings.mcp.scopeModelCatalog",
         descKey: "settings.mcp.scopeModelCatalogDesc",
+        icon: Server,
+        secrets: {
+          readKey: "modelSecretRead" as const,
+          writeKey: "modelSecretWrite" as const,
+          labelKey: "settings.mcp.secretModelKeys",
+        },
       },
       {
-        key: "allowModelTelemetry",
+        accessKey: "modelTelemetryAccess" as DomainAccessKey,
         labelKey: "settings.mcp.scopeModelTelemetry",
         descKey: "settings.mcp.scopeModelTelemetryDesc",
+        icon: ScrollText,
       },
     ],
   },
   {
     id: "mcp-gateway",
     titleKey: "nav.groups.mcpGateway",
+    icon: Plug,
     items: [
       {
-        key: "allowMcpCatalog",
+        accessKey: "mcpCatalogAccess" as DomainAccessKey,
         labelKey: "settings.mcp.scopeMcpCatalog",
         descKey: "settings.mcp.scopeMcpCatalogDesc",
+        icon: Plug,
+        secrets: {
+          readKey: "mcpSecretRead" as const,
+          writeKey: "mcpSecretWrite" as const,
+          labelKey: "settings.mcp.secretMcpKeys",
+        },
       },
       {
-        key: "allowMcpTelemetry",
+        accessKey: "mcpTelemetryAccess" as DomainAccessKey,
         labelKey: "settings.mcp.scopeMcpTelemetry",
         descKey: "settings.mcp.scopeMcpTelemetryDesc",
+        icon: ScrollText,
       },
     ],
   },
 ] as const;
+
+const ACCESS_LEVELS: readonly DomainAccess[] = ["off", "read", "write"];
+
+function domainAccess(value: unknown): DomainAccess {
+  return value === "off" || value === "read" || value === "write" ? value : "write";
+}
 
 export function McpSettings() {
   const { t } = useTranslation();
@@ -183,33 +231,103 @@ export function McpSettings() {
                   {t("settings.mcp.scopesDesc")}
                 </CardDescription>
               </CardHeader>
-              <CardContent className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-                {SCOPE_GROUPS.map((group) => (
-                  <div key={group.id} className="space-y-2.5">
-                    <div className="px-0.5 text-xs font-medium text-muted-foreground">
-                      {t(group.titleKey)}
+              <CardContent className="space-y-6">
+                {SCOPE_GROUPS.map((group) => {
+                  const GroupIcon = group.icon;
+                  return (
+                    <div key={group.id} className="space-y-2">
+                      <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+                        <GroupIcon className="size-3.5 shrink-0" />
+                        <span>{t(group.titleKey)}</span>
+                      </div>
+                      <div className="divide-y divide-border/70 rounded-xl border border-border/80">
+                        {group.items.map((item) => {
+                          const ItemIcon = item.icon;
+                          const level = domainAccess(settings[item.accessKey]);
+                          const secrets = "secrets" in item ? item.secrets : undefined;
+                          return (
+                            <div key={item.accessKey}>
+                              <div className="flex flex-col gap-2.5 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+                                <div className="flex min-w-0 flex-1 items-center gap-3">
+                                  <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted/60 text-muted-foreground">
+                                    <ItemIcon className="size-4" />
+                                  </span>
+                                  <div className="min-w-0 space-y-0.5">
+                                    <Label className="text-sm font-medium">{t(item.labelKey)}</Label>
+                                    <p className="text-xs text-muted-foreground">{t(item.descKey)}</p>
+                                  </div>
+                                </div>
+                                <div
+                                  role="radiogroup"
+                                  aria-label={t("settings.mcp.accessLevelAria", { name: t(item.labelKey) })}
+                                  className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-muted/50 p-0.5"
+                                >
+                                  {ACCESS_LEVELS.map((option) => {
+                                    const active = level === option;
+                                    return (
+                                      <button
+                                        key={option}
+                                        type="button"
+                                        role="radio"
+                                        aria-checked={active}
+                                        onClick={() => {
+                                          setSettings({
+                                            ...settings,
+                                            [item.accessKey]: option,
+                                            ...(option === "write" || !("secrets" in item)
+                                              ? {}
+                                              : { [item.secrets.writeKey]: false }),
+                                          });
+                                        }}
+                                        className={
+                                          "h-7 rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none " +
+                                          (active
+                                            ? "bg-background text-foreground shadow-xs"
+                                            : "text-muted-foreground hover:text-foreground")
+                                        }
+                                      >
+                                        {t(`settings.mcp.accessLevel.${option}`)}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                              {secrets && level !== "off" ? (
+                                <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-border/50 bg-muted/20 px-3.5 py-2.5 sm:ps-[3.25rem]">
+                                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                                    <KeyRound className="size-3.5 shrink-0" />
+                                    <span>{t(secrets.labelKey)}</span>
+                                  </div>
+                                  <label className="ms-auto flex cursor-pointer items-center gap-2 text-xs select-none">
+                                    <span className="text-muted-foreground">{t("settings.mcp.secretRead")}</span>
+                                    <Switch
+                                      size="sm"
+                                      checked={settings[secrets.readKey]}
+                                      onCheckedChange={(checked) => {
+                                        setSettings({ ...settings, [secrets.readKey]: checked });
+                                      }}
+                                    />
+                                  </label>
+                                  <label className="flex cursor-pointer items-center gap-2 text-xs select-none">
+                                    <span className="text-muted-foreground">{t("settings.mcp.secretWrite")}</span>
+                                    <Switch
+                                      size="sm"
+                                      disabled={level !== "write"}
+                                      checked={level === "write" && settings[secrets.writeKey]}
+                                      onCheckedChange={(checked) => {
+                                        setSettings({ ...settings, [secrets.writeKey]: checked });
+                                      }}
+                                    />
+                                  </label>
+                                </div>
+                              ) : null}
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
-                    <div className="space-y-2">
-                      {group.items.map(({ key, labelKey, descKey }) => (
-                        <div
-                          key={key}
-                          className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5"
-                        >
-                          <div className="min-w-0 space-y-0.5">
-                            <Label className="text-sm">{t(labelKey)}</Label>
-                            <p className="text-xs text-muted-foreground">{t(descKey)}</p>
-                          </div>
-                          <Switch
-                            checked={settings[key]}
-                            onCheckedChange={(v) => {
-                              setSettings({ ...settings, [key]: v });
-                            }}
-                          />
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </CardContent>
             </Card>
 
@@ -238,48 +356,13 @@ export function McpSettings() {
 
                 <div className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5">
                   <div className="min-w-0 space-y-0.5">
-                    <Label>{t("settings.mcp.redactSecrets")}</Label>
-                    <p className="text-xs text-muted-foreground">
-                      {t("settings.mcp.redactSecretsDesc")}
-                    </p>
-                  </div>
-                  <Switch
-                    checked={settings.redactSecrets}
-                    onCheckedChange={(v) => {
-                      setSettings({ ...settings, redactSecrets: v });
-                    }}
-                  />
-                </div>
-
-                <div className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5">
-                  <div className="min-w-0 space-y-0.5">
-                    <Label>{t("settings.mcp.allowWrites")}</Label>
-                    <p className="text-xs text-muted-foreground">
-                      {t("settings.mcp.allowWritesDesc")}
-                    </p>
-                  </div>
-                  <Switch
-                    checked={settings.allowWriteOperations}
-                    onCheckedChange={(v) => {
-                      setSettings({
-                        ...settings,
-                        allowWriteOperations: v,
-                        allowDestructiveOperations: v ? settings.allowDestructiveOperations : false,
-                      });
-                    }}
-                  />
-                </div>
-
-                <div className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5">
-                  <div className="min-w-0 space-y-0.5">
                     <Label>{t("settings.mcp.allowDestructive")}</Label>
                     <p className="text-xs text-muted-foreground">
                       {t("settings.mcp.allowDestructiveDesc")}
                     </p>
                   </div>
                   <Switch
-                    disabled={!settings.allowWriteOperations}
-                    checked={settings.allowWriteOperations && settings.allowDestructiveOperations}
+                    checked={settings.allowDestructiveOperations}
                     onCheckedChange={(v) => {
                       setSettings({ ...settings, allowDestructiveOperations: v });
                     }}
