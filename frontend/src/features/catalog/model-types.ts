@@ -38,7 +38,7 @@ export const MODEL_TYPE_META: Record<ModelType, ModelTypeMeta> = {
     allowsStreaming: true,
     textClass: "text-blue-600 dark:text-blue-400",
     activeTabClass:
-      "border-blue-500/40 bg-blue-500/10 text-blue-800 dark:text-blue-300",
+      "border-blue-500/40 bg-blue-500/10 text-blue-700 dark:text-blue-300",
     dotClass: "bg-blue-500",
     sampleBody: (model) => ({
       model,
@@ -52,10 +52,10 @@ export const MODEL_TYPE_META: Record<ModelType, ModelTypeMeta> = {
     endpointSuffix: "/v1/rerank",
     defaultUpstreamSuffix: "/rerank",
     allowsStreaming: false,
-    textClass: "text-amber-700 dark:text-amber-400",
+    textClass: "text-amber-600 dark:text-amber-400",
     activeTabClass:
-      "border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300",
-    dotClass: "bg-amber-600",
+      "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+    dotClass: "bg-amber-500",
     sampleBody: (model) => ({
       model,
       query: "How does Linguist handle failover across rerank providers?",
@@ -72,10 +72,10 @@ export const MODEL_TYPE_META: Record<ModelType, ModelTypeMeta> = {
     endpointSuffix: "/v1/embeddings",
     defaultUpstreamSuffix: "/embeddings",
     allowsStreaming: false,
-    textClass: "text-emerald-700 dark:text-emerald-400",
+    textClass: "text-emerald-600 dark:text-emerald-400",
     activeTabClass:
-      "border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300",
-    dotClass: "bg-emerald-600",
+      "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+    dotClass: "bg-emerald-500",
     sampleBody: (model) => ({
       model,
       input: ["Linguist multi-model gateway", "Semantic search vector embedding"],
@@ -87,9 +87,9 @@ export const MODEL_TYPE_META: Record<ModelType, ModelTypeMeta> = {
     endpointSuffix: "/v1/decisions",
     defaultUpstreamSuffix: "/decisions",
     allowsStreaming: false,
-    textClass: "text-purple-700 dark:text-purple-400",
+    textClass: "text-purple-600 dark:text-purple-400",
     activeTabClass:
-      "border-purple-500/40 bg-purple-500/10 text-purple-800 dark:text-purple-300",
+      "border-purple-500/40 bg-purple-500/10 text-purple-700 dark:text-purple-300",
     dotClass: "bg-purple-500",
     sampleBody: (model) => ({
       model,
@@ -103,9 +103,9 @@ export const MODEL_TYPE_META: Record<ModelType, ModelTypeMeta> = {
     endpointSuffix: "/v1/images/generations",
     defaultUpstreamSuffix: "/images/generations",
     allowsStreaming: false,
-    textClass: "text-pink-700 dark:text-pink-400",
+    textClass: "text-pink-600 dark:text-pink-400",
     activeTabClass:
-      "border-pink-500/40 bg-pink-500/10 text-pink-800 dark:text-pink-300",
+      "border-pink-500/40 bg-pink-500/10 text-pink-700 dark:text-pink-300",
     dotClass: "bg-pink-500",
     sampleBody: (model) => ({
       model,

@@ -104,9 +104,9 @@ function formatLogAmount(amount: string): string {
 }
 
 function ttftColorClass(ttftMs: number): string {
-  if (ttftMs <= 350) return "text-emerald-700 dark:text-emerald-400";
-  if (ttftMs <= 1200) return "text-amber-700 dark:text-amber-400";
-  return "text-red-700 dark:text-red-400";
+  if (ttftMs <= 350) return "text-emerald-600 dark:text-emerald-400";
+  if (ttftMs <= 1200) return "text-amber-600 dark:text-amber-400";
+  return "text-red-600 dark:text-red-400";
 }
 
 interface RequestEntity {
@@ -299,7 +299,7 @@ export function RequestsTable({
         cell: ({ row: { original: { attemptIndex, hasRetries } } }) =>
           attemptIndex > 1 || (attemptIndex === 1 && hasRetries) ? (
             <div className="text-center">
-              <span className="mono inline-block rounded bg-violet-500/10 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-violet-800 dark:text-violet-300">
+              <span className="mono inline-block rounded bg-violet-500/10 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-violet-700 dark:text-violet-300">
                 #{attemptIndex}
               </span>
             </div>
@@ -389,8 +389,8 @@ export function RequestsTable({
                 <div tabIndex={0} className="flex w-fit items-center gap-1.5 sm:gap-3 tabular-nums">
                   <span className="mono text-sm font-semibold">{item.tokenSource === "fallback_estimated" ? "≈" : ""}{formatInteger(item.totalTokens)}</span>
                   <span className="mono flex flex-col text-[10px] leading-4 text-muted-foreground">
-                    <span className="text-sky-700 dark:text-sky-400">↑ {formatInteger(item.inputTokens)}</span>
-                    <span className="text-emerald-700 dark:text-emerald-400">↓ {formatInteger(item.outputTokens)}</span>
+                    <span className="text-sky-600 dark:text-sky-400">↑ {formatInteger(item.inputTokens)}</span>
+                    <span className="text-emerald-600 dark:text-emerald-400">↓ {formatInteger(item.outputTokens)}</span>
                   </span>
                 </div>
               </TooltipTrigger>

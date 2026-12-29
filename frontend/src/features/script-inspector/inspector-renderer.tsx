@@ -113,7 +113,7 @@ function LabelWithTooltip({ label, tooltip }: { label: string; tooltip?: string 
       {tooltip ? (
         <Tooltip>
           <TooltipTrigger asChild>
-            <span className="inline-flex cursor-help text-muted-foreground hover:text-foreground">
+            <span className="inline-flex cursor-help text-muted-foreground/75 hover:text-foreground">
               <Info className="size-3" />
             </span>
           </TooltipTrigger>
@@ -335,7 +335,7 @@ function renderControlLeaf(node: UiControlNode, rowDisabled: boolean, rctx: Rend
           <span>{fieldErr}</span>
         </p>
       ) : fieldWarn ? (
-        <p className="flex items-center gap-1 text-[11px] text-amber-700 dark:text-amber-400">
+        <p className="flex items-center gap-1 text-[11px] text-amber-600 dark:text-amber-400">
           <AlertTriangle className="size-3 shrink-0" />
           <span>{fieldWarn}</span>
         </p>
@@ -452,8 +452,8 @@ function TabsBlock({ node, rctx }: { node: UiTabsNode; rctx: RenderContext }) {
         className={cn(
           "flex flex-wrap items-center gap-1",
           node.variant === "underline"
-            ? "border-b border-border pb-0"
-            : "rounded-lg border border-border bg-muted/40 p-0.5",
+            ? "border-b border-border/70 pb-0"
+            : "rounded-lg border border-border/80 bg-muted/40 p-0.5",
         )}
       >
         {node.tabs.map((tab) => {
@@ -571,9 +571,9 @@ function RepeaterBlock({ node, rctx }: { node: UiRepeaterNode; rctx: RenderConte
         {node.items.map((item) => (
           <div
             key={`${node.key}[${item.index}]`}
-            className="space-y-2.5 rounded-lg border border-border bg-background/65 p-3"
+            className="space-y-2.5 rounded-lg border border-border/75 bg-background/65 p-3"
           >
-            <div className="flex items-center justify-between gap-2 border-b border-border pb-1.5">
+            <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-1.5">
               <span className="text-[11px] font-medium text-muted-foreground">
                 {node.itemLabel
                   ? `${node.itemLabel} #${item.index + 1}`
@@ -833,7 +833,7 @@ function InspectorModalDialog({
         </DialogHeader>
         <pre
           className={cn(
-            "max-h-[55vh] overflow-auto rounded-lg border border-border bg-muted/40 p-3 text-xs whitespace-pre-wrap break-words",
+            "max-h-[55vh] overflow-auto rounded-lg border border-border/80 bg-muted/40 p-3 text-xs whitespace-pre-wrap break-words",
             (modal.format === "json" || modal.format === "code") && "mono",
           )}
         >
@@ -1025,7 +1025,7 @@ export function ScriptInspectorRenderer({
             <Skeleton className="h-24 w-full rounded-xl" />
           </div>
         ) : groups.length === 0 && !inspector.runtimeError ? (
-          <div className="rounded-xl border border-dashed border-border bg-muted/20 px-4 py-5 text-center text-xs text-muted-foreground">
+          <div className="rounded-xl border border-dashed border-border/80 bg-muted/20 px-4 py-5 text-center text-xs text-muted-foreground">
             {t("scriptInspector.emptyGroups")}
           </div>
         ) : (

@@ -183,7 +183,7 @@ export function HealthSettings() {
               </div>
 
               {modelReleasing ? (
-                <p className="text-xs text-amber-700 dark:text-amber-400">
+                <p className="text-xs text-amber-600 dark:text-amber-400">
                   {t("settings.health.releasingHint", { count: modelData.suspended })}
                 </p>
               ) : null}
@@ -313,7 +313,7 @@ export function HealthSettings() {
               </div>
 
               {mcpReleasing ? (
-                <p className="text-xs text-amber-700 dark:text-amber-400">
+                <p className="text-xs text-amber-600 dark:text-amber-400">
                   {t("settings.health.mcpReleasingHint", { count: mcpData.suspended })}
                 </p>
               ) : null}

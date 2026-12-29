@@ -38,7 +38,7 @@ export function AccountSettings() {
               </div>
             </div>
             <Badge variant="secondary" className="gap-1">
-              <ShieldCheck className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+              <ShieldCheck className="size-3.5 text-emerald-500" />
               {t("settings.account.authenticated")}
             </Badge>
           </CardHeader>

@@ -38,12 +38,12 @@ const SYNC_ID = "monitoring-errors";
 
 function statusBadgeClass(code: number): string {
   if (code === 429) {
-    return "border-amber-500/35 bg-amber-500/12 text-amber-800 dark:text-amber-400";
+    return "border-amber-500/35 bg-amber-500/12 text-amber-600 dark:text-amber-400";
   }
   if (code >= 500 || code < 200) {
-    return "border-rose-500/35 bg-rose-500/12 text-rose-800 dark:text-rose-400";
+    return "border-rose-500/35 bg-rose-500/12 text-rose-600 dark:text-rose-400";
   }
-  return "border-indigo-500/35 bg-indigo-500/12 text-indigo-800 dark:text-indigo-400";
+  return "border-indigo-500/35 bg-indigo-500/12 text-indigo-600 dark:text-indigo-400";
 }
 
 export function ErrorsView({

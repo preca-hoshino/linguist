@@ -52,9 +52,9 @@ function ClientIcon({ snippet, size = 16 }: { snippet: ClientSnippet; size?: num
     return <Terminal style={{ width: size, height: size }} className="shrink-0 text-muted-foreground" />;
   }
   if (snippet.iconKind === "chatbox") {
-    return <MessageSquareText style={{ width: size, height: size }} className="shrink-0 text-sky-600 dark:text-sky-400" />;
+    return <MessageSquareText style={{ width: size, height: size }} className="shrink-0 text-sky-500" />;
   }
-  return <Code2 style={{ width: size, height: size }} className="shrink-0 text-blue-600 dark:text-blue-400" />;
+  return <Code2 style={{ width: size, height: size }} className="shrink-0 text-blue-500" />;
 }
 
 function TimelineStep({
@@ -81,7 +81,7 @@ function TimelineStep({
           className={cn(
             "flex size-6 shrink-0 items-center justify-center rounded-full border text-[11px] font-semibold transition-colors",
             done
-              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-800 dark:text-emerald-400"
+              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
               : active
                 ? "border-primary bg-primary text-primary-foreground shadow-xs"
                 : "border-border bg-muted/40 text-muted-foreground",
@@ -94,7 +94,7 @@ function TimelineStep({
             aria-hidden="true"
             className={cn(
               "mt-1.5 w-px flex-1",
-              done ? "bg-emerald-500/35" : "bg-border",
+              done ? "bg-emerald-500/35" : "bg-border/80",
             )}
           />
         ) : null}
@@ -149,7 +149,7 @@ function ClientIntegrationPanel({
 
   if (!active) {
     return (
-      <div className="rounded-xl border border-dashed border-border bg-muted/15 px-4 py-6 text-center text-xs text-muted-foreground">
+      <div className="rounded-xl border border-dashed border-border/80 bg-muted/15 px-4 py-6 text-center text-xs text-muted-foreground">
         {emptyHint}
       </div>
     );
@@ -174,7 +174,7 @@ function ClientIntegrationPanel({
         emptyText={emptyHint}
       />
 
-      <div className="overflow-hidden rounded-xl border border-border bg-zinc-950 text-zinc-100 shadow-xs dark:bg-zinc-900/90">
+      <div className="overflow-hidden rounded-xl border border-border/80 bg-zinc-950 text-zinc-100 shadow-xs dark:bg-zinc-900/90">
         <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-white/[0.03] px-3 py-2">
           <div className="flex min-w-0 items-center gap-2">
             <ClientIcon snippet={active} size={14} />
@@ -548,7 +548,7 @@ export function QuickConnectDrawer({
         showCloseButton={false}
         className="flex h-full w-full flex-col gap-0 p-0 sm:max-w-xl md:max-w-[640px]"
       >
-        <SheetHeader className="border-b border-border px-5 py-4 text-start">
+        <SheetHeader className="border-b border-border/75 px-5 py-4 text-start">
           <div className="flex items-center gap-3">
             <Zap className="size-5 shrink-0 text-primary" />
             <div className="min-w-0 flex-1">
@@ -574,7 +574,7 @@ export function QuickConnectDrawer({
           <div
             role="tablist"
             aria-label={t("quickConnect.domainAria")}
-            className="mt-3 grid grid-cols-2 gap-1 rounded-lg border border-border bg-muted/40 p-1"
+            className="mt-3 grid grid-cols-2 gap-1 rounded-lg border border-border/80 bg-muted/40 p-1"
           >
             <button
               type="button"
@@ -586,7 +586,7 @@ export function QuickConnectDrawer({
               className={cn(
                 "inline-flex h-8 items-center justify-center gap-1.5 rounded-md text-xs font-medium transition-all",
                 domain === "model"
-                  ? "bg-background text-foreground shadow-xs ring-1 ring-border"
+                  ? "bg-background text-foreground shadow-xs ring-1 ring-border/70"
                   : "text-muted-foreground hover:text-foreground",
               )}
             >
@@ -603,7 +603,7 @@ export function QuickConnectDrawer({
               className={cn(
                 "inline-flex h-8 items-center justify-center gap-1.5 rounded-md text-xs font-medium transition-all",
                 domain === "mcp"
-                  ? "bg-background text-foreground shadow-xs ring-1 ring-border"
+                  ? "bg-background text-foreground shadow-xs ring-1 ring-border/70"
                   : "text-muted-foreground hover:text-foreground",
               )}
             >
@@ -751,7 +751,7 @@ export function QuickConnectDrawer({
                     emptyText={t("quickConnect.emptyOptions")}
                   />
                 ) : (
-                  <div className="rounded-xl border border-dashed border-border bg-muted/15 px-4 py-4 text-xs text-muted-foreground">
+                  <div className="rounded-xl border border-dashed border-border/80 bg-muted/15 px-4 py-4 text-xs text-muted-foreground">
                     {t("quickConnect.mcp.selectEndpointHint")}
                   </div>
                 )}

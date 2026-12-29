@@ -62,12 +62,12 @@ function ScriptSemanticIcon({ code, enabled }: { code: string; enabled: boolean 
   const Icon = scriptHookIcon(hook);
 
   return (
-    <span className="relative flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-background/80 text-muted-foreground">
+    <span className="relative flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-background/80 text-muted-foreground">
       <Icon className="size-4" />
       <span
         className={cn(
           "absolute -end-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-background",
-          enabled ? "bg-emerald-600" : "bg-muted-foreground/60",
+          enabled ? "bg-emerald-500" : "bg-muted-foreground/50",
         )}
       />
     </span>
@@ -160,7 +160,7 @@ export function CatalogScriptsPane({
       />
 
       {/* Left Minimal Script List */}
-      <aside className="relative flex w-full shrink-0 flex-col border-b border-border bg-muted/20 lg:w-[272px] lg:border-e lg:border-b-0">
+      <aside className="relative flex w-full shrink-0 flex-col border-b border-border/80 bg-muted/20 lg:w-[272px] lg:border-e lg:border-b-0">
         {fileDragOver ? (
           <div className="pointer-events-none absolute inset-2 z-20 flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-primary bg-background/90 text-center">
             <Upload className="mb-1.5 size-5 text-primary" />
@@ -170,7 +170,7 @@ export function CatalogScriptsPane({
         ) : null}
 
         {/* Left Toolbar */}
-        <div className="flex items-center justify-between gap-2 border-b border-border px-3.5 py-2.5">
+        <div className="flex items-center justify-between gap-2 border-b border-border/70 px-3.5 py-2.5">
           <div className="flex items-center gap-2">
             <span className="text-xs font-semibold tracking-wide text-foreground">{t("catalogExtras.scriptsPane.chainTitle")}</span>
             <Badge variant="secondary" className="mono h-5 px-1.5 text-[11px]">
@@ -180,7 +180,7 @@ export function CatalogScriptsPane({
 
           <div className="flex items-center gap-1">
             {/* New Script Split Button */}
-            <div className="inline-flex items-center rounded-md border border-border bg-background/70">
+            <div className="inline-flex items-center rounded-md border border-border/70 bg-background/70">
               <Button
                 type="button"
                 variant="ghost"
@@ -210,7 +210,7 @@ export function CatalogScriptsPane({
               type="button"
               variant="outline"
               size="icon"
-              className="size-7 border-border bg-background/70"
+              className="size-7 border-border/70 bg-background/70"
               title={t("catalogExtras.scriptsPane.uploadTooltip")}
               aria-label={t("catalogExtras.scriptsPane.uploadAria")}
               onClick={() => {
@@ -227,7 +227,7 @@ export function CatalogScriptsPane({
           {scripts.length === 0 ? (
             <div className="flex h-full min-h-[120px] flex-col items-center justify-center gap-1.5 px-3 py-6 text-center">
               <p className="text-xs font-medium text-muted-foreground">{t("catalogExtras.scriptsPane.noScripts")}</p>
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-[11px] text-muted-foreground/80">
                 {t("catalogExtras.scriptsPane.noScriptsHint")}
               </p>
             </div>
@@ -366,7 +366,7 @@ export function CatalogScriptsPane({
       <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
         {!activeScript ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
-            <div className="flex size-12 items-center justify-center rounded-2xl border border-border bg-muted/30">
+            <div className="flex size-12 items-center justify-center rounded-2xl border border-border/80 bg-muted/30">
               <Code2 className="size-6 text-muted-foreground" />
             </div>
             <div className="space-y-1">
@@ -405,7 +405,7 @@ export function CatalogScriptsPane({
         ) : (
           <>
             {/* Editor Metadata Topbar */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/15 px-4 py-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 bg-muted/15 px-4 py-2.5">
               <div className="flex min-w-0 flex-1 items-center gap-2.5">
                 <Input
                   className="h-8 min-w-[120px] flex-1 max-w-[210px] bg-background/85 text-xs font-medium"
@@ -419,7 +419,7 @@ export function CatalogScriptsPane({
                 <div className="flex h-8 min-w-[160px] max-w-[270px] flex-1 items-center gap-1.5">
                   <div
                     className={cn(
-                      "flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md border bg-background/85 px-2 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/70",
+                      "flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md border bg-background/85 px-2 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20",
                       activeError?.slug ? "border-destructive" : "border-input",
                     )}
                   >
@@ -467,7 +467,7 @@ export function CatalogScriptsPane({
                     className={cn(
                       "h-8 gap-1.5 px-2 text-xs shadow-none",
                       activeScript.enabled
-                        ? "bg-emerald-500/10 text-emerald-800 hover:bg-emerald-500/15 hover:text-emerald-800 dark:text-emerald-400 dark:hover:text-emerald-400"
+                        ? "bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/15 hover:text-emerald-600 dark:text-emerald-400 dark:hover:text-emerald-400"
                         : "text-muted-foreground hover:text-foreground",
                     )}
                     aria-pressed={activeScript.enabled}

@@ -240,7 +240,7 @@ export function McpSettings() {
                         <GroupIcon className="size-3.5 shrink-0" />
                         <span>{t(group.titleKey)}</span>
                       </div>
-                      <div className="divide-y divide-border rounded-xl border border-border">
+                      <div className="divide-y divide-border/70 rounded-xl border border-border/80">
                         {group.items.map((item) => {
                           const ItemIcon = item.icon;
                           const level = domainAccess(settings[item.accessKey]);
@@ -293,7 +293,7 @@ export function McpSettings() {
                                 </div>
                               </div>
                               {secrets && level !== "off" ? (
-                                <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-border bg-muted/20 px-3.5 py-2.5 sm:ps-[3.25rem]">
+                                <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-border/50 bg-muted/20 px-3.5 py-2.5 sm:ps-[3.25rem]">
                                   <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                                     <KeyRound className="size-3.5 shrink-0" />
                                     <span>{t(secrets.labelKey)}</span>

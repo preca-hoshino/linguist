@@ -107,7 +107,7 @@ export function AvailabilityAction({ item, busy, toggle, footer = false }: {
   const disabled = busy || (item.enabled && item.id.startsWith("prv_") && !circuit);
   const onClick = suspended ? () => void resume() : toggle;
   const content = <>
-    {disable ? <Ban className="size-4 text-amber-700 dark:text-amber-400" /> : <CheckCircle2 className="size-4 text-emerald-700 dark:text-emerald-400" />}
+    {disable ? <Ban className="size-4 text-amber-600 dark:text-amber-400" /> : <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400" />}
     <span>{t(disable ? "catalog.actions.disable" : "catalog.actions.enable")}</span>
   </>;
   return footer ? <Button type="button" variant="ghost" size="sm" className="h-7 gap-1.5 px-2 text-xs" disabled={disabled} onClick={onClick}>{content}</Button>
@@ -127,7 +127,7 @@ export function CircuitBadge({ id, enabled }: { id: string; enabled: boolean }) 
   </div>;
   return <Popover><Tooltip>
     <TooltipTrigger asChild><PopoverTrigger asChild>
-      <button type="button" className="inline-flex items-center gap-1.5 rounded-full bg-orange-500/10 px-2 py-0.5 text-xs font-medium text-orange-800 dark:text-orange-300"><CirclePause className="size-3.5" />{t("catalogExtras.health.circuitOpen")}</button>
+      <button type="button" className="inline-flex items-center gap-1.5 rounded-full bg-orange-500/10 px-2 py-0.5 text-xs font-medium text-orange-700 dark:text-orange-300"><CirclePause className="size-3.5" />{t("catalogExtras.health.circuitOpen")}</button>
     </PopoverTrigger></TooltipTrigger>
     <TooltipContent className="max-w-64">{info}</TooltipContent>
   </Tooltip><PopoverContent className="space-y-3">{info}
@@ -136,7 +136,7 @@ export function CircuitBadge({ id, enabled }: { id: string; enabled: boolean }) 
 }
 
 function color(b: Bucket | undefined, provider: boolean) {
-  if (!b?.total) return "bg-muted-foreground/40";
+  if (!b?.total) return "bg-muted-foreground/20";
   const rate = b.healthy / b.total;
   const good = "bg-teal-600/80 dark:bg-teal-400/75";
   const warning = "bg-amber-500/80 dark:bg-amber-400/75";

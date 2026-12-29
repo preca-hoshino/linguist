@@ -220,7 +220,7 @@ export function RoutingView({ data, loading }: RoutingViewProps) {
                       <MonitoringModelCell entity={source} />
                     </div>
                     <div className="hidden items-center justify-center sm:flex" aria-hidden="true">
-                      <ArrowRight className="size-4 text-muted-foreground" />
+                      <ArrowRight className="size-4 text-muted-foreground/75" />
                     </div>
                     <div className="min-w-0">
                       <MonitoringModelCell entity={target} />

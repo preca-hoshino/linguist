@@ -144,7 +144,7 @@ export function SelectControl({
         </div>
         <PopoverContent
           align="start"
-          className="w-(--radix-popover-trigger-width) min-w-[220px] rounded-xl border border-border bg-popover p-1.5 shadow-xl"
+          className="w-(--radix-popover-trigger-width) min-w-[220px] rounded-xl border border-border/80 bg-popover p-1.5 shadow-xl"
         >
           <div className="mb-1.5 flex items-center gap-1.5 rounded-md border border-input bg-background/80 px-2">
             <Search className="size-3.5 text-muted-foreground" />
@@ -265,7 +265,7 @@ export function RadioControl({
       <div
         role="radiogroup"
         className={cn(
-          "inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-border bg-muted/40 p-0.5",
+          "inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-border/80 bg-muted/40 p-0.5",
           node.orientation === "vertical" && "flex-col items-stretch",
         )}
       >
@@ -392,7 +392,7 @@ export function MultiSelectControl({
       </PopoverTrigger>
       <PopoverContent
         align="start"
-        className="w-(--radix-popover-trigger-width) min-w-[220px] rounded-xl border border-border bg-popover p-1.5 shadow-xl"
+        className="w-(--radix-popover-trigger-width) min-w-[220px] rounded-xl border border-border/80 bg-popover p-1.5 shadow-xl"
       >
         <div className="max-h-56 space-y-0.5 overflow-y-auto">
           {options.map((opt) => {

@@ -358,7 +358,7 @@ export function ContributionWall({
               return (
                 <div className="mono text-[11px]">
                   {t("dashboard.wall.costAmount", { amount: costText || "—" })}
-                  {costDay.wallAmount == null ? <div className="mt-1 font-sans text-amber-700 dark:text-amber-400">{t("monitoring.fx.unavailableDay")}</div> : null}
+                  {costDay.wallAmount == null ? <div className="mt-1 font-sans text-amber-600 dark:text-amber-400">{t("monitoring.fx.unavailableDay")}</div> : null}
                 </div>
               );
             })()

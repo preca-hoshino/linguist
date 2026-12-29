@@ -278,7 +278,7 @@ export function IconPickerPopover({
           <DialogContent
             showCloseButton={false}
             data-icon-picker-modal="true"
-            className="z-[60] flex w-[min(94vw,560px)] max-w-[min(94vw,560px)] flex-col gap-0 overflow-hidden rounded-2xl border-border bg-popover/98 p-0 shadow-2xl backdrop-blur-md data-[state=closed]:animate-none"
+            className="z-[60] flex w-[min(94vw,560px)] max-w-[min(94vw,560px)] flex-col gap-0 overflow-hidden rounded-2xl border-border/80 bg-popover/98 p-0 shadow-2xl backdrop-blur-md data-[state=closed]:animate-none"
             onOpenAutoFocus={(event) => {
               event.preventDefault();
               searchInputRef.current?.focus();
@@ -308,7 +308,7 @@ export function IconPickerPopover({
             </DialogHeader>
 
             {/* Row 1: Standard Tabs for Icon Packs + Close Button */}
-            <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/20 px-4 pt-2 pb-1.5">
+            <div className="flex items-center justify-between gap-2 border-b border-border/70 bg-muted/20 px-4 pt-2 pb-1.5">
               <Tabs
                 value={activePack?.id ?? activePackId}
                 onValueChange={(pack) => { setActivePackId(pack); setUploadOpen(false); }}
@@ -365,7 +365,7 @@ export function IconPickerPopover({
             ) : (
               <>
             {/* Row 2: Search Box + Pack-specific Variant Filter */}
-            <div className="flex items-center gap-2 border-b border-border px-4 py-2.5">
+            <div className="flex items-center gap-2 border-b border-border/60 px-4 py-2.5">
               <div className="relative flex min-w-0 flex-1 items-center">
                 <Search className="pointer-events-none absolute start-2.5 size-3.5 text-muted-foreground" />
                 <Input
@@ -375,7 +375,7 @@ export function IconPickerPopover({
                     setQuery(e.target.value);
                   }}
                   placeholder={t("catalogExtras.iconPicker.searchPlaceholder")}
-                  className="h-8.5 border-border bg-background/80 ps-8 pe-7 text-xs"
+                  className="h-8.5 border-border/70 bg-background/80 ps-8 pe-7 text-xs"
                 />
                 {query ? (
                   <button
@@ -401,7 +401,7 @@ export function IconPickerPopover({
                     setFilterMode(v as IconFilterMode);
                   }}
                 >
-                  <SelectTrigger className="h-8.5 w-[108px] shrink-0 border-border bg-background/80 px-2.5 text-xs">
+                  <SelectTrigger className="h-8.5 w-[108px] shrink-0 border-border/70 bg-background/80 px-2.5 text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent
@@ -532,7 +532,7 @@ export function IconPickerPopover({
             )}
 
             {/* Footer Micro Status */}
-            <div className="flex items-center justify-between border-t border-border bg-muted/20 px-4 py-2 text-[11px] text-muted-foreground">
+            <div className="flex items-center justify-between border-t border-border/60 bg-muted/20 px-4 py-2 text-[11px] text-muted-foreground">
               <span className="mono truncate">
                 {value.trim()
                   ? t("catalogExtras.iconPicker.selected", { slug: value.trim() })

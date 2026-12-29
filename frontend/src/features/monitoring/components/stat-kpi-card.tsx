@@ -11,15 +11,15 @@ const VALUE_TONE_CLASS: Record<StatTone, string> = {
   default: "text-foreground",
   blue: "text-foreground",
   green: "text-foreground",
-  amber: "text-amber-700 dark:text-amber-400",
-  red: "text-rose-700 dark:text-rose-400",
+  amber: "text-amber-600 dark:text-amber-400",
+  red: "text-rose-600 dark:text-rose-400",
 };
 
 const PROGRESS_TONE_CLASS: Record<StatTone, string> = {
   default: "bg-foreground/75",
   blue: "bg-blue-500 dark:bg-blue-400",
-  green: "bg-emerald-600 dark:bg-emerald-400",
-  amber: "bg-amber-600 dark:bg-amber-400",
+  green: "bg-emerald-500 dark:bg-emerald-400",
+  amber: "bg-amber-500 dark:bg-amber-400",
   red: "bg-rose-500 dark:bg-rose-400",
 };
 
@@ -109,7 +109,7 @@ export function StatKpiCard({
               <TooltipTrigger asChild>
                 <button
                   type="button"
-                  className="shrink-0 text-muted-foreground transition-colors hover:text-foreground"
+                  className="shrink-0 text-muted-foreground/75 transition-colors hover:text-foreground"
                   aria-label={helpText}
                 >
                   <HelpCircle className="size-3.5" />

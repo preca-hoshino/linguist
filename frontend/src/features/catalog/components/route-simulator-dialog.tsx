@@ -72,10 +72,10 @@ function AttemptPreviewCard({
     <div
       className={cn(
         "overflow-hidden rounded-xl border bg-card/60 shadow-xs",
-        isPrimary ? "border-primary/35" : "border-border",
+        isPrimary ? "border-primary/35" : "border-border/80",
       )}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/20 px-3.5 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-muted/20 px-3.5 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
           <Badge
             variant={isPrimary ? "default" : "secondary"}
@@ -107,7 +107,7 @@ function AttemptPreviewCard({
 
       <div className="space-y-2.5 p-3.5">
         {preview.url ? (
-          <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background/80 px-2.5 py-1.5">
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-background/80 px-2.5 py-1.5">
             <div className="flex min-w-0 items-center gap-2">
               <span className="mono shrink-0 text-[10px] font-semibold text-primary">POST</span>
               <code className="mono truncate text-[11px] text-foreground">{preview.url}</code>
@@ -120,7 +120,7 @@ function AttemptPreviewCard({
               aria-label={t("common.copy")}
               onClick={onCopyUrl}
             >
-              {copiedUrl ? <Check className="size-3 text-emerald-600 dark:text-emerald-400" /> : <Copy className="size-3" />}
+              {copiedUrl ? <Check className="size-3 text-emerald-500" /> : <Copy className="size-3" />}
             </Button>
           </div>
         ) : null}
@@ -136,7 +136,7 @@ function AttemptPreviewCard({
             <span>{preview.rejected.message}</span>
           </div>
         ) : preview.body ? (
-          <div className="overflow-hidden rounded-lg border border-border bg-zinc-950/95 text-zinc-100 dark:bg-zinc-900/90">
+          <div className="overflow-hidden rounded-lg border border-border/70 bg-zinc-950/95 text-zinc-100 dark:bg-zinc-900/90">
             <button
               type="button"
               onClick={() => {
@@ -360,7 +360,7 @@ export function RouteSimulatorDialog({
         showCloseButton={false}
         className="flex h-full w-full flex-col gap-0 p-0 sm:max-w-xl md:max-w-[640px]"
       >
-        <SheetHeader className="border-b border-border px-5 py-4 text-start">
+        <SheetHeader className="border-b border-border/75 px-5 py-4 text-start">
           <div className="flex items-center gap-3">
             <FlaskConical className="size-5 shrink-0 text-primary" />
             <div className="min-w-0 flex-1">
@@ -516,7 +516,7 @@ export function RouteSimulatorDialog({
                   </div>
                   {result.error ? <p className="text-xs">{result.error}</p> : null}
                   {result.validationWarning ? (
-                    <p className="flex items-center gap-1 text-xs text-amber-700 dark:text-amber-400">
+                    <p className="flex items-center gap-1 text-xs text-amber-600 dark:text-amber-400">
                       <AlertTriangle className="size-3.5 shrink-0" />
                       <span>{result.validationWarning}</span>
                     </p>
@@ -527,7 +527,7 @@ export function RouteSimulatorDialog({
               {/* Candidate Pool Isolation Stats */}
               {result.candidateStats ? (
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                  <div className="rounded-xl border border-border bg-card/55 px-3 py-2.5">
+                  <div className="rounded-xl border border-border/80 bg-card/55 px-3 py-2.5">
                     <div className="text-[11px] text-muted-foreground">
                       {t("catalogExtras.simulator.statMatching")}
                     </div>
@@ -535,7 +535,7 @@ export function RouteSimulatorDialog({
                       {result.candidateStats.matchingType}
                     </div>
                   </div>
-                  <div className="rounded-xl border border-border bg-card/55 px-3 py-2.5">
+                  <div className="rounded-xl border border-border/80 bg-card/55 px-3 py-2.5">
                     <div className="text-[11px] text-muted-foreground">
                       {t("catalogExtras.simulator.statIsolated")}
                     </div>
@@ -543,15 +543,15 @@ export function RouteSimulatorDialog({
                       {result.candidateStats.excludedByType}
                     </div>
                   </div>
-                  <div className="rounded-xl border border-border bg-card/55 px-3 py-2.5">
+                  <div className="rounded-xl border border-border/80 bg-card/55 px-3 py-2.5">
                     <div className="text-[11px] text-muted-foreground">
                       {t("catalogExtras.simulator.statSuspended")}
                     </div>
-                    <div className="mono mt-0.5 text-lg font-semibold tabular-nums text-amber-700 dark:text-amber-400">
+                    <div className="mono mt-0.5 text-lg font-semibold tabular-nums text-amber-600 dark:text-amber-400">
                       {result.candidateStats.excludedSuspended}
                     </div>
                   </div>
-                  <div className="rounded-xl border border-border bg-card/55 px-3 py-2.5">
+                  <div className="rounded-xl border border-border/80 bg-card/55 px-3 py-2.5">
                     <div className="text-[11px] text-muted-foreground">
                       {t("catalogExtras.simulator.statRulesChecked")}
                     </div>
@@ -573,7 +573,7 @@ export function RouteSimulatorDialog({
                       {result.trace.length}
                     </Badge>
                   </div>
-                  <div className="rounded-xl border border-border bg-card/45 p-3.5">
+                  <div className="rounded-xl border border-border/80 bg-card/45 p-3.5">
                     {result.trace.map((step, idx) => {
                       const isSelected = step.outcome === "selected";
                       const isRejected = step.outcome === "rejected";
@@ -585,7 +585,7 @@ export function RouteSimulatorDialog({
                               className={cn(
                                 "flex size-6 shrink-0 items-center justify-center rounded-full border",
                                 isSelected
-                                  ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-800 dark:text-emerald-400"
+                                  ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
                                   : isRejected
                                     ? "border-destructive/40 bg-destructive/15 text-destructive"
                                     : "border-border bg-muted/50 text-muted-foreground",
@@ -599,7 +599,7 @@ export function RouteSimulatorDialog({
                                 <SkipForward className="size-3.5" />
                               )}
                             </span>
-                            {!isLast ? <span aria-hidden="true" className="my-1 w-px flex-1 bg-border" /> : null}
+                            {!isLast ? <span aria-hidden="true" className="my-1 w-px flex-1 bg-border/80" /> : null}
                           </div>
                           <div className={cn("min-w-0 flex-1", !isLast && "pb-3.5")}>
                             <div className="flex flex-wrap items-center justify-between gap-2">

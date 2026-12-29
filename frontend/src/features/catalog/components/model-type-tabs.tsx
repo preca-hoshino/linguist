@@ -97,7 +97,7 @@ export function ModelTypeHorizontalTabs({
       role="tablist"
       aria-label={t("catalog.columns.modelType")}
       className={cn(
-        "flex w-full items-center gap-1 overflow-x-auto rounded-lg border border-border bg-muted/40 p-1",
+        "flex w-full items-center gap-1 overflow-x-auto rounded-lg border border-border/80 bg-muted/40 p-1",
         className,
       )}
     >
@@ -115,7 +115,7 @@ export function ModelTypeHorizontalTabs({
               className={cn(
                 "inline-flex shrink-0 flex-1 items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-all focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                 value === null
-                  ? "bg-background text-foreground shadow-xs ring-1 ring-border"
+                  ? "bg-background text-foreground shadow-xs ring-1 ring-border/70"
                   : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
                 disabled && "cursor-not-allowed opacity-60",
               )}
@@ -148,7 +148,7 @@ export function ModelTypeHorizontalTabs({
                 className={cn(
                   "inline-flex shrink-0 flex-1 items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-all focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                   active
-                    ? "bg-background text-foreground shadow-xs ring-1 ring-border"
+                    ? "bg-background text-foreground shadow-xs ring-1 ring-border/70"
                     : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
                   disabled && "cursor-not-allowed opacity-60",
                 )}

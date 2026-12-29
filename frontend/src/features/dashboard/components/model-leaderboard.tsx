@@ -345,7 +345,7 @@ export function ModelLeaderboard({
                     })}
                   />
 
-                  <div className="flex items-center justify-between gap-2 border-y border-border py-1.5">
+                  <div className="flex items-center justify-between gap-2 border-y border-border/50 py-1.5">
                     <Link
                       to={catalogDetailPath("providers", item.providerId)}
                       className="-mx-1.5 -my-0.5 inline-flex w-fit max-w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 py-0.5 transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -367,7 +367,7 @@ export function ModelLeaderboard({
                     <TooltipTrigger asChild>
                       <div className="flex cursor-default items-baseline justify-between gap-2">
                         <div className="flex items-baseline gap-2">
-                          <span className="mono text-base font-bold text-muted-foreground">
+                          <span className="mono text-base font-bold text-muted-foreground/60">
                             #{idx + 1}
                           </span>
                           <div className="flex items-baseline gap-1">
@@ -433,7 +433,7 @@ export function ModelLeaderboard({
                   key={`${item.providerId}/${item.modelId}`}
                   className="grid grid-cols-[28px_minmax(0,1.6fr)_auto_auto] items-center gap-3 rounded-lg border bg-muted/20 px-3 py-2 transition-colors hover:bg-muted/35 sm:grid-cols-[28px_minmax(0,1.5fr)_minmax(110px,0.9fr)_auto_auto] lg:grid-cols-[28px_minmax(210px,1.5fr)_minmax(130px,0.9fr)_minmax(120px,1.1fr)_116px_72px]"
                 >
-                  <span className="mono text-center text-sm font-bold text-muted-foreground">
+                  <span className="mono text-center text-sm font-bold text-muted-foreground/70">
                     #{idx + 1}
                   </span>
 

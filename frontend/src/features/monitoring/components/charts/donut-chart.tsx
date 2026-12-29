@@ -248,7 +248,7 @@ export function DonutChart({
                   style={{ backgroundColor: a.color }}
                 />
                 {a.icon ? (
-                  <span className="relative flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-background/60">
+                  <span className="relative flex size-7 shrink-0 items-center justify-center rounded-md border border-border/60 bg-background/60">
                     <LobeIcon slug={a.icon} label={a.label} size={16} />
                     {showParentBadge ? (
                       <span className="absolute -right-1 -bottom-1 flex size-3.5 items-center justify-center rounded-full border border-border bg-background shadow-xs">

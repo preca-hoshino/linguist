@@ -97,7 +97,7 @@ export function CatalogStatusBadge({ enabled }: { enabled: boolean }) {
       <span
         className={
           enabled
-            ? "size-1.5 rounded-full bg-emerald-600"
+            ? "size-1.5 rounded-full bg-emerald-500"
             : "size-1.5 rounded-full bg-muted-foreground/60"
         }
       />
@@ -153,7 +153,7 @@ export function ScriptChainSummary({
           </div>
         ))}
         {derivedHooks.length > 0 ? (
-          <div className="mono border-t border-border pt-1 text-[11px] opacity-80">
+          <div className="mono border-t border-border/40 pt-1 text-[11px] opacity-80">
             {derivedHooks.join(", ")}
           </div>
         ) : null}

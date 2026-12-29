@@ -479,7 +479,7 @@ export function IdentityCapsule({
   return (
     <section
       aria-label={t("mcpGateway.common.identityAria")}
-      className="rounded-xl border border-border bg-card/60 p-3.5 shadow-xs"
+      className="rounded-xl border border-border/80 bg-card/60 p-3.5 shadow-xs"
     >
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-[auto_1fr_1fr] sm:items-stretch">
         <div className="flex items-center gap-3 sm:block">
@@ -494,7 +494,7 @@ export function IdentityCapsule({
               className="group relative flex size-14 shrink-0 items-center justify-center rounded-xl bg-muted/40 transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             >
               <LobeIcon slug={effectiveIcon} label={name || slug || "M"} size={28} />
-              <span className="absolute end-1 bottom-1 flex size-4 items-center justify-center rounded-md bg-background/90 text-muted-foreground opacity-0 ring-1 ring-border transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+              <span className="absolute end-1 bottom-1 flex size-4 items-center justify-center rounded-md bg-background/90 text-muted-foreground opacity-0 ring-1 ring-border/70 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
                 <Pencil className="size-2.5" />
               </span>
             </button>
@@ -505,7 +505,7 @@ export function IdentityCapsule({
           </div>
         </div>
 
-        <div className="flex flex-col justify-center rounded-xl border border-border bg-background/85 px-3 py-1.5 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/70">
+        <div className="flex flex-col justify-center rounded-xl border border-border/80 bg-background/85 px-3 py-1.5 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20">
           <Label htmlFor="mcp-prop-name" className="text-[11px] font-medium text-muted-foreground">
             {t("mcpGateway.common.name")}
           </Label>
@@ -515,11 +515,11 @@ export function IdentityCapsule({
             value={name}
             placeholder={namePlaceholder}
             onChange={(e) => { onChangeName(e.target.value); }}
-            className="mt-0.5 w-full bg-transparent text-sm font-medium text-foreground placeholder:text-muted-foreground focus:outline-none"
+            className="mt-0.5 w-full bg-transparent text-sm font-medium text-foreground placeholder:text-muted-foreground/60 focus:outline-none"
           />
         </div>
 
-        <div className="flex flex-col justify-center rounded-xl border border-border bg-background/85 px-3 py-1.5 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/70">
+        <div className="flex flex-col justify-center rounded-xl border border-border/80 bg-background/85 px-3 py-1.5 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20">
           <Label htmlFor="mcp-prop-slug" className="text-[11px] font-medium text-muted-foreground">
             {t("mcpGateway.common.slug")}
           </Label>
@@ -530,7 +530,7 @@ export function IdentityCapsule({
             disabled={slugDisabled}
             placeholder={slugPlaceholder}
             onChange={(e) => { onChangeSlug(e.target.value); }}
-            className="mono mt-0.5 w-full bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+            className="mono mt-0.5 w-full bg-transparent text-sm text-foreground placeholder:text-muted-foreground/60 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
           />
         </div>
       </div>
@@ -1031,7 +1031,7 @@ export function McpServerEditorDialog({
         <DialogContent
           showCloseButton={false}
           className={cn(
-            "flex w-[94vw] max-w-[94vw] flex-col gap-0 overflow-hidden rounded-2xl border-border bg-background/98 p-0 shadow-2xl",
+            "flex w-[94vw] max-w-[94vw] flex-col gap-0 overflow-hidden rounded-2xl border-border/80 bg-background/98 p-0 shadow-2xl",
             mode === "create"
               ? "max-h-[86vh] sm:max-w-3xl"
               : "h-[86vh] max-h-[820px] sm:max-w-[92vw] lg:max-w-5xl",
@@ -1061,7 +1061,7 @@ export function McpServerEditorDialog({
             }
           }}
         >
-          <DialogHeader className="flex-row flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4 text-start">
+          <DialogHeader className="flex-row flex-wrap items-center justify-between gap-3 border-b border-border/75 px-5 py-4 text-start">
             <div className="flex min-w-0 flex-1 items-center gap-3">
               <Plug className="size-5 shrink-0 text-primary" />
               <div className="min-w-0 flex-1 space-y-0.5">
@@ -1079,8 +1079,8 @@ export function McpServerEditorDialog({
 
             <div className="flex shrink-0 items-center gap-2.5">
               {mode === "edit" && isDirty ? (
-                <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-800 dark:text-amber-400">
-                  <span className="size-1.5 rounded-full bg-amber-600" />
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-600 dark:text-amber-400">
+                  <span className="size-1.5 rounded-full bg-amber-500" />
                   {t("mcpGateway.common.unsaved")}
                 </span>
               ) : null}
@@ -1166,7 +1166,7 @@ export function McpServerEditorDialog({
                 />
 
                 {isSystem ? null : (
-                  <section className="space-y-4 rounded-xl border border-border bg-card/40 p-4">
+                  <section className="space-y-4 rounded-xl border border-border/80 bg-card/40 p-4">
                     <div className="space-y-2">
                       <Label className="text-xs font-medium text-muted-foreground">
                         {t("mcpGateway.servers.transportLabel")}
@@ -1174,7 +1174,7 @@ export function McpServerEditorDialog({
                       <div
                         role="tablist"
                         aria-label={t("mcpGateway.servers.transportLabel")}
-                        className="grid grid-cols-3 gap-1 rounded-xl border border-border bg-muted/40 p-1"
+                        className="grid grid-cols-3 gap-1 rounded-xl border border-border/80 bg-muted/40 p-1"
                       >
                         {(
                           [
@@ -1192,7 +1192,7 @@ export function McpServerEditorDialog({
                             className={cn(
                               "inline-flex h-9 items-center justify-center gap-2 rounded-lg px-3 text-xs font-medium transition-all",
                               transportType === key
-                                ? "bg-background text-foreground shadow-xs ring-1 ring-border"
+                                ? "bg-background text-foreground shadow-xs ring-1 ring-border/70"
                                 : "text-muted-foreground hover:bg-background/50 hover:text-foreground",
                             )}
                           >
@@ -1230,7 +1230,7 @@ export function McpServerEditorDialog({
                           </div>
                         </div>
 
-                        <div className="space-y-2.5 border-t border-border pt-3.5">
+                        <div className="space-y-2.5 border-t border-border/60 pt-3.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <Label className="text-xs font-medium text-muted-foreground">
                               {t("mcpGateway.servers.stdioEnvLabel")}
@@ -1238,7 +1238,7 @@ export function McpServerEditorDialog({
                             <div
                               role="tablist"
                               aria-label={t("mcpGateway.servers.stdioEnvLabel")}
-                              className="inline-flex h-8 items-center rounded-lg border border-border bg-muted/40 p-0.5"
+                              className="inline-flex h-8 items-center rounded-lg border border-border/80 bg-muted/40 p-0.5"
                             >
                               {(
                                 [
@@ -1316,7 +1316,7 @@ export function McpServerEditorDialog({
                           />
                         </div>
 
-                        <div className="space-y-2.5 border-t border-border pt-3.5">
+                        <div className="space-y-2.5 border-t border-border/60 pt-3.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <Label className="text-xs font-medium text-muted-foreground">
                               {t("mcpGateway.servers.authLabel")}
@@ -1324,7 +1324,7 @@ export function McpServerEditorDialog({
                             <div
                               role="tablist"
                               aria-label={t("mcpGateway.servers.authLabel")}
-                              className="inline-flex h-8 items-center rounded-lg border border-border bg-muted/40 p-0.5"
+                              className="inline-flex h-8 items-center rounded-lg border border-border/80 bg-muted/40 p-0.5"
                             >
                               {(
                                 [
@@ -1416,7 +1416,7 @@ export function McpServerEditorDialog({
                 {mode === "edit" ? (
                   <section
                     ref={toolsSectionRef}
-                    className="space-y-3 rounded-xl border border-border bg-card/40 p-4"
+                    className="space-y-3 rounded-xl border border-border/80 bg-card/40 p-4"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
@@ -1471,7 +1471,7 @@ export function McpServerEditorDialog({
                       </p>
                     )}
 
-                    <div className="space-y-3 border-t border-border pt-3">
+                    <div className="space-y-3 border-t border-border/60 pt-3">
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                           <HeartPulse className="size-4" />
@@ -1515,7 +1515,7 @@ export function McpServerEditorDialog({
                 ) : null}
 
                 {mode === "edit" && !isSystem ? (
-                  <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/40 p-4">
+                  <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-card/40 p-4">
                     <div className="min-w-0 flex-1 space-y-1.5">
                       <div className="flex items-center gap-2">
                         <Code2 className="size-4 text-muted-foreground" />
@@ -1620,12 +1620,12 @@ export function McpServerEditorDialog({
           )}
 
           {errorMsg ? (
-            <div className="border-t border-border bg-destructive/5 px-5 py-2 text-xs text-destructive">
+            <div className="border-t border-border/75 bg-destructive/5 px-5 py-2 text-xs text-destructive">
               {errorMsg}
             </div>
           ) : null}
 
-          <DialogFooter className="flex-row items-center justify-between border-t border-border px-5 py-3 sm:justify-between">
+          <DialogFooter className="flex-row items-center justify-between border-t border-border/75 px-5 py-3 sm:justify-between">
             <div>
               {mode === "edit" && !isSystem ? (
                 <Button
@@ -1962,7 +1962,7 @@ export function McpEndpointEditorDialog({
         <DialogContent
           showCloseButton={false}
           className={cn(
-            "flex w-[94vw] max-w-[94vw] flex-col gap-0 overflow-hidden rounded-2xl border-border bg-background/98 p-0 shadow-2xl",
+            "flex w-[94vw] max-w-[94vw] flex-col gap-0 overflow-hidden rounded-2xl border-border/80 bg-background/98 p-0 shadow-2xl",
             mode === "create"
               ? "max-h-[86vh] sm:max-w-3xl"
               : "h-[86vh] max-h-[820px] sm:max-w-[92vw] lg:max-w-5xl",
@@ -1992,7 +1992,7 @@ export function McpEndpointEditorDialog({
             }
           }}
         >
-          <DialogHeader className="flex-row flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4 text-start">
+          <DialogHeader className="flex-row flex-wrap items-center justify-between gap-3 border-b border-border/75 px-5 py-4 text-start">
             <div className="flex min-w-0 flex-1 items-center gap-3">
               <GitCompareArrows className="size-5 shrink-0 text-primary" />
               <div className="min-w-0 flex-1 space-y-0.5">
@@ -2010,8 +2010,8 @@ export function McpEndpointEditorDialog({
 
             <div className="flex shrink-0 items-center gap-2.5">
               {mode === "edit" && isDirty ? (
-                <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-800 dark:text-amber-400">
-                  <span className="size-1.5 rounded-full bg-amber-600" />
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-600 dark:text-amber-400">
+                  <span className="size-1.5 rounded-full bg-amber-500" />
                   {t("mcpGateway.common.unsaved")}
                 </span>
               ) : null}
@@ -2099,7 +2099,7 @@ export function McpEndpointEditorDialog({
                 {isSystem ? (
                   <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/35 bg-emerald-500/5 p-4">
                     <div className="space-y-1">
-                      <div className="flex items-center gap-2 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                      <div className="flex items-center gap-2 text-xs font-medium text-emerald-600 dark:text-emerald-400">
                         <Lock className="size-3.5" />
                         <span>{t("mcpGateway.endpoints.builtinTitle")}</span>
                       </div>
@@ -2116,7 +2116,7 @@ export function McpEndpointEditorDialog({
                   </section>
                 ) : null}
 
-                <section className="space-y-3.5 rounded-xl border border-border bg-card/40 p-4">
+                <section className="space-y-3.5 rounded-xl border border-border/80 bg-card/40 p-4">
                   <div className="space-y-1.5">
                     <Label className="text-xs font-medium text-muted-foreground">
                       {t("mcpGateway.endpoints.gatewayPathLabel")}
@@ -2217,7 +2217,7 @@ export function McpEndpointEditorDialog({
                     </p>
                   </div>
 
-                  <div className="flex items-center justify-between border-t border-border pt-3">
+                  <div className="flex items-center justify-between border-t border-border/60 pt-3">
                     <span className="text-xs text-muted-foreground">
                       {t("mcpGateway.endpoints.queryTokenHint")}
                     </span>
@@ -2226,7 +2226,7 @@ export function McpEndpointEditorDialog({
                 </section>
 
                 {mode === "edit" && !isSystem ? (
-                  <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/40 p-4">
+                  <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-card/40 p-4">
                     <div className="min-w-0 flex-1 space-y-1.5">
                       <div className="flex items-center gap-2">
                         <Code2 className="size-4 text-muted-foreground" />
@@ -2331,12 +2331,12 @@ export function McpEndpointEditorDialog({
           )}
 
           {errorMsg ? (
-            <div className="border-t border-border bg-destructive/5 px-5 py-2 text-xs text-destructive">
+            <div className="border-t border-border/75 bg-destructive/5 px-5 py-2 text-xs text-destructive">
               {errorMsg}
             </div>
           ) : null}
 
-          <DialogFooter className="flex-row items-center justify-between border-t border-border px-5 py-3 sm:justify-between">
+          <DialogFooter className="flex-row items-center justify-between border-t border-border/75 px-5 py-3 sm:justify-between">
             <div>
               {mode === "edit" && !isSystem ? (
                 <Button

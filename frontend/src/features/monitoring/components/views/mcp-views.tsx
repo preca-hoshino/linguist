@@ -517,7 +517,7 @@ export function McpPerformanceForwardingView({
                 />
               </div>
               <div className="hidden items-center justify-center sm:flex" aria-hidden="true">
-                <ArrowRight className="size-4 text-muted-foreground" />
+                <ArrowRight className="size-4 text-muted-foreground/75" />
               </div>
               <div className="min-w-0">
                 <MonitoringEntityCell
@@ -729,14 +729,14 @@ interface McpErrorsResponse {
 }
 
 function errorLayerTextClass(layer: string): string {
-  if (layer === "transport") return "text-rose-700 dark:text-rose-400";
-  if (layer === "jsonrpc") return "text-amber-700 dark:text-amber-400";
-  return "text-violet-700 dark:text-violet-400";
+  if (layer === "transport") return "text-rose-600 dark:text-rose-400";
+  if (layer === "jsonrpc") return "text-amber-600 dark:text-amber-400";
+  return "text-violet-600 dark:text-violet-400";
 }
 
 function errorLayerDotClass(layer: string): string {
   if (layer === "transport") return "bg-rose-500";
-  if (layer === "jsonrpc") return "bg-amber-600";
+  if (layer === "jsonrpc") return "bg-amber-500";
   return "bg-violet-500";
 }
 
@@ -1108,7 +1108,7 @@ export function McpCostSessionsView({
   return (
     <div className="space-y-6">
       {cost && !cost.fxComplete ? (
-        <div role="alert" className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-300">
+        <div role="alert" className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-700 dark:text-amber-300">
           {t("monitoring.fx.partialCost", { amounts: cost.fxMissing.map((item) => formatMoney(item.amount, item.currency)).join(" · ") || "—" })}
         </div>
       ) : null}

@@ -69,13 +69,13 @@ export function TextInputControl({
   return (
     <div
       className={cn(
-        "flex h-9 w-full items-center rounded-lg border bg-background/85 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/70",
+        "flex h-9 w-full items-center rounded-lg border bg-background/85 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20",
         hasError ? "border-destructive" : "border-input",
         disabled && "opacity-60",
       )}
     >
       {node.prefix ? (
-        <span className="shrink-0 border-e border-border px-2.5 text-xs text-muted-foreground select-none">
+        <span className="shrink-0 border-e border-border/70 px-2.5 text-xs text-muted-foreground select-none">
           {node.prefix}
         </span>
       ) : null}
@@ -93,7 +93,7 @@ export function TextInputControl({
           flushChange(draft);
         }}
         className={cn(
-          "h-full min-w-0 flex-1 bg-transparent px-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed",
+          "h-full min-w-0 flex-1 bg-transparent px-2.5 text-xs text-foreground placeholder:text-muted-foreground/70 focus:outline-none disabled:cursor-not-allowed",
           node.mono && "mono",
         )}
       />
@@ -112,7 +112,7 @@ export function TextInputControl({
         </button>
       ) : null}
       {node.suffix ? (
-        <span className="shrink-0 border-s border-border px-2.5 text-xs text-muted-foreground select-none">
+        <span className="shrink-0 border-s border-border/70 px-2.5 text-xs text-muted-foreground select-none">
           {node.suffix}
         </span>
       ) : null}
@@ -223,10 +223,10 @@ export function SecretInputControl({
               hasError ? "border-destructive" : "border-input",
             )}
           >
-            <Lock className="size-3.5 text-emerald-700 dark:text-emerald-400" />
+            <Lock className="size-3.5 text-emerald-600 dark:text-emerald-400" />
             <Badge
               variant="outline"
-              className="border-emerald-500/35 bg-emerald-500/10 text-[11px] font-normal text-emerald-800 dark:text-emerald-300"
+              className="border-emerald-500/35 bg-emerald-500/10 text-[11px] font-normal text-emerald-700 dark:text-emerald-300"
             >
               {t("scriptInspector.secretConfigured")}
             </Badge>
@@ -381,7 +381,7 @@ export function NumberControl({
   return (
     <div
       className={cn(
-        "flex h-9 w-full items-center rounded-lg border bg-background/85 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/70",
+        "flex h-9 w-full items-center rounded-lg border bg-background/85 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20",
         hasError ? "border-destructive" : "border-input",
         disabled && "opacity-60",
       )}
@@ -406,10 +406,10 @@ export function NumberControl({
         onBlur={() => {
           commit(draft);
         }}
-        className="mono h-full min-w-0 flex-1 bg-transparent px-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed"
+        className="mono h-full min-w-0 flex-1 bg-transparent px-2.5 text-xs text-foreground placeholder:text-muted-foreground/70 focus:outline-none disabled:cursor-not-allowed"
       />
       {node.unit ? (
-        <span className="shrink-0 border-s border-border px-2.5 text-xs text-muted-foreground select-none">
+        <span className="shrink-0 border-s border-border/70 px-2.5 text-xs text-muted-foreground select-none">
           {node.unit}
         </span>
       ) : null}

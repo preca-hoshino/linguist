@@ -57,7 +57,7 @@ export function InteractiveChartLegend({
             className={cn(
               "inline-flex h-9 max-w-full items-center gap-2 rounded-lg px-3 text-xs font-medium transition-colors",
               isHidden
-                ? "bg-transparent text-muted-foreground line-through decoration-muted-foreground opacity-80 hover:bg-muted/40 hover:opacity-100"
+                ? "bg-transparent text-muted-foreground line-through decoration-muted-foreground/50 opacity-55 hover:bg-muted/40 hover:opacity-80"
                 : isHighlighted
                   ? "bg-accent text-foreground"
                   : "bg-muted/40 text-foreground/90 hover:bg-accent hover:text-foreground",
@@ -114,8 +114,8 @@ export function MonitoringTooltipCard({
   const totalValue = rows.reduce((sum, r) => sum + (Number.isFinite(r.value) ? r.value : 0), 0);
 
   return (
-    <div className="grid min-w-44 max-w-72 gap-1.5 rounded-lg border border-border bg-popover/95 px-3 py-2 text-xs text-popover-foreground shadow-lg backdrop-blur-xs">
-      {title ? <div className="mono border-b border-border pb-1 font-medium">{title}</div> : null}
+    <div className="grid min-w-44 max-w-72 gap-1.5 rounded-lg border border-border/60 bg-popover/95 px-3 py-2 text-xs text-popover-foreground shadow-lg backdrop-blur-xs">
+      {title ? <div className="mono border-b border-border/50 pb-1 font-medium">{title}</div> : null}
       <div className="grid gap-1">
         {rows.map((row) => {
           const share =
@@ -138,7 +138,7 @@ export function MonitoringTooltipCard({
         })}
       </div>
       {showTotal && totalFormatted ? (
-        <div className="mono flex items-center justify-between gap-4 border-t border-border pt-1 font-semibold tabular-nums">
+        <div className="mono flex items-center justify-between gap-4 border-t border-border/50 pt-1 font-semibold tabular-nums">
           <span className="text-muted-foreground">{resolvedTotalLabel}</span>
           <span>{totalFormatted}</span>
         </div>

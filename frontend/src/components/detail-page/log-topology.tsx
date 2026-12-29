@@ -48,7 +48,7 @@ function TopologyEdge({ label, error = false }: { readonly label?: ReactNode; re
       <ArrowRight
         className={cn(
           "absolute top-1/2 -right-1 size-4 -translate-y-1/2",
-          error ? "text-destructive" : "text-muted-foreground",
+          error ? "text-destructive/50" : "text-border",
         )}
       />
       {label ? (

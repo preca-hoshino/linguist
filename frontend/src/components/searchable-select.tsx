@@ -93,8 +93,8 @@ export function SearchableSelect({
             aria-expanded={open}
             disabled={disabled}
             className={cn(
-              "flex h-9 w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-input bg-background/85 px-3 text-start text-xs shadow-xs transition-colors hover:bg-accent/40 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-55",
-              open && "border-ring ring-2 ring-ring/70",
+              "flex h-9 w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-input bg-background/85 px-3 text-start text-xs shadow-xs transition-colors hover:bg-accent/40 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-55",
+              open && "border-ring ring-2 ring-ring/20",
             )}
           >
             <span className="flex min-w-0 flex-1 items-center gap-2">
@@ -143,7 +143,7 @@ export function SearchableSelect({
           e.preventDefault();
           searchInputRef.current?.focus();
         }}
-        className="w-(--radix-popover-trigger-width) min-w-[260px] overflow-hidden rounded-xl border border-border bg-popover p-1.5 shadow-xl"
+        className="w-(--radix-popover-trigger-width) min-w-[260px] overflow-hidden rounded-xl border border-border/80 bg-popover p-1.5 shadow-xl"
       >
         <div className="mb-1.5 flex items-center gap-2 rounded-lg border border-input bg-background/85 px-2.5">
           <Search className="size-3.5 shrink-0 text-muted-foreground" />
@@ -172,7 +172,7 @@ export function SearchableSelect({
                 setOpen(false);
               }
             }}
-            className="h-8 w-full min-w-0 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
+            className="h-8 w-full min-w-0 bg-transparent text-xs text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
           />
           {query ? (
             <button
