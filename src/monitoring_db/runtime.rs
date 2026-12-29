@@ -38,6 +38,7 @@ fn zero_runtime_sample(timestamp: DateTime<Utc>, label: String) -> RuntimeSample
     RuntimeSample {
         timestamp,
         label,
+        has_data: false,
         rss_mb: 0.0,
         peak_rss_mb: 0.0,
         cgroup_mb: None,
@@ -126,6 +127,7 @@ fn fold_in_memory_tail(
             RuntimeSample {
                 timestamp: last.timestamp,
                 label: String::new(),
+                has_data: true,
                 rss_mb: slice.iter().map(|s| s.rss_mb).sum::<f64>() / n,
                 peak_rss_mb: slice.iter().map(|s| s.peak_rss_mb).fold(0.0, f64::max),
                 cgroup_mb,
@@ -318,6 +320,7 @@ async fn query_persisted_buckets(
             RuntimeSample {
                 timestamp: bucket_utc,
                 label: String::new(),
+                has_data: true,
                 rss_mb: row.try_get("rss_mb")?,
                 peak_rss_mb: row.try_get("peak_rss_mb")?,
                 cgroup_mb: row.try_get("cgroup_mb")?,

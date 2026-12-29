@@ -48,7 +48,8 @@ export function RuntimeView({ data, loading }: RuntimeViewProps) {
   const channels = data?.channels ?? [];
   const hasSamples = samples.some(
     (s) =>
-      s.rssMb > 0 ||
+      s.hasData !== false &&
+      (s.rssMb > 0 ||
       s.peakRssMb > 0 ||
       s.cpuPercent > 0 ||
       s.inboundRps > 0 ||
@@ -56,7 +57,7 @@ export function RuntimeView({ data, loading }: RuntimeViewProps) {
       s.inbound2xx + s.inbound3xx + s.inbound4xx + s.inbound5xx > 0 ||
       s.outbound2xx + s.outbound429 + s.outboundErr + s.outboundConnErr + s.outboundSseInterrupted > 0 ||
       s.logPersistedRps > 0 ||
-      s.scriptCallsRps > 0,
+      s.scriptCallsRps > 0),
   );
 
   const rssSub = snap?.cgroupLimitBytes
@@ -163,11 +164,13 @@ export function RuntimeView({ data, loading }: RuntimeViewProps) {
             syncId={SYNC_ID}
             data={samples.map((s) => ({
               label: s.label,
-              values: {
-                rss: s.rssMb,
-                peak: s.peakRssMb,
-                ...(s.cgroupMb !== null ? { cgroup: s.cgroupMb } : {}),
-              },
+              values: s.hasData !== false
+                ? {
+                    rss: s.rssMb,
+                    peak: s.peakRssMb,
+                    ...(s.cgroupMb !== null ? { cgroup: s.cgroupMb } : {}),
+                  }
+                : {},
             }))}
             series={[
               { key: "rss", label: "VmRSS (MB)", color: colors.token("blue"), area: true },
@@ -190,7 +193,7 @@ export function RuntimeView({ data, loading }: RuntimeViewProps) {
             yDomain={[0, 100]}
             data={samples.map((s) => ({
               label: s.label,
-              values: { cpu: s.cpuPercent },
+              values: s.hasData !== false ? { cpu: s.cpuPercent } : {},
             }))}
             series={[{ key: "cpu", label: "CPU %", color: colors.token("indigo"), area: true }]}
             formatValue={(v) => `${v.toFixed(1)}%`}
@@ -207,11 +210,13 @@ export function RuntimeView({ data, loading }: RuntimeViewProps) {
             syncId={SYNC_ID}
             data={samples.map((s) => ({
               label: s.label,
-              values: {
-                inFlight: s.inboundInflight,
-                sse: s.activeSseStreams,
-                outFlight: s.outboundInflight,
-              },
+              values: s.hasData !== false
+                ? {
+                    inFlight: s.inboundInflight,
+                    sse: s.activeSseStreams,
+                    outFlight: s.outboundInflight,
+                  }
+                : {},
             }))}
             series={[
               { key: "inFlight", label: t("monitoring.runtime.series.inFlight"), color: colors.token("blue"), area: true },
@@ -238,11 +243,13 @@ export function RuntimeView({ data, loading }: RuntimeViewProps) {
             syncId={SYNC_ID}
             data={samples.map((s) => ({
               label: s.label,
-              values: {
-                proxy: s.inboundProxyRps,
-                api: s.inboundApiRps,
-                other: s.inboundOtherRps,
-              },
+              values: s.hasData !== false
+                ? {
+                    proxy: s.inboundProxyRps,
+                    api: s.inboundApiRps,
+                    other: s.inboundOtherRps,
+                  }
+                : {},
             }))}
             series={[
               { key: "proxy", label: t("monitoring.runtime.series.proxy"), color: colors.token("blue"), area: true },
@@ -264,7 +271,7 @@ export function RuntimeView({ data, loading }: RuntimeViewProps) {
             syncId={SYNC_ID}
             data={samples.map((s) => ({
               label: s.label,
-              values: { rx: s.inboundRxBps, tx: s.inboundTxBps },
+              values: s.hasData !== false ? { rx: s.inboundRxBps, tx: s.inboundTxBps } : {},
             }))}
             series={[
               { key: "tx", label: "TX", color: colors.token("blue"), area: true },
@@ -315,7 +322,7 @@ export function RuntimeView({ data, loading }: RuntimeViewProps) {
             syncId={SYNC_ID}
             data={samples.map((s) => ({
               label: s.label,
-              values: { rps: s.outboundRps },
+              values: s.hasData !== false ? { rps: s.outboundRps } : {},
             }))}
             series={[{ key: "rps", label: "Outbound RPS", color: colors.token("indigo"), area: true }]}
             formatValue={(v) => `${v.toFixed(2)}/s`}
@@ -332,7 +339,7 @@ export function RuntimeView({ data, loading }: RuntimeViewProps) {
             syncId={SYNC_ID}
             data={samples.map((s) => ({
               label: s.label,
-              values: { tx: s.outboundTxBps, rx: s.outboundRxBps },
+              values: s.hasData !== false ? { tx: s.outboundTxBps, rx: s.outboundRxBps } : {},
             }))}
             series={[
               { key: "rx", label: "RX", color: colors.token("emerald"), area: true },
@@ -464,7 +471,7 @@ export function RuntimeView({ data, loading }: RuntimeViewProps) {
             syncId={SYNC_ID}
             data={samples.map((s) => ({
               label: s.label,
-              values: { routing: s.avgRoutingMs, prep: s.avgPrepMs },
+              values: s.hasData !== false ? { routing: s.avgRoutingMs, prep: s.avgPrepMs } : {},
             }))}
             series={[
               { key: "routing", label: t("monitoring.performance.series.routing"), color: colors.token("indigo"), area: true },
@@ -484,10 +491,12 @@ export function RuntimeView({ data, loading }: RuntimeViewProps) {
             syncId={SYNC_ID}
             data={samples.map((s) => ({
               label: s.label,
-              values: {
-                logPersisted: s.logPersistedRps,
-                scriptCalls: s.scriptCallsRps,
-              },
+              values: s.hasData !== false
+                ? {
+                    logPersisted: s.logPersistedRps,
+                    scriptCalls: s.scriptCallsRps,
+                  }
+                : {},
             }))}
             series={[
               {

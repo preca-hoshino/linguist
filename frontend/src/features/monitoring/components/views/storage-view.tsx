@@ -49,15 +49,16 @@ export function StorageView({ runtime, storage, loading }: StorageViewProps) {
   const queuePct = queueCap > 0 ? Math.min(100, (queueDepth / queueCap) * 100) : 0;
 
   const hasPgSamples = samples.some(
-    (s) => s.pgActive > 0 || s.pgIdle > 0 || s.logQueueDepth > 0,
+    (s) => s.hasData !== false && (s.pgActive > 0 || s.pgIdle > 0 || s.logQueueDepth > 0),
   );
   const hasRedisSamples = samples.some(
     (s) =>
-      s.redisHitsRps > 0 ||
-      s.redisMissesRps > 0 ||
-      s.redisWritesRps > 0 ||
-      s.redisAvgLatencyMs > 0 ||
-      s.redisErrors > 0,
+      s.hasData !== false &&
+      (s.redisHitsRps > 0 ||
+        s.redisMissesRps > 0 ||
+        s.redisWritesRps > 0 ||
+        s.redisAvgLatencyMs > 0 ||
+        s.redisErrors > 0),
   );
 
   const redisEnabled = redis?.enabled ?? snap?.redisEnabled ?? false;
@@ -340,11 +341,13 @@ export function StorageView({ runtime, storage, loading }: StorageViewProps) {
             syncId={SYNC_ID}
             data={samples.map((s) => ({
               label: s.label,
-              values: {
-                pgActive: s.pgActive,
-                pgIdle: s.pgIdle,
-                queue: s.logQueueDepth,
-              },
+              values: s.hasData !== false
+                ? {
+                    pgActive: s.pgActive,
+                    pgIdle: s.pgIdle,
+                    queue: s.logQueueDepth,
+                  }
+                : {},
             }))}
             series={[
               { key: "pgActive", label: t("monitoring.runtime.series.pgActive"), color: colors.token("blue"), area: true },
@@ -499,11 +502,13 @@ export function StorageView({ runtime, storage, loading }: StorageViewProps) {
                 syncId={SYNC_ID}
                 data={samples.map((s) => ({
                   label: s.label,
-                  values: {
-                    hits: s.redisHitsRps,
-                    misses: s.redisMissesRps,
-                    writes: s.redisWritesRps,
-                  },
+                  values: s.hasData !== false
+                    ? {
+                        hits: s.redisHitsRps,
+                        misses: s.redisMissesRps,
+                        writes: s.redisWritesRps,
+                      }
+                    : {},
                 }))}
                 series={[
                   { key: "hits", label: t("monitoring.runtime.series.redisHits"), color: colors.token("emerald"), area: true },
@@ -524,8 +529,8 @@ export function StorageView({ runtime, storage, loading }: StorageViewProps) {
                 syncId={SYNC_ID}
                 data={samples.map((s) => ({
                   label: s.label,
-                  barValue: s.redisErrors,
-                  lineValue: s.redisAvgLatencyMs,
+                  barValue: s.hasData !== false ? s.redisErrors : 0,
+                  lineValue: s.hasData !== false ? s.redisAvgLatencyMs : null,
                 }))}
                 barLabel={t("monitoring.errorsLabel")}
                 lineLabel={t("monitoring.storage.redis.avgLatency")}

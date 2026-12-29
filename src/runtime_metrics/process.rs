@@ -14,6 +14,7 @@ pub(super) fn aggregate_coarse_samples(slice: &[RuntimeSample]) -> RuntimeSample
     let last = slice.last().cloned().unwrap_or_else(|| RuntimeSample {
         timestamp: Utc::now(),
         label: String::new(),
+        has_data: false,
         rss_mb: 0.0,
         peak_rss_mb: 0.0,
         cgroup_mb: None,
@@ -60,6 +61,7 @@ pub(super) fn aggregate_coarse_samples(slice: &[RuntimeSample]) -> RuntimeSample
     RuntimeSample {
         timestamp: last.timestamp,
         label,
+        has_data: true,
         rss_mb: slice.iter().map(|s| s.rss_mb).sum::<f64>() / nf,
         peak_rss_mb: slice.iter().map(|s| s.peak_rss_mb).fold(0.0, f64::max),
         cgroup_mb: last.cgroup_mb,

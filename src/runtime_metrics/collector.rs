@@ -136,6 +136,7 @@ impl RuntimeMetrics {
         let sample = RuntimeSample {
             timestamp: now_utc,
             label: local_label,
+            has_data: true,
             rss_mb: proc_metrics.rss_bytes as f64 / (1024.0 * 1024.0),
             peak_rss_mb: proc_metrics.peak_rss_bytes as f64 / (1024.0 * 1024.0),
             cgroup_mb: proc_metrics

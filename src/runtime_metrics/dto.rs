@@ -11,6 +11,8 @@ pub struct RuntimeSample {
     pub timestamp: DateTime<Utc>,
     /// Formatted local/UTC time label (`HH:MM:SS` or `HH:MM`).
     pub label: String,
+    /// Whether this bucket contains an actual sample rather than a gap placeholder.
+    pub has_data: bool,
     /// Process RSS memory in MiB.
     pub rss_mb: f64,
     /// Peak RSS memory in MiB.
