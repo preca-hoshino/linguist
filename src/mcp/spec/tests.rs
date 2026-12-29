@@ -120,8 +120,10 @@ fn openapi_search_view_respects_the_shared_side_effect_policy() {
         read_only: false,
         allow_destructive: false,
         allow_code_mode: false,
-        redact_secrets: true,
         scopes: McpScopeSet::from_flags(false, true, false, true, false, false),
+        write_scopes: McpScopeSet::from_flags(false, true, false, true, false, false),
+        secret_read_scopes: McpScopeSet::NONE,
+        secret_write_scopes: McpScopeSet::NONE,
     };
     let mcp_spec = openapi_spec_for_policy(mcp_only_no_delete);
     assert!(mcp_spec["paths"]["/api/v1/mcp/servers"]["get"].is_object());

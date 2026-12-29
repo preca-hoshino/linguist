@@ -157,22 +157,38 @@ impl McpScopeSet {
     pub const fn allows_any_mask(self, required_mask: u8) -> bool {
         (self.0 & required_mask) != 0
     }
+
+    /// Builds a scope set from a raw bitmask.
+    #[must_use]
+    pub const fn from_mask(mask: u8) -> Self {
+        Self(mask & Self::ALL_MASK)
+    }
+
+    /// Returns `true` when no scope bit is set.
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
 }
 
 /// Effective per-request authorization policy enforced by the MCP dispatcher.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct McpAccessPolicy {
-    /// Whether state-changing API calls (writes & deletes) are blocked.
+    /// Whether no write is permitted in any domain (derived convenience flag).
     pub read_only: bool,
-    /// Whether destructive delete operations are permitted (still requires `!read_only`).
+    /// Whether destructive delete operations are permitted (still requires write access).
     pub allow_destructive: bool,
     /// Whether Boa JS sandbox Code Mode (`search({code})` / `execute({code})`) is enabled.
     pub allow_code_mode: bool,
-    /// Whether sensitive secrets (`apiKey`, credentials, headers, env) are redacted in responses.
-    pub redact_secrets: bool,
-    /// Permitted content scopes.
+    /// Domains with at least read access.
     pub scopes: McpScopeSet,
+    /// Domains with write access.
+    pub write_scopes: McpScopeSet,
+    /// Domains allowed to read plaintext API keys / credentials.
+    pub secret_read_scopes: McpScopeSet,
+    /// Domains allowed to write or rotate API keys / credentials.
+    pub secret_write_scopes: McpScopeSet,
 }
 
 impl McpAccessPolicy {
@@ -183,8 +199,14 @@ impl McpAccessPolicy {
             read_only: false,
             allow_destructive: true,
             allow_code_mode: true,
-            redact_secrets,
             scopes: McpScopeSet::ALL,
+            write_scopes: McpScopeSet::ALL,
+            secret_read_scopes: if redact_secrets {
+                McpScopeSet::NONE
+            } else {
+                McpScopeSet::ALL
+            },
+            secret_write_scopes: McpScopeSet::ALL,
         }
     }
 
@@ -195,8 +217,82 @@ impl McpAccessPolicy {
             read_only: true,
             allow_destructive: false,
             allow_code_mode: true,
-            redact_secrets,
             scopes: McpScopeSet::ALL,
+            write_scopes: McpScopeSet::NONE,
+            secret_read_scopes: if redact_secrets {
+                McpScopeSet::NONE
+            } else {
+                McpScopeSet::ALL
+            },
+            secret_write_scopes: McpScopeSet::NONE,
+        }
+    }
+
+    /// Builds an effective policy from persisted Admin MCP settings.
+    #[must_use]
+    pub(crate) fn from_admin_settings(
+        settings: &crate::mcp_gateway::admin_api::McpAdminSettingsDto,
+        force_read_only: bool,
+    ) -> Self {
+        let mut read_mask = 0u8;
+        let mut write_mask = 0u8;
+        for (level, scope) in [
+            (
+                settings.model_catalog_access.as_str(),
+                McpScope::ModelCatalog,
+            ),
+            (settings.mcp_catalog_access.as_str(), McpScope::McpCatalog),
+            (
+                settings.model_telemetry_access.as_str(),
+                McpScope::ModelTelemetry,
+            ),
+            (
+                settings.mcp_telemetry_access.as_str(),
+                McpScope::McpTelemetry,
+            ),
+            (
+                settings.core_monitoring_access.as_str(),
+                McpScope::CoreMonitoring,
+            ),
+            (settings.billing_access.as_str(), McpScope::Billing),
+        ] {
+            match level {
+                "off" => {}
+                "read" => {
+                    read_mask |= scope as u8;
+                }
+                _ => {
+                    read_mask |= scope as u8;
+                    write_mask |= scope as u8;
+                }
+            }
+        }
+        let mut secret_read_mask = 0u8;
+        if settings.model_secret_read {
+            secret_read_mask |= McpScope::ModelCatalog as u8;
+        }
+        if settings.mcp_secret_read {
+            secret_read_mask |= McpScope::McpCatalog as u8;
+        }
+        let mut secret_write_mask = 0u8;
+        if settings.model_secret_write {
+            secret_write_mask |= McpScope::ModelCatalog as u8;
+        }
+        if settings.mcp_secret_write {
+            secret_write_mask |= McpScope::McpCatalog as u8;
+        }
+        if force_read_only {
+            write_mask = 0;
+            secret_write_mask = 0;
+        }
+        Self {
+            read_only: force_read_only || write_mask == 0,
+            allow_destructive: settings.allow_destructive_operations && !force_read_only,
+            allow_code_mode: settings.allow_code_mode,
+            scopes: McpScopeSet::from_mask(read_mask),
+            write_scopes: McpScopeSet::from_mask(write_mask),
+            secret_read_scopes: McpScopeSet::from_mask(secret_read_mask),
+            secret_write_scopes: McpScopeSet::from_mask(secret_write_mask),
         }
     }
 
@@ -204,6 +300,18 @@ impl McpAccessPolicy {
     #[must_use]
     pub const fn allows_scope(self, scope: McpScope) -> bool {
         self.scopes.allows(scope)
+    }
+
+    /// Returns `true` when secrets for this API path must be redacted in responses.
+    #[must_use]
+    pub fn redacts_secrets_for_path(self, path: &str) -> bool {
+        if path.starts_with("/api/v1/catalog/") {
+            !self.secret_read_scopes.allows(McpScope::ModelCatalog)
+        } else if path.starts_with("/api/v1/mcp/") {
+            !self.secret_read_scopes.allows(McpScope::McpCatalog)
+        } else {
+            false
+        }
     }
 }
 
@@ -475,20 +583,7 @@ pub(super) async fn require_mcp_token(
     let policy = if let Some(pool) = state.db_pool.as_ref()
         && let Ok(settings) = crate::mcp_gateway::admin_api::load_admin_settings_dto(pool).await
     {
-        McpAccessPolicy {
-            read_only: !settings.allow_write_operations,
-            allow_destructive: settings.allow_destructive_operations,
-            allow_code_mode: settings.allow_code_mode,
-            redact_secrets: settings.redact_secrets,
-            scopes: McpScopeSet::from_flags(
-                settings.allow_model_catalog,
-                settings.allow_mcp_catalog,
-                settings.allow_model_telemetry,
-                settings.allow_mcp_telemetry,
-                settings.allow_core_monitoring,
-                settings.allow_billing,
-            ),
-        }
+        McpAccessPolicy::from_admin_settings(&settings, false)
     } else {
         McpAccessPolicy::full_access(state.config.mcp.redact_secrets)
     };

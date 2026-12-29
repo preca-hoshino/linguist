@@ -12,7 +12,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 use crate::health::{McpSettings, Settings as HealthSettings};
-use crate::mcp::auth::McpAccessPolicy;
+use crate::mcp::auth::{McpAccessPolicy, McpScope};
 use crate::mcp::operations::{SideEffect, lookup as lookup_operation};
 use crate::mcp_gateway::admin_api::{
     EndpointWriteInput, ListParams as McpListParams, McpLogsQuery, McpRouteReorderInput,
@@ -136,11 +136,76 @@ pub async fn dispatch_api_request(
         ));
     }
 
+    if let Some(scope) = sensitive_write_scope(&method, &normalized_path, &body)
+        && !policy.secret_write_scopes.allows(scope)
+    {
+        return api_error_response(ApiError::with_message(
+            StatusCode::FORBIDDEN,
+            "mcp_secret_write_denied",
+            "Sensitive API key write operations are disabled for this domain in Admin MCP permissions",
+        ));
+    }
+
     let mut resp = route_dispatch(state, &method, &normalized_path, merged_query, body).await;
-    if policy.redact_secrets && resp.is_ok() {
+    if resp.is_ok() && policy.redacts_secrets_for_path(&normalized_path) {
         redact_sensitive_fields(&normalized_path, &mut resp.body);
     }
     resp
+}
+
+/// Returns the domain whose sensitive API key / credentials a write request would modify.
+fn sensitive_write_scope(method: &str, path: &str, body: &Value) -> Option<McpScope> {
+    let is_write = matches!(method, "POST" | "PUT");
+    let obj = body.as_object();
+    let has_nonempty_str = |key: &str| {
+        obj.and_then(|map| map.get(key))
+            .and_then(Value::as_str)
+            .is_some_and(|value| !value.trim().is_empty())
+    };
+    let flag_true = |key: &str| {
+        obj.and_then(|map| map.get(key))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    };
+
+    if is_write
+        && (path == "/api/v1/catalog/providers" || path == "/api/v1/catalog/projects")
+        && (has_nonempty_str("apiKey") || flag_true("clearApiKey"))
+    {
+        return Some(McpScope::ModelCatalog);
+    }
+
+    if method == "POST"
+        && path.starts_with("/api/v1/mcp/endpoints/")
+        && path.ends_with("/rotate-key")
+    {
+        return Some(McpScope::McpCatalog);
+    }
+
+    if is_write && path == "/api/v1/mcp/endpoints" && has_nonempty_str("apiKey") {
+        return Some(McpScope::McpCatalog);
+    }
+
+    if is_write && path == "/api/v1/mcp/servers" {
+        let has_credentials = obj
+            .and_then(|map| map.get("credentials"))
+            .is_some_and(|value| {
+                if value.is_null() {
+                    false
+                } else if let Some(text) = value.as_str() {
+                    !text.trim().is_empty()
+                } else if let Some(map) = value.as_object() {
+                    !map.is_empty()
+                } else {
+                    true
+                }
+            });
+        if has_credentials || flag_true("clearCredentials") {
+            return Some(McpScope::McpCatalog);
+        }
+    }
+
+    None
 }
 
 /// Returns `true` if `(method, path)` corresponds to a supported MCP-accessible route.

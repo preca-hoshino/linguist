@@ -29,16 +29,16 @@ pub const SCOPE_SHARED_CATALOG: u8 =
 pub const SCOPE_CATALOG_RESOLVE: u8 = SCOPE_MODEL_CATALOG | SCOPE_MCP_CATALOG;
 
 impl McpAccessPolicy {
-    /// Returns `true` when `op` is allowed by both scope permissions and side-effect rules.
+    /// Returns `true` when `op` is allowed by both domain access level and side-effect rules.
     #[must_use]
     pub const fn allows_operation(self, op: &OperationDescriptor) -> bool {
-        self.scopes.allows_any_mask(op.scope_mask) && op.side_effect.allowed_for(self)
+        op.side_effect.allowed_for(self, op.scope_mask)
     }
 
     /// Returns `true` when a typed operation is allowed under this policy.
     #[must_use]
     pub const fn allows_typed(self, op: &TypedOperation) -> bool {
-        self.scopes.allows_any_mask(op.scope_mask) && op.side_effect.allowed_for(self)
+        op.side_effect.allowed_for(self, op.scope_mask)
     }
 }
 
@@ -63,12 +63,17 @@ impl SideEffect {
     }
 
     /// Whether the operation is available under the granular [`McpAccessPolicy`].
+    ///
+    /// `scope_mask` identifies the domain(s) the operation belongs to; any allowed domain
+    /// grants the operation (matching the historical `allows_any_mask` semantics).
     #[must_use]
-    pub const fn allowed_for(self, policy: McpAccessPolicy) -> bool {
+    pub const fn allowed_for(self, policy: McpAccessPolicy, scope_mask: u8) -> bool {
         match self {
-            Self::Read | Self::Validate => true,
-            Self::Write => !policy.read_only,
-            Self::Destructive => !policy.read_only && policy.allow_destructive,
+            Self::Read | Self::Validate => policy.scopes.allows_any_mask(scope_mask),
+            Self::Write => policy.write_scopes.allows_any_mask(scope_mask),
+            Self::Destructive => {
+                policy.write_scopes.allows_any_mask(scope_mask) && policy.allow_destructive
+            }
         }
     }
 }

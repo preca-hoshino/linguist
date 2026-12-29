@@ -1413,34 +1413,42 @@ async fn rotate_endpoint_key(State(state): State<AppState>, Path(id): Path<Strin
 pub(crate) struct McpAdminSettingsDto {
     /// Global enabled switch.
     pub enabled: bool,
-    /// Redact secrets in responses.
-    pub redact_secrets: bool,
-    /// Allow mutating operations (create/update/reorder/batch/test/rotate/resume).
-    pub allow_write_operations: bool,
     /// Allow destructive delete operations when writes are enabled.
     #[serde(default = "default_true")]
     pub allow_destructive_operations: bool,
     /// Allow Boa sandbox Code Mode (`search({code})` / `execute({code})`).
     #[serde(default = "default_true")]
     pub allow_code_mode: bool,
-    /// Allow accessing model catalog & routes.
+    /// Access level for the model catalog domain (`off`, `read`, or `write`).
+    #[serde(default = "default_write_access")]
+    pub model_catalog_access: String,
+    /// Access level for the MCP catalog domain (`off`, `read`, or `write`).
+    #[serde(default = "default_write_access")]
+    pub mcp_catalog_access: String,
+    /// Access level for the model telemetry domain (`off`, `read`, or `write`).
+    #[serde(default = "default_write_access")]
+    pub model_telemetry_access: String,
+    /// Access level for the MCP telemetry domain (`off`, `read`, or `write`).
+    #[serde(default = "default_write_access")]
+    pub mcp_telemetry_access: String,
+    /// Access level for the core monitoring domain (`off`, `read`, or `write`).
+    #[serde(default = "default_write_access")]
+    pub core_monitoring_access: String,
+    /// Access level for the billing domain (`off`, `read`, or `write`).
+    #[serde(default = "default_write_access")]
+    pub billing_access: String,
+    /// Allow reading plaintext provider/project API keys through the model catalog domain.
+    #[serde(default)]
+    pub model_secret_read: bool,
+    /// Allow writing/rotating provider/project API keys through the model catalog domain.
     #[serde(default = "default_true")]
-    pub allow_model_catalog: bool,
-    /// Allow accessing MCP gateway servers & endpoints.
+    pub model_secret_write: bool,
+    /// Allow reading plaintext MCP endpoint keys and server credentials through the MCP catalog domain.
+    #[serde(default)]
+    pub mcp_secret_read: bool,
+    /// Allow writing/rotating MCP endpoint keys and server credentials through the MCP catalog domain.
     #[serde(default = "default_true")]
-    pub allow_mcp_catalog: bool,
-    /// Allow accessing model request logs & telemetry.
-    #[serde(default = "default_true")]
-    pub allow_model_telemetry: bool,
-    /// Allow accessing MCP call logs & telemetry.
-    #[serde(default = "default_true")]
-    pub allow_mcp_telemetry: bool,
-    /// Allow accessing core health, runtime & script logs.
-    #[serde(default = "default_true")]
-    pub allow_core_monitoring: bool,
-    /// Allow accessing billing & cost analytics.
-    #[serde(default = "default_true")]
-    pub allow_billing: bool,
+    pub mcp_secret_write: bool,
     /// Max concurrency.
     pub max_concurrency: i32,
     /// CPU timeout in ms.
@@ -1457,14 +1465,29 @@ pub(crate) struct McpAdminSettingsDto {
     pub max_output_chars: i32,
 }
 
+/// Default access level for a domain permission column.
+fn default_write_access() -> String {
+    "write".to_string()
+}
+
+/// Maps a stored domain access level to a known value, defaulting to `write`.
+fn normalize_access_level(value: &str) -> &'static str {
+    match value {
+        "off" => "off",
+        "read" => "read",
+        _ => "write",
+    }
+}
+
 /// Loads the singleton built-in Admin MCP settings row.
 pub(crate) async fn load_admin_settings_dto(
     pool: &PgPool,
 ) -> Result<McpAdminSettingsDto, sqlx::Error> {
     sqlx::query_as(
-        "SELECT enabled, redact_secrets, allow_write_operations, allow_destructive_operations, \
-                allow_code_mode, allow_model_catalog, allow_mcp_catalog, allow_model_telemetry, \
-                allow_mcp_telemetry, allow_core_monitoring, allow_billing, \
+        "SELECT enabled, allow_destructive_operations, allow_code_mode, \
+                model_catalog_access, mcp_catalog_access, model_telemetry_access, \
+                mcp_telemetry_access, core_monitoring_access, billing_access, \
+                model_secret_read, model_secret_write, mcp_secret_read, mcp_secret_write, \
                 max_concurrency, cpu_timeout_ms, wall_timeout_ms, memory_limit_mb, \
                 loop_iteration_limit, max_api_calls, max_output_chars \
          FROM mcp_admin_settings WHERE singleton",
@@ -1585,25 +1608,28 @@ async fn update_admin_settings(
     };
     let res: Result<Value, ApiError> = async {
         sqlx::query(
-            "UPDATE mcp_admin_settings SET enabled = $1, redact_secrets = $2, allow_write_operations = $3, \
-             allow_destructive_operations = $4, allow_code_mode = $5, allow_model_catalog = $6, \
-             allow_mcp_catalog = $7, allow_model_telemetry = $8, allow_mcp_telemetry = $9, \
-             allow_core_monitoring = $10, allow_billing = $11, \
-             max_concurrency = $12, cpu_timeout_ms = $13, wall_timeout_ms = $14, memory_limit_mb = $15, \
-             loop_iteration_limit = $16, max_api_calls = $17, max_output_chars = $18, updated_at = NOW() \
+            "UPDATE mcp_admin_settings SET enabled = $1, allow_destructive_operations = $2, \
+             allow_code_mode = $3, model_catalog_access = $4, mcp_catalog_access = $5, \
+             model_telemetry_access = $6, mcp_telemetry_access = $7, core_monitoring_access = $8, \
+             billing_access = $9, model_secret_read = $10, model_secret_write = $11, \
+             mcp_secret_read = $12, mcp_secret_write = $13, \
+             max_concurrency = $14, cpu_timeout_ms = $15, wall_timeout_ms = $16, memory_limit_mb = $17, \
+             loop_iteration_limit = $18, max_api_calls = $19, max_output_chars = $20, updated_at = NOW() \
              WHERE singleton",
         )
         .bind(input.enabled)
-        .bind(input.redact_secrets)
-        .bind(input.allow_write_operations)
         .bind(input.allow_destructive_operations)
         .bind(input.allow_code_mode)
-        .bind(input.allow_model_catalog)
-        .bind(input.allow_mcp_catalog)
-        .bind(input.allow_model_telemetry)
-        .bind(input.allow_mcp_telemetry)
-        .bind(input.allow_core_monitoring)
-        .bind(input.allow_billing)
+        .bind(normalize_access_level(&input.model_catalog_access))
+        .bind(normalize_access_level(&input.mcp_catalog_access))
+        .bind(normalize_access_level(&input.model_telemetry_access))
+        .bind(normalize_access_level(&input.mcp_telemetry_access))
+        .bind(normalize_access_level(&input.core_monitoring_access))
+        .bind(normalize_access_level(&input.billing_access))
+        .bind(input.model_secret_read)
+        .bind(input.model_secret_write)
+        .bind(input.mcp_secret_read)
+        .bind(input.mcp_secret_write)
         .bind(input.max_concurrency.clamp(1, 64))
         .bind(input.cpu_timeout_ms.clamp(50, 30_000))
         .bind(input.wall_timeout_ms.clamp(500, 120_000))

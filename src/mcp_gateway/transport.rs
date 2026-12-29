@@ -116,20 +116,7 @@ pub async fn call_builtin_admin(
                 if !settings.enabled {
                     bail!("Built-in Linguist Admin MCP is disabled in settings");
                 }
-                crate::mcp::auth::McpAccessPolicy {
-                    read_only: !settings.allow_write_operations || force_read_only,
-                    allow_destructive: settings.allow_destructive_operations && !force_read_only,
-                    allow_code_mode: settings.allow_code_mode,
-                    redact_secrets: settings.redact_secrets,
-                    scopes: crate::mcp::auth::McpScopeSet::from_flags(
-                        settings.allow_model_catalog,
-                        settings.allow_mcp_catalog,
-                        settings.allow_model_telemetry,
-                        settings.allow_mcp_telemetry,
-                        settings.allow_core_monitoring,
-                        settings.allow_billing,
-                    ),
-                }
+                crate::mcp::auth::McpAccessPolicy::from_admin_settings(&settings, force_read_only)
             }
             Err(_) => crate::mcp::auth::McpAccessPolicy::full_access(true),
         }
