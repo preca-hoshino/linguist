@@ -12,7 +12,6 @@ import {
 import { cn } from "@/lib/utils";
 import { LobeIcon } from "@/components/lobe-icon";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
-import { useChartExpanded } from "../chart-context";
 import { MonitoringTooltipCard } from "./chart-shared";
 
 export interface ScatterPoint {
@@ -60,11 +59,9 @@ export function ScatterChart({
   height = 240,
 }: ScatterChartProps) {
   const { t } = useTranslation();
-  const isExpanded = useChartExpanded();
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
   const [lockedKey, setLockedKey] = useState<string | null>(null);
 
-  const effectiveHeight = isExpanded ? 420 : height;
   const focusedKey = hoveredKey ?? lockedKey;
 
   const sortedPoints = useMemo(
@@ -85,7 +82,7 @@ export function ScatterChart({
       <ChartContainer
         config={scatterConfig}
         className="w-full aspect-auto"
-        style={{ height: effectiveHeight }}
+        style={{ height }}
       >
         <RechartsScatterChart margin={{ top: 14, right: 16, bottom: 8, left: 0 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" strokeOpacity={0.65} />
@@ -213,8 +210,8 @@ export function ScatterChart({
                 type="button"
                 aria-pressed={isLocked}
                 className={cn(
-                  "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] transition-colors",
-                  isFocused ? "border-foreground/30 bg-muted font-medium" : "bg-muted/40 hover:bg-muted",
+                  "inline-flex h-8 items-center gap-2 rounded-lg px-3 text-xs font-medium transition-colors",
+                  isFocused ? "bg-accent text-foreground" : "bg-muted/40 text-foreground/90 hover:bg-accent",
                   lockedKey && !isFocused && "opacity-50",
                 )}
                 onMouseEnter={() => {

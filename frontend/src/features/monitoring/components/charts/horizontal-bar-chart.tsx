@@ -1,7 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { useChartExpanded } from "../chart-context";
 
 export interface HorizontalBarItem {
   key: string;
@@ -54,19 +53,13 @@ export function HorizontalBarChart({
   showRank = false,
   showShare = false,
 }: HorizontalBarChartProps) {
-  const isExpanded = useChartExpanded();
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
 
   const computedMax = maxValue ?? (items.reduce((m, item) => Math.max(m, item.value), 0) || 1);
   const total = items.reduce((acc, item) => acc + Math.max(0, item.value), 0);
 
   return (
-    <div
-      className={cn(
-        "overflow-y-auto",
-        isExpanded ? "max-h-[68vh] space-y-3 pr-2" : "max-h-[360px] space-y-2.5 pr-1.5",
-      )}
-    >
+    <div className="max-h-[360px] space-y-2.5 overflow-y-auto pr-1.5">
       {items.map((item, idx) => {
         const clampedVal = Math.max(0, item.value);
         const ratio =

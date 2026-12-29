@@ -33,7 +33,7 @@ export function ModelTypeFilterSelect({
     >
       <SelectTrigger
         size="sm"
-        className={cn("h-8 w-[128px] text-xs", className)}
+        className={cn("h-9 w-[136px] rounded-lg border-transparent bg-muted/50 px-3 text-xs shadow-none hover:bg-muted dark:bg-input/30 dark:hover:bg-input/50", className)}
         aria-label={t("catalog.columns.modelType")}
       >
         <SelectValue />

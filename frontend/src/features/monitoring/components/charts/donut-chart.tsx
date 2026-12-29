@@ -4,7 +4,6 @@ import { Pie, PieChart, Sector } from "recharts";
 import { cn } from "@/lib/utils";
 import { LobeIcon } from "@/components/lobe-icon";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
-import { useChartExpanded } from "../chart-context";
 import { MonitoringTooltipCard } from "./chart-shared";
 
 export interface DonutSlice {
@@ -31,7 +30,6 @@ export function DonutChart({
 }: DonutChartProps) {
   const { t } = useTranslation();
   const resolvedCenterLabel = centerLabel ?? t("monitoring.tooltipTotal");
-  const isExpanded = useChartExpanded();
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
   const [lockedKey, setLockedKey] = useState<string | null>(null);
 
@@ -63,23 +61,16 @@ export function DonutChart({
   const activePct =
     activeSlice && total > 0 ? `${((activeSlice.value / total) * 100).toFixed(1)}%` : null;
 
-  const boxSize = isExpanded ? 224 : 168;
-  const innerR = isExpanded ? 72 : 52;
-  const outerR = isExpanded ? 98 : 72;
+  const boxSize = 168;
+  const innerR = 52;
+  const outerR = 72;
 
   const toggleLock = (key: string) => {
     setLockedKey((prev) => (prev === key ? null : key));
   };
 
   return (
-    <div
-      className={cn(
-        "grid grid-cols-1 items-center gap-4",
-        isExpanded
-          ? "sm:grid-cols-[224px_minmax(0,1fr)] gap-6"
-          : "sm:grid-cols-[168px_minmax(0,1fr)]",
-      )}
-    >
+    <div className="grid grid-cols-1 items-center gap-4 sm:grid-cols-[168px_minmax(0,1fr)]">
       <div className="relative mx-auto shrink-0" style={{ width: boxSize, height: boxSize }}>
         <ChartContainer
           config={chartConfig}
@@ -147,15 +138,10 @@ export function DonutChart({
           </PieChart>
         </ChartContainer>
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-4 text-center">
-          <span
-            className={cn(
-              "truncate text-[11px] text-muted-foreground",
-              isExpanded ? "max-w-[132px]" : "max-w-[92px]",
-            )}
-          >
+          <span className="max-w-[92px] truncate text-[11px] text-muted-foreground">
             {activeSlice ? activeSlice.label : resolvedCenterLabel}
           </span>
-          <span className={cn("mono font-semibold tabular-nums", isExpanded ? "text-lg" : "text-sm")}>
+          <span className="mono text-sm font-semibold tabular-nums">
             {activeSlice ? formatValue(activeSlice.value) : formatValue(total)}
           </span>
           {activePct ? (
@@ -164,12 +150,7 @@ export function DonutChart({
         </div>
       </div>
 
-      <div
-        className={cn(
-          "grid min-w-0 grid-cols-1 gap-2 overflow-y-auto overflow-x-hidden pr-1",
-          isExpanded ? "max-h-80" : "max-h-[268px]",
-        )}
-      >
+      <div className="grid max-h-[268px] min-w-0 grid-cols-1 gap-1.5 overflow-y-auto overflow-x-hidden pr-1">
         {positive.map((a) => {
           const pct = total > 0 ? ((a.value / total) * 100).toFixed(1) : "0.0";
           const isFocused = focusedKey === a.key;
@@ -181,10 +162,10 @@ export function DonutChart({
               <div
                 key={a.key}
                 className={cn(
-                  "flex min-w-0 w-full items-center justify-between gap-3 rounded-lg border px-3 py-2 text-xs transition-colors",
+                  "flex min-w-0 w-full items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-xs transition-colors",
                   isFocused
-                    ? "border-primary/35 bg-muted/45"
-                    : "border-border/60 bg-muted/20 hover:bg-muted/35",
+                    ? "bg-accent font-medium text-foreground"
+                    : "bg-muted/30 hover:bg-accent/70",
                   lockedKey && !isFocused && "opacity-55",
                 )}
                 onMouseEnter={() => {
@@ -226,10 +207,10 @@ export function DonutChart({
               type="button"
               aria-pressed={isLocked}
               className={cn(
-                "flex min-w-0 w-full items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left text-xs transition-colors",
+                "flex min-w-0 w-full items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-left text-xs transition-colors",
                 isFocused
-                  ? "border-border bg-muted font-medium"
-                  : "border-border/50 bg-card/40 hover:bg-muted/50",
+                  ? "bg-accent font-medium text-foreground"
+                  : "bg-muted/30 hover:bg-accent/70",
                 lockedKey && !isFocused && "opacity-55",
               )}
               onMouseEnter={() => {

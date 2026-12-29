@@ -2,7 +2,6 @@ import { useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Area,
-  Brush,
   CartesianGrid,
   ComposedChart,
   Line,
@@ -11,7 +10,6 @@ import {
   YAxis,
 } from "recharts";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
-import { useChartExpanded } from "../chart-context";
 import {
   InteractiveChartLegend,
   MonitoringTooltipCard,
@@ -59,12 +57,10 @@ export function LineAreaChart({
   showTotalInTooltip = false,
 }: LineAreaChartProps) {
   const { t } = useTranslation();
-  const isExpanded = useChartExpanded();
   const gradientPrefix = useId().replace(/:/g, "");
   const [hidden, setHidden] = useState<Set<string>>(() => new Set());
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
 
-  const effectiveHeight = isExpanded ? 420 : height;
 
   const chartConfig = useMemo<ChartConfig>(() => {
     const cfg: ChartConfig = {};
@@ -112,7 +108,7 @@ export function LineAreaChart({
       <ChartContainer
         config={chartConfig}
         className="w-full aspect-auto"
-        style={{ height: effectiveHeight }}
+        style={{ height }}
       >
         <ComposedChart
           data={flatData}
@@ -242,15 +238,6 @@ export function LineAreaChart({
               />
             );
           })}
-          {isExpanded && flatData.length > 6 ? (
-            <Brush
-              dataKey="label"
-              height={24}
-              stroke="var(--border)"
-              fill="var(--muted)"
-              travellerWidth={8}
-            />
-          ) : null}
         </ComposedChart>
       </ChartContainer>
 

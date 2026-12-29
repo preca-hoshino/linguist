@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react";
-import { Bar, Brush, CartesianGrid, ComposedChart, Line, XAxis, YAxis } from "recharts";
+import { Bar, CartesianGrid, ComposedChart, Line, XAxis, YAxis } from "recharts";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
-import { useChartExpanded } from "../chart-context";
 import {
   InteractiveChartLegend,
   MonitoringTooltipCard,
@@ -40,11 +39,9 @@ export function ComboChart({
   height = 220,
   syncId,
 }: ComboChartProps) {
-  const isExpanded = useChartExpanded();
   const [hidden, setHidden] = useState<Set<string>>(() => new Set());
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
 
-  const effectiveHeight = isExpanded ? 420 : height;
 
   const chartConfig = useMemo<ChartConfig>(
     () => ({
@@ -79,7 +76,7 @@ export function ComboChart({
       <ChartContainer
         config={chartConfig}
         className="w-full aspect-auto"
-        style={{ height: effectiveHeight }}
+        style={{ height }}
       >
         <ComposedChart
           data={data}
@@ -172,15 +169,6 @@ export function ComboChart({
               dot={data.length <= 1 ? { r: 3.5, fill: lineColor, strokeWidth: 0 } : false}
               activeDot={{ r: 4, fill: lineColor, stroke: "var(--card)", strokeWidth: 2 }}
               isAnimationActive={false}
-            />
-          ) : null}
-          {isExpanded && data.length > 6 ? (
-            <Brush
-              dataKey="label"
-              height={24}
-              stroke="var(--border)"
-              fill="var(--muted)"
-              travellerWidth={8}
             />
           ) : null}
         </ComposedChart>

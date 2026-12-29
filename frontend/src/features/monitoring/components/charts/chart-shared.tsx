@@ -55,12 +55,12 @@ export function InteractiveChartLegend({
               onSolo?.(item.key);
             }}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-all",
+              "inline-flex h-9 max-w-full items-center gap-2 rounded-lg px-3 text-xs font-medium transition-colors",
               isHidden
-                ? "border-dashed bg-transparent text-muted-foreground opacity-45 hover:opacity-75"
+                ? "bg-transparent text-muted-foreground line-through decoration-muted-foreground/50 opacity-55 hover:bg-muted/40 hover:opacity-80"
                 : isHighlighted
-                  ? "border-foreground/30 bg-muted text-foreground shadow-xs"
-                  : "bg-muted/40 text-foreground/90 hover:bg-muted",
+                  ? "bg-accent text-foreground"
+                  : "bg-muted/40 text-foreground/90 hover:bg-accent hover:text-foreground",
             )}
           >
             {item.dashed ? (
