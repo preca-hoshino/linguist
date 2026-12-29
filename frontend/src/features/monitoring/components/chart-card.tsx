@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
-import { BarChart3, HelpCircle, Maximize2 } from "lucide-react";
+import { BarChart3, HelpCircle, Maximize2, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { cn } from "@/lib/utils";
+import { cn, CLOSE_BUTTON_CLASS } from "@/lib/utils";
 import { ChartCardContext } from "./chart-context";
 import { Button } from "@/components/ui/button";
 import {
@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/card";
 import {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogHeader,
@@ -129,18 +130,28 @@ export function ChartCard({
 
       {expanded ? (
         <Dialog open={expanded} onOpenChange={setExpanded}>
-          <DialogContent className="max-h-[90vh] w-[92vw] max-w-[92vw] overflow-y-auto sm:max-w-5xl">
-            <DialogHeader className="flex flex-row flex-wrap items-start justify-between gap-3 pe-10 text-start">
-              <div className="min-w-0">
-                <DialogTitle className="flex items-center gap-2">
-                  <BarChart3 aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
-                  {title}
-                </DialogTitle>
-                {tip ? <DialogDescription className="mt-1">{tip}</DialogDescription> : null}
+          <DialogContent
+            showCloseButton={false}
+            className="flex max-h-[90dvh] w-[94vw] max-w-[94vw] flex-col gap-0 overflow-hidden rounded-2xl p-0 sm:max-w-5xl"
+          >
+            <DialogHeader className="flex-row flex-wrap items-center justify-between gap-3 border-b border-border/75 px-5 py-4 text-start">
+              <div className="flex min-w-0 flex-1 items-center gap-3">
+                <BarChart3 aria-hidden="true" className="size-5 shrink-0 text-primary" />
+                <div className="min-w-0 space-y-0.5">
+                  <DialogTitle className="text-base font-semibold tracking-tight">{title}</DialogTitle>
+                  <DialogDescription className={tip ? "text-xs" : "sr-only"}>
+                    {tip || t("monitoring.expandChart")}
+                  </DialogDescription>
+                </div>
               </div>
-              {controls ? <div className="flex flex-wrap items-center gap-1.5">{controls}</div> : null}
+              <DialogClose className={cn(CLOSE_BUTTON_CLASS, "sm:order-last")} aria-label={t("common.close")}>
+                <X className="size-4" />
+              </DialogClose>
+              {controls ? (
+                <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">{controls}</div>
+              ) : null}
             </DialogHeader>
-            <div className="pt-2">
+            <div className="min-h-0 min-w-0 overflow-auto p-5">
               <ChartCardContext value={{ isExpanded: true }}>{children}</ChartCardContext>
             </div>
           </DialogContent>

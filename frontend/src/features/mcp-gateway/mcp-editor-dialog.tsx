@@ -1063,9 +1063,7 @@ export function McpServerEditorDialog({
         >
           <DialogHeader className="flex-row flex-wrap items-center justify-between gap-3 border-b border-border/75 px-5 py-4 text-start">
             <div className="flex min-w-0 flex-1 items-center gap-3">
-              <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-border/80 bg-muted/30">
-                <Plug className="size-5 text-primary" />
-              </div>
+              <Plug className="size-5 shrink-0 text-primary" />
               <div className="min-w-0 flex-1 space-y-0.5">
                 <DialogTitle className="truncate text-base font-semibold tracking-tight">
                   {mode === "create" ? t("mcpGateway.servers.editorCreateTitle") : t("mcpGateway.servers.editorEditTitle")}
@@ -1996,9 +1994,7 @@ export function McpEndpointEditorDialog({
         >
           <DialogHeader className="flex-row flex-wrap items-center justify-between gap-3 border-b border-border/75 px-5 py-4 text-start">
             <div className="flex min-w-0 flex-1 items-center gap-3">
-              <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-border/80 bg-muted/30">
-                <GitCompareArrows className="size-5 text-primary" />
-              </div>
+              <GitCompareArrows className="size-5 shrink-0 text-primary" />
               <div className="min-w-0 flex-1 space-y-0.5">
                 <DialogTitle className="truncate text-base font-semibold tracking-tight">
                   {mode === "create" ? t("mcpGateway.endpoints.editorCreateTitle") : t("mcpGateway.endpoints.editorEditTitle")}

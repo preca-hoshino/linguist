@@ -839,9 +839,7 @@ export function CatalogDialog<K extends CatalogResource>({
           {/* Custom Header matching reference style */}
           <DialogHeader className="flex-row flex-wrap items-center justify-between gap-3 border-b border-border/75 px-5 py-4 text-start">
             <div className="flex min-w-0 flex-1 items-center gap-3">
-              <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-border/80 bg-muted/30">
-                <ResourceHeaderIcon resource={resource} />
-              </div>
+              <ResourceHeaderIcon resource={resource} />
               <div className="min-w-0 flex-1 space-y-0.5">
                 <DialogTitle className="truncate text-base font-semibold tracking-tight">
                   {mode === "create" ? t("catalogExtras.dialog.createPrefix") : t("catalogExtras.dialog.editPrefix")}

@@ -550,9 +550,7 @@ export function QuickConnectDrawer({
       >
         <SheetHeader className="border-b border-border/75 px-5 py-4 text-start">
           <div className="flex items-center gap-3">
-            <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-primary/25 bg-primary/10 text-primary">
-              <Zap className="size-4.5" />
-            </div>
+            <Zap className="size-5 shrink-0 text-primary" />
             <div className="min-w-0 flex-1">
               <SheetTitle className="text-base font-semibold tracking-tight">
                 {t("quickConnect.title")}
