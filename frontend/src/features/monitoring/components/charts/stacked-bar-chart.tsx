@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
+import { useChartExpanded } from "../chart-context";
 import {
   InteractiveChartLegend,
   MonitoringTooltipCard,
@@ -41,10 +42,12 @@ export function StackedBarChart({
   syncId,
 }: StackedBarChartProps) {
   const { t } = useTranslation();
+  const isExpanded = useChartExpanded();
   const [internalHighlighted, setInternalHighlighted] = useState<string | null>(null);
   const [hidden, setHidden] = useState<Set<string>>(() => new Set());
 
   const highlighted = highlightedKey !== undefined ? highlightedKey : internalHighlighted;
+  const effectiveHeight = isExpanded ? 420 : height;
 
   const chartConfig = useMemo<ChartConfig>(() => {
     const cfg: ChartConfig = {};
@@ -90,7 +93,7 @@ export function StackedBarChart({
       <ChartContainer
         config={chartConfig}
         className="w-full aspect-auto"
-        style={{ height }}
+        style={{ height: effectiveHeight }}
       >
         <BarChart
           data={flatData}

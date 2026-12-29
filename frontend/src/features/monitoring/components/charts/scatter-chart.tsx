@@ -12,6 +12,7 @@ import {
 import { cn } from "@/lib/utils";
 import { LobeIcon } from "@/components/lobe-icon";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
+import { useChartExpanded } from "../chart-context";
 import { MonitoringTooltipCard } from "./chart-shared";
 
 export interface ScatterPoint {
@@ -59,9 +60,11 @@ export function ScatterChart({
   height = 240,
 }: ScatterChartProps) {
   const { t } = useTranslation();
+  const isExpanded = useChartExpanded();
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
   const [lockedKey, setLockedKey] = useState<string | null>(null);
 
+  const effectiveHeight = isExpanded ? 420 : height;
   const focusedKey = hoveredKey ?? lockedKey;
 
   const sortedPoints = useMemo(
@@ -82,7 +85,7 @@ export function ScatterChart({
       <ChartContainer
         config={scatterConfig}
         className="w-full aspect-auto"
-        style={{ height }}
+        style={{ height: effectiveHeight }}
       >
         <RechartsScatterChart margin={{ top: 14, right: 16, bottom: 8, left: 0 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" strokeOpacity={0.65} />

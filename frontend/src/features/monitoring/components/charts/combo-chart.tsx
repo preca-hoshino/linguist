@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Bar, CartesianGrid, ComposedChart, Line, XAxis, YAxis } from "recharts";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
+import { useChartExpanded } from "../chart-context";
 import {
   InteractiveChartLegend,
   MonitoringTooltipCard,
@@ -39,9 +40,11 @@ export function ComboChart({
   height = 220,
   syncId,
 }: ComboChartProps) {
+  const isExpanded = useChartExpanded();
   const [hidden, setHidden] = useState<Set<string>>(() => new Set());
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
 
+  const effectiveHeight = isExpanded ? 420 : height;
 
   const chartConfig = useMemo<ChartConfig>(
     () => ({
@@ -76,7 +79,7 @@ export function ComboChart({
       <ChartContainer
         config={chartConfig}
         className="w-full aspect-auto"
-        style={{ height }}
+        style={{ height: effectiveHeight }}
       >
         <ComposedChart
           data={data}
