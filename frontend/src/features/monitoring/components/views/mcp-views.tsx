@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { currencyFlag } from "@/lib/currency";
 import { useRealtime } from "@/context/realtime-provider";
+import { streamBatchRead } from "@/lib/batch";
 import { cn } from "@/lib/utils";
 import {
   formatCompactNumber,
@@ -34,12 +35,12 @@ import { MonitoringEntityCell } from "../entity-link";
 import { SectionGroup } from "../section-group";
 import { StatKpiCard } from "../stat-kpi-card";
 
-function buildQs(params: MonitoringQueryParams): string {
-  const s = new URLSearchParams();
-  s.set("range", params.range);
-  if (params.startTime) s.set("start_time", params.startTime);
-  if (params.endTime) s.set("end_time", params.endTime);
-  return `?${s.toString()}`;
+function batchParams(params: MonitoringQueryParams): Record<string, unknown> {
+  return {
+    range: params.range,
+    ...(params.startTime ? { startTime: params.startTime } : {}),
+    ...(params.endTime ? { endTime: params.endTime } : {}),
+  };
 }
 
 function formatBytes(bytes: number): string {
@@ -111,21 +112,23 @@ export function McpUsageView({ queryParams }: { queryParams: MonitoringQueryPara
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const c = new AbortController();
+    const controller = new AbortController();
     setLoading(true);
-    fetch(`/api/v1/stats/monitoring/mcp/usage${buildQs(queryParams)}`, {
-      credentials: "same-origin",
-      signal: c.signal,
-    })
-      .then((r) => (r.ok ? (r.json() as Promise<McpUsageResponse>) : null))
-      .then((d) => {
-        if (d) setData(d);
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (!c.signal.aborted) setLoading(false);
-      });
-    return () => { c.abort(); };
+    void streamBatchRead(
+      [{ id: "usage", op: "monitoring.mcp.usage", params: batchParams(queryParams) }],
+      {
+        signal: controller.signal,
+        onItem: (item) => {
+          if (item.status === 200) setData(item.body as McpUsageResponse);
+        },
+        onDone: () => {
+          if (!controller.signal.aborted) setLoading(false);
+        },
+      },
+    ).catch(() => {
+      if (!controller.signal.aborted) setLoading(false);
+    });
+    return () => { controller.abort(); };
   }, [queryParams]);
 
   const businessCalls = data?.summary.businessCalls ?? 0;
@@ -395,32 +398,28 @@ export function McpPerformanceForwardingView({
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const c = new AbortController();
+    const controller = new AbortController();
     setLoading(true);
-    const qs = buildQs(queryParams);
-    void Promise.all([
-      fetch(`/api/v1/stats/monitoring/mcp/performance${qs}`, {
-        credentials: "same-origin",
-        signal: c.signal,
-      })
-        .then((r) => (r.ok ? (r.json() as Promise<McpPerformanceResponse>) : null))
-        .then((d) => {
-          if (d) setPerf(d);
-        })
-        .catch(() => {}),
-      fetch(`/api/v1/stats/monitoring/mcp/forwarding${qs}`, {
-        credentials: "same-origin",
-        signal: c.signal,
-      })
-        .then((r) => (r.ok ? (r.json() as Promise<McpForwardingResponse>) : null))
-        .then((d) => {
-          if (d) setFwd(d);
-        })
-        .catch(() => {}),
-    ]).finally(() => {
-      if (!c.signal.aborted) setLoading(false);
+    void streamBatchRead(
+      [
+        { id: "performance", op: "monitoring.mcp.performance", params: batchParams(queryParams) },
+        { id: "forwarding", op: "monitoring.mcp.forwarding", params: batchParams(queryParams) },
+      ],
+      {
+        signal: controller.signal,
+        onItem: (item) => {
+          if (item.status !== 200) return;
+          if (item.id === "performance") setPerf(item.body as McpPerformanceResponse);
+          if (item.id === "forwarding") setFwd(item.body as McpForwardingResponse);
+        },
+        onDone: () => {
+          if (!controller.signal.aborted) setLoading(false);
+        },
+      },
+    ).catch(() => {
+      if (!controller.signal.aborted) setLoading(false);
     });
-    return () => { c.abort(); };
+    return () => { controller.abort(); };
   }, [queryParams]);
 
   const { avgP50, avgP95, avgOverhead } = useMemo(() => {
@@ -748,21 +747,23 @@ export function McpErrorsView({ queryParams }: { queryParams: MonitoringQueryPar
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const c = new AbortController();
+    const controller = new AbortController();
     setLoading(true);
-    fetch(`/api/v1/stats/monitoring/mcp/errors${buildQs(queryParams)}`, {
-      credentials: "same-origin",
-      signal: c.signal,
-    })
-      .then((r) => (r.ok ? (r.json() as Promise<McpErrorsResponse>) : null))
-      .then((d) => {
-        if (d) setData(d);
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (!c.signal.aborted) setLoading(false);
-      });
-    return () => { c.abort(); };
+    void streamBatchRead(
+      [{ id: "errors", op: "monitoring.mcp.errors", params: batchParams(queryParams) }],
+      {
+        signal: controller.signal,
+        onItem: (item) => {
+          if (item.status === 200) setData(item.body as McpErrorsResponse);
+        },
+        onDone: () => {
+          if (!controller.signal.aborted) setLoading(false);
+        },
+      },
+    ).catch(() => {
+      if (!controller.signal.aborted) setLoading(false);
+    });
+    return () => { controller.abort(); };
   }, [queryParams]);
 
   const totalErrors = data?.summary.totalErrors ?? 0;
@@ -1039,32 +1040,28 @@ export function McpCostSessionsView({
 
   useEffect(() => onEvent("billing.fx_updated", () => { setRefreshVersion((version) => version + 1); }), [onEvent]);
   useEffect(() => {
-    const c = new AbortController();
+    const controller = new AbortController();
     setLoading(true);
-    const qs = buildQs(queryParams);
-    void Promise.all([
-      fetch(`/api/v1/stats/monitoring/mcp/cost${qs}`, {
-        credentials: "same-origin",
-        signal: c.signal,
-      })
-        .then((r) => (r.ok ? (r.json() as Promise<McpCostResponse>) : null))
-        .then((d) => {
-          if (d) setCost(d);
-        })
-        .catch(() => {}),
-      fetch(`/api/v1/stats/monitoring/mcp/sessions${qs}`, {
-        credentials: "same-origin",
-        signal: c.signal,
-      })
-        .then((r) => (r.ok ? (r.json() as Promise<McpSessionsResponse>) : null))
-        .then((d) => {
-          if (d) setSessions(d);
-        })
-        .catch(() => {}),
-    ]).finally(() => {
-      if (!c.signal.aborted) setLoading(false);
+    void streamBatchRead(
+      [
+        { id: "cost", op: "monitoring.mcp.cost", params: batchParams(queryParams) },
+        { id: "sessions", op: "monitoring.mcp.sessions", params: batchParams(queryParams) },
+      ],
+      {
+        signal: controller.signal,
+        onItem: (item) => {
+          if (item.status !== 200) return;
+          if (item.id === "cost") setCost(item.body as McpCostResponse);
+          if (item.id === "sessions") setSessions(item.body as McpSessionsResponse);
+        },
+        onDone: () => {
+          if (!controller.signal.aborted) setLoading(false);
+        },
+      },
+    ).catch(() => {
+      if (!controller.signal.aborted) setLoading(false);
     });
-    return () => { c.abort(); };
+    return () => { controller.abort(); };
   }, [queryParams, refreshVersion]);
 
   const primaryCurrency = cost?.currency ?? "";

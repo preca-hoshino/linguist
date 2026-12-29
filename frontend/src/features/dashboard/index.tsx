@@ -2,9 +2,9 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { usePreferences } from "@/context/preferences-provider";
 import { useErrorToast } from "@/hooks/use-error-toast";
-import { useRealtimeSubscription } from "@/hooks/use-realtime-subscription";
 import type { ModelType } from "@/features/catalog/types";
-import { getBillingDashboard, billingError, type BillingDashboard } from "@/features/logs/api";
+import { billingError, type BillingDashboard } from "@/features/logs/api";
+import { batchErrorMessage, streamBatchRead, type BatchRequestItem } from "@/lib/batch";
 import { GithubLink } from "@/components/github-link";
 import { RealtimeStatusBadge } from "@/components/realtime-status-badge";
 import { LanguageSwitch } from "@/components/language-switch";
@@ -14,13 +14,7 @@ import { ProfileDropdown } from "@/components/profile-dropdown";
 import { QuickConnectButton } from "@/components/quick-connect/quick-connect-button";
 import { Search } from "@/components/search";
 import { ThemeSwitch } from "@/components/theme-switch";
-import {
-  fetchDailyMcp,
-  fetchDailyModels,
-  fetchLeaderboard,
-  fetchOverview,
-  type DailyMcpDay,
-} from "./api";
+import type { DailyMcpDay } from "./api";
 import { ContributionWall } from "./components/contribution-wall";
 import { McpDailyCallsChart } from "./components/dual-overview-panels";
 import { DashboardKpiCards } from "./components/kpi-cards";
@@ -34,6 +28,20 @@ import type {
 } from "./types";
 
 const OVERVIEW_DAILY_DAYS = 30;
+
+type DashboardBatchId = "overview" | "leaderboard" | "dailyModels" | "billing" | "dailyMcp";
+
+const DASHBOARD_BATCH_IDS: readonly DashboardBatchId[] = [
+  "overview",
+  "leaderboard",
+  "dailyModels",
+  "billing",
+  "dailyMcp",
+];
+
+function isDashboardBatchId(value: string): value is DashboardBatchId {
+  return (DASHBOARD_BATCH_IDS as readonly string[]).includes(value);
+}
 
 export function DashboardPage() {
   const { t } = useTranslation();
@@ -60,115 +68,125 @@ export function DashboardPage() {
   const [dailyModels, setDailyModels] = useState<DailyModelDay[] | null>(null);
   const [billing, setBilling] = useState<BillingDashboard | null>(null);
   const [billingErrorMessage, setBillingErrorMessage] = useState("");
-  const [mcpLoading, setMcpLoading] = useState(true);
   const [dailyMcp, setDailyMcp] = useState<DailyMcpDay[]>([]);
+  const [loading, setLoading] = useState<Record<DashboardBatchId, boolean>>({
+    overview: true,
+    leaderboard: true,
+    dailyModels: true,
+    billing: true,
+    dailyMcp: true,
+  });
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const effectivePollMs =
     preferences.pollingIntervalMs > 0 ? preferences.pollingIntervalMs : 5000;
 
   useEffect(() => {
-    const controller = new AbortController();
+    let active = true;
+    let current: AbortController | null = null;
+    const requests: BatchRequestItem[] = [
+      {
+        id: "overview",
+        op: "stats.overview",
+        params: { projectId: "", providerId: "", days: 365 },
+      },
+      {
+        id: "leaderboard",
+        op: "stats.leaderboard",
+        params: {
+          projectId: "",
+          providerId: "",
+          ...(leaderboardTypeParam ? { modelType: leaderboardTypeParam } : {}),
+          days: leaderboardDays,
+          sort: leaderboardSort,
+        },
+      },
+      {
+        id: "dailyModels",
+        op: "stats.dailyModels",
+        params: { projectId: "", providerId: "", days: OVERVIEW_DAILY_DAYS },
+      },
+      {
+        id: "billing",
+        op: "billing.dashboard",
+        params: {
+          projectId: null,
+          providerId: null,
+          ...(preferences.displayCurrency ? { displayCurrency: preferences.displayCurrency } : {}),
+          requestUids: [],
+        },
+      },
+      {
+        id: "dailyMcp",
+        op: "stats.dailyMcp",
+        params: { days: OVERVIEW_DAILY_DAYS },
+      },
+    ];
+
     const load = () => {
-      void fetchDailyMcp(OVERVIEW_DAILY_DAYS, controller.signal)
-        .then((rows) => {
-          if (!controller.signal.aborted) {
-            setDailyMcp(rows);
-            setMcpLoading(false);
+      current?.abort();
+      const controller = new AbortController();
+      current = controller;
+      let hadError = false;
+      void streamBatchRead(requests, {
+        signal: controller.signal,
+        onItem: (item) => {
+          if (!active || current !== controller) {
+            return;
           }
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) {
-            setMcpLoading(false);
+          if (!isDashboardBatchId(item.id)) {
+            return;
           }
-        });
+          const id = item.id;
+          if (item.status !== 200) {
+            hadError = true;
+            if (id === "billing") {
+              setBilling(null);
+              setBillingErrorMessage(
+                billingError(new Error(batchErrorMessage(item.body, "billing_unavailable"))),
+              );
+            } else {
+              setErrorMsg(batchErrorMessage(item.body, `HTTP ${item.status}`));
+            }
+            setLoading((prev) => ({ ...prev, [id]: false }));
+            return;
+          }
+          if (id === "overview") {
+            setOverview(item.body as OverviewResponse);
+          } else if (id === "leaderboard") {
+            setLeaderboard(item.body as LeaderboardItem[]);
+          } else if (id === "dailyModels") {
+            setDailyModels(item.body as DailyModelDay[]);
+          } else if (id === "billing") {
+            setBilling(item.body as BillingDashboard);
+            setBillingErrorMessage("");
+          } else {
+            setDailyMcp(item.body as DailyMcpDay[]);
+          }
+          setLoading((prev) => ({ ...prev, [id]: false }));
+        },
+        onDone: () => {
+          if (active && current === controller && !hadError) {
+            setErrorMsg(null);
+          }
+        },
+      }).catch((err: unknown) => {
+        if (!active || controller.signal.aborted) {
+          return;
+        }
+        setErrorMsg(err instanceof Error ? err.message : "Failed to load data");
+        setLoading({ overview: false, leaderboard: false, dailyModels: false, billing: false, dailyMcp: false });
+      });
     };
+
     load();
     const timer = window.setInterval(load, effectivePollMs);
     return () => {
-      controller.abort();
+      active = false;
+      current?.abort();
       window.clearInterval(timer);
     };
-  }, [effectivePollMs]);
-
-  const overviewSub = useRealtimeSubscription<OverviewResponse>({
-    topic: "stats.overview",
-    params: {
-      projectId: "",
-      providerId: "",
-      days: 365,
-    },
-    pollIntervalMs: effectivePollMs,
-    autoRefresh: true,
-    onData: (data) => {
-      setOverview(data);
-    },
-    httpFetcher: (signal) => fetchOverview("", "", 365, signal),
-  });
-
-  const leaderboardSub = useRealtimeSubscription<LeaderboardItem[]>({
-    topic: "stats.leaderboard",
-    params: {
-      projectId: "",
-      providerId: "",
-      ...(leaderboardTypeParam ? { modelType: leaderboardTypeParam } : {}),
-      days: leaderboardDays,
-      sort: leaderboardSort,
-    },
-    pollIntervalMs: effectivePollMs,
-    autoRefresh: true,
-    onData: (data) => {
-      setLeaderboard(data);
-    },
-    httpFetcher: (signal) =>
-      fetchLeaderboard(
-        "",
-        "",
-        leaderboardDays,
-        leaderboardSort,
-        signal,
-        leaderboardTypeParam,
-      ),
-  });
-
-  const dailySub = useRealtimeSubscription<DailyModelDay[]>({
-    topic: "stats.dailyModels",
-    params: {
-      projectId: "",
-      providerId: "",
-      days: OVERVIEW_DAILY_DAYS,
-    },
-    pollIntervalMs: effectivePollMs,
-    autoRefresh: true,
-    onData: (data) => {
-      setDailyModels(data);
-    },
-    httpFetcher: (signal) =>
-      fetchDailyModels("", "", OVERVIEW_DAILY_DAYS, signal),
-  });
-
-  const billingSub = useRealtimeSubscription<BillingDashboard>({
-    topic: "billing.dashboard",
-    params: {
-      projectId: null,
-      providerId: null,
-      ...(preferences.displayCurrency ? { displayCurrency: preferences.displayCurrency } : {}),
-      requestUids: [],
-    },
-    pollIntervalMs: effectivePollMs,
-    autoRefresh: true,
-    onData: (data) => {
-      setBilling(data);
-      setBillingErrorMessage("");
-    },
-    onError: (err) => {
-      setBilling(null);
-      setBillingErrorMessage(billingError(err));
-    },
-    httpFetcher: (signal) =>
-      getBillingDashboard("", "", [], signal, preferences.displayCurrency),
-  });
-
-  const errorMsg = overviewSub.errorMsg ?? leaderboardSub.errorMsg ?? dailySub.errorMsg;
+  }, [effectivePollMs, leaderboardSort, leaderboardTypeParam, preferences.displayCurrency]);
 
   useErrorToast(t("dashboard.loadFailed"), errorMsg);
 
@@ -200,23 +218,23 @@ export function DashboardPage() {
 
         <DashboardKpiCards
           summary={overview?.summary ?? null}
-          loading={overviewSub.isRefreshing}
+          loading={loading.overview && !overview}
           billing={billing}
           billingError={billingErrorMessage}
-          billingLoading={billingSub.isRefreshing && !billing && !billingErrorMessage}
+          billingLoading={loading.billing && !billing && !billingErrorMessage}
         />
 
         <ContributionWall
           days={overview?.days ?? []}
           billing={billing}
-          loading={!overview && overviewSub.isRefreshing}
+          loading={!overview && loading.overview}
         />
 
         <ModelLeaderboard
           items={leaderboard ?? []}
           sort={leaderboardSort}
           modelType={leaderboardModelType}
-          loading={!leaderboard && leaderboardSub.isRefreshing}
+          loading={!leaderboard && loading.leaderboard}
           onSortChange={setLeaderboardSort}
           onModelTypeChange={handleLeaderboardModelTypeChange}
         />
@@ -224,13 +242,13 @@ export function DashboardPage() {
         <TokenStackedChart
           daysData={dailyModels ?? []}
           daysWindow={OVERVIEW_DAILY_DAYS}
-          loading={!dailyModels && dailySub.isRefreshing}
+          loading={!dailyModels && loading.dailyModels}
         />
 
         <McpDailyCallsChart
           daysData={dailyMcp}
           daysWindow={OVERVIEW_DAILY_DAYS}
-          loading={mcpLoading && dailyMcp.length === 0}
+          loading={loading.dailyMcp && dailyMcp.length === 0}
         />
       </Main>
     </>
